@@ -24,7 +24,6 @@ internal sealed unsafe class OpenXrRuntime : XrRuntime
     private ulong system;
     private Session session;
     private Space space;
-    private Space headSpace;
     private VulkanContext? context;
     private readonly View[] views = new View[2];
     private readonly ViewConfigurationView[] configuration = new ViewConfigurationView[2];
@@ -38,7 +37,6 @@ internal sealed unsafe class OpenXrRuntime : XrRuntime
     private bool frameOpen, terminal, lossPending;
     private long displayTime;
     private long previousDisplayTime;
-    private bool projectionFrame;
     private SessionState state;
     private long referenceChangeTime = long.MaxValue;
     private int referenceRevision;
@@ -160,9 +158,6 @@ internal sealed unsafe class OpenXrRuntime : XrRuntime
         Space local;
         Check(api.CreateReferenceSpace(session, &reference, &local), "xrCreateReferenceSpace");
         space = local;
-        reference.ReferenceSpaceType = ReferenceSpaceType.View;
-        Check(api.CreateReferenceSpace(session, &reference, &local), "xrCreateReferenceSpace (head-locked menu)");
-        headSpace = local;
         CreateSwapchains();
         Status = RuntimeName + ": session created; waiting for headset readiness.";
     }
@@ -304,7 +299,6 @@ internal sealed unsafe class OpenXrRuntime : XrRuntime
             ? displayTime - previousDisplayTime : frame.PredictedDisplayPeriod;
         previousDisplayTime = displayTime;
         if (elapsed > 0) FrameDeltaSeconds = (float)Math.Min(elapsed / 1e9, .1);
-        projectionFrame = true;
         if (displayTime >= referenceChangeTime) { referenceRevision++; referenceChangeTime = long.MaxValue; }
         if (frame.ShouldRender == 0) { FrameStatus = "Runtime requests no rendering."; return; }
         for (int eye = 0; eye < 2; eye++) views[eye] = new View { Type = StructureType.View };
@@ -364,7 +358,6 @@ internal sealed unsafe class OpenXrRuntime : XrRuntime
     internal override V.Image Image(int eye) => imageReady[eye] ? new(images[eye][acquired[eye]].Image) :
         throw new InvalidOperationException("OpenXR eye image has not completed its acquire/wait sequence.");
     internal override void MarkCopied(int eye) => copied[eye] = true;
-    internal override void UseHeadLockedMenu() => projectionFrame = false;
     internal override void SuppressFrame()
     {
         if (terminal || lossPending) return;
@@ -401,27 +394,17 @@ internal sealed unsafe class OpenXrRuntime : XrRuntime
         }
         var projection = new CompositionLayerProjection { Type = StructureType.CompositionLayerProjection,
             Space = space, ViewCount = 2, Views = projectionViews };
-        // Flat screens have no 3D eye camera. A head-locked quad gives both eyes
-        // one consistent menu surface instead of pretending two identical UI images
-        // are correctly projected world views with different asymmetric FOVs.
-        var menu = new CompositionLayerQuad { Type = StructureType.CompositionLayerQuad,
-            Space = headSpace, EyeVisibility = EyeVisibility.Both,
-            SubImage = projectionViews[0].SubImage,
-            Pose = new Posef { Orientation = new Quaternionf { W = 1 }, Position = new Vector3f { Z = -2 } },
-            Size = new Extent2Df { Width = 2.8f, Height = 2.8f * eyeExtents[0].Height / eyeExtents[0].Width } };
-        // TODO(VR-01): separate the world HUD/inventory into XR panels and tune
-        // angular UI size; orthographic overlays inside 3D eye images are still a later UI step.
-        CompositionLayerBaseHeader* layer = projectionFrame ? (CompositionLayerBaseHeader*)&projection : (CompositionLayerBaseHeader*)&menu;
-        bool submit = !lossPending && ShouldRender && copied[0] && (!projectionFrame || copied[1]);
+        bool submitWorld = !lossPending && ShouldRender && copied[0] && copied[1];
+        CompositionLayerBaseHeader* layer = (CompositionLayerBaseHeader*)&projection;
         var end = new FrameEndInfo { Type = StructureType.FrameEndInfo, DisplayTime = displayTime,
             EnvironmentBlendMode = EnvironmentBlendMode.Opaque,
-            LayerCount = submit ? 1u : 0u, Layers = submit ? &layer : null };
+            LayerCount = submitWorld ? 1u : 0u, Layers = submitWorld ? &layer : null };
         Result ended;
         lock (context!.QueueLock) ended = api.EndFrame(session, &end);
         if (!Lost(ended)) Check(ended, "xrEndFrame");
         if (lossPending && !terminal) StopForLoss("session loss pending");
-        if (!terminal && submit)
-            FrameStatus = projectionFrame ? "Stereo scene submitted." : "Head-locked menu submitted.";
+        if (!terminal && submitWorld)
+            FrameStatus = "Stereo scene submitted.";
         ClearFrame();
     }
 
@@ -447,7 +430,6 @@ internal sealed unsafe class OpenXrRuntime : XrRuntime
         // images must not be destroyed while our submitted copy commands reference them.
         if (frameOpen) { ShouldRender = false; EndFrame(); }
         DestroySwapchains();
-        if (headSpace.Handle != 0) { CheckDestroy(api.DestroySpace(headSpace), "xrDestroySpace (head)"); headSpace = default; }
         if (space.Handle != 0) { CheckDestroy(api.DestroySpace(space), "xrDestroySpace"); space = default; }
         if (session.Handle != 0) { CheckDestroy(api.DestroySession(session), "xrDestroySession"); session = default; }
         vulkan?.Dispose(); vulkan = null;

@@ -56,9 +56,9 @@ advance once per frame. Multiview and shared shadow maps remain planned.
 Eye resolution comes from the runtime's recommendations and is independent of
 desktop resizing or minimization. The desktop mirrors the right eye during world
 rendering, with cursor coordinates mapped to the eye-sized game viewport.
-Keyboard, mouse and ordinary controllers remain the input devices. Flat menu
-screens use a head-locked OpenXR quad; world HUD/inventory panels and tracked
-motion-controller input are later work. Both RGBA and BGRA sRGB runtimes are supported.
+Keyboard, mouse and ordinary controllers remain the input devices. Menus and HUD
+stay on the desktop; world HUD/inventory panels and tracked motion-controller
+input are later work. Both RGBA and BGRA sRGB runtimes are supported.
 
 TAA, temporal upscaling, frame generation and vendor latency pacing are inactive
 in this initial VR mode. Their saved desktop requests are retained. The OpenXR

@@ -107,11 +107,12 @@ for each eye, including shadow passes. Each eye captures and queries its own
 occlusion history. Render callbacks still run for the second eye with zero delta
 time; arbitrary mod side effects need an explicit view-aware contract.
 
-The current path copies the completed raster image into each runtime eye image,
-then submits headset layers before the desktop mirror. Flat menus use a head-locked
-quad. Multiview, shared shadow maps, direct XR composition and late pose sampling
-remain planned. TAA, temporal upscaling, frame generation and vendor latency pacing
-are inactive in stereo; saved desktop settings are retained.
+The current path copies the completed world image into each runtime eye image
+before drawing UI, then submits a complete eye pair before the desktop mirror.
+Flat menus and HUD stay on the desktop. Multiview, shared shadow maps, direct XR
+composition and late pose sampling remain planned. TAA, temporal upscaling, frame
+generation and vendor latency pacing are inactive in stereo; saved desktop
+settings are retained.
 
 ## Streaming frame graph
 

@@ -133,9 +133,9 @@ independent workspaces, controlled by the Performance page.
 **OpenXR** on the Device page enables headset stereo after restarting with a
 connected runtime. World rendering replays for each eye while shared world updates
 advance once per frame. TAA, temporal upscaling, frame generation and vendor latency
-pacing stay off in stereo; saved desktop settings are retained. Flat menus use a
-head-locked panel; tracked motion-controller input and world-space HUD panels remain
-planned.
+pacing stay off in stereo; saved desktop settings are retained. Menus and HUD
+stay on the desktop. Tracked motion-controller input and world-space HUD panels
+remain planned.
 
 ## Controllers and multiplayer
 

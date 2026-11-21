@@ -20,7 +20,7 @@ internal sealed class SimulatedXrRuntime : XrRuntime
     private readonly (int Width, int Height)[] eyeExtents;
     private readonly bool[] copied = new bool[2];
     private long? previousBegin;
-    private bool frameOpen, projectionFrame, disposed;
+    private bool frameOpen, disposed;
     internal override int ReferenceRevision => 1;
 
     private SimulatedXrRuntime((int Width, int Height) left, (int Width, int Height) right)
@@ -73,7 +73,7 @@ internal sealed class SimulatedXrRuntime : XrRuntime
         FrameDeltaSeconds = previousBegin is { } previous
             ? (float)Math.Clamp((now - previous) / (double)Stopwatch.Frequency, 0, .1) : null;
         previousBegin = now;
-        frameOpen = projectionFrame = ShouldRender = true;
+        frameOpen = ShouldRender = true;
         Array.Clear(copied);
         FrameStatus = "Simulated eye images ready.";
     }
@@ -83,7 +83,6 @@ internal sealed class SimulatedXrRuntime : XrRuntime
     internal override V.Image Image(int eye) => images[eye]?.Handle ??
         throw new InvalidOperationException("The simulated XR eye image is not attached.");
     internal override void MarkCopied(int eye) => copied[eye] = true;
-    internal override void UseHeadLockedMenu() => projectionFrame = false;
     internal override void SuppressFrame()
     {
         ShouldRender = false;
@@ -94,10 +93,10 @@ internal sealed class SimulatedXrRuntime : XrRuntime
     {
         if (!frameOpen) return;
         if (ShouldRender)
-            FrameStatus = copied[0] && (!projectionFrame || copied[1])
-                ? projectionFrame ? "Simulated stereo scene copied." : "Simulated head-locked menu copied."
+            FrameStatus = copied[0] && copied[1]
+                ? "Simulated stereo scene copied."
                 : "Simulated frame ended without complete eye copies.";
-        frameOpen = projectionFrame = ShouldRender = false;
+        frameOpen = ShouldRender = false;
         Array.Clear(copied);
     }
 
