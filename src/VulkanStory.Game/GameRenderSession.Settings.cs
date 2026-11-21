@@ -39,7 +39,7 @@ internal sealed partial class GameRenderSession
             Bloom: ClientSettings.Bloom && post,
             GodRays: ClientSettings.GodRayQuality > 0 && post,
             Fxaa: ClientSettings.FXAA && post && !services.RendererSettings.EffectiveTemporalPipeline &&
-                services.RendererSettings.Settings.RenderScale >= 1f,
+                services.RendererSettings.EffectiveRasterScale >= 1f,
             Ssao: ClientSettings.SSAOQuality > 0 && post,
             ShadowQuality: ClientSettings.ShadowMapQuality,
             // Original semantics: any nonzero mode enables the swap interval, and

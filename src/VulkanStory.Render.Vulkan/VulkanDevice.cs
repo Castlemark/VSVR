@@ -704,7 +704,8 @@ public sealed unsafe partial class VulkanDevice : IDisposable, ILatencyStageList
         // harness, a test driving the post chain - reads it back. Only presenting it needs
         // a surface.
         OpenXr?.Attach(_context);
-        CreateDefaultFramebuffer((uint)(OpenXr?.Width ?? width), (uint)(OpenXr?.Height ?? height));
+        if (OpenXr is { } xr) CreateOpenXrFramebuffers(xr);
+        else CreateDefaultFramebuffer((uint)width, (uint)height);
 
         if (!headless)
         {
@@ -760,12 +761,7 @@ public sealed unsafe partial class VulkanDevice : IDisposable, ILatencyStageList
         _windowWidth = Math.Max(width, 1);
         _windowHeight = Math.Max(height, 1);
 
-        _defaultColor = _textures.Create(_windowWidth, _windowHeight, Format.R8G8B8A8Unorm);
-        _defaultDepth = _textures.Create(_windowWidth, _windowHeight, Format.D32Sfloat);
-
-        _defaultFramebuffer = _targets.Create(_windowWidth, _windowHeight);
-        _targets.Attach(_defaultFramebuffer, 0, _defaultColor);
-        _targets.Attach(_defaultFramebuffer, -1, _defaultDepth);
+        (_defaultFramebuffer, _defaultColor, _defaultDepth) = AllocateDefaultFramebuffer(_windowWidth, _windowHeight);
 
         if (RenderTrace.Enabled)
         {
@@ -775,6 +771,16 @@ public sealed unsafe partial class VulkanDevice : IDisposable, ILatencyStageList
                     ? "none"
                     : _swapchain.Extent.Width + "x" + _swapchain.Extent.Height));
         }
+    }
+
+    private (int Framebuffer, int Color, int Depth) AllocateDefaultFramebuffer(uint width, uint height)
+    {
+        int color = _textures.Create(width, height, Format.R8G8B8A8Unorm);
+        int depth = _textures.Create(width, height, Format.D32Sfloat);
+        int framebuffer = _targets.Create(width, height);
+        _targets.Attach(framebuffer, 0, color);
+        _targets.Attach(framebuffer, -1, depth);
+        return (framebuffer, color, depth);
     }
 
     /// <summary>
@@ -1477,6 +1483,7 @@ public sealed unsafe partial class VulkanDevice : IDisposable, ILatencyStageList
     public void Resize(int width, int height)
     {
         if (_presentationWindow == IntPtr.Zero || width <= 0 || height <= 0) return;
+        if (OpenXr != null) return; // The surface may resize; the XR raster targets must not.
         if ((uint)width == _windowWidth && (uint)height == _windowHeight) return;
 
         DestroyDefaultFramebuffer();

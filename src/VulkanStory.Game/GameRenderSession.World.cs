@@ -86,7 +86,7 @@ internal sealed partial class GameRenderSession
         CompositionReconstruction reconstruction = !temporalPipeline ? CompositionReconstruction.None :
             state.UpscalerReplacesTaa ? CompositionReconstruction.Upscaler :
             state.EffectiveTaa ? CompositionReconstruction.Taa : CompositionReconstruction.None;
-        float scale = state.ActiveRenderScale > 0f ? state.ActiveRenderScale : state.Settings.RenderScale;
+        float scale = state.ActiveRenderScale > 0f ? state.ActiveRenderScale : state.EffectiveRasterScale;
         var sample = new CompositionSample(
             WorldRendered: owner.State.RenderedFrameId == Device.LatencyFrameId,
             PipelineSkips: Device.PipelineDrawsSkipped - pipelineSkipsAtStart,

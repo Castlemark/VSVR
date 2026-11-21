@@ -11,8 +11,8 @@ namespace VulkanStory.Game;
 internal sealed partial class GameRenderSession
 {
     internal int OpenXrEye { get; private set; } = -1;
-    internal (int Width, int Height) RenderExtent => device?.OpenXr is { Width: > 0, Height: > 0 } xr
-        ? (xr.Width, xr.Height) : Window.PixelSize;
+    internal (int Width, int Height) RenderExtent =>
+        device?.OpenXr?.EyeExtent(OpenXrEye == 1 ? 1 : 0) ?? Window.PixelSize;
     private ClientMain? eyeClient;
     private readonly double[] centreCamera = new double[16], centreOrigin = new double[16], centreProjection = new double[16];
     private double centreEyeX, centreEyeY, centreEyeZ;
@@ -36,6 +36,7 @@ internal sealed partial class GameRenderSession
                 Device.TerrainEyeIndex = eye;
                 Graphics.Stated.UiImageFramebuffer = 0;
                 Device.RedirectDefaultFramebuffer(0);
+                SelectEyeRasterTargets(eye);
                 Graphics.SceneNoHudCaptured = Graphics.UpscaledThisFrame = Graphics.UpscaledCompositeReady = false;
                 Graphics.TaaResolvedThisFrame = Graphics.GodRaysInScene = false;
                 render(manager, eye == 0 ? delta : 0);
@@ -53,9 +54,26 @@ internal sealed partial class GameRenderSession
                 }
             }
         }
-        finally { RestoreEyeCamera(); OpenXrEye = -1; Device.TerrainEyeIndex = -1; }
+        finally
+        {
+            OpenXrEye = -1;
+            Device.TerrainEyeIndex = -1;
+            Graphics.Stated.UiImageFramebuffer = 0;
+            Device.RedirectDefaultFramebuffer(0);
+            SelectEyeRasterTargets(0);
+            RestoreEyeCamera();
+        }
         // TODO(VR-01): replace the per-eye draw replay with multiview after terrain,
         // entities, post effects and mod passes all expose eye-indexed inputs.
+    }
+
+    private void SelectEyeRasterTargets(int eye)
+    {
+        var (width, height) = Device.OpenXr!.EyeExtent(eye);
+        platform.WindowSize.Width = width;
+        platform.WindowSize.Height = height;
+        Device.SelectOpenXrDefaultFramebuffer(eye);
+        Graphics.SelectStereoTargets(eye);
     }
 
     internal void ApplyEyeCamera(ClientMain client)

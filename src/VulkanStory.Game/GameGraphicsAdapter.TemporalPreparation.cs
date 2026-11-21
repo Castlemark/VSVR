@@ -37,7 +37,7 @@ internal sealed partial class GameGraphicsAdapter
                 PrepareSkyMotionPipeline(targets, motion);
                 if (worldLoaded) LiquidMotionProgram(motion);
             }
-            bool fsrBlit = !settings.UpscalerReplacesTaa && !fsrDisabled && settings.Settings.RenderScale < 1f &&
+            bool fsrBlit = !settings.UpscalerReplacesTaa && !fsrDisabled && settings.EffectiveRasterScale < 1f &&
                 NativePostTarget(targets, FsrFramebufferIndex) != null;
             // Sharpen draws only with a positive strength and when FSR's RCAS does not replace it.
             if (settings.EffectiveTaa && TaaTargetsReady)

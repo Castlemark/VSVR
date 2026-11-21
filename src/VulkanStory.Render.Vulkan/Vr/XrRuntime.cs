@@ -8,8 +8,7 @@ internal abstract unsafe class XrRuntime : IDisposable
     internal abstract int ReferenceRevision { get; }
     internal bool Running { get; private protected set; }
     internal bool ShouldRender { get; private protected set; }
-    internal int Width { get; private protected set; }
-    internal int Height { get; private protected set; }
+    internal abstract (int Width, int Height) EyeExtent(int eye);
     internal V.Format ColorFormat { get; private protected set; }
     internal V.Format TransferFormat => ColorFormat == V.Format.B8G8R8A8Srgb ? V.Format.B8G8R8A8Unorm : V.Format.R8G8B8A8Unorm;
     internal float? FrameDeltaSeconds { get; private protected set; }
@@ -27,6 +26,23 @@ internal abstract unsafe class XrRuntime : IDisposable
         vk.CreateDevice(physical, createInfo, null, out created);
 
     internal abstract void Attach(VulkanContext device);
+
+    protected static void ValidateEyeExtent(VulkanContext device, int eye, uint width, uint height,
+        uint maxWidth = uint.MaxValue, uint maxHeight = uint.MaxValue)
+    {
+        device.Api.GetPhysicalDeviceProperties(device.PhysicalDevice, out V.PhysicalDeviceProperties properties);
+        var limits = properties.Limits;
+        maxWidth = Math.Min(maxWidth, Math.Min(limits.MaxImageDimension2D,
+            Math.Min(limits.MaxFramebufferWidth, limits.MaxViewportDimensions[0])));
+        maxHeight = Math.Min(maxHeight, Math.Min(limits.MaxImageDimension2D,
+            Math.Min(limits.MaxFramebufferHeight, limits.MaxViewportDimensions[1])));
+        // The stock post chain includes quarter-resolution attachments.
+        if (width < 4 || height < 4 || width > maxWidth || height > maxHeight ||
+            width > int.MaxValue || height > int.MaxValue)
+            throw new NotSupportedException($"XR eye {eye} recommended extent {width}x{height} is unsupported " +
+                $"(minimum 4x4; runtime/device maximum {maxWidth}x{maxHeight}).");
+    }
+
     internal abstract void PollEvents();
     internal abstract void BeginFrame();
     internal abstract OpenXrEyeView Eye(int eye);

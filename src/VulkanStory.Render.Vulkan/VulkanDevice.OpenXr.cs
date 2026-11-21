@@ -8,19 +8,20 @@ public sealed unsafe partial class VulkanDevice
     internal bool OpenXrEnabled { get; set; }
     internal bool OpenXrSimulated { get; set; }
     internal (int Width, int Height) OpenXrSimulatedEyeSize { get; set; }
+    internal (int Width, int Height) OpenXrSimulatedRightEyeSize { get; set; }
     internal XrRuntime? OpenXr { get; private set; }
     internal string OpenXrStatus => OpenXr is { } xr ? xr.Status + " " + xr.FrameStatus : openXrRefusal ?? "OpenXR disabled.";
     private string? openXrRefusal;
-    private int openXrTransfer;
-    private int openXrTransferWidth, openXrTransferHeight;
-    private Format openXrTransferFormat;
+    private readonly int[] openXrTransfers = new int[2];
+    private (int Framebuffer, int Color, int Depth) openXrAlternateDefault;
+    private bool openXrRightDefaultActive;
 
     private void PrepareOpenXr(bool headless)
     {
         if (!OpenXrEnabled) return;
         if (OpenXrSimulated)
         {
-            OpenXr = SimulatedXrRuntime.Create(OpenXrSimulatedEyeSize);
+            OpenXr = SimulatedXrRuntime.Create(OpenXrSimulatedEyeSize, OpenXrSimulatedRightEyeSize);
             return;
         }
         if (headless) return;
@@ -33,25 +34,52 @@ public sealed unsafe partial class VulkanDevice
         }
     }
 
-    // Capture the current eye before the shared raster targets are cleared for the
-    // next eye. The XR runtime owns the eye images; this device owns the transfer texture.
+    private void CreateOpenXrFramebuffers(XrRuntime xr)
+    {
+        var left = xr.EyeExtent(0);
+        bool distinct = xr.EyeExtent(1) != left;
+        for (int eye = 0; eye < (distinct ? 2 : 1); eye++)
+        {
+            var (width, height) = xr.EyeExtent(eye);
+            try
+            {
+                if (eye == 0) CreateDefaultFramebuffer((uint)width, (uint)height);
+                else openXrAlternateDefault = AllocateDefaultFramebuffer((uint)width, (uint)height);
+                openXrTransfers[eye] = _textures.Create((uint)width, (uint)height, xr.TransferFormat);
+            }
+            catch (Exception error)
+            {
+                throw new InvalidOperationException($"Cannot allocate Vulkan output for XR eye {eye} at {width}x{height}.", error);
+            }
+        }
+        if (!distinct) openXrTransfers[1] = openXrTransfers[0];
+    }
+
+    internal void SelectOpenXrDefaultFramebuffer(int eye)
+    {
+        bool right = eye == 1 && openXrAlternateDefault.Framebuffer != 0;
+        if (right == openXrRightDefaultActive) return;
+        var previous = (_defaultFramebuffer, _defaultColor, _defaultDepth);
+        (_defaultFramebuffer, _defaultColor, _defaultDepth) = openXrAlternateDefault;
+        openXrAlternateDefault = previous;
+        openXrRightDefaultActive = right;
+    }
+
+    // Capture the finished eye before another draw. XR owns the destination;
+    // the renderer owns the raster and transfer images.
     internal void CopyOpenXrEye(int eye)
     {
         if (OpenXr is not { ShouldRender: true } xr) return;
         RequireFrameLifetime();
+        var (width, height) = xr.EyeExtent(eye);
         var source = DefaultColorTexture() ?? throw new InvalidOperationException("The eye frame has no finished colour image.");
+        if (source.Width != (uint)width || source.Height != (uint)height)
+            throw new InvalidOperationException($"XR eye {eye} output is {source.Width}x{source.Height}; expected {width}x{height}.");
         CommandBuffer commands = Commands;
         _targets.FlushAllPendingClears(commands);
         _targets.EndPass(commands);
         _targets.EndRendering(commands);
-        if (openXrTransferWidth != xr.Width || openXrTransferHeight != xr.Height || openXrTransferFormat != xr.TransferFormat)
-        {
-            if (openXrTransfer != 0) ReleaseTexture(openXrTransfer);
-            openXrTransfer = _textures.Create((uint)xr.Width, (uint)xr.Height, xr.TransferFormat);
-            openXrTransferWidth = xr.Width; openXrTransferHeight = xr.Height;
-            openXrTransferFormat = xr.TransferFormat;
-        }
-        var transfer = _textures.Get(openXrTransfer) ?? throw new InvalidOperationException("The eye transfer texture was lost.");
+        var transfer = _textures.Get(openXrTransfers[eye]) ?? throw new InvalidOperationException("The eye transfer texture was lost.");
         _textures.TransitionTexture(commands, source, ImageLayout.TransferSrcOptimal);
         _textures.TransitionTexture(commands, transfer, ImageLayout.TransferDstOptimal);
         var blit = new ImageBlit {
@@ -61,7 +89,7 @@ public sealed unsafe partial class VulkanDevice
         blit.SrcOffsets.Element0 = new Offset3D(0, (int)source.Height, 0);
         blit.SrcOffsets.Element1 = new Offset3D((int)source.Width, 0, 1);
         blit.DstOffsets.Element0 = new Offset3D(0, 0, 0);
-        blit.DstOffsets.Element1 = new Offset3D(xr.Width, xr.Height, 1);
+        blit.DstOffsets.Element1 = new Offset3D(width, height, 1);
         _context.Api.CmdBlitImage(commands, source.Image, ImageLayout.TransferSrcOptimal,
             transfer.Image, ImageLayout.TransferDstOptimal, 1, &blit, Filter.Nearest);
         _textures.TransitionTexture(commands, transfer, ImageLayout.TransferSrcOptimal);
@@ -82,7 +110,7 @@ public sealed unsafe partial class VulkanDevice
         var copy = new ImageCopy {
             SrcSubresource = new ImageSubresourceLayers(ImageAspectFlags.ColorBit, 0, 0, 1),
             DstSubresource = new ImageSubresourceLayers(ImageAspectFlags.ColorBit, 0, 0, 1),
-            Extent = new Extent3D((uint)xr.Width, (uint)xr.Height, 1) };
+            Extent = new Extent3D((uint)width, (uint)height, 1) };
         // The blit also handles RGBA/BGRA channel order. A matching UNORM -> sRGB
         // raw copy then preserves gamma-encoded bytes without a second gamma encode.
         // TODO(VR-01): write final composition directly to non-owning XR image views,

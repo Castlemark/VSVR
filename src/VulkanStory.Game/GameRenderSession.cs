@@ -107,6 +107,7 @@ internal sealed partial class GameRenderSession : IDisposable
             session.device.OpenXrEnabled = (services.RendererSettings.Settings.OpenXr && !HeadlessHarnessOptions.Enabled) || HeadlessHarnessOptions.Stereo;
             session.device.OpenXrSimulated = HeadlessHarnessOptions.Stereo;
             session.device.OpenXrSimulatedEyeSize = HeadlessHarnessOptions.StereoEyeSize;
+            session.device.OpenXrSimulatedRightEyeSize = HeadlessHarnessOptions.StereoRightEyeSize;
             services.RendererSettings.StereoRendering = session.device.OpenXrEnabled;
             session.device.NativeShadersEnabled = services.RendererSettings.Settings.NativeShaders;
             session.device.EnableStreamline = services.RendererSettings.Settings.Streamline;

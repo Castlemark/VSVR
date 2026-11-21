@@ -19,6 +19,8 @@ internal static class PlatformStartupRoutingPatches
         throw new MissingMethodException("Original graphics string query is missing.");
     private static readonly AccessTools.FieldRef<ClientPlatformWindows, List<FrameBufferRef>> Buffers =
         AccessTools.FieldRefAccess<ClientPlatformWindows, List<FrameBufferRef>>("frameBuffers");
+    internal static void PublishFramebuffers(ClientPlatformWindows platform, List<FrameBufferRef> targets) =>
+        Buffers(platform) = targets;
     private static readonly AccessTools.FieldRef<ClientPlatformWindows, ShaderProgramMinimalGui?> Gui =
         AccessTools.FieldRefAccess<ClientPlatformWindows, ShaderProgramMinimalGui?>("minimalGuiShaderProgram");
     private static readonly AccessTools.FieldRef<ClientPlatformWindows, int> Cores =

@@ -92,7 +92,7 @@ internal sealed class GameTemporalOwner(ClientPlatformWindows platform, VulkanDe
         if (dimension.HasValue && dimension.Value != currentDimension)
             State.RequestReset(EnumTemporalResetReason.Dimension);
         dimension = currentDimension;
-        float scale = settings.ActiveRenderScale > 0 ? settings.ActiveRenderScale : settings.Settings.RenderScale;
+        float scale = settings.ActiveRenderScale > 0 ? settings.ActiveRenderScale : settings.EffectiveRasterScale;
         // Native TAA averages one input-grid jitter cycle; spatial scaling does
         // not make that cycle a provider temporal-upscaling sequence.
         bool nativeTaa = settings.EffectiveTaa && !settings.UpscalerReplacesTaa;

@@ -11,8 +11,16 @@ namespace VulkanStory.Game;
 // Baseline 386e0d05386d0b228b439d09aeca851428f7bbf3.
 internal sealed partial class GameGraphicsAdapter
 {
-    private int oitReveal, oitAccumulation;
-    private FrameBufferRef? oitTransparent;
+    private struct OitTargets
+    {
+        internal int Reveal, Accumulation;
+        internal FrameBufferRef? Transparent;
+    }
+    private readonly OitTargets[] oitTargets = new OitTargets[2];
+    private ref OitTargets CurrentOit => ref oitTargets[rightStereoTargetsActive ? 1 : 0];
+    private ref int oitReveal => ref CurrentOit.Reveal;
+    private ref int oitAccumulation => ref CurrentOit.Accumulation;
+    private ref FrameBufferRef? oitTransparent => ref CurrentOit.Transparent;
     private bool oitDisabled;
     private ICoreClientAPI? oitApi;
     private readonly NativeFullscreenPass nativeOitMerge = new("transparentcompose", ["taaCompositionReactive"],
@@ -65,7 +73,7 @@ internal sealed partial class GameGraphicsAdapter
     private void RebuildOit(FrameBufferRef transparent)
     {
         var renderer = RequireDevice();
-        ReleaseOit();
+        ReleaseOitTargets(ref CurrentOit);
         oitTransparent = transparent;
         oitReveal = renderer.CreateTexture2D(transparent.Width, transparent.Height,
             TextureInternalFormat.Rgba8, TexturePixelFormat.Rgba, IntPtr.Zero, false);
@@ -88,11 +96,15 @@ internal sealed partial class GameGraphicsAdapter
     /// <summary>Releases current weighted-transparency pass targets and its borrowed API association.</summary>
     internal void ReleaseOit()
     {
-        if (oitAccumulation > 0) device?.DeleteTexture(oitAccumulation);
-        if (oitReveal > 0) device?.DeleteTexture(oitReveal);
-        oitAccumulation = oitReveal = 0; oitTransparent = null;
+        foreach (ref OitTargets targets in oitTargets.AsSpan()) ReleaseOitTargets(ref targets);
         oitApi = null;
         RefreshCommonFrameWorkspaceOwnership();
+    }
+    private void ReleaseOitTargets(ref OitTargets targets)
+    {
+        if (targets.Accumulation > 0) device?.DeleteTexture(targets.Accumulation);
+        if (targets.Reveal > 0) device?.DeleteTexture(targets.Reveal);
+        targets = default;
     }
     internal void ReleaseOitFor(ICoreClientAPI api) { RequireDevice(); if (ReferenceEquals(api, oitApi)) ReleaseOit(); }
     /// <summary>Merges weighted transparency into the current scene through native or retained composition.</summary>

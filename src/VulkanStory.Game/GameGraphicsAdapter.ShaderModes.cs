@@ -61,7 +61,7 @@ internal sealed partial class GameGraphicsAdapter
         }
         if (program.FragmentShader != null)
             program.FragmentShader.PrefixCode = Define(program.FragmentShader.PrefixCode, "FXAA",
-                ClientSettings.FXAA && AoSettings.Settings.RenderScale >= 1f && !mode.Motion ? 1 : 0);
+                ClientSettings.FXAA && AoSettings.EffectiveRasterScale >= 1f && !mode.Motion ? 1 : 0);
     }
     internal void BeginSceneShaderLoad()
     {

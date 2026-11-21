@@ -17,14 +17,15 @@ internal sealed class SimulatedXrRuntime : XrRuntime
         new(new Vector3(-0.032f, 0, 0), Quaternion.Identity, -0.907f, 0.785f, 0.8f, -0.85f),
         new(new Vector3(0.032f, 0, 0), Quaternion.Identity, -0.785f, 0.907f, 0.8f, -0.85f) ];
     private readonly VulkanImage?[] images = new VulkanImage?[2];
+    private readonly (int Width, int Height)[] eyeExtents;
     private readonly bool[] copied = new bool[2];
     private long? previousBegin;
     private bool frameOpen, projectionFrame, disposed;
     internal override int ReferenceRevision => 1;
 
-    private SimulatedXrRuntime(int width, int height)
+    private SimulatedXrRuntime((int Width, int Height) left, (int Width, int Height) right)
     {
-        Width = width; Height = height;
+        eyeExtents = [left, right];
         ColorFormat = V.Format.B8G8R8A8Srgb;
         Running = true;
         RuntimeName = "simulated";
@@ -32,29 +33,33 @@ internal sealed class SimulatedXrRuntime : XrRuntime
         FrameStatus = "Waiting for the first simulated frame.";
     }
 
-    internal static SimulatedXrRuntime Create((int Width, int Height) eyeSize = default)
+    internal static SimulatedXrRuntime Create((int Width, int Height) eyeSize, (int Width, int Height) rightEyeSize)
     {
         if (eyeSize == (0, 0)) eyeSize = (2064, 2208);
-        if (eyeSize.Width <= 0 || eyeSize.Height <= 0)
-            throw new ArgumentOutOfRangeException(nameof(eyeSize), "Simulated eye dimensions must both be positive.");
-        return new SimulatedXrRuntime(eyeSize.Width, eyeSize.Height);
+        if (rightEyeSize == (0, 0)) rightEyeSize = eyeSize;
+        if (eyeSize.Width <= 0 || eyeSize.Height <= 0 ||
+            rightEyeSize.Width <= 0 || rightEyeSize.Height <= 0)
+            throw new ArgumentOutOfRangeException(nameof(eyeSize), "Simulated eye dimensions must be positive.");
+        return new SimulatedXrRuntime(eyeSize, rightEyeSize);
     }
 
     internal override void Attach(VulkanContext device)
     {
         ObjectDisposedException.ThrowIf(disposed, this);
         if (images[0] != null) throw new InvalidOperationException("The simulated XR runtime is already attached.");
-        if ((uint)Width > device.Capabilities.MaxImageDimension2D || (uint)Height > device.Capabilities.MaxImageDimension2D)
-            throw new NotSupportedException("The simulated eye extent exceeds the Vulkan device's image limit.");
         const V.ImageUsageFlags usage = V.ImageUsageFlags.TransferDstBit | V.ImageUsageFlags.TransferSrcBit |
             V.ImageUsageFlags.ColorAttachmentBit;
         try
         {
             for (int eye = 0; eye < 2; eye++)
-                images[eye] = new VulkanImage(device, (uint)Width, (uint)Height, ColorFormat, usage, V.ImageAspectFlags.ColorBit);
+            {
+                var (width, height) = EyeExtent(eye);
+                ValidateEyeExtent(device, eye, (uint)width, (uint)height);
+                images[eye] = new VulkanImage(device, (uint)width, (uint)height, ColorFormat, usage, V.ImageAspectFlags.ColorBit);
+            }
         }
         catch { Dispose(); throw; }
-        Status = "simulated: fixed stereo views ready.";
+        Status = $"simulated: left {eyeExtents[0].Width}x{eyeExtents[0].Height}, right {eyeExtents[1].Width}x{eyeExtents[1].Height}.";
     }
 
     internal override void PollEvents() { }
@@ -73,6 +78,7 @@ internal sealed class SimulatedXrRuntime : XrRuntime
         FrameStatus = "Simulated eye images ready.";
     }
 
+    internal override (int Width, int Height) EyeExtent(int eye) => eyeExtents[eye];
     internal override OpenXrEyeView Eye(int eye) => eyes[eye];
     internal override V.Image Image(int eye) => images[eye]?.Handle ??
         throw new InvalidOperationException("The simulated XR eye image is not attached.");

@@ -10,7 +10,9 @@ public static class HeadlessHarnessOptions
     /// <summary>Runs both stereo eyes against a simulated XR runtime without a headset.</summary>
     public static readonly bool Stereo = Enabled && ResolveFlag("VULKANSTORY_HEADLESS_STEREO");
     /// <summary>Simulated eye dimensions, or (0, 0) to use the renderer default.</summary>
-    public static readonly (int Width, int Height) StereoEyeSize = ResolveStereoEyeSize();
+    public static readonly (int Width, int Height) StereoEyeSize = ResolveStereoEyeSize("VULKANSTORY_HEADLESS_STEREO_SIZE");
+    /// <summary>Optional distinct right-eye dimensions; by default the left dimensions are reused.</summary>
+    internal static readonly (int Width, int Height) StereoRightEyeSize = ResolveStereoEyeSize("VULKANSTORY_HEADLESS_STEREO_RIGHT_SIZE");
     /// <summary>Explicit diagnostic launch only; routine harness windows stay hidden.</summary>
     public static readonly bool KeepWindowHidden = Enabled && !ResolveFlag("VULKANSTORY_HEADLESS_VISIBLE");
     /// <summary>Explicit focused check: request focus once and wait for it before the scenario starts.</summary>
@@ -125,17 +127,19 @@ public static class HeadlessHarnessOptions
         return seconds > 0f && seconds <= 1f ? seconds : 0f;
     }
 
-    private static (int Width, int Height) ResolveStereoEyeSize()
+    private static (int Width, int Height) ResolveStereoEyeSize(string variable)
     {
-        string? value = Environment.GetEnvironmentVariable("VULKANSTORY_HEADLESS_STEREO_SIZE");
+        if (!Stereo) return (0, 0);
+        string? value = Environment.GetEnvironmentVariable(variable);
         if (string.IsNullOrWhiteSpace(value)) return (0, 0);
         string[] parts = value.Trim().Split(new char[] { 'x', 'X' });
-        return parts.Length == 2 &&
+        if (parts.Length == 2 &&
             int.TryParse(parts[0], System.Globalization.NumberStyles.None,
                 System.Globalization.CultureInfo.InvariantCulture, out int width) && width is >= 128 and <= 8192 &&
             int.TryParse(parts[1], System.Globalization.NumberStyles.None,
-                System.Globalization.CultureInfo.InvariantCulture, out int height) && height is >= 128 and <= 8192
-            ? (width, height) : (0, 0);
+                System.Globalization.CultureInfo.InvariantCulture, out int height) && height is >= 128 and <= 8192)
+            return (width, height);
+        throw new ArgumentException($"{variable} must be WIDTHxHEIGHT with both dimensions in 128..8192.");
     }
 
     private static long[] ResolveFrames()

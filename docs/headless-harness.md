@@ -122,13 +122,22 @@ omit it or pass an empty string for the renderer default. These options set
 with world scenarios, command scripts and settings overrides, and cannot combine
 with `-MainMenuOptions`.
 
+For an asymmetric extent check, set `VULKANSTORY_HEADLESS_STEREO_RIGHT_SIZE`
+in the launching environment (for example, `1536x1472` with
+`-StereoEyeSize '1440x1600'`). It uses the same bounds as the left size and
+defaults to the left size when omitted. The renderer refuses a mismatched
+finished image before copying it into either simulated eye. This check does not
+exercise OpenXR projection submission or headset output.
+
 World frames, timed commands, scenario ticks and completion advance once per
 stereo frame. Shared stock world updates, animation and particle ticks also advance
 once; visibility and draws replay per eye, including shadows. Each eye captures
 and queries its own CPU occlusion history. Multiview and shared shadow maps remain
-planned. Captured PNG/PPM files contain the window-sized desktop mirror;
-stats and scenario `renderWidth`/`renderHeight` describe the eye render targets,
-while `displayWidth`/`displayHeight` describe the mirror window. Scene draw counters
+planned. With unequal extents the desktop mirror uses the left eye; captures
+do not provide right-eye visual evidence. PNG/PPM files contain the window-sized
+desktop mirror; stats and scenario `renderWidth`/`renderHeight` describe the
+mirrored eye's render target, while `displayWidth`/`displayHeight` describe the
+mirror window. Scene draw counters
 include both eye passes. Stereo uses raster rendering with desktop temporal
 providers, frame generation and vendor latency pacing inactive. The game's `MaxFps`/`FrameSleep` frame
 cap is not applied while XR is running; the hidden harness's 33ms throttle remains.

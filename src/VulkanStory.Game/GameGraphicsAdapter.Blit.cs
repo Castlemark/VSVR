@@ -36,7 +36,7 @@ internal sealed partial class GameGraphicsAdapter
         }
         var target = NativePostTarget(platform!.FrameBuffers, FsrFramebufferIndex);
         bool fsr = !UpscaledThisFrame && !settings.UpscalerReplacesTaa && !fsrDisabled &&
-            settings.Settings.RenderScale < 1f && target != null;
+            settings.EffectiveRasterScale < 1f && target != null;
         if (fsr)
         {
             int easu = OwnedProgram("fsr-easu", ref fsrEasuProgram, ref fsrEasuFailed);

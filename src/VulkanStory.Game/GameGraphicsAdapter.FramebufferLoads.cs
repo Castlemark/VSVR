@@ -121,6 +121,12 @@ internal sealed partial class GameGraphicsAdapter
     {
         var renderer = RequireDevice();
         if (buffers is null) return;
+        if (ReferenceEquals(buffers, leftStereoFramebuffers) || ReferenceEquals(buffers, rightStereoFramebuffers))
+        {
+            var other = ReferenceEquals(buffers, leftStereoFramebuffers) ? rightStereoFramebuffers : leftStereoFramebuffers;
+            leftStereoFramebuffers = rightStereoFramebuffers = null;
+            DisposeFramebuffers(other);
+        }
         // Validate the whole list before deleting any resource.
         bool anyLive = false;
         foreach (FrameBufferRef? target in buffers)

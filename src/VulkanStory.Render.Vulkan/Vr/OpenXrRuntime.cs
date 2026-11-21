@@ -28,6 +28,7 @@ internal sealed unsafe class OpenXrRuntime : XrRuntime
     private VulkanContext? context;
     private readonly View[] views = new View[2];
     private readonly ViewConfigurationView[] configuration = new ViewConfigurationView[2];
+    private readonly (int Width, int Height)[] eyeExtents = new (int, int)[2];
     private readonly Swapchain[] swapchains = new Swapchain[2];
     private readonly SwapchainImageVulkanKHR[][] images = new SwapchainImageVulkanKHR[2][];
     private readonly uint[] acquired = new uint[2];
@@ -168,17 +169,17 @@ internal sealed unsafe class OpenXrRuntime : XrRuntime
 
     private void CreateSwapchains()
     {
-        // Both views share the game's raster targets. Choose a common extent from
-        // the runtime's recommendations, bounded by both views and the actual GPU.
-        // Desktop resize/minimize must never recreate headset swapchains.
-        uint limit = context!.Capabilities.MaxImageDimension2D;
-        int width = checked((int)Math.Min(limit, Math.Min(
-            Math.Min(configuration[0].MaxImageRectWidth, configuration[1].MaxImageRectWidth),
-            Math.Max(configuration[0].RecommendedImageRectWidth, configuration[1].RecommendedImageRectWidth))));
-        int height = checked((int)Math.Min(limit, Math.Min(
-            Math.Min(configuration[0].MaxImageRectHeight, configuration[1].MaxImageRectHeight),
-            Math.Max(configuration[0].RecommendedImageRectHeight, configuration[1].RecommendedImageRectHeight))));
-        if (width <= 0 || height <= 0) throw new NotSupportedException("OpenXR reported an empty recommended eye extent.");
+        var properties = new SystemProperties { Type = StructureType.SystemProperties };
+        Check(api.GetSystemProperties(instance, system, &properties), "xrGetSystemProperties");
+        for (int eye = 0; eye < 2; eye++)
+        {
+            var view = configuration[eye];
+            uint width = view.RecommendedImageRectWidth, height = view.RecommendedImageRectHeight;
+            ValidateEyeExtent(context!, eye, width, height,
+                Math.Min(view.MaxImageRectWidth, properties.GraphicsProperties.MaxSwapchainImageWidth),
+                Math.Min(view.MaxImageRectHeight, properties.GraphicsProperties.MaxSwapchainImageHeight));
+            eyeExtents[eye] = ((int)width, (int)height);
+        }
         uint count;
         Check(api.EnumerateSwapchainFormats(session, 0, &count, null), "xrEnumerateSwapchainFormats");
         var formats = new long[count];
@@ -190,10 +191,10 @@ internal sealed unsafe class OpenXrRuntime : XrRuntime
         {
             if (!formats.Contains((long)candidate)) continue;
             V.Format transfer = candidate == V.Format.B8G8R8A8Srgb ? V.Format.B8G8R8A8Unorm : V.Format.R8G8B8A8Unorm;
-            context.Api.GetPhysicalDeviceFormatProperties(context.PhysicalDevice, transfer, out V.FormatProperties properties);
+            context!.Api.GetPhysicalDeviceFormatProperties(context.PhysicalDevice, transfer, out V.FormatProperties formatProperties);
             const V.FormatFeatureFlags required = V.FormatFeatureFlags.BlitDstBit | V.FormatFeatureFlags.TransferSrcBit |
                 V.FormatFeatureFlags.TransferDstBit | V.FormatFeatureFlags.SampledImageBit | V.FormatFeatureFlags.ColorAttachmentBit;
-            if ((properties.OptimalTilingFeatures & required) == required) { ColorFormat = candidate; break; }
+            if ((formatProperties.OptimalTilingFeatures & required) == required) { ColorFormat = candidate; break; }
         }
         if (ColorFormat == V.Format.Undefined)
             throw new NotSupportedException("OpenXR and the GPU provide no compatible RGBA/BGRA sRGB eye/transfer format pair.");
@@ -203,12 +204,13 @@ internal sealed unsafe class OpenXrRuntime : XrRuntime
         {
             for (int eye = 0; eye < 2; eye++)
             {
+                var (width, height) = EyeExtent(eye);
                 var info = new SwapchainCreateInfo { Type = StructureType.SwapchainCreateInfo,
                     UsageFlags = SwapchainUsageFlags.ColorAttachmentBit | SwapchainUsageFlags.TransferDstBit,
                     Format = (long)ColorFormat, SampleCount = 1,
                     Width = (uint)width, Height = (uint)height, FaceCount = 1, ArraySize = 1, MipCount = 1 };
                 Swapchain chain;
-                Check(api.CreateSwapchain(session, &info, &chain), "xrCreateSwapchain");
+                Check(api.CreateSwapchain(session, &info, &chain), $"xrCreateSwapchain (eye {eye}, recommended {width}x{height})");
                 swapchains[eye] = chain;
                 Check(api.EnumerateSwapchainImages(chain, 0, &count, null), "xrEnumerateSwapchainImages");
                 if (count == 0) throw new InvalidOperationException("OpenXR created a swapchain without images.");
@@ -218,7 +220,6 @@ internal sealed unsafe class OpenXrRuntime : XrRuntime
                 fixed (SwapchainImageVulkanKHR* output = images[eye])
                     Check(api.EnumerateSwapchainImages(chain, count, &count, (SwapchainImageBaseHeader*)output), "xrEnumerateSwapchainImages");
             }
-            Width = width; Height = height;
         }
         catch { DestroySwapchains(); throw; }
     }
@@ -267,7 +268,9 @@ internal sealed unsafe class OpenXrRuntime : XrRuntime
             {
                 Running = false; terminal = true;
             }
-            Status = RuntimeName + ": " + state + "; stereo " + Width + "x" + Height + " per eye.";
+            var left = EyeExtent(0);
+            var right = EyeExtent(1);
+            Status = $"{RuntimeName}: {state}; left {left.Width}x{left.Height}, right {right.Width}x{right.Height}.";
         }
     }
 
@@ -323,6 +326,8 @@ internal sealed unsafe class OpenXrRuntime : XrRuntime
         FrameStatus = "Eye images acquired and ready.";
     }
 
+    internal override (int Width, int Height) EyeExtent(int eye) => eyeExtents[eye];
+
     internal override OpenXrEyeView Eye(int eye)
     {
         View view = views[eye];
@@ -373,10 +378,13 @@ internal sealed unsafe class OpenXrRuntime : XrRuntime
         }
         var projectionViews = stackalloc CompositionLayerProjectionView[2];
         for (int eye = 0; eye < 2; eye++)
+        {
+            var (width, height) = EyeExtent(eye);
             projectionViews[eye] = new CompositionLayerProjectionView { Type = StructureType.CompositionLayerProjectionView,
                 Pose = views[eye].Pose, Fov = views[eye].Fov,
                 SubImage = new SwapchainSubImage { Swapchain = swapchains[eye],
-                    ImageRect = new Rect2Di { Extent = new Extent2Di { Width = Width, Height = Height } } } };
+                    ImageRect = new Rect2Di { Extent = new Extent2Di { Width = width, Height = height } } } };
+        }
         var projection = new CompositionLayerProjection { Type = StructureType.CompositionLayerProjection,
             Space = space, ViewCount = 2, Views = projectionViews };
         // Flat screens have no 3D eye camera. A head-locked quad gives both eyes
@@ -386,7 +394,7 @@ internal sealed unsafe class OpenXrRuntime : XrRuntime
             Space = headSpace, EyeVisibility = EyeVisibility.Both,
             SubImage = projectionViews[0].SubImage,
             Pose = new Posef { Orientation = new Quaternionf { W = 1 }, Position = new Vector3f { Z = -2 } },
-            Size = new Extent2Df { Width = 2.8f, Height = 2.8f * Height / Width } };
+            Size = new Extent2Df { Width = 2.8f, Height = 2.8f * eyeExtents[0].Height / eyeExtents[0].Width } };
         // TODO(VR-01): separate the world HUD/inventory into XR panels and tune
         // angular UI size; orthographic overlays inside 3D eye images are still a later UI step.
         CompositionLayerBaseHeader* layer = projectionFrame ? (CompositionLayerBaseHeader*)&projection : (CompositionLayerBaseHeader*)&menu;
@@ -414,7 +422,7 @@ internal sealed unsafe class OpenXrRuntime : XrRuntime
             if (swapchains[eye].Handle != 0) CheckDestroy(api.DestroySwapchain(swapchains[eye]), "xrDestroySwapchain");
             swapchains[eye] = default; images[eye] = [];
         }
-        Width = Height = 0;
+        Array.Clear(eyeExtents);
     }
 
     public override void Dispose()

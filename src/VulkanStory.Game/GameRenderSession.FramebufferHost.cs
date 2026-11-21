@@ -33,8 +33,8 @@ internal sealed partial class GameRenderSession
         return new GameFramebufferSettings(
             SsaoQuality: ClientSettings.SSAOQuality,
             ShadowMapQuality: ClientSettings.ShadowMapQuality,
-            SsaaLevel: ClientSettings.SSAA,
-            RenderScale: state.Settings.RenderScale,
+            SsaaLevel: state.StereoRendering ? 1f : ClientSettings.SSAA,
+            RenderScale: state.EffectiveRasterScale,
             TaaRequested: state.EffectiveTaa,
             FrameGenerationRequested: !state.StereoRendering && state.Settings.FrameGeneration != "off",
             HandheldShadowTier: state.Settings.HandheldShadowTier,

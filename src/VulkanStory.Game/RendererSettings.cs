@@ -251,6 +251,7 @@ internal sealed class RendererSettingsState : IUpscalerRuntimeState
     // TODO(VR-01): enable temporal providers only after histories, motion, jitter
     // and SDK contexts are owned per eye; never share the desktop history between eyes.
     internal bool StereoRendering { get; set; }
+    internal float EffectiveRasterScale => StereoRendering ? 1f : Settings.RenderScale;
     internal RendererSettingsState(RendererSettings settings) => this.settings = settings.Normalize();
     internal RendererSettings Settings => Volatile.Read(ref settings);
     internal void Apply(RendererSettings value) => Volatile.Write(ref settings, value.Normalize());
@@ -278,7 +279,7 @@ internal sealed class RendererSettingsState : IUpscalerRuntimeState
     {
         get
         {
-            float scale = Settings.RenderScale;
+            float scale = EffectiveRasterScale;
             float bias = scale < 1f ? MathF.Log2(Math.Clamp(scale, .5f, 1f)) : 0f;
             if (EffectiveTaa) bias += Settings.TaaMipBias;
             if (UpscalerReplacesTaa && ActiveRenderScale > 0f) bias = Math.Clamp(ActiveLodBias, -3f, 1f);

@@ -23,6 +23,8 @@ internal sealed partial class GameGraphicsAdapter
     internal const int QuadMotionIndex = 27;
     private const int GlR32f = 0x822E;
     private List<FrameBufferRef>? allocatedFramebuffers;
+    private List<FrameBufferRef>? leftStereoFramebuffers, rightStereoFramebuffers;
+    private bool rightStereoTargetsActive;
     private bool taaDisabled;
     private int sceneNoHudIndex = -1, uiTargetIndex = -1;
     internal bool TaaTargetsReady { get; private set; }
@@ -123,27 +125,85 @@ internal sealed partial class GameGraphicsAdapter
     {
         var renderer = RequireDevice();
         var host = RequireFramebufferHost();
+        var left = renderer.OpenXr?.EyeExtent(0) ?? host.PixelSize();
+        var right = renderer.OpenXr?.EyeExtent(1) ?? left;
+        if (left != right)
+        {
+            if (platform!.FrameBuffers is { Count: > 0 } previous)
+            {
+                ReleaseOit();
+                DisposeFramebuffers(previous);
+                renderer.CompleteReleasedResources();
+            }
+            rightStereoFramebuffers = BuildEyeFramebuffers(1, right, alternate: true);
+            leftStereoFramebuffers = BuildEyeFramebuffers(0, left, alternate: false);
+            if (rightStereoTargetsActive)
+            {
+                PublishStereoTargets(rightStereoFramebuffers);
+                SetFramebuffer(GameFramebufferBindings.OffscreenEnabled(platform!) ? rightStereoFramebuffers[0] : null,
+                    keepViewport: true);
+                return rightStereoFramebuffers;
+            }
+            return leftStereoFramebuffers;
+        }
+        return renderer.OpenXr == null ? BuildFramebuffers(left, alternate: false) :
+            BuildEyeFramebuffers(0, left, alternate: false);
+    }
+
+    private List<FrameBufferRef> BuildEyeFramebuffers(int eye, (int Width, int Height) extent, bool alternate)
+    {
+        try { return BuildFramebuffers(extent, alternate); }
+        catch (Exception error)
+        {
+            throw new InvalidOperationException($"Cannot allocate raster targets for XR eye {eye} at {extent.Width}x{extent.Height}.", error);
+        }
+    }
+
+    internal void SelectStereoTargets(int eye)
+    {
+        bool right = eye == 1 && rightStereoFramebuffers != null;
+        if (right == rightStereoTargetsActive) return;
+        rightStereoTargetsActive = right;
+        var targets = right ? rightStereoFramebuffers : leftStereoFramebuffers;
+        if (targets == null) return; // The game may have disposed both sets during a screen transition.
+        PlatformStartupRoutingPatches.PublishFramebuffers(platform!, targets);
+        PublishStereoTargets(targets);
+        SetFramebuffer(null, keepViewport: true);
+        Viewport(targets[0].Width, targets[0].Height);
+    }
+
+    private void PublishStereoTargets(List<FrameBufferRef> targets)
+    {
+        allocatedFramebuffers = targets;
+        sceneNoHudIndex = targets[SceneNoHudIndex] == null ? -1 : SceneNoHudIndex;
+        uiTargetIndex = targets[UiTargetIndex] == null ? -1 : UiTargetIndex;
+    }
+
+    private List<FrameBufferRef> BuildFramebuffers((int Width, int Height) clientSize, bool alternate)
+    {
+        var renderer = RequireDevice();
+        var host = RequireFramebufferHost();
         GameFramebufferSettings settings = host.Settings();
         if (!float.IsFinite(settings.SsaaLevel) || settings.SsaaLevel <= 0 ||
             !float.IsFinite(settings.RenderScale) || settings.RenderScale <= 0)
             throw new InvalidOperationException("Invalid framebuffer render scale.");
-        var clientSize = host.PixelSize();
         int displayWidth = clientSize.Width;
         int displayHeight = clientSize.Height;
         if (displayWidth < 0 || displayHeight < 0) throw new InvalidOperationException("Invalid SDL pixel size.");
         float ssaaLevel = settings.SsaaLevel;
         float sceneScale = ssaaLevel * settings.RenderScale;
-        int width = displayWidth == 0 ? 0 : Math.Max(1, (int)(displayWidth * sceneScale));
-        int height = displayHeight == 0 ? 0 : Math.Max(1, (int)(displayHeight * sceneScale));
-        int nativeWidth = displayWidth == 0 ? 0 : Math.Max(1, (int)(displayWidth * ssaaLevel));
-        int nativeHeight = displayHeight == 0 ? 0 : Math.Max(1, (int)(displayHeight * ssaaLevel));
+        bool xr = renderer.OpenXr != null;
+        int width = xr || displayWidth == 0 ? displayWidth : Math.Max(1, (int)(displayWidth * sceneScale));
+        int height = xr || displayHeight == 0 ? displayHeight : Math.Max(1, (int)(displayHeight * sceneScale));
+        int nativeWidth = xr || displayWidth == 0 ? displayWidth : Math.Max(1, (int)(displayWidth * ssaaLevel));
+        int nativeHeight = xr || displayHeight == 0 ? displayHeight : Math.Max(1, (int)(displayHeight * ssaaLevel));
         UpdateTaaWorkspaceReserve(Math.Max(width, nativeWidth), Math.Max(height, nativeHeight), replacingTargets: true);
         // The official rebuild allocates the new set before disposing the old one.
         // Release and complete its GPU users first: repeated settings changes must
         // not retain several full-resolution/shadow sets while allocating another.
         bool hadSampleBanks = taaSampleBanks != null;
         ReleaseTaaSampleBanks();
-        if (platform!.FrameBuffers is { Count: > 0 } previous &&
+        if (!alternate && platform!.FrameBuffers is { Count: > 0 } previous &&
             previous.Any(target => target != null && !target.Disposed))
         {
             DisposeFramebuffers(previous);
@@ -159,10 +219,11 @@ internal sealed partial class GameGraphicsAdapter
             list.Add(null!);
         }
         int shadowMapQuality = settings.ShadowMapQuality;
-        allocatedFramebuffers = list;
-        bool upscaling = TryPlanUpscale(displayWidth, displayHeight, out int plannedWidth, out int plannedHeight);
-        if (upscaling)
+        if (!alternate) allocatedFramebuffers = list;
+        bool upscaling = false;
+        if (!xr && TryPlanUpscale(displayWidth, displayHeight, out int plannedWidth, out int plannedHeight))
         {
+            upscaling = true;
             width = plannedWidth;
             height = plannedHeight;
             host.Notification("VulkanStory upscale: world target " + width + "x" + height +
@@ -454,7 +515,7 @@ internal sealed partial class GameGraphicsAdapter
         if (settings.FrameGenerationProvider == "fsr3")
             AllocateFrameGenerationTarget(list, displayWidth, displayHeight);
 
-        FinishFramebuffers(list);
+        if (!alternate) FinishFramebuffers(list);
         return list;
     }
 
@@ -581,12 +642,11 @@ internal sealed partial class GameGraphicsAdapter
 
     /// <summary>Allocates display-sized HUD-free and UI targets independently, logging a fallback when either allocation fails.</summary>
     /// <param name="list">Current retained target-slot list receiving the owned references.</param>
-    /// <param name="renderWidth">Retained caller render width; separate UI allocation uses actual window pixels.</param>
-    /// <param name="renderHeight">Retained caller render height; separate UI allocation uses actual window pixels.</param>
+    /// <param name="renderWidth">Display width for this target set, including the active eye's full size in XR.</param>
+    /// <param name="renderHeight">Display height for this target set, including the active eye's full size in XR.</param>
     internal void AllocateUiSeparationTargets(List<FrameBufferRef> list, int renderWidth, int renderHeight)
     {
         CloseUiScope();
-        var host = RequireFramebufferHost();
         sceneNoHudIndex = -1;
         uiTargetIndex = -1;
         SceneNoHudCaptured = false;
@@ -594,8 +654,7 @@ internal sealed partial class GameGraphicsAdapter
         try
         {
             // Default already contains the upscaled world at display resolution.
-            var display = host.PixelSize();
-            FrameBufferRef snapshot = CreateOwnedTarget(display.Width, display.Height, withDepth: false);
+            FrameBufferRef snapshot = CreateOwnedTarget(renderWidth, renderHeight, withDepth: false);
             list[SceneNoHudIndex] = snapshot;
             sceneNoHudIndex = SceneNoHudIndex;
         }
@@ -605,11 +664,9 @@ internal sealed partial class GameGraphicsAdapter
             list[SceneNoHudIndex] = null!;
         }
 
-        // The window's size, not the render size: the GUI has always laid itself out in window
-        // pixels, and the compose puts it back over the window one for one.
-        var window = host.PixelSize();
-        int windowWidth = window.Width;
-        int windowHeight = window.Height;
+        // Match the composition size, not the scaled scene size.
+        int windowWidth = renderWidth;
+        int windowHeight = renderHeight;
         try
         {
             FrameBufferRef ui = CreateOwnedTarget(windowWidth, windowHeight, withDepth: true);

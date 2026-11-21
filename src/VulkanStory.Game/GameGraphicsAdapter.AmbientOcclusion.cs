@@ -375,13 +375,16 @@ internal sealed partial class GameGraphicsAdapter
 // and composes the returned texture through ApplyOptimumSceneSsao before the TAA resolve.
 internal sealed partial class GameGraphicsAdapter
 {
-    private GtaoRenderer? ambientOcclusion;
+    private readonly GtaoRenderer?[] ambientOcclusionByExtent = new GtaoRenderer?[2];
+    private ref GtaoRenderer? ambientOcclusion => ref ambientOcclusionByExtent[rightStereoTargetsActive ? 1 : 0];
 
     /// <summary>This frame's output, or 0 when GTAO did not run (the debug outputs and the compose pass's reads key off it).</summary>
-    private int ambientOcclusionOutput;
+    private readonly int[] ambientOcclusionOutputs = new int[2];
+    private ref int ambientOcclusionOutput => ref ambientOcclusionOutputs[rightStereoTargetsActive ? 1 : 0];
 
     /// <summary>The output texture whose sampler state was last set up.</summary>
-    private int ambientOcclusionSampledTexture;
+    private readonly int[] ambientOcclusionSampledTextures = new int[2];
+    private ref int ambientOcclusionSampledTexture => ref ambientOcclusionSampledTextures[rightStereoTargetsActive ? 1 : 0];
 
     /// <summary>Set when the passes cannot run on this device; vanilla SSAO then runs for the session.</summary>
     private string? ambientOcclusionFailure;
@@ -481,9 +484,9 @@ internal sealed partial class GameGraphicsAdapter
     /// <summary>The size-dependent targets go with the framebuffers; the next frame recreates them.</summary>
     internal void ReleaseAmbientOcclusionTargets()
     {
-        ambientOcclusion?.ReleaseTargets();
-        ambientOcclusionOutput = 0;
-        ambientOcclusionSampledTexture = 0;
+        foreach (var ao in ambientOcclusionByExtent) ao?.ReleaseTargets();
+        Array.Clear(ambientOcclusionOutputs);
+        Array.Clear(ambientOcclusionSampledTextures);
         aoWorkspaceOwnedBytes = 0;
         if (routingEnabled())
         {
@@ -495,10 +498,10 @@ internal sealed partial class GameGraphicsAdapter
 
     internal void ReleaseAmbientOcclusion()
     {
-        ambientOcclusion?.Dispose();
-        ambientOcclusion = null;
-        ambientOcclusionOutput = 0;
-        ambientOcclusionSampledTexture = 0;
+        foreach (var ao in ambientOcclusionByExtent) ao?.Dispose();
+        Array.Clear(ambientOcclusionByExtent);
+        Array.Clear(ambientOcclusionOutputs);
+        Array.Clear(ambientOcclusionSampledTextures);
         aoWorkspaceOwnedBytes = 0;
         if (routingEnabled()) PublishCachedTaaWorkspaceReserve(RequireLifecycleDevice());
     }
