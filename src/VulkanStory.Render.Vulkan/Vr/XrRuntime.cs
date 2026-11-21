@@ -32,7 +32,6 @@ internal abstract unsafe class XrRuntime : IDisposable
     internal abstract OpenXrEyeView Eye(int eye);
     internal abstract V.Image Image(int eye);
     internal abstract void MarkCopied(int eye);
-    internal abstract void UseHeadLockedMenu();
     internal abstract void SuppressFrame();
     internal abstract void EndFrame();
     public abstract void Dispose();

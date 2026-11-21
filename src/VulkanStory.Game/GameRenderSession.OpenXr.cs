@@ -14,6 +14,8 @@ internal sealed partial class GameRenderSession
     internal (int Width, int Height) RenderExtent => device?.OpenXr is { Width: > 0, Height: > 0 } xr
         ? (xr.Width, xr.Height) : Window.PixelSize;
     private ClientMain? eyeClient;
+    private bool eyeCameraApplied;
+    private bool eyeSceneCopied;
     private readonly double[] centreCamera = new double[16], centreOrigin = new double[16], centreProjection = new double[16];
     private double centreEyeX, centreEyeY, centreEyeZ;
     private bool referenceReady;
@@ -27,35 +29,44 @@ internal sealed partial class GameRenderSession
     internal void RenderStereo(ScreenManager manager, float delta, Action<ScreenManager, float> render)
     {
         eyeClient = null;
-        object screen = ActiveScreen(manager);
+        GuiScreen screen = ActiveScreen(manager);
+        if (screen is not GuiScreenRunningGame)
+        {
+            Device.OpenXr!.SuppressFrame();
+            render(manager, delta);
+            return;
+        }
         try
         {
             for (int eye = 0; eye < 2; eye++)
             {
                 OpenXrEye = eye;
                 Device.TerrainEyeIndex = eye;
+                eyeCameraApplied = eyeSceneCopied = false;
                 Graphics.Stated.UiImageFramebuffer = 0;
                 Device.RedirectDefaultFramebuffer(0);
                 Graphics.SceneNoHudCaptured = Graphics.UpscaledThisFrame = Graphics.UpscaledCompositeReady = false;
                 Graphics.TaaResolvedThisFrame = Graphics.GodRaysInScene = false;
                 render(manager, eye == 0 ? delta : 0);
                 Graphics.ComposeUiTarget();
-                if (!ReferenceEquals(screen, ActiveScreen(manager)))
+                if (!eyeSceneCopied || !ReferenceEquals(screen, ActiveScreen(manager)))
                 {
                     Device.OpenXr!.SuppressFrame();
-                    break; // Never submit a world in one eye and a new screen in the other.
-                }
-                Device.CopyOpenXrEye(eye);
-                if (eye == 0 && eyeClient == null)
-                {
-                    Device.OpenXr!.UseHeadLockedMenu();
-                    break; // A flat menu updates once and the compositor handles both eyes.
+                    break; // Do not submit an incomplete pair or a world that is leaving.
                 }
             }
         }
         finally { RestoreEyeCamera(); OpenXrEye = -1; Device.TerrainEyeIndex = -1; }
         // TODO(VR-01): replace the per-eye draw replay with multiview after terrain,
         // entities, post effects and mod passes all expose eye-indexed inputs.
+    }
+
+    internal void CaptureOpenXrWorldBeforeUi()
+    {
+        if (OpenXrEye < 0 || !eyeCameraApplied || eyeSceneCopied ||
+            !platform.DoPostProcessingEffects || Device.OpenXr is not { ShouldRender: true }) return;
+        Device.CopyOpenXrEye(OpenXrEye);
+        eyeSceneCopied = true;
     }
 
     internal void ApplyEyeCamera(ClientMain client)
@@ -107,6 +118,7 @@ internal sealed partial class GameRenderSession
         client.GlLoadMatrix(camera.CameraMatrix);
         EyeFrustum(client).CalcFrustumEquations(client.EntityPlayer.Pos.AsBlockPos,
             OpenXrConsumerPatches.Perspective(client), camera.CameraMatrix);
+        eyeCameraApplied = true;
         // TODO(VR-01): sample poses again near submission, with per-frame owned UBO
         // storage and synchronization; never overwrite matrices already read by the GPU.
     }
