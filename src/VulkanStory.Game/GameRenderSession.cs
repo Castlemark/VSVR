@@ -196,7 +196,6 @@ internal sealed partial class GameRenderSession : IDisposable
             frameClock.Restart();
             PrepareHeadlessFrame(ref delta);
             // The session is the only swap-interval owner; SetVSync ignores an unchanged value.
-            Device.OpenXr?.PollEvents();
             Device.SetVSync(Device.OpenXr?.Running == true ? false : settings.Vsync);
             ScreenManager.FrameProfiler.Begin(null);
             ScreenManager.FrameProfiler.Mark("sleep");
@@ -272,7 +271,7 @@ internal sealed partial class GameRenderSession : IDisposable
         }
         // Limiting occurs before collecting input, alongside vendor sleep.
         // The original applies frame sleep in every VSync mode except "VSync only".
-        Device.OpenXr?.PollEvents();
+        Device.OpenXr?.PollEvents(); // Handle session transitions only between XR frames.
         Device.OpenXr?.BeginFrame(); // Pace first; collect SDL input after the XR wait.
         if (Device.OpenXr?.Running != true && settings.FrameSleep && !Device.VendorLatencyOwnsFrameCap && settings.MaxFps > 10 && settings.MaxFps < 241)
         {
