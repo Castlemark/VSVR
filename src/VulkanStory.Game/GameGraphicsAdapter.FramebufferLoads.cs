@@ -157,6 +157,15 @@ internal sealed partial class GameGraphicsAdapter
             owner.Released = true;
             target.Disposed = true;
         }
+        for (int slot = 0; slot < xrWorkspaceCount; slot++)
+        {
+            FrameWorkspace workspace = frameWorkspaces[slot];
+            if (!ReferenceEquals(workspace.Targets, buffers)) continue;
+            workspace.Targets = null;
+            workspace.OwnedBytes = 0;
+            PublishCachedTaaWorkspaceReserve(renderer);
+            break;
+        }
         // Rebuild assigns the newly constructed set before retiring the old
         // one. Do not erase the new set's published temporal/UI indices.
         if (ReferenceEquals(allocatedFramebuffers, buffers)) ResetFramebufferPublication();

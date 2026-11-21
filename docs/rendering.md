@@ -109,10 +109,51 @@ time; arbitrary mod side effects need an explicit view-aware contract.
 
 The current path copies the completed world image into each runtime eye image
 before drawing UI, then submits a complete eye pair before the desktop mirror.
-Flat menus and HUD stay on the desktop. Multiview, shared shadow maps, direct XR
+An active world without completed pre-UI output submits no layer and reports
+the missing output or unsupported offscreen/post-processing configuration in XR
+status. Flat menus and HUD stay on the desktop. The game anchors the first valid
+heading and ignores head-center translation. Valid OpenXR LOCAL-space rotations
+are applied from the first frame whose predicted display time reaches the
+change time, even across a gap in tracking. The correction affects the game
+camera and eye separation; the compositor receives the
+original runtime poses. Multiview, shared shadow maps, direct XR
 composition and late pose sampling remain planned. TAA, temporal upscaling, frame
 generation and vendor latency pacing are inactive in stereo; saved desktop
 settings are retained.
+
+### VR V1 Medium Quality Profile
+
+Use these pins only in the isolated Windows x64 Vintage Story 1.22.7
+acceptance profile. This is a per-control profile, not the game's global
+**Medium** preset. `clientsettings.json` keys and quality-label mappings were
+checked against the official library identified by
+[`vs-1.22.7-win-x64.json`](../profiles/vs-1.22.7-win-x64.json); the numbers
+without a Medium choice are explicit acceptance pins.
+
+| Stock control | Setting |
+| --- | --- |
+| Shadow quality / smooth shadows | Medium (`shadowMapQuality=2`); `smoothShadows=true` |
+| Screen-space ambient occlusion | Medium (`ssaoQuality=1`) |
+| Native resolution / anti-aliasing | `ssaa=1.0`; `fxaa=true` |
+| View distance / terrain LOD | `viewDistance=256` blocks; `lodBias=0.33`; `lodBiasFar=0.67` |
+| Lighting / bloom / god rays | `maxDynamicLights=10`; `bloom=true`; `ambientBloomLevel=0.2`; `godRays=1` (on) |
+| Clouds / waving foliage / liquid effects | `cloudRenderMode=1` (volumetric); `wavingStuff=true`; `liquidFoamAndShinyEffect=true` |
+| Particles | `particleLevel=100`; `renderParticles=true`; `ambientParticles=true` |
+
+For the isolated VulkanStory profile, enable `OpenXr`, use `RenderScale=1.0`,
+`AmbientOcclusion=vanilla`, and disable `Taa`, upscaling, frame generation,
+and diagnostic views. Do not use dynamic resolution or application-side
+foveation. Set `HandheldShadowTier=false`, `GodRaysSampleCap=false`,
+`ShadowFarFoliage=false`, `EntityShadowCull=false`, `ParticleBudgets=false`,
+`ParticleDistanceGate=false`, and `DroppedItemCull=false` to avoid substituting
+reduced effects for the stock workload. At Medium, the ordinary path requests
+4096×4096 for both shadow cascades. `HandheldShadowTier=true` instead uses
+1024×1024 far and 2048×2048 near targets, compact depth if supported, and a
+separate shader define; it does not qualify for this profile.
+
+Record the effective settings and verify the effects in both eyes on the
+acceptance run. Static settings and allocation policy do not verify the live
+profile, post-processing path, headset mode, or frame delivery.
 
 ## Streaming frame graph
 
@@ -183,9 +224,13 @@ sequenceDiagram
 
 VMA handles allocation and suballocation through `VulkanStoryVma`. The renderer
 keeps purpose/type pool policy, staging behavior, provider headroom and heap
-budget checks. Common frame targets, TAA sample banks and possible GTAO workspace
-reserve capacity before competing geometry allocations grow. Framebuffer rebuilds
-retire the old set before replacing its size-dependent targets.
+budget checks. Common frame targets, desktop TAA sample banks and possible GTAO
+workspace reserve capacity before competing geometry allocations grow. For XR,
+reserve each distinct raster target set before allocating either; equal eye
+extents share one set and are counted once. Sum the outstanding estimates after
+crediting live allocations against their own set, not against the other eye's
+estimate. Framebuffer rebuilds retire the old sets before replacing their
+size-dependent targets.
 
 These mechanisms describe ownership, not a claim that all memory defects are
 resolved. Reported framebuffer allocation stalls and resource growth remain

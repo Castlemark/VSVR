@@ -419,13 +419,17 @@ internal sealed partial class GameGraphicsAdapter
         uint noiseIndex = temporal ? (uint)(AoTemporal.State.FrameIndex & 0xFFFFFFFFL) : 0u;
 
         ambientOcclusion ??= new GtaoRenderer(RequireDevice());
+        int previousOutput = ambientOcclusion.OutputTexture;
         int output = ambientOcclusion.Render(primary.DepthTextureId, primary.ColorTextureIds[2], projectMatrix, settings, noiseIndex);
+        if (xrWorkspaceCount != 0 && previousOutput != ambientOcclusion.OutputTexture)
+            PublishCachedTaaWorkspaceReserve(RequireDevice());
         if (output == 0)
         {
             if (ambientOcclusion.ProgramsFailed)
             {
                 ambientOcclusionFailure = ambientOcclusion.LastError ?? "unknown";
                 platform!.Logger.Error("[VulkanStory] AO: GTAO is unavailable on this device, vanilla SSAO runs instead: " + ambientOcclusionFailure);
+                if (xrWorkspaceCount != 0) PublishCachedTaaWorkspaceReserve(RequireDevice());
             }
             return 0;
         }
@@ -445,8 +449,9 @@ internal sealed partial class GameGraphicsAdapter
         if (postSettings == null || ambientOcclusionFailure != null || !RequestedSceneModes().Gtao ||
             targets.Count == 0 || targets[0] is not { Disposed: false, ColorTextureIds.Length: >= 4 } primary ||
             primary.DepthTextureId <= 0) return;
-        ambientOcclusion ??= new GtaoRenderer(RequireDevice());
-        ambientOcclusion.PrepareTargets(primary.Width, primary.Height);
+        int slot = xrWorkspaceCount == 2 && ReferenceEquals(targets, frameWorkspaces[1].Targets) ? 1 : 0;
+        ambientOcclusionByExtent[slot] ??= new GtaoRenderer(RequireDevice());
+        ambientOcclusionByExtent[slot]!.PrepareTargets(primary.Width, primary.Height);
     }
 
     /// <summary>The debug outputs of this frame in the base's index order (working term, edges, depth level 0, output).</summary>

@@ -38,9 +38,8 @@ internal sealed unsafe class OpenXrRuntime : XrRuntime
     private long displayTime;
     private long previousDisplayTime;
     private SessionState state;
-    private long referenceChangeTime = long.MaxValue;
-    private int referenceRevision;
-    internal override int ReferenceRevision => referenceRevision;
+    private readonly PriorityQueue<Quaternion, (long Time, long Order)> localChanges = new();
+    private long localChangeOrder;
 
     private OpenXrRuntime(XR api) => this.api = api;
 
@@ -237,8 +236,13 @@ internal sealed unsafe class OpenXrRuntime : XrRuntime
             if (buffer.Type == StructureType.EventDataReferenceSpaceChangePending)
             {
                 var referenceChange = (EventDataReferenceSpaceChangePending*)&buffer;
-                if (referenceChange->Session.Handle == session.Handle && referenceChange->ReferenceSpaceType == ReferenceSpaceType.Local)
-                    referenceChangeTime = referenceChange->ChangeTime;
+                if (referenceChange->Session.Handle == session.Handle &&
+                    referenceChange->ReferenceSpaceType == ReferenceSpaceType.Local && referenceChange->PoseValid != 0)
+                {
+                    var orientation = referenceChange->PoseInPreviousSpace.Orientation;
+                    localChanges.Enqueue(new Quaternion(orientation.X, orientation.Y, orientation.Z, orientation.W),
+                        (referenceChange->ChangeTime, localChangeOrder++));
+                }
             }
             if (buffer.Type != StructureType.EventDataSessionStateChanged) continue;
             var change = (EventDataSessionStateChanged*)&buffer;
@@ -299,7 +303,14 @@ internal sealed unsafe class OpenXrRuntime : XrRuntime
             ? displayTime - previousDisplayTime : frame.PredictedDisplayPeriod;
         previousDisplayTime = displayTime;
         if (elapsed > 0) FrameDeltaSeconds = (float)Math.Min(elapsed / 1e9, .1);
-        if (displayTime >= referenceChangeTime) { referenceRevision++; referenceChangeTime = long.MaxValue; }
+        // Locate and submit in the runtime's current LOCAL space. Only the game
+        // camera uses this rotation from the new LOCAL space back to the anchor.
+        // Consume every due change even if this frame cannot locate usable eyes.
+        while (localChanges.TryPeek(out var rotation, out var change) && change.Time <= displayTime)
+        {
+            localChanges.Dequeue();
+            LocalToAnchorRotation = Quaternion.Normalize(Quaternion.Concatenate(rotation, LocalToAnchorRotation));
+        }
         if (frame.ShouldRender == 0) { FrameStatus = "Runtime requests no rendering."; return; }
         for (int eye = 0; eye < 2; eye++) views[eye] = new View { Type = StructureType.View };
         var locate = new ViewLocateInfo { Type = StructureType.ViewLocateInfo,
@@ -358,11 +369,11 @@ internal sealed unsafe class OpenXrRuntime : XrRuntime
     internal override V.Image Image(int eye) => imageReady[eye] ? new(images[eye][acquired[eye]].Image) :
         throw new InvalidOperationException("OpenXR eye image has not completed its acquire/wait sequence.");
     internal override void MarkCopied(int eye) => copied[eye] = true;
-    internal override void SuppressFrame()
+    internal override void SuppressFrame(string? reason)
     {
         if (terminal || lossPending) return;
         ShouldRender = false;
-        FrameStatus = "Scene transition/loading hold; submitting no scene layer.";
+        FrameStatus = reason ?? "Scene transition/loading hold; submitting no scene layer.";
     }
 
     // Called after the renderer has submitted both copies to the binding's graphics

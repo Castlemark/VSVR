@@ -21,7 +21,6 @@ internal sealed class SimulatedXrRuntime : XrRuntime
     private readonly bool[] copied = new bool[2];
     private long? previousBegin;
     private bool frameOpen, disposed;
-    internal override int ReferenceRevision => 1;
 
     private SimulatedXrRuntime((int Width, int Height) left, (int Width, int Height) right)
     {
@@ -83,10 +82,10 @@ internal sealed class SimulatedXrRuntime : XrRuntime
     internal override V.Image Image(int eye) => images[eye]?.Handle ??
         throw new InvalidOperationException("The simulated XR eye image is not attached.");
     internal override void MarkCopied(int eye) => copied[eye] = true;
-    internal override void SuppressFrame()
+    internal override void SuppressFrame(string? reason)
     {
         ShouldRender = false;
-        FrameStatus = "Scene transition/loading hold; simulated frame suppressed.";
+        FrameStatus = reason ?? "Scene transition/loading hold; simulated frame suppressed.";
     }
 
     internal override void EndFrame()

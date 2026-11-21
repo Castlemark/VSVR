@@ -1,22 +1,42 @@
 using Silk.NET.Vulkan;
 using Vintagestory.API.Client;
 using VulkanStory.Render.Vulkan;
+using VulkanStory.Render.Vulkan.AmbientOcclusion;
 
 namespace VulkanStory.Game;
 
 internal sealed partial class GameGraphicsAdapter
 {
-    private int commonWorkspaceWidth, commonWorkspaceHeight;
-    private bool commonWorkspaceSsao;
-    private ulong commonWorkspaceBaseBytes, commonWorkspaceOitBytes, commonWorkspaceOwnedBytes;
+    private sealed class FrameWorkspace
+    {
+        internal int Width, Height;
+        internal bool Ssao;
+        internal ulong BaseBytes, OitBytes, OwnedBytes;
+        internal ulong? GtaoBytes;
+        internal List<FrameBufferRef>? Targets;
+    }
+
+    private readonly FrameWorkspace[] frameWorkspaces = [new(), new()];
+    private int xrWorkspaceCount;
+
+    private void ReserveStereoFrameWorkspace(VulkanDevice renderer, (int Width, int Height) left,
+        (int Width, int Height) right)
+    {
+        xrWorkspaceCount = left == right ? 1 : 2;
+        UpdateCommonFrameWorkspaceReserve(renderer, left.Width, left.Height, replacingTargets: true);
+        if (xrWorkspaceCount == 2)
+            UpdateCommonFrameWorkspaceReserve(renderer, right.Width, right.Height, replacingTargets: true, slot: 1);
+        PublishCachedTaaWorkspaceReserve(renderer);
+    }
 
     // The native TAA promise also needs the scene that feeds it. SR can shrink
     // this cohort independently of the display-sized post targets and shadows.
     private void UpdateCommonFrameWorkspaceReserve(VulkanDevice renderer, int width, int height,
-        bool replacingTargets)
+        bool replacingTargets, int slot = 0)
     {
+        FrameWorkspace workspace = frameWorkspaces[slot];
         bool ssao = RequireFramebufferHost().Settings().SsaoQuality > 0;
-        if (width != commonWorkspaceWidth || height != commonWorkspaceHeight || ssao != commonWorkspaceSsao)
+        if (width != workspace.Width || height != workspace.Height || ssao != workspace.Ssao)
         {
             var requirements = new Dictionary<(int Width, int Height, Format Format, int Layers), ulong>();
             ulong Image(int w, int h, Format format, int layers = 1)
@@ -38,40 +58,64 @@ internal sealed partial class GameGraphicsAdapter
             ulong transparent = checked(half + unorm + Image(width, height, Format.R16Sfloat));
             ulong liquidDepth = Image(width / 4, height / 4, Format.D32Sfloat);
             ulong ssaoTargets = ssao ? checked(3 * Image(width / 2, height / 2, Format.R8G8B8A8Unorm)) : 0;
-            // Separate full-resolution SDK motion resolve; never aliases the
-            // Primary motion guide that the resolve samples.
-            commonWorkspaceBaseBytes = checked(primary + transparent + liquidDepth + ssaoTargets + 3 * half + Image(width, height, Format.D32Sfloat));
-            commonWorkspaceOitBytes = checked(unorm + Image(width, height, Format.R16G16B16A16Sfloat, 3));
-            commonWorkspaceWidth = width;
-            commonWorkspaceHeight = height;
-            commonWorkspaceSsao = ssao;
+            // Desktop can also need the SDK motion resolve and quad-motion
+            // color/depth targets. The XR raster path has no motion producers.
+            ulong motion = xrWorkspaceCount == 0 ? checked(3 * half + Image(width, height, Format.D32Sfloat)) : 0;
+            workspace.BaseBytes = checked(primary + transparent + liquidDepth + ssaoTargets + motion);
+            workspace.OitBytes = checked(unorm + Image(width, height, Format.R16G16B16A16Sfloat, 3));
+            workspace.Width = width;
+            workspace.Height = height;
+            workspace.Ssao = ssao;
+            workspace.GtaoBytes = null;
         }
-        if (replacingTargets) commonWorkspaceOwnedBytes = 0;
-        else CreditCommonFrameWorkspace(renderer);
-    }
-
-    private ulong CommonFrameWorkspaceReserveBytes
-    {
-        get
+        if (replacingTargets)
         {
-            ulong expected = checked(commonWorkspaceBaseBytes + (oitDisabled ? 0 : commonWorkspaceOitBytes));
-            return expected > commonWorkspaceOwnedBytes ? expected - commonWorkspaceOwnedBytes : 0;
+            workspace.OwnedBytes = 0;
+            workspace.Targets = null;
         }
+        else CreditCommonFrameWorkspace(renderer, slot);
     }
 
-    private void CreditCommonFrameWorkspace(VulkanDevice renderer)
+    private static ulong Outstanding(ulong expected, ulong owned) => expected > owned ? expected - owned : 0;
+
+    private ulong CommonFrameWorkspaceReserveBytes(int slot)
     {
+        FrameWorkspace workspace = frameWorkspaces[slot];
+        return Outstanding(checked(workspace.BaseBytes + (oitDisabled ? 0 : workspace.OitBytes)), workspace.OwnedBytes);
+    }
+
+    private ulong StereoFrameWorkspaceReserveBytes(VulkanDevice renderer)
+    {
+        ulong reserve = 0;
+        bool possibleAo = CanReserveGtaoWorkspace(frameWorkspaces[0].Ssao);
+        for (int slot = 0; slot < xrWorkspaceCount; slot++)
+        {
+            FrameWorkspace workspace = frameWorkspaces[slot];
+            reserve = checked(reserve + CommonFrameWorkspaceReserveBytes(slot));
+            if (!possibleAo) continue;
+            ulong expected = workspace.GtaoBytes ??=
+                GtaoRenderer.EstimateWorkspaceAllocationBytes(renderer, workspace.Width, workspace.Height);
+            reserve = checked(reserve + Outstanding(expected, ambientOcclusionByExtent[slot]?.WorkspaceAllocationBytes ?? 0));
+        }
+        return reserve;
+    }
+
+    private void CreditCommonFrameWorkspace(VulkanDevice renderer, int slot)
+    {
+        FrameWorkspace workspace = frameWorkspaces[slot];
         var textures = new HashSet<int>();
         ulong owned = 0;
-        if (allocatedFramebuffers is { } targets)
+        FrameBufferRef? transparent = null;
+        if ((xrWorkspaceCount == 0 ? allocatedFramebuffers : workspace.Targets) is { } targets)
         {
             if (Live(PrimaryIndex) is { } primary)
             {
-                for (int slot = 0; slot < Math.Min(4, primary.ColorTextureIds.Length); slot++)
-                    if (slot != FrameState.MotionAttachment) Credit(primary.ColorTextureIds[slot]);
+                for (int attachment = 0; attachment < Math.Min(4, primary.ColorTextureIds.Length); attachment++)
+                    if (xrWorkspaceCount != 0 || attachment != FrameState.MotionAttachment) Credit(primary.ColorTextureIds[attachment]);
                 Credit(primary.DepthTextureId);
             }
-            if (Live((int)EnumFrameBuffer.Transparent) is { } transparent)
+            transparent = Live((int)EnumFrameBuffer.Transparent);
+            if (transparent != null)
                 foreach (int texture in transparent.ColorTextureIds.Take(3)) Credit(texture);
             if (Live((int)EnumFrameBuffer.LiquidDepth) is { } liquid) Credit(liquid.DepthTextureId);
             foreach (int index in new[] { NativeSsaoTargetIndex, NativeSsaoBlurVerticalIndex, NativeSsaoBlurHorizontalIndex })
@@ -83,12 +127,13 @@ internal sealed partial class GameGraphicsAdapter
             FrameBufferRef? Live(int index) => index >= 0 && index < targets.Count &&
                 targets[index] is { Disposed: false } target ? target : null;
         }
-        if (oitTransparent is { Disposed: false })
+        ref OitTargets oit = ref oitTargets[slot];
+        if (transparent != null && ReferenceEquals(oit.Transparent, transparent))
         {
-            Credit(oitReveal);
-            Credit(oitAccumulation);
+            Credit(oit.Reveal);
+            Credit(oit.Accumulation);
         }
-        commonWorkspaceOwnedBytes = owned;
+        workspace.OwnedBytes = owned;
 
         void Credit(int texture)
         {
@@ -103,7 +148,8 @@ internal sealed partial class GameGraphicsAdapter
     {
         if (!routingEnabled()) return;
         VulkanDevice renderer = RequireLifecycleDevice();
-        CreditCommonFrameWorkspace(renderer);
+        for (int slot = 0; slot < Math.Max(1, xrWorkspaceCount); slot++)
+            CreditCommonFrameWorkspace(renderer, slot);
         PublishCachedTaaWorkspaceReserve(renderer);
     }
 }

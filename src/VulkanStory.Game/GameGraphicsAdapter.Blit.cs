@@ -17,10 +17,10 @@ internal sealed partial class GameGraphicsAdapter
     private string? lastBlitRefusal;
 
     /// <summary>Copies the completed scene through the selected reconstruction/sharpening path into the default presentation target.</summary>
-    internal void BlitPrimaryToDefault()
+    internal bool BlitPrimaryToDefault()
     {
         RequireDevice();
-        if (!GameFramebufferBindings.OffscreenEnabled(platform!)) return;
+        if (!GameFramebufferBindings.OffscreenEnabled(platform!)) return false;
         var primary = FramebufferAt(EnumFrameBuffer.Primary);
         var display = RequireFramebufferHost().PixelSize();
         int scene = UpscaledThisFrame && NativePostTarget(platform!.FrameBuffers, UpscaledSceneIndex) is { } upscaled
@@ -32,7 +32,7 @@ internal sealed partial class GameGraphicsAdapter
             int debug = OwnedProgram("taa-debug", ref taaDebugProgram, ref taaDebugFailed);
             if (debug > 0 && DrawBlit(nativeTaaDebug, debug, NativeDefaultTarget, display.Width, display.Height,
                 [primary.ColorTextureIds[motion], primary.DepthTextureId, scene], primary.Width, primary.Height, settings.Settings.TaaDebugView))
-            { FinishBlit(false); return; }
+            { FinishBlit(false); return true; }
         }
         var target = NativePostTarget(platform!.FrameBuffers, FsrFramebufferIndex);
         bool fsr = !UpscaledThisFrame && !settings.UpscalerReplacesTaa && !fsrDisabled &&
@@ -49,7 +49,7 @@ internal sealed partial class GameGraphicsAdapter
                 if (easu > 0 && rcas > 0 && DrawBlit(nativeFsrEasu, easu, target!.FboId, target.Width, target.Height,
                     [scene], primary.Width, primary.Height, requirePipeline: true) && DrawBlit(nativeFsrRcas, rcas, NativeDefaultTarget,
                     display.Width, display.Height, [target.ColorTextureIds[0]], target.Width, target.Height, requirePipeline: true))
-                { FinishBlit(true); return; }
+                { FinishBlit(true); return true; }
                 fsrDisabled = true;
                 platform!.Logger.Warning("VulkanStory: FSR blit unavailable; using the ordinary blit for this session.");
             }
@@ -72,6 +72,7 @@ internal sealed partial class GameGraphicsAdapter
                 "; program=" + blit.ProgramId + ", scene=" + scene + ", input=" + primary.Width + "x" + primary.Height +
                 ", display=" + display.Width + "x" + display.Height);
         FinishBlit(fsr);
+        return true;
     }
     private bool DrawBlit(NativeFullscreenPass pass, int program, int target, int width, int height,
         int[] inputs, int inputWidth, int inputHeight, int? debugMode = null, bool requirePipeline = false)

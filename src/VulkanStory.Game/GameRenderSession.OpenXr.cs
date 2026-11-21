@@ -16,10 +16,10 @@ internal sealed partial class GameRenderSession
     private ClientMain? eyeClient;
     private bool eyeCameraApplied;
     private bool eyeSceneCopied;
+    private bool eyeSceneComposed;
     private readonly double[] centreCamera = new double[16], centreOrigin = new double[16], centreProjection = new double[16];
     private double centreEyeX, centreEyeY, centreEyeZ;
     private bool referenceReady;
-    private int referenceRevision;
     private Quaternion referenceRotation;
     private Quaternion eyeToGameRotation;
     private static readonly AccessTools.FieldRef<ScreenManager, GuiScreen> ActiveScreen = AccessTools.FieldRefAccess<ScreenManager, GuiScreen>("CurrentScreen");
@@ -42,7 +42,7 @@ internal sealed partial class GameRenderSession
             {
                 OpenXrEye = eye;
                 Device.TerrainEyeIndex = eye;
-                eyeCameraApplied = eyeSceneCopied = false;
+                eyeCameraApplied = eyeSceneCopied = eyeSceneComposed = false;
                 Graphics.Stated.UiImageFramebuffer = 0;
                 Device.RedirectDefaultFramebuffer(0);
                 SelectEyeRasterTargets(eye);
@@ -50,10 +50,20 @@ internal sealed partial class GameRenderSession
                 Graphics.TaaResolvedThisFrame = Graphics.GodRaysInScene = false;
                 render(manager, eye == 0 ? delta : 0);
                 Graphics.ComposeUiTarget();
-                if (!eyeSceneCopied || !ReferenceEquals(screen, ActiveScreen(manager)))
+                if (!ReferenceEquals(screen, ActiveScreen(manager)))
                 {
                     Device.OpenXr!.SuppressFrame();
-                    break; // Do not submit an incomplete pair or a world that is leaving.
+                    break;
+                }
+                if (!eyeSceneCopied)
+                {
+                    Device.OpenXr!.SuppressFrame(!platform.DoPostProcessingEffects ||
+                        !GameFramebufferBindings.OffscreenEnabled(platform)
+                        ? "Unsupported OpenXR world configuration: enable offscreen rendering and post-processing. No scene layer submitted."
+                        : eyeCameraApplied
+                            ? "OpenXR world has no completed pre-UI output. No scene layer submitted."
+                            : null);
+                    break;
                 }
             }
         }
@@ -79,10 +89,15 @@ internal sealed partial class GameRenderSession
         Graphics.SelectStereoTargets(eye);
     }
 
+    internal void MarkOpenXrWorldComposed()
+    {
+        if (OpenXrEye >= 0 && eyeCameraApplied) eyeSceneComposed = true;
+    }
+
     internal void CaptureOpenXrWorldBeforeUi()
     {
-        if (OpenXrEye < 0 || !eyeCameraApplied || eyeSceneCopied ||
-            !platform.DoPostProcessingEffects || Device.OpenXr is not { ShouldRender: true }) return;
+        if (OpenXrEye < 0 || !eyeSceneComposed || eyeSceneCopied ||
+            Device.OpenXr is not { ShouldRender: true }) return;
         Device.CopyOpenXrEye(OpenXrEye);
         eyeSceneCopied = true;
     }
@@ -100,7 +115,7 @@ internal sealed partial class GameRenderSession
             Mat4d.Perspective(centreProjection, camera.Fov,
                 (double)platform.WindowSize.Width / platform.WindowSize.Height, camera.ZNear, camera.ZFar);
             (centreEyeX, centreEyeY, centreEyeZ) = (camera.CameraEyePos.X, camera.CameraEyePos.Y, camera.CameraEyePos.Z);
-            UpdateEyeRotation(xr.ReferenceRevision, left.Orientation, right.Orientation);
+            UpdateEyeRotation(xr.LocalToAnchorRotation, left.Orientation, right.Orientation);
         }
 
         OpenXrEyeView eye = OpenXrEye == 0 ? left : right;
@@ -127,11 +142,11 @@ internal sealed partial class GameRenderSession
         // storage and synchronization; never overwrite matrices already read by the GPU.
     }
 
-    private void UpdateEyeRotation(int revision, Quaternion left, Quaternion right)
+    private void UpdateEyeRotation(Quaternion localToAnchor, Quaternion left, Quaternion right)
     {
-        if (!referenceReady || referenceRevision != revision)
+        if (!referenceReady)
         {
-            Quaternion head = Quaternion.Normalize(Quaternion.Slerp(left, right, .5f));
+            Quaternion head = Quaternion.Normalize(Quaternion.Concatenate(Quaternion.Slerp(left, right, .5f), localToAnchor));
             Vector3 forward = Vector3.Transform(-Vector3.UnitZ, head);
             float yaw;
             // Near vertical, the horizontal forward vector no longer defines a heading.
@@ -142,7 +157,6 @@ internal sealed partial class GameRenderSession
             }
             else yaw = MathF.Atan2(-forward.X, -forward.Z);
             referenceRotation = Quaternion.CreateFromAxisAngle(Vector3.UnitY, -yaw);
-            referenceRevision = revision;
             referenceReady = true;
         }
 
@@ -156,7 +170,8 @@ internal sealed partial class GameRenderSession
         bodyForward.Y = 0;
         bodyForward = bodyForward.LengthSquared() > .0001f ? Vector3.Normalize(bodyForward) : -Vector3.UnitZ;
         Quaternion body = Quaternion.CreateFromAxisAngle(Vector3.UnitY, MathF.Atan2(-bodyForward.X, -bodyForward.Z));
-        eyeToGameRotation = Quaternion.Normalize(Quaternion.Concatenate(referenceRotation, body));
+        eyeToGameRotation = Quaternion.Normalize(Quaternion.Concatenate(localToAnchor,
+            Quaternion.Concatenate(referenceRotation, body)));
     }
 
     private static void FillView(double[] output, Quaternion orientation, double x, double y, double z)

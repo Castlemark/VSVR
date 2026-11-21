@@ -41,7 +41,7 @@ internal sealed partial class GameGraphicsAdapter
     {
         bool hadSamples = taaSampleBanks != null;
         taaWorkspaceOwnedBytes = 0;
-        commonWorkspaceOwnedBytes = 0;
+        if (xrWorkspaceCount == 0) frameWorkspaces[0].OwnedBytes = 0;
         ReleaseTaaSampleBanks();
         if (!hadSamples && routingEnabled()) PublishCachedTaaWorkspaceReserve(RequireLifecycleDevice());
         ClearModPassPlans();
@@ -127,7 +127,7 @@ internal sealed partial class GameGraphicsAdapter
         var host = RequireFramebufferHost();
         var left = renderer.OpenXr?.EyeExtent(0) ?? host.PixelSize();
         var right = renderer.OpenXr?.EyeExtent(1) ?? left;
-        if (left != right)
+        if (renderer.OpenXr != null)
         {
             if (platform!.FrameBuffers is { Count: > 0 } previous)
             {
@@ -135,6 +135,9 @@ internal sealed partial class GameGraphicsAdapter
                 DisposeFramebuffers(previous);
                 renderer.CompleteReleasedResources();
             }
+            // Both distinct sets are outstanding before either allocation starts.
+            ReserveStereoFrameWorkspace(renderer, left, right);
+            if (left == right) return BuildEyeFramebuffers(0, left, alternate: false);
             rightStereoFramebuffers = BuildEyeFramebuffers(1, right, alternate: true);
             leftStereoFramebuffers = BuildEyeFramebuffers(0, left, alternate: false);
             if (rightStereoTargetsActive)
@@ -146,8 +149,7 @@ internal sealed partial class GameGraphicsAdapter
             }
             return leftStereoFramebuffers;
         }
-        return renderer.OpenXr == null ? BuildFramebuffers(left, alternate: false) :
-            BuildEyeFramebuffers(0, left, alternate: false);
+        return BuildFramebuffers(left, alternate: false);
     }
 
     private List<FrameBufferRef> BuildEyeFramebuffers(int eye, (int Width, int Height) extent, bool alternate)
@@ -197,7 +199,8 @@ internal sealed partial class GameGraphicsAdapter
         int height = xr || displayHeight == 0 ? displayHeight : Math.Max(1, (int)(displayHeight * sceneScale));
         int nativeWidth = xr || displayWidth == 0 ? displayWidth : Math.Max(1, (int)(displayWidth * ssaaLevel));
         int nativeHeight = xr || displayHeight == 0 ? displayHeight : Math.Max(1, (int)(displayHeight * ssaaLevel));
-        UpdateTaaWorkspaceReserve(Math.Max(width, nativeWidth), Math.Max(height, nativeHeight), replacingTargets: true);
+        if (!xr)
+            UpdateTaaWorkspaceReserve(Math.Max(width, nativeWidth), Math.Max(height, nativeHeight), replacingTargets: true);
         // The official rebuild allocates the new set before disposing the old one.
         // Release and complete its GPU users first: repeated settings changes must
         // not retain several full-resolution/shadow sets while allocating another.
@@ -229,7 +232,8 @@ internal sealed partial class GameGraphicsAdapter
             host.Notification("VulkanStory upscale: world target " + width + "x" + height +
                 ", display target " + displayWidth + "x" + displayHeight + ".");
         }
-        UpdateTaaWorkspaceReserve(Math.Max(width, nativeWidth), Math.Max(height, nativeHeight), replacingTargets: true);
+        if (!xr)
+            UpdateTaaWorkspaceReserve(Math.Max(width, nativeWidth), Math.Max(height, nativeHeight), replacingTargets: true);
         if (width == 0 || height == 0)
         {
             return list;
@@ -515,6 +519,13 @@ internal sealed partial class GameGraphicsAdapter
         if (settings.FrameGenerationProvider == "fsr3")
             AllocateFrameGenerationTarget(list, displayWidth, displayHeight);
 
+        if (xr)
+        {
+            int slot = alternate ? 1 : 0;
+            frameWorkspaces[slot].Targets = list;
+            CreditCommonFrameWorkspace(renderer, slot);
+            PublishCachedTaaWorkspaceReserve(renderer);
+        }
         if (!alternate) FinishFramebuffers(list);
         return list;
     }

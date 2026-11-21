@@ -18,10 +18,10 @@ internal sealed partial class GameGraphicsAdapter
             "sunPosScreenIn", "sunPos3dIn", "playerViewVector", "damageVignetting", "damageVignettingSide", "frostVignetting", "godRaysInScene"],
         ["primaryScene", "glowParts", "bloomParts", "godrayParts", "ssaoScene"]);
     /// <summary>Composes scene post outputs into the presentation target and records whether the upscaled composite is ready.</summary>
-    internal void RenderFinalComposition()
+    internal bool RenderFinalComposition()
     {
         var renderer = RequireDevice();
-        if (!GameFramebufferBindings.OffscreenEnabled(platform!)) return;
+        if (!GameFramebufferBindings.OffscreenEnabled(platform!)) return false;
         var buffers = platform!.FrameBuffers;
         var primary = NativePostTarget(buffers, PrimaryIndex) ?? throw new InvalidOperationException("Final primary target is missing.");
         var composite = UpscaledThisFrame ? NativePostTarget(buffers, UpscaledSceneIndex) ?? primary : primary;
@@ -75,6 +75,7 @@ internal sealed partial class GameGraphicsAdapter
         UpscaledCompositeReady = UpscaledThisFrame && drawn;
         if (!drawn) throw new InvalidOperationException("Required final composition did not draw: " +
             (pipeline == null ? lastStatedDrawRefusal : renderer.NativeDrawRefusal));
+        return true;
     }
     private static AttachmentBlend[] NativeFinalBlend(uint slots)
     {

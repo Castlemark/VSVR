@@ -35,9 +35,7 @@ internal sealed partial class GameGraphicsAdapter
         VulkanDevice renderer = RequireLifecycleDevice();
         UpdateCommonFrameWorkspaceReserve(renderer, width, height, replacingTargets);
         bool dimensionsChanged = width != taaWorkspaceWidth || height != taaWorkspaceHeight;
-        bool possibleAo = (postSettings?.Settings.AmbientOcclusion is "auto" or "gtao") &&
-            RequireFramebufferHost().Settings().SsaoQuality > 0 &&
-            shaderOverrides?.CanPrepareSceneFeatures != false && ambientOcclusionFailure == null;
+        bool possibleAo = CanReserveGtaoWorkspace(RequireFramebufferHost().Settings().SsaoQuality > 0);
         if (dimensionsChanged || possibleAo != aoWorkspacePossible)
         {
             aoWorkspaceExpectedBytes = possibleAo
@@ -99,15 +97,25 @@ internal sealed partial class GameGraphicsAdapter
         PublishCachedTaaWorkspaceReserve(renderer);
     }
 
+    private bool CanReserveGtaoWorkspace(bool ssao) => ssao &&
+        (postSettings?.Settings.AmbientOcclusion is "auto" or "gtao") &&
+        shaderOverrides?.CanPrepareSceneFeatures != false && ambientOcclusionFailure == null;
+
     private void PublishCachedTaaWorkspaceReserve(VulkanDevice renderer) =>
-        renderer.SetImageWorkspaceReserve(checked(
-            (taaWorkspaceExpectedBytes > taaWorkspaceOwnedBytes ? taaWorkspaceExpectedBytes - taaWorkspaceOwnedBytes : 0) +
-            (aoWorkspaceExpectedBytes > aoWorkspaceOwnedBytes ? aoWorkspaceExpectedBytes - aoWorkspaceOwnedBytes : 0) +
-            CommonFrameWorkspaceReserveBytes));
+        renderer.SetImageWorkspaceReserve(xrWorkspaceCount != 0 ? StereoFrameWorkspaceReserveBytes(renderer) : checked(
+            Outstanding(taaWorkspaceExpectedBytes, taaWorkspaceOwnedBytes) +
+            Outstanding(aoWorkspaceExpectedBytes, aoWorkspaceOwnedBytes) +
+            CommonFrameWorkspaceReserveBytes(0)));
 
     /// <summary>Prepares the complete temporal image workspace before scene geometry is admitted.</summary>
     internal void PrepareTemporalImageTargets(IReadOnlyList<FrameBufferRef> targets)
     {
+        if (xrWorkspaceCount != 0)
+        {
+            PrepareAmbientOcclusionTargets(targets);
+            PublishCachedTaaWorkspaceReserve(RequireLifecycleDevice());
+            return;
+        }
         UpdateTaaWorkspaceReserve(taaWorkspaceWidth, taaWorkspaceHeight);
         PrepareAmbientOcclusionTargets(targets);
         PrepareTaaSampleTargets(targets);

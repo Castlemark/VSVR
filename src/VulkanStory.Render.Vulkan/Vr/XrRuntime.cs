@@ -1,3 +1,4 @@
+using System.Numerics;
 using VulkanStory.Render.Vulkan.Core;
 using V = Silk.NET.Vulkan;
 
@@ -5,7 +6,7 @@ namespace VulkanStory.Render.Vulkan.Vr;
 
 internal abstract unsafe class XrRuntime : IDisposable
 {
-    internal abstract int ReferenceRevision { get; }
+    internal Quaternion LocalToAnchorRotation { get; private protected set; } = Quaternion.Identity;
     internal bool Running { get; private protected set; }
     internal bool ShouldRender { get; private protected set; }
     internal abstract (int Width, int Height) EyeExtent(int eye);
@@ -48,7 +49,7 @@ internal abstract unsafe class XrRuntime : IDisposable
     internal abstract OpenXrEyeView Eye(int eye);
     internal abstract V.Image Image(int eye);
     internal abstract void MarkCopied(int eye);
-    internal abstract void SuppressFrame();
+    internal abstract void SuppressFrame(string? reason = null);
     internal abstract void EndFrame();
     public abstract void Dispose();
 }
