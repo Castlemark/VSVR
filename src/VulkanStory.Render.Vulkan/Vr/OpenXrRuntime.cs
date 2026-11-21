@@ -35,7 +35,7 @@ internal sealed unsafe class OpenXrRuntime : XrRuntime
     private readonly bool[] imageHeld = new bool[2];
     private readonly bool[] imageReady = new bool[2];
     private readonly bool[] copied = new bool[2];
-    private bool frameOpen, terminal;
+    private bool frameOpen, terminal, lossPending;
     private long displayTime;
     private long previousDisplayTime;
     private bool projectionFrame;
@@ -236,8 +236,7 @@ internal sealed unsafe class OpenXrRuntime : XrRuntime
             Check(result, "xrPollEvent");
             if (buffer.Type == StructureType.EventDataInstanceLossPending)
             {
-                terminal = true; Running = false;
-                Status = RuntimeName + ": runtime disconnected; restart VR after reconnecting.";
+                StopForLoss("runtime disconnecting");
                 return;
             }
             if (buffer.Type == StructureType.EventDataReferenceSpaceChangePending)
@@ -254,19 +253,26 @@ internal sealed unsafe class OpenXrRuntime : XrRuntime
             {
                 var begin = new SessionBeginInfo { Type = StructureType.SessionBeginInfo,
                     PrimaryViewConfigurationType = ViewConfigurationType.PrimaryStereo };
-                Check(api.BeginSession(session, &begin), "xrBeginSession");
+                result = api.BeginSession(session, &begin);
+                if (Lost(result)) return;
+                Check(result, "xrBeginSession");
+                if (lossPending) { StopForLoss("session loss pending"); return; }
                 Running = true;
                 previousDisplayTime = 0;
             }
-            else if (state == SessionState.Stopping)
+            else if (state == SessionState.Stopping && Running)
             {
-                Check(api.EndSession(session), "xrEndSession");
+                result = api.EndSession(session);
+                if (Lost(result)) return;
+                Check(result, "xrEndSession");
+                if (lossPending) { StopForLoss("session loss pending"); return; }
                 Running = false;
                 previousDisplayTime = 0;
             }
             else if (state is SessionState.Exiting or SessionState.LossPending)
             {
-                Running = false; terminal = true;
+                StopForLoss(state.ToString());
+                return;
             }
             var left = EyeExtent(0);
             var right = EyeExtent(1);
@@ -291,13 +297,15 @@ internal sealed unsafe class OpenXrRuntime : XrRuntime
         Check(result, "xrBeginFrame");
         frameOpen = true;
         displayTime = frame.PredictedDisplayTime;
+        Array.Clear(copied);
+        // Even when wait/begin reports pending loss, finish the begun frame empty.
+        if (lossPending) return;
         long elapsed = previousDisplayTime != 0 && displayTime > previousDisplayTime
             ? displayTime - previousDisplayTime : frame.PredictedDisplayPeriod;
         previousDisplayTime = displayTime;
         if (elapsed > 0) FrameDeltaSeconds = (float)Math.Min(elapsed / 1e9, .1);
         projectionFrame = true;
         if (displayTime >= referenceChangeTime) { referenceRevision++; referenceChangeTime = long.MaxValue; }
-        Array.Clear(copied);
         if (frame.ShouldRender == 0) { FrameStatus = "Runtime requests no rendering."; return; }
         for (int eye = 0; eye < 2; eye++) views[eye] = new View { Type = StructureType.View };
         var locate = new ViewLocateInfo { Type = StructureType.ViewLocateInfo,
@@ -308,7 +316,10 @@ internal sealed unsafe class OpenXrRuntime : XrRuntime
             result = api.LocateView(session, &locate, &viewState, 2, &count, output);
         if (Lost(result)) return;
         Check(result, "xrLocateViews");
+        if (lossPending) return;
         const ViewStateFlags valid = ViewStateFlags.OrientationValidBit | ViewStateFlags.PositionValidBit;
+        // Offsets require both valid positions, not necessarily actively tracked
+        // positions. Keep the per-session heading when a frame has no usable pair.
         if (count != 2 || (viewState.ViewStateFlags & valid) != valid)
         { FrameStatus = "Eye tracking is not valid; submitting no scene layer."; return; }
         for (int eye = 0; eye < 2; eye++)
@@ -320,7 +331,9 @@ internal sealed unsafe class OpenXrRuntime : XrRuntime
             Check(result, "xrAcquireSwapchainImage");
             acquired[eye] = index; imageHeld[eye] = true;
             if (index >= images[eye].Length) throw new InvalidOperationException("OpenXR acquired an invalid image index.");
-            if (!WaitForImage(eye)) return;
+            // If acquire itself reported pending loss, EndFrame will wait and release.
+            if (lossPending) return;
+            if (!WaitForImage(eye) || lossPending) return;
         }
         ShouldRender = true;
         FrameStatus = "Eye images acquired and ready.";
@@ -354,6 +367,7 @@ internal sealed unsafe class OpenXrRuntime : XrRuntime
     internal override void UseHeadLockedMenu() => projectionFrame = false;
     internal override void SuppressFrame()
     {
+        if (terminal || lossPending) return;
         ShouldRender = false;
         FrameStatus = "Scene transition/loading hold; submitting no scene layer.";
     }
@@ -398,13 +412,15 @@ internal sealed unsafe class OpenXrRuntime : XrRuntime
         // TODO(VR-01): separate the world HUD/inventory into XR panels and tune
         // angular UI size; orthographic overlays inside 3D eye images are still a later UI step.
         CompositionLayerBaseHeader* layer = projectionFrame ? (CompositionLayerBaseHeader*)&projection : (CompositionLayerBaseHeader*)&menu;
+        bool submit = !lossPending && ShouldRender && copied[0] && (!projectionFrame || copied[1]);
         var end = new FrameEndInfo { Type = StructureType.FrameEndInfo, DisplayTime = displayTime,
             EnvironmentBlendMode = EnvironmentBlendMode.Opaque,
-            LayerCount = ShouldRender && copied[0] && (!projectionFrame || copied[1]) ? 1u : 0u, Layers = &layer };
+            LayerCount = submit ? 1u : 0u, Layers = submit ? &layer : null };
         Result ended;
         lock (context!.QueueLock) ended = api.EndFrame(session, &end);
         if (!Lost(ended)) Check(ended, "xrEndFrame");
-        if (!terminal && end.LayerCount != 0)
+        if (lossPending && !terminal) StopForLoss("session loss pending");
+        if (!terminal && submit)
             FrameStatus = projectionFrame ? "Stereo scene submitted." : "Head-locked menu submitted.";
         ClearFrame();
     }
@@ -452,12 +468,22 @@ internal sealed unsafe class OpenXrRuntime : XrRuntime
 
     private bool Lost(Result result)
     {
+        // Pending loss is a success code: finish any call's ownership changes
+        // and close an open frame without layers before abandoning the session.
+        if (result == Result.SessionLossPending) lossPending = true;
         if (result is not (Result.ErrorInstanceLost or Result.ErrorSessionLost)) return false;
+        StopForLoss(result.ToString());
+        return true;
+    }
+
+    private void StopForLoss(string reason)
+    {
         terminal = true; Running = ShouldRender = false;
         previousDisplayTime = 0;
+        FrameDeltaSeconds = null;
+        FrameStatus = "";
         // TODO(VR-01): reconnect through a fresh XR instance/session only after
         // rechecking the Vulkan device binding; never attach a new runtime blindly.
-        Status = RuntimeName + ": " + result + "; desktop presentation remains active.";
-        return true;
+        Status = RuntimeName + ": " + reason + "; desktop remains active. Restart the game to start VR again.";
     }
 }
