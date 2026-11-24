@@ -168,6 +168,8 @@ internal sealed partial class GameRenderSession
             PresentationStalled = () => device?.PresentationStalled == true,
             HeadsetRunning = () => device?.OpenXr?.Running == true,
             RenderExtent = device?.OpenXr != null ? () => this.RenderExtent : null,
+            LetterboxMirror = () => letterboxOpenXrDesktopMirror,
+            InputExtent = device?.OpenXr != null ? () => UiInputExtent : null,
             // Event-tracked controller buttons (C26). Always forwarded so tracked state never
             // diverges; NoteGamepadButton ignores events while tracking is invalid.
             GamepadButton = (id, button, down) => controllers?.NoteGamepadButton(id, button, down),

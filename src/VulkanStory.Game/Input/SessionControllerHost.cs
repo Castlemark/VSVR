@@ -52,7 +52,7 @@ internal sealed class SessionControllerHost(GameRenderSession session, ClientPla
     /// <inheritdoc />
     public bool MouseGrabbed => window.RelativeMouseMode;
     /// <inheritdoc />
-    public (int Width, int Height) ControllerWindowSize => window.PixelSize;
+    public (int Width, int Height) ControllerWindowSize => session.UiInputExtent;
     /// <inheritdoc />
     public Vector2 ControllerCursorPosition
     {

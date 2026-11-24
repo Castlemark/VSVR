@@ -4,6 +4,7 @@ using Vintagestory.API.Client;
 using Vintagestory.Client;
 using Vintagestory.Client.NoObf;
 using Vintagestory.API.MathTools;
+using VulkanStory.Render.Vulkan.Graph;
 using VulkanStory.Render.Vulkan.Vr;
 
 namespace VulkanStory.Game;
@@ -11,12 +12,20 @@ namespace VulkanStory.Game;
 internal sealed partial class GameRenderSession
 {
     internal int OpenXrEye { get; private set; } = -1;
+    internal bool OpenXrScreenReplay { get; private set; }
     internal (int Width, int Height) RenderExtent =>
-        device?.OpenXr?.EyeExtent(OpenXrEye == 1 ? 1 : 0) ?? Window.PixelSize;
+        OpenXrScreenReplay ? Device.OpenXrMenuExtent :
+            device?.OpenXr?.EyeExtent(OpenXrEye == 1 ? 1 : 0) ?? Window.PixelSize;
+    internal (int Width, int Height) UiInputExtent => openXrMirrorExtent ?? RenderExtent;
     private ClientMain? eyeClient;
     private bool eyeCameraApplied;
-    private bool eyeSceneCopied;
+    private bool eyeSceneBlitted;
     private bool eyeSceneComposed;
+    private bool keepOpenXrDesktopMirror;
+    private bool letterboxOpenXrDesktopMirror;
+    private int openXrMirrorTexture;
+    private (int Width, int Height)? openXrMirrorExtent;
+    private (int Width, int Height) openXrMenuLayoutExtent;
     private readonly double[] centreCamera = new double[16], centreOrigin = new double[16], centreProjection = new double[16];
     private double centreEyeX, centreEyeY, centreEyeZ;
     private bool referenceReady;
@@ -27,20 +36,52 @@ internal sealed partial class GameRenderSession
     private static readonly AccessTools.FieldRef<ClientMain, FrustumCulling> EyeFrustum =
         AccessTools.FieldRefAccess<ClientMain, FrustumCulling>("frustumCuller");
 
-    internal void RenderStereo(ScreenManager manager, float delta, Action<ScreenManager, float> render)
+    internal bool TryRenderOpenXr(ScreenManager manager, float delta, Action<ScreenManager, float> render,
+        bool worldGuiReady, bool renderEyes)
     {
+        GuiScreen screen = ActiveScreen(manager);
+        bool renderPanel = screen is not GuiScreenRunningGame || !worldGuiReady;
+        if (!renderPanel && !renderEyes) return false;
+
         eyeClient = null;
         if (SharedOpenXrShadowsEnabled)
         {
             farOpenXrShadow = default;
             nearOpenXrShadow = default;
         }
-        GuiScreen screen = ActiveScreen(manager);
-        if (screen is not GuiScreenRunningGame)
+        if (renderPanel)
         {
-            Device.OpenXr!.SuppressFrame();
-            render(manager, delta);
-            return;
+            var (oldWidth, oldHeight) = (platform.WindowSize.Width, platform.WindowSize.Height);
+            var extent = Window.PixelSize;
+            if (extent.Width <= 0 || extent.Height <= 0)
+                extent = openXrMenuLayoutExtent != default ? openXrMenuLayoutExtent : Window.DisplaySize;
+            Device.SelectOpenXrMenuFramebuffer(extent);
+            OpenXrScreenReplay = true;
+            try
+            {
+                var (width, height) = RenderExtent;
+                platform.WindowSize.Width = width;
+                platform.WindowSize.Height = height;
+                Graphics.LoadFramebuffer(EnumFrameBuffer.Default);
+                ClearOpenXrScreen();
+                if (openXrMenuLayoutExtent != (width, height))
+                {
+                    ScreenManager.GuiComposers?.MarkAllDialogsForRecompose();
+                    screen.OnWindowResized(width, height);
+                    openXrMenuLayoutExtent = (width, height);
+                }
+                render(manager, delta);
+                SubmitOpenXrScreen();
+            }
+            finally
+            {
+                OpenXrScreenReplay = false;
+                Device.SelectOpenXrMenuFramebuffer(null);
+                platform.WindowSize.Width = oldWidth;
+                platform.WindowSize.Height = oldHeight;
+                Graphics.LoadFramebuffer(EnumFrameBuffer.Default);
+            }
+            return true;
         }
         var sharedBounds = openXrTerrainBounds ??= new();
         var previousBounds = Performance.TerrainOcclusionCull.SetStereoBounds(sharedBounds);
@@ -50,10 +91,11 @@ internal sealed partial class GameRenderSession
             {
                 OpenXrEye = eye;
                 Device.TerrainEyeIndex = eye;
-                eyeCameraApplied = eyeSceneCopied = eyeSceneComposed = false;
+                eyeCameraApplied = eyeSceneBlitted = eyeSceneComposed = false;
                 Graphics.Stated.UiImageFramebuffer = 0;
                 Device.RedirectDefaultFramebuffer(0);
                 SelectEyeRasterTargets(eye);
+                if (eye == 0 && !Window.RelativeMouseMode) ClearOpenXrScreen();
                 Device.SetXrFoveationEye(eye);
                 Graphics.SceneNoHudCaptured = Graphics.UpscaledThisFrame = Graphics.UpscaledCompositeReady = false;
                 Graphics.TaaResolvedThisFrame = Graphics.GodRaysInScene = false;
@@ -74,8 +116,13 @@ internal sealed partial class GameRenderSession
                     Device.OpenXr!.SuppressFrame();
                     break;
                 }
-                if (!eyeSceneCopied)
+                if (!eyeSceneBlitted)
                 {
+                    if (eye == 0 && !Window.RelativeMouseMode)
+                    {
+                        SubmitOpenXrScreen();
+                        break;
+                    }
                     Device.OpenXr!.SuppressFrame(!platform.DoPostProcessingEffects ||
                         !GameFramebufferBindings.OffscreenEnabled(platform)
                         ? "Unsupported OpenXR world configuration: enable offscreen rendering and post-processing. No scene layer submitted."
@@ -84,6 +131,7 @@ internal sealed partial class GameRenderSession
                             : null);
                     break;
                 }
+                Device.CopyOpenXrEye(eye);
             }
         }
         finally
@@ -100,6 +148,23 @@ internal sealed partial class GameRenderSession
         }
         // TODO(VR-01): replace the per-eye draw replay with multiview after terrain,
         // entities, post effects and mod passes all expose eye-indexed inputs.
+        return true;
+    }
+
+    private void ClearOpenXrScreen()
+    {
+        Device.ClearNativeColor(PassDeclaration.DefaultFramebuffer, 0, 0f, 0f, 0f, 1f);
+        Device.ClearNativeDepth(PassDeclaration.DefaultFramebuffer, 1f);
+    }
+
+    private void SubmitOpenXrScreen()
+    {
+        Graphics.ComposeUiTarget();
+        keepOpenXrDesktopMirror = true;
+        letterboxOpenXrDesktopMirror = !OpenXrScreenReplay;
+        openXrMirrorTexture = Device.DefaultColorTextureId;
+        openXrMirrorExtent = RenderExtent;
+        Device.CopyOpenXrScreenPanel();
     }
 
     private void SelectEyeRasterTargets(int eye)
@@ -116,12 +181,9 @@ internal sealed partial class GameRenderSession
         if (OpenXrEye >= 0 && eyeCameraApplied) eyeSceneComposed = true;
     }
 
-    internal void CaptureOpenXrWorldBeforeUi()
+    internal void MarkOpenXrWorldBlitted()
     {
-        if (OpenXrEye < 0 || !eyeSceneComposed || eyeSceneCopied ||
-            Device.OpenXr is not { ShouldRender: true }) return;
-        Device.CopyOpenXrEye(OpenXrEye);
-        eyeSceneCopied = true;
+        if (OpenXrEye >= 0 && eyeSceneComposed) eyeSceneBlitted = true;
     }
 
     internal void ApplyEyeCamera(ClientMain client)

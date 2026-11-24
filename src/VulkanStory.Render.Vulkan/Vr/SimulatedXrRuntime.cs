@@ -104,10 +104,12 @@ internal sealed class SimulatedXrRuntime : XrRuntime
     {
         if (!frameOpen) return;
         if (ShouldRender)
-            FrameStatus = copied[0] && copied[1]
+            FrameStatus = ScreenPanelExtent.HasValue && copied[0] ? "Simulated menu panel copied."
+                : copied[0] && copied[1]
                 ? "Simulated stereo scene copied."
                 : "Simulated frame ended without complete eye copies.";
         frameOpen = ShouldRender = false;
+        ScreenPanelExtent = null;
         Array.Clear(copied);
     }
 

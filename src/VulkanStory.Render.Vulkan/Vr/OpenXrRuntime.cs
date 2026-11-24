@@ -33,6 +33,11 @@ internal sealed unsafe class OpenXrRuntime : XrRuntime
     private ulong system;
     private Session session;
     private Space space;
+    private bool cylinderEnabled, panelAnchored;
+    internal override bool SupportsScreenPanel => cylinderEnabled;
+    private Vector3 panelAnchor;
+    private Quaternion panelHeading;
+    private const float MenuPanelDistance = 2f;
     private VulkanContext? context;
     private readonly View[] views = new View[2];
     private readonly ViewConfigurationView[] configuration = new ViewConfigurationView[2];
@@ -72,24 +77,31 @@ internal sealed unsafe class OpenXrRuntime : XrRuntime
         if (!api.IsInstanceExtensionPresent(null, extension))
             throw new NotSupportedException("The active OpenXR runtime does not expose XR_KHR_vulkan_enable2.");
         gazeExtensionEnabled = gazeRequested && api.IsInstanceExtensionPresent(null, EyeGazeExtension);
+        const string cylinderExtension = "XR_KHR_composition_layer_cylinder";
+        cylinderEnabled = api.IsInstanceExtensionPresent(null, cylinderExtension);
         nint name = SilkMarshal.StringToPtr(extension);
         nint gazeName = 0;
+        nint cylinderName = 0;
         try
         {
             if (gazeExtensionEnabled) gazeName = SilkMarshal.StringToPtr(EyeGazeExtension);
-            byte** names = stackalloc byte*[2];
+            if (cylinderEnabled) cylinderName = SilkMarshal.StringToPtr(cylinderExtension);
+            byte** names = stackalloc byte*[3];
+            uint extensionCount = 1;
             names[0] = (byte*)name;
-            names[1] = (byte*)gazeName;
+            if (gazeExtensionEnabled) names[extensionCount++] = (byte*)gazeName;
+            if (cylinderEnabled) names[extensionCount++] = (byte*)cylinderName;
             var info = new InstanceCreateInfo { Type = StructureType.InstanceCreateInfo,
-                EnabledExtensionCount = gazeExtensionEnabled ? 2u : 1u, EnabledExtensionNames = names };
+                EnabledExtensionCount = extensionCount, EnabledExtensionNames = names };
             Encoding.UTF8.GetBytes("VulkanStory", new Span<byte>(info.ApplicationInfo.ApplicationName, 128));
             Encoding.UTF8.GetBytes("VulkanStory", new Span<byte>(info.ApplicationInfo.EngineName, 128));
             info.ApplicationInfo.ApiVersion = 1ul << 48; // OpenXR 1.0, including the Vulkan enable2 extension.
             Instance created;
             Result result = api.CreateInstance(&info, &created);
-            if (gazeExtensionEnabled && result == Result.ErrorExtensionNotPresent)
+            if (extensionCount > 1 && result == Result.ErrorExtensionNotPresent)
             {
                 gazeExtensionEnabled = false;
+                cylinderEnabled = false;
                 info.EnabledExtensionCount = 1;
                 result = api.CreateInstance(&info, &created);
             }
@@ -100,6 +112,7 @@ internal sealed unsafe class OpenXrRuntime : XrRuntime
         finally
         {
             if (gazeName != 0) SilkMarshal.Free(gazeName);
+            if (cylinderName != 0) SilkMarshal.Free(cylinderName);
             SilkMarshal.Free(name);
         }
         var properties = new InstanceProperties { Type = StructureType.InstanceProperties };
@@ -421,6 +434,7 @@ internal sealed unsafe class OpenXrRuntime : XrRuntime
         {
             localChanges.Dequeue();
             LocalToAnchorRotation = Quaternion.Normalize(Quaternion.Concatenate(rotation, LocalToAnchorRotation));
+            panelAnchored = false;
         }
         if (frame.ShouldRender == 0) { FrameStatus = "Runtime requests no rendering."; return; }
         for (int eye = 0; eye < 2; eye++) views[eye] = new View { Type = StructureType.View };
@@ -591,11 +605,30 @@ internal sealed unsafe class OpenXrRuntime : XrRuntime
         }
         var projection = new CompositionLayerProjection { Type = StructureType.CompositionLayerProjection,
             Space = space, ViewCount = 2, Views = projectionViews };
-        bool submitWorld = !lossPending && ShouldRender && copied[0] && copied[1];
+        bool submitPanel = !lossPending && ShouldRender && ScreenPanelExtent.HasValue && copied[0];
+        bool submitWorld = !submitPanel && !lossPending && ShouldRender && copied[0] && copied[1];
+        CompositionLayerCylinderKHR cylinder = default;
         CompositionLayerBaseHeader* layer = (CompositionLayerBaseHeader*)&projection;
+        if (submitPanel && ScreenPanelExtent is { } extent)
+        {
+            if (!panelAnchored) AnchorMenuPanel();
+            const float panelWidth = 2.5f;
+            float aspect = extent.Width / (float)extent.Height;
+            var image = projectionViews[0].SubImage;
+            image.ImageRect.Extent = new Extent2Di { Width = extent.Width, Height = extent.Height };
+            var orientation = new Quaternionf { Y = panelHeading.Y, W = panelHeading.W };
+            cylinder = new CompositionLayerCylinderKHR
+            {
+                Type = StructureType.CompositionLayerCylinderKhr, Space = space, EyeVisibility = EyeVisibility.Both,
+                SubImage = image, Pose = new Posef { Orientation = orientation, Position = XrPosition(panelAnchor) },
+                Radius = MenuPanelDistance, CentralAngle = panelWidth / MenuPanelDistance, AspectRatio = aspect,
+            };
+            layer = (CompositionLayerBaseHeader*)&cylinder;
+        }
+        bool submitLayer = submitPanel || submitWorld;
         var end = new FrameEndInfo { Type = StructureType.FrameEndInfo, DisplayTime = displayTime,
             EnvironmentBlendMode = EnvironmentBlendMode.Opaque,
-            LayerCount = submitWorld ? 1u : 0u, Layers = submitWorld ? &layer : null };
+            LayerCount = submitLayer ? 1u : 0u, Layers = submitLayer ? &layer : null };
         var pacing = Pacing;
         long endStart = ProfileTimedRun || pacing is not null ? Stopwatch.GetTimestamp() : 0;
         if (pacing is not null) pacing.Sample.EndWithLockEnter = endStart;
@@ -610,13 +643,41 @@ internal sealed unsafe class OpenXrRuntime : XrRuntime
         if (lossPending && !terminal) StopForLoss("session loss pending");
         if (!terminal && submitWorld)
         {
+            panelAnchored = false;
             FrameStatus = "Stereo scene submitted.";
             WorldSubmittedThisFrame = ended == Result.Success;
         }
+        else if (!terminal && submitPanel && ended == Result.Success)
+            FrameStatus = "Curved menu panel submitted.";
         ClearFrame();
         if (ProfileEndFrameDetail && WorldSubmittedThisFrame)
             previousStereoEndFrame = Stopwatch.GetTimestamp();
     }
+
+    private void AnchorMenuPanel()
+    {
+        var (position, heading) = MenuHeadPose();
+        panelAnchor = position;
+        Vector3 forward = Vector3.Transform(-Vector3.UnitZ, heading);
+        float yaw = forward.X * forward.X + forward.Z * forward.Z > 1e-6f
+            ? MathF.Atan2(-forward.X, -forward.Z) : 0;
+        panelHeading = Quaternion.CreateFromAxisAngle(Vector3.UnitY, yaw);
+        panelAnchored = true;
+    }
+
+    private (Vector3 Position, Quaternion Orientation) MenuHeadPose()
+    {
+        var left = views[0].Pose;
+        var right = views[1].Pose;
+        var position = new Vector3(left.Position.X + right.Position.X,
+            left.Position.Y + right.Position.Y, left.Position.Z + right.Position.Z) * .5f;
+        var heading = Quaternion.Slerp(
+            new Quaternion(left.Orientation.X, left.Orientation.Y, left.Orientation.Z, left.Orientation.W),
+            new Quaternion(right.Orientation.X, right.Orientation.Y, right.Orientation.Z, right.Orientation.W), .5f);
+        return (position, heading);
+    }
+
+    private static Vector3f XrPosition(Vector3 position) => new() { X = position.X, Y = position.Y, Z = position.Z };
 
     private Result EndFrameWithTimelineSample(FrameEndInfo* end, FrameTimeline timeline, ulong submittedValue)
     {
@@ -653,6 +714,7 @@ internal sealed unsafe class OpenXrRuntime : XrRuntime
     private void ClearFrame()
     {
         frameOpen = false; ShouldRender = false;
+        ScreenPanelExtent = null;
         Array.Clear(imageHeld); Array.Clear(imageReady); Array.Clear(copied);
     }
 

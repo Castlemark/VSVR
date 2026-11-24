@@ -73,9 +73,7 @@ internal static class PostProcessingConsumerPatches
     {
         if (runtime?.Routing.RoutingEnabled != true) return true;
         if (!runtime.TrySession(__instance, out var session)) throw new InvalidOperationException("Active final blit lost its session.");
-        // The UI postfix opens its scope after this prefix. Copy the finished world
-        // now, leaving AfterBlit and Ortho available for the desktop mirror.
-        if (session.Graphics.BlitPrimaryToDefault()) session.CaptureOpenXrWorldBeforeUi();
+        if (session.Graphics.BlitPrimaryToDefault()) session.MarkOpenXrWorldBlitted();
         return false;
     }
 }

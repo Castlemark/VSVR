@@ -1,4 +1,5 @@
 using Silk.NET.Vulkan;
+using VulkanStory.Render.Vulkan.Core;
 using VulkanStory.Render.Vulkan.Vr;
 
 namespace VulkanStory.Render.Vulkan;
@@ -16,6 +17,7 @@ public sealed unsafe partial class VulkanDevice
     private string? openXrRefusal;
     private readonly int[] openXrTransfers = new int[2];
     private (int Framebuffer, int Color, int Depth) openXrAlternateDefault;
+    private (int Framebuffer, int Color, int Depth) openXrMenuDefault;
     private bool openXrRightDefaultActive;
 
     private void PrepareOpenXr(bool headless)
@@ -67,16 +69,56 @@ public sealed unsafe partial class VulkanDevice
         openXrRightDefaultActive = right;
     }
 
+    internal (int Width, int Height) OpenXrMenuExtent { get; private set; }
+
+    internal void SelectOpenXrMenuFramebuffer((int Width, int Height)? extent)
+    {
+        _targets.EndPass(Commands);
+        if (extent is { } size && size != OpenXrMenuExtent)
+        {
+            var previous = openXrMenuDefault;
+            openXrMenuDefault = AllocateDefaultFramebuffer((uint)size.Width, (uint)size.Height);
+            OpenXrMenuExtent = size;
+            if (previous.Framebuffer != 0)
+            {
+                _targets.Delete(previous.Framebuffer);
+                ReleaseTexture(previous.Color);
+                ReleaseTexture(previous.Depth);
+            }
+        }
+        (_defaultFramebuffer, _defaultColor, _defaultDepth, openXrMenuDefault) =
+            (openXrMenuDefault.Framebuffer, openXrMenuDefault.Color, openXrMenuDefault.Depth,
+                (_defaultFramebuffer, _defaultColor, _defaultDepth));
+    }
+
     // Capture the finished eye before another draw. XR owns the destination;
     // the renderer owns the raster and transfer images.
-    internal void CopyOpenXrEye(int eye)
+    internal void CopyOpenXrScreenPanel()
+    {
+        if (OpenXr is not { ShouldRender: true } xr) return;
+        if (!xr.SupportsScreenPanel)
+        {
+            xr.SuppressFrame("OpenXR cylinder layers are unavailable; menu shown on the desktop.");
+            return;
+        }
+        var source = DefaultColorTexture()!;
+        var (eyeWidth, eyeHeight) = xr.EyeExtent(0);
+        int width = (int)source.Width, height = (int)source.Height;
+        var fit = BlitPresentPath.Fit(width, height, Math.Min(width, eyeWidth), Math.Min(height, eyeHeight));
+        CopyOpenXrEye(0, (fit.Width, fit.Height));
+        xr.MarkScreenPanelCopied(fit.Width, fit.Height);
+    }
+
+    internal void CopyOpenXrEye(int eye, (int Width, int Height)? panelExtent = null)
     {
         if (OpenXr is not { ShouldRender: true } xr) return;
         RequireFrameLifetime();
         using GpuSection gpuSection = BeginGpuSection("xr_eye_copy");
         var (width, height) = xr.EyeExtent(eye);
         var source = DefaultColorTexture() ?? throw new InvalidOperationException("The eye frame has no finished colour image.");
-        if (source.Width != (uint)width || source.Height != (uint)height)
+        if (panelExtent is { } panel)
+            (width, height) = panel;
+        else if (source.Width != (uint)width || source.Height != (uint)height)
             throw new InvalidOperationException($"XR eye {eye} output is {source.Width}x{source.Height}; expected {width}x{height}.");
         CommandBuffer commands = Commands;
         _targets.FlushAllPendingClears(commands);
@@ -93,8 +135,9 @@ public sealed unsafe partial class VulkanDevice
         blit.SrcOffsets.Element1 = new Offset3D((int)source.Width, 0, 1);
         blit.DstOffsets.Element0 = new Offset3D(0, 0, 0);
         blit.DstOffsets.Element1 = new Offset3D(width, height, 1);
+        bool scaled = width != (int)source.Width || height != (int)source.Height;
         _context.Api.CmdBlitImage(commands, source.Image, ImageLayout.TransferSrcOptimal,
-            transfer.Image, ImageLayout.TransferDstOptimal, 1, &blit, Filter.Nearest);
+            transfer.Image, ImageLayout.TransferDstOptimal, 1, &blit, scaled ? Filter.Linear : Filter.Nearest);
         _textures.TransitionTexture(commands, transfer, ImageLayout.TransferSrcOptimal);
         Image destination = xr.Image(eye);
         // Simulated images are reused across in-flight frames. Real XR acquire/wait

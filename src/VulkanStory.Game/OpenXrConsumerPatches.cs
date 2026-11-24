@@ -172,17 +172,13 @@ internal static class OpenXrConsumerPatches
     }
     private static bool StereoRender(ScreenManager __instance, float __0)
     {
-        if (!Session(out var session) || session.OpenXrEye >= 0 || session.Device.OpenXr is not { ShouldRender: true } xr) return true;
+        if (!Session(out var session) || session.OpenXrEye >= 0 || session.OpenXrScreenReplay ||
+            session.Device.OpenXr is not { } xr) return true;
         // The loading screen draws with MinimalGui until DoGameInitStage2 loads
         // the regular GUI program. Read its published identity, not ShaderRegistry:
         // touching the registry here would itself create uncompiled GUI programs.
-        if (ShaderPrograms.Gui is not { ProgramId: > 0, LoadError: false, Disposed: false })
-        {
-            xr.SuppressFrame();
-            return true;
-        }
-        session.RenderStereo(__instance, __0, OriginalRender);
-        return false;
+        bool worldGuiReady = ShaderPrograms.Gui is { ProgramId: > 0, LoadError: false, Disposed: false };
+        return !session.TryRenderOpenXr(__instance, __0, OriginalRender, worldGuiReady, xr.ShouldRender);
     }
     private static bool GameLoop(ClientMain __instance)
     {

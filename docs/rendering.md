@@ -111,12 +111,18 @@ before launch to force per-eye shadows. Outside reused shadow stages, render
 callbacks still run for the second eye with zero delta time; arbitrary mod side
 effects need an explicit view-aware contract.
 
-The current path copies the completed world image into each runtime eye image
-before drawing UI, then submits a complete eye pair without presenting a desktop mirror.
-An active world without completed pre-UI output submits no layer and reports
-the missing output or unsupported offscreen/post-processing configuration in XR
-status. Menus stay on the desktop; the desktop HUD does not refresh on successful
-stereo world submissions. The game anchors the first valid
+Each stereo eye is copied after the stock HUD and in-world dialogs have been
+drawn and composited. The main menu, world selection, and loading screens render
+once at the game window's drawable resolution and fill the desktop window without
+added bars, even while the headset is in standby. The headset uses that same
+image and aspect ratio, scaling down only if needed to fit the OpenXR swapchain.
+The OpenXR panel starts upright at eye height, 2 m in front of the player, and
+stays fixed in the room as the player turns. The panel is 2.5 m wide along
+the arc and requires `XR_KHR_composition_layer_cylinder`. Without that extension,
+the menu stays on the desktop.
+An active world without completed output normally submits no layer; if the
+cursor is free and only UI was drawn, that screen can instead feed both eyes.
+The game anchors the first valid
 heading and ignores head-center translation. Valid OpenXR LOCAL-space rotations
 are applied from the first frame whose predicted display time reaches the
 change time, even across a gap in tracking. The correction affects the game
@@ -161,12 +167,11 @@ profile, post-processing path, headset mode, or frame delivery.
 
 ### Desktop presentation during OpenXR
 
-After a real OpenXR frame successfully submits its stereo world layer, the
-renderer skips the primary desktop swapchain acquire, mirror blit, and present.
-The desktop image, including the HUD, does not update on those frames. Eye
-rendering, HUD composition, readbacks, and auxiliary presents still run. Menus,
-loading holds, frames without a successful stereo submission, non-XR, and
-simulated XR retain ordinary desktop presentation.
+During mouse-grabbed gameplay, a successful real OpenXR submission skips
+the primary desktop swapchain acquire, mirror blit, and present. The mirror
+remains active for menus and when the cursor is free. Loading holds, frames
+without a successful stereo submission, non-XR, and simulated XR also retain
+ordinary desktop presentation.
 
 Timed OpenXR profiling reports the number of skipped desktop presents.
 `StereoEndFrameToNextWait` measures app-thread elapsed time from completion of

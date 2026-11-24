@@ -91,6 +91,12 @@ internal static class UiConsumerPatches
     private static void AfterBlit(ClientPlatformWindows __instance)
     {
         if (!TryGraphics(__instance, out var graphics)) return;
+        if (runtime!.Session.OpenXrScreenReplay)
+        {
+            // The eye-sized UI texture would scale the menu's 16:9 pixel coordinates a second time.
+            graphics.LoadFramebuffer(EnumFrameBuffer.Default);
+            return;
+        }
         graphics.CaptureSceneNoHud();
         graphics.OpenUiScope();
     }

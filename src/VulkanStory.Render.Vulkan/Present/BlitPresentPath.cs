@@ -33,7 +33,8 @@ internal sealed unsafe class BlitPresentPath
     public PipelineStageFlags AcquireWaitStage => PresentWaitStages.BlitAcquireWait;
 
     /// <summary>Records source-to-swapchain image transitions and the final blit; a missing source records only swapchain transitions.</summary>
-    public void Record(CommandBuffer commandBuffer, in PresentTarget target, VulkanTexture? source)
+    public void Record(CommandBuffer commandBuffer, in PresentTarget target, VulkanTexture? source,
+        bool preserveAspect = false)
     {
         Image destination = target.Image;
 
@@ -51,6 +52,11 @@ internal sealed unsafe class BlitPresentPath
 
         if (source != null)
         {
+            int width = (int)target.Extent.Width, height = (int)target.Extent.Height;
+            var fit = preserveAspect ? Fit((int)source.Width, (int)source.Height, width, height)
+                : (X: 0, Y: 0, Width: width, Height: height);
+            if (fit.Width != width || fit.Height != height)
+                ClearLetterbox(_context, commandBuffer, destination);
 
             var blit = new ImageBlit
             {
@@ -60,8 +66,8 @@ internal sealed unsafe class BlitPresentPath
             // Source Y runs backwards: this is the flip.
             blit.SrcOffsets.Element0 = new Offset3D(0, (int)source.Height, 0);
             blit.SrcOffsets.Element1 = new Offset3D((int)source.Width, 0, 1);
-            blit.DstOffsets.Element0 = new Offset3D(0, 0, 0);
-            blit.DstOffsets.Element1 = new Offset3D((int)target.Extent.Width, (int)target.Extent.Height, 1);
+            blit.DstOffsets.Element0 = new Offset3D(fit.X, fit.Y, 0);
+            blit.DstOffsets.Element1 = new Offset3D(fit.X + fit.Width, fit.Y + fit.Height, 1);
 
             _context.Api.CmdBlitImage(commandBuffer,
                 source.Image, ImageLayout.TransferSrcOptimal,
@@ -77,5 +83,34 @@ internal sealed unsafe class BlitPresentPath
         barriers.Require(destination, ImageAspectFlags.ColorBit, _swapchainImage, 0, 1, 0, 1,
             consumedAs, discard: false);
         barriers.Flush(commandBuffer);
+    }
+
+    private static void ClearLetterbox(VulkanContext context, CommandBuffer commandBuffer, Image destination)
+    {
+        var black = new ClearColorValue(0f, 0f, 0f, 1f);
+        var range = new ImageSubresourceRange(ImageAspectFlags.ColorBit, 0, 1, 0, 1);
+        context.Api.CmdClearColorImage(commandBuffer, destination, ImageLayout.TransferDstOptimal, &black, 1, &range);
+        var writeOrder = new MemoryBarrier2
+        {
+            SType = StructureType.MemoryBarrier2,
+            SrcStageMask = PipelineStageFlags2.AllTransferBit,
+            SrcAccessMask = AccessFlags2.TransferWriteBit,
+            DstStageMask = PipelineStageFlags2.AllTransferBit,
+            DstAccessMask = AccessFlags2.TransferWriteBit,
+        };
+        var dependency = new DependencyInfo
+        {
+            SType = StructureType.DependencyInfo,
+            MemoryBarrierCount = 1,
+            PMemoryBarriers = &writeOrder,
+        };
+        context.Api.CmdPipelineBarrier2(commandBuffer, &dependency);
+    }
+
+    internal static (int X, int Y, int Width, int Height) Fit(int sourceWidth, int sourceHeight, int width, int height)
+    {
+        int fitWidth = (int)Math.Clamp((long)height * sourceWidth / sourceHeight, 1, width);
+        int fitHeight = (int)Math.Clamp((long)width * sourceHeight / sourceWidth, 1, height);
+        return ((width - fitWidth) / 2, (height - fitHeight) / 2, fitWidth, fitHeight);
     }
 }

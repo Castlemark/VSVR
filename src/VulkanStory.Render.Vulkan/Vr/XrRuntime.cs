@@ -111,6 +111,9 @@ internal abstract unsafe class XrRuntime : IDisposable
 
     internal abstract V.Image Image(int eye);
     internal abstract void MarkCopied(int eye);
+    internal (int Width, int Height)? ScreenPanelExtent { get; private protected set; }
+    internal virtual bool SupportsScreenPanel => true;
+    internal void MarkScreenPanelCopied(int width, int height) => ScreenPanelExtent = (width, height);
     internal abstract void SuppressFrame(string? reason = null);
     internal abstract void EndFrame(FrameTimeline? submittedTimeline = null, ulong submittedValue = 0);
     public abstract void Dispose();

@@ -1357,7 +1357,9 @@ public sealed unsafe partial class VulkanDevice : IDisposable, ILatencyStageList
     /// TRANSFER and on the acquire semaphore at the image's first
     /// use, and signals the image's present semaphore; then the image is presented.
     /// </summary>
-    public void Present()
+    public void Present() => Present(keepOpenXrDesktopMirror: false);
+
+    internal void Present(bool keepOpenXrDesktopMirror, bool preserveMirrorAspect = false, int mirrorTexture = 0)
     {
         RequireFrameLifetime();
         OpenXrDesktopMirrorBypassedThisFrame = false;
@@ -1410,7 +1412,8 @@ public sealed unsafe partial class VulkanDevice : IDisposable, ILatencyStageList
 
         // No ordinary mirror image or present timeline value has been acquired/reserved.
         // Submit A and any auxiliary presents already own the slot's completion.
-        if (OpenXr is Vr.OpenXrRuntime { Running: true, WorldSubmittedThisFrame: true })
+        if (!keepOpenXrDesktopMirror &&
+            OpenXr is Vr.OpenXrRuntime { Running: true, WorldSubmittedThisFrame: true })
         {
             OpenXrDesktopMirrorBypassedThisFrame = true;
             _vendorLatency?.SkipPresent();
@@ -1431,7 +1434,8 @@ public sealed unsafe partial class VulkanDevice : IDisposable, ILatencyStageList
 
         CommandBuffer presentCommands = _frames.BeginPresentCommands();
         Checkpoint(presentCommands, CheckpointMarker.PresentBlit(target.ImageIndex, _frameCounter));
-        _presentPath.Record(presentCommands, target, DefaultColorTexture());
+        _presentPath.Record(presentCommands, target,
+            mirrorTexture > 0 ? _textures.Get(mirrorTexture) : DefaultColorTexture(), preserveMirrorAspect);
         ulong presentValue = _frames.SubmitPresent(
             target.AcquireSemaphore, _presentPath.AcquireWaitStage, renderValue, target.PresentSemaphore);
         _swapchain.NotePresentSubmitted(target, presentValue);

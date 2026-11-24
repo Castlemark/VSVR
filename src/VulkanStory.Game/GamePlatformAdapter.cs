@@ -26,6 +26,8 @@ internal sealed record GamePlatformCallbacks(
     internal Func<bool>? HeadsetRunning { get; init; }
     /// <summary>Optional render extent independent of the SDL mirror; mono leaves this null.</summary>
     internal Func<(int Width, int Height)>? RenderExtent { get; init; }
+    internal Func<bool>? LetterboxMirror { get; init; }
+    internal Func<(int Width, int Height)>? InputExtent { get; init; }
     /// <summary>Receives one SDL gamepad button transition (instance id, button index, down) in queue order during the drain.</summary>
     internal Action<int, int, bool>? GamepadButton { get; init; }
     /// <summary>Runs when the owned window regains input focus, so controller state can resynchronize.</summary>
@@ -248,7 +250,14 @@ internal sealed class GamePlatformAdapter : IDisposable
         RequireActive();
         Vector2 pixels = new(pixelX, pixelY);
         var extents = Extents();
-        Vector2 logical = SdlWindowCoordinates.ToLogical(pixels, extents.Logical, extents.Pixels);
+        Vector2 logical;
+        if (MirrorFit(extents.Pixels) is { } fit)
+        {
+            var mirror = new Vector2(fit.X + pixels.X * fit.Width / extents.Pixels.Width,
+                fit.Y + pixels.Y * fit.Height / extents.Pixels.Height);
+            logical = SdlWindowCoordinates.ToLogical(mirror, extents.Logical, Window.PixelSize);
+        }
+        else logical = SdlWindowCoordinates.ToLogical(pixels, extents.Logical, extents.Pixels);
         controllerWarp = pixels;
         controllerWarpUntil = Environment.TickCount64 + 100;
         Window.WarpMouse(logical.X, logical.Y);
@@ -266,14 +275,29 @@ internal sealed class GamePlatformAdapter : IDisposable
     private Vector2 Pixels(float x, float y)
     {
         var extents = Extents();
+        if (MirrorFit(extents.Pixels) is { } fit)
+        {
+            var mirror = SdlWindowCoordinates.ToPixels(new(x, y), extents.Logical, Window.PixelSize);
+            return new((mirror.X - fit.X) * extents.Pixels.Width / fit.Width,
+                (mirror.Y - fit.Y) * extents.Pixels.Height / fit.Height);
+        }
         return SdlWindowCoordinates.ToPixels(new(x, y), extents.Logical, extents.Pixels);
+    }
+
+    private (int X, int Y, int Width, int Height)? MirrorFit((int Width, int Height) source)
+    {
+        if (callbacks?.LetterboxMirror?.Invoke() != true || RelativeMouse()) return null;
+        var (width, height) = Window.PixelSize;
+        return width > 0 && height > 0 && source.Width > 0 && source.Height > 0
+            ? VulkanStory.Render.Vulkan.Core.BlitPresentPath.Fit(source.Width, source.Height, width, height)
+            : null;
     }
 
     private ((int Width, int Height) Logical, (int Width, int Height) Pixels) Extents()
     {
         if (drainExtents is { } cached) return cached;
         ((int Width, int Height) Logical, (int Width, int Height) Pixels) current =
-            (Window.WindowSize, callbacks?.RenderExtent?.Invoke() ?? Window.PixelSize);
+            (Window.WindowSize, callbacks?.InputExtent?.Invoke() ?? callbacks?.RenderExtent?.Invoke() ?? Window.PixelSize);
         if (draining) drainExtents = current;
         return current;
     }
