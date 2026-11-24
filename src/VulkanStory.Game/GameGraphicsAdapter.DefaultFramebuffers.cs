@@ -525,8 +525,27 @@ internal sealed partial class GameGraphicsAdapter
             frameWorkspaces[slot].Targets = list;
             CreditCommonFrameWorkspace(renderer, slot);
             PublishCachedTaaWorkspaceReserve(renderer);
+
+            // These targets cover the eye's full field of view, even when downsampled.
+            // Luma feeds FXAA's per-pixel edge detection (or is an exact copy).
+            MarkEyeSpace(PrimaryIndex, "Primary");
+            MarkEyeSpace((int)EnumFrameBuffer.Transparent, "Transparency");
+            MarkEyeSpace(BlurHorizontalMedResIndex, "BloomMediumHorizontal");
+            MarkEyeSpace(BlurVerticalMedResIndex, "BloomMediumVertical");
+            MarkEyeSpace(FindBrightIndex, "BloomExtract");
+            MarkEyeSpace(GodRaysIndex, "GodRays");
+            MarkEyeSpace(BlurHorizontalLowResIndex, "BloomLowHorizontal");
+            MarkEyeSpace(BlurVerticalLowResIndex, "BloomLowVertical");
+            MarkEyeSpace(NativeSsaoTargetIndex, "SSAO");
+            MarkEyeSpace(NativeSsaoBlurVerticalIndex, "SSAOBlurVertical");
+            MarkEyeSpace(NativeSsaoBlurHorizontalIndex, "SSAOBlurHorizontal");
         }
         if (!alternate) FinishFramebuffers(list);
+
+        void MarkEyeSpace(int slot, string role)
+        {
+            if (list[slot] is { FboId: > 0 } target) renderer.MarkXrEyeSpaceTarget(target.FboId, role);
+        }
         return list;
     }
 

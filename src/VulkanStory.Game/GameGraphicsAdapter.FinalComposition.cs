@@ -17,6 +17,10 @@ internal sealed partial class GameGraphicsAdapter
             "contrastLevel", "brightnessLevel", "sepiaLevel", "windWaveCounter", "glitchEffectStrength",
             "sunPosScreenIn", "sunPos3dIn", "playerViewVector", "damageVignetting", "damageVignettingSide", "frostVignetting", "godRaysInScene"],
         ["primaryScene", "glowParts", "bloomParts", "godrayParts", "ssaoScene"]);
+    private readonly NativePassDescription nativeFinalPassRequest = new() { Name = "FinalComposition/0" };
+    private readonly NativePipelineDescription nativeFinalPipelineRequest = new();
+    private static readonly AttachmentBlend[] FinalUpscaledBlend = NativeFinalBlend(1u);
+    private static readonly AttachmentBlend[] FinalSceneBlend = NativeFinalBlend(~(1u << 1));
     /// <summary>Composes scene post outputs into the presentation target and records whether the upscaled composite is ready.</summary>
     internal bool RenderFinalComposition()
     {
@@ -34,15 +38,17 @@ internal sealed partial class GameGraphicsAdapter
         bool debug = AoSettings.Settings.AmbientOcclusionDebugView && ssao;
         int ao = ssao ? debug && AmbientOcclusionTexture != 0 ? AmbientOcclusionTexture :
             NativePostTarget(buffers, NativeSsaoBlurVerticalIndex)?.ColorTextureIds[0] ?? 0 : 0;
-        int[] inputs = [luma.ColorTextureIds[0], PostGlowTexture(), bloom.ColorTextureIds[0], rays.ColorTextureIds[0], ao];
+        ReadOnlySpan<int> inputs = stackalloc int[]
+            { luma.ColorTextureIds[0], PostGlowTexture(), bloom.ColorTextureIds[0], rays.ColorTextureIds[0], ao };
         uint slots = UpscaledThisFrame ? 1u : ~(1u << 1);
-        var reads = new List<int> { inputs[0], inputs[1], inputs[2], inputs[3] };
-        if (ao > 0 && !reads.Contains(ao)) reads.Add(ao);
+        ReadOnlySpan<int> reads = ao > 0 && !inputs[..4].Contains(ao) ? inputs : inputs[..4];
         SetFramebuffer(composite, keepViewport: !UpscaledThisFrame);
         Stated.SetDrawBuffers(composite.FboId, 1u); Stated.DepthTest = false;
         ToggleBlend(true, Vintagestory.API.Client.EnumBlendMode.Standard);
-        NativePipeline? pipeline = NativePostPipeline(nativeFinal, final, composite.FboId, slots,
-            NativeFinalBlend(slots), false, false, CompareOp.Less);
+        NativePipeline? pipeline = NativePostPipeline(nativeFinal, final.ProgramId, composite.FboId, slots,
+            slots == 1u ? FinalUpscaledBlend : FinalSceneBlend, false, false, CompareOp.Less, nativeFinalPipelineRequest);
+        nativeFinalPassRequest.FramebufferId = composite.FboId;
+        nativeFinalPassRequest.ColorSlots = slots;
         bool drawn = false;
         try
         {
@@ -54,14 +60,10 @@ internal sealed partial class GameGraphicsAdapter
                 drawn = DrawOwnedFullscreen("FinalComposition/0", slots, requirePipeline: true);
                 StatedProgram = 0;
             }
-            else if (renderer.BeginNativePass(new NativePassDescription
-            {
-                Name = "FinalComposition/0", FramebufferId = composite.FboId, ColorSlots = slots,
-                Reads = reads.ToArray(), Flags = PassFlags.None,
-            }))
+            else if (renderer.BeginNativePass(nativeFinalPassRequest, reads))
             {
                 WriteFinalUniforms(pipeline, final.ProgramId, composite.Width, composite.Height, ssao, debug);
-                var textures = new NativeTexture[inputs.Length];
+                Span<NativeTexture> textures = stackalloc NativeTexture[inputs.Length];
                 for (int index = 0; index < inputs.Length; index++) textures[index] = new NativeTexture(nativeFinal.Samplers[index], inputs[index]);
                 drawn = renderer.DrawNativeFullscreen(pipeline, textures, requirePipeline: true);
             }

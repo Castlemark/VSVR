@@ -32,6 +32,7 @@ layout(push_constant, scalar) uniform OptimumDraw
     OPTIMUM_SAMPLER_SLOT(sampler2D, gNormal);
     OPTIMUM_SAMPLER_SLOT(sampler2D, texNoise);
     OPTIMUM_SAMPLER_SLOT(sampler2D, revealage);
+    OPTIMUM_SAMPLER_SLOT(sampler2D, positionDepthTaps);
 };
 
 layout(set = OPTIMUM_SET_STORAGE, binding = OPTIMUM_BINDING_PROGRAM_RECORD, scalar) uniform OptimumProgram
@@ -40,6 +41,7 @@ layout(set = OPTIMUM_SET_STORAGE, binding = OPTIMUM_BINDING_PROGRAM_RECORD, scal
     vec2 screenSize;
     mat4 projection;
     float temporalFrameIndex;
+    int compactPositionDepth;
 };
 
 #if defined(OPTIMUM_VERTEX)
@@ -69,7 +71,6 @@ int kernelSize = (OPTIMUM_SSAOLEVEL == 2) ? 24 : 20;
 float radius = 0.9;
 
 float bias = 0.01;
-
 
 // Useful numbers
 #define PI  radians(180.0)
@@ -110,7 +111,6 @@ vec3 sphereMap(vec2 a) {
     vec2 disk = a / max(1.0, length(a));
     return vec3(disk, sqrt(max(0.0, 1.0 - dot(disk, disk))));
 }
-
 
 void main()
 {
@@ -177,16 +177,16 @@ void main()
         offset.xyz /= offset.w;
         offset.xyz = offset.xyz * 0.5 + 0.5;
 
-		offset.x = clamp(offset.x, texcoord.x - 0.04,  texcoord.x + 0.04);
-		offset.y = clamp(offset.y, texcoord.y - 0.04,  texcoord.y + 0.04);
-
-        float sampleDepth = texture(optimumTextures2D[gPosition], offset.xy).z;
+        vec2 positionTap = clamp(offset.xy, texcoord - vec2(0.04), texcoord + vec2(0.04));
+        vec4 tap = texture(optimumTextures2D[positionDepthTaps], positionTap);
+        float sampleDepth = compactPositionDepth != 0 ? tap.r : tap.z;
 		float depthDiff = sampleDepth - (samplePos.z + bias);
 		float rangeCheck = 0;
 
 		if (leavesHack) {
+			vec2 normalTap = clamp(offset.xy, texcoord - vec2(0.04), texcoord + vec2(0.04));
 
-			if (depthDiff >= 0.02 && depthDiff < 0.2 && abs(dot(texture(optimumTextures2D[gNormal], offset.xy).rgb, normal) - 1) > 0.25) {
+			if (depthDiff >= 0.02 && depthDiff < 0.2 && abs(dot(texture(optimumTextures2D[gNormal], normalTap).rgb, normal) - 1) > 0.25) {
 				rangeCheck = smoothstep(0.0, 1.0, radius / abs(fragPos.z - sampleDepth));
 			}
 
@@ -216,7 +216,7 @@ void main()
 	}
 
 
-    outOcclusion = vec4(occ, occ, occ, 1);
+	outOcclusion = vec4(occ, occ, occ, 1);
 }
 
 #endif

@@ -14,6 +14,9 @@ internal sealed partial class GameGraphicsAdapter
     private readonly NativeMeshPass nativeNightSky = new("nightsky", [], ["ctex"]);
     private readonly NativeMeshPass nativeCelestial = new("celestialobject", [], ["tex", "sky", "glow"]);
     private readonly NativeMeshPass nativeSun = new("standard", [], []);
+    private readonly NativePassDescription celestialPassRequest = new();
+    private readonly NativePipelineDescription celestialPipelineRequest = new();
+    private readonly Dictionary<(int Count, bool Enabled, int ReplaceSlot), AttachmentBlend[]> celestialBlends = new();
     private readonly Dictionary<int, string[]> worldSamplerNames = new();
     internal void RenderNightSky(MeshRef mesh) => RenderCelestialMesh(mesh, nativeNightSky, "NightSky", false);
     /// <summary>Draws the current celestial mesh through a native pass, preserving the original shader state when native selection declines.</summary>
@@ -41,39 +44,51 @@ internal sealed partial class GameGraphicsAdapter
             slots &= FrameState.MotionWriteActive ? motion == 31 ? uint.MaxValue : (1u << (motion + 1)) - 1u : (1u << motion) - 1u;
         RenderTargetFormats? formats = renderer.NativeTargetFormats(CurrentTargetId, slots);
         if (formats == null || slots == 0) { RenderMesh(mesh); return; }
-        var blend = new AttachmentBlend[Math.Max(formats.ColorFormats.Length, 1)];
-        for (int index = 0; index < blend.Length; index++)
-        {
-            blend[index] = AttachmentBlend.Default; blend[index].Enabled = blending;
-            if (FrameState.MotionWriteActive && index == motion)
-            {
-                blend[index].SrcColor = blend[index].SrcAlpha = BlendFactor.One;
-                blend[index].DstColor = blend[index].DstAlpha = BlendFactor.Zero;
-            }
-        }
+        int blendCount = Math.Max(formats.ColorFormats.Length, 1);
+        int replaceSlot = FrameState.MotionWriteActive && (uint)motion < (uint)blendCount ? motion : -1;
+        celestialPipelineRequest.Blend = CelestialBlend(blendCount, blending, replaceSlot);
         NativePipeline? pipeline = NativeMeshPipelineFor(pass, program, formats, layout,
-            new NativePipelineDescription
-            {
-                Blend = blend, DepthTest = false, DepthWrite = false,
-                Cull = CullModeFlags.None, Topology = PrimitiveTopology.TriangleList,
-            });
+            celestialPipelineRequest, reuseDescription: true);
         if (pipeline == null) { RenderMesh(mesh); return; }
         string[] names = pass.SamplerNames;
         if (names.Length == 0 && !worldSamplerNames.TryGetValue(program.ProgramId, out names!))
             worldSamplerNames.Add(program.ProgramId, names = renderer.SamplerNamesOf(program.ProgramId));
-        var textures = new NativeTexture[names.Length]; var reads = new List<int>();
+        Span<NativeTexture> textures = names.Length <= RenderLimits.MaxTextureUnits
+            ? stackalloc NativeTexture[names.Length] : new NativeTexture[names.Length];
+        Span<int> reads = names.Length <= RenderLimits.MaxTextureUnits
+            ? stackalloc int[names.Length] : new int[names.Length];
+        int readCount = 0;
         for (int index = 0; index < names.Length; index++)
         {
             int texture = programTextures.GetValueOrDefault((program.ProgramId, names[index]));
             textures[index] = new NativeTexture(pipeline.Sampler(names[index]), texture);
-            if (texture > 0 && !reads.Contains(texture)) reads.Add(texture);
+            if (texture > 0 && !reads[..readCount].Contains(texture)) reads[readCount++] = texture;
         }
         try
         {
-            if (renderer.BeginNativePass(StatedViewportPass(name + "/" + CurrentTargetId, CurrentTargetId, slots,
-                    reads.ToArray(), PassFlags.AllowSplit)) &&
+            int target = CurrentTargetId;
+            var request = StatedViewportPass(NativeTargetPassName(name, target), target, slots,
+                Array.Empty<int>(), PassFlags.AllowSplit, celestialPassRequest);
+            if (renderer.BeginNativePass(request, reads[..readCount]) &&
                 renderer.DrawNativeMesh(pipeline, handle, textures)) RuntimeStats.drawCallsCount++;
         }
         finally { renderer.EndNativePass(); }
+    }
+
+    private AttachmentBlend[] CelestialBlend(int count, bool enabled, int replaceSlot)
+    {
+        var key = (count, enabled, replaceSlot);
+        if (celestialBlends.TryGetValue(key, out var blend)) return blend;
+        blend = new AttachmentBlend[count];
+        for (int index = 0; index < blend.Length; index++)
+        {
+            blend[index] = AttachmentBlend.Default;
+            blend[index].Enabled = enabled;
+            if (index != replaceSlot) continue;
+            blend[index].SrcColor = blend[index].SrcAlpha = BlendFactor.One;
+            blend[index].DstColor = blend[index].DstAlpha = BlendFactor.Zero;
+        }
+        celestialBlends.Add(key, blend);
+        return blend;
     }
 }

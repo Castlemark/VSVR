@@ -6,7 +6,18 @@ internal static class StartupHook
     /// <remarks>Headless bootstrap failures propagate so the harness cannot fall back to a visible client.</remarks>
     public static void Initialize()
     {
-        try { VulkanStory.Bootstrap.BootstrapEntry.Initialize(); }
+        try
+        {
+            // CoreCLR has already selected its collector; keep the injected default out of child processes.
+            const string gcDefaultMarker = "VULKANSTORY_BOOTSTRAP_GC_DEFAULT";
+            if (Environment.GetEnvironmentVariable(gcDefaultMarker) == "1")
+            {
+                if (Environment.GetEnvironmentVariable("DOTNET_gcServer") == "1")
+                    Environment.SetEnvironmentVariable("DOTNET_gcServer", null);
+                Environment.SetEnvironmentVariable(gcDefaultMarker, null);
+            }
+            VulkanStory.Bootstrap.BootstrapEntry.Initialize();
+        }
         catch (Exception error)
         {
             if (Environment.GetEnvironmentVariable("VULKANSTORY_HEADLESS") == "1") throw;

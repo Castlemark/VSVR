@@ -41,6 +41,8 @@ internal sealed partial class GameGraphicsAdapter
         var renderer = RequireDevice();
         if (sceneSsaoProgram > 0) renderer.DeleteProgram(sceneSsaoProgram);
         sceneSsaoProgram = 0; sceneSsaoFailed = false; nativeSceneSsao.Pipeline = null;
+        if (ssaoDepthProgram > 0) renderer.DeleteProgram(ssaoDepthProgram);
+        ssaoDepthProgram = 0; ssaoDepthProgramFailed = false; nativeSsaoDepth.Pipeline = null;
         AmbientOcclusionInScene = false; AmbientOcclusionTexture = 0;
     }
     private void WriteNativeFloats(VulkanStory.Render.Vulkan.NativePipeline pipeline,

@@ -132,15 +132,83 @@ exercise OpenXR projection submission or headset output.
 World frames, timed commands, scenario ticks and completion advance once per
 stereo frame. Shared stock world updates, animation and particle ticks also advance
 once; visibility and draws replay per eye, including shadows. Each eye captures
-and queries its own CPU occlusion history. Multiview and shared shadow maps remain
-planned. With unequal extents the desktop mirror uses the left eye; captures
-do not provide right-eye visual evidence. PNG/PPM files contain the window-sized
+and queries its own CPU occlusion history. Eligible shadows are shared at equal
+extents; the two eyes reuse the same raster target set sequentially. Live
+multiview remains planned. With unequal extents the desktop mirror uses the left eye;
+mirror captures do not provide right-eye visual evidence. PNG/PPM files contain the window-sized
 desktop mirror; stats and scenario `renderWidth`/`renderHeight` describe the
 mirrored eye's render target, while `displayWidth`/`displayHeight` describe the
 mirror window. Scene draw counters
 include both eye passes. Stereo uses raster rendering with desktop temporal
 providers, frame generation and vendor latency pacing inactive. The game's `MaxFps`/`FrameSleep` frame
 cap is not applied while XR is running; the hidden harness's 33ms throttle remains.
+
+### God-ray residual coverage probe
+
+The throwaway `-GodRayCoverageFrame <n>` probe is off by default and requires
+hidden `-Stereo`, native masked god rays, and fragment subgroup basic and ballot
+support. `<n>` is the renderer's device frame ID (including startup), **not**
+the world frame selected by `-First`. The launcher disables GPU timestamps and
+requires one `frames/god-ray-coverage.json` with both eyes at that device frame.
+
+For a separate validation turn, build the Release game project against the
+official game (`$game`). Use fresh destinations for the copied shader tree
+(`$native`) and compiler output (`$compiled`) under ignored `artifacts\`:
+
+```powershell
+dotnet build src\VulkanStory.Game -c Release "-p:VintageStoryPath=$game"
+Copy-Item -Recurse shaders\native $native
+$stock = Get-Content -LiteralPath "$native\godrays.glsl" -Raw
+$probe = $stock -replace '\A#version 450\r?\n', "#version 450`n#define GODRAY_COVERAGE_PROBE 1`n"
+[IO.File]::WriteAllText("$native\godrays-coverage-probe.glsl", $probe)
+dotnet run -c Release --project tools\VulkanStory.Shaders.Compiler -- --build $native $compiled
+```
+
+Validate `$compiled\shaders-vk\godrays{,-coverage-probe}.{vert,frag}.spv`
+(all four files) with `spirv-val --target-env vulkan1.3 --scalar-block-layout`.
+In a fresh isolated staging directory (`$stage`), use the matching
+Game/Render.Vulkan Release DLLs and `$compiled\shaders-vk.pak`, and refresh and
+verify the package inventory hashes.
+With no other renderer experiment flags inherited, run:
+
+```powershell
+.\scripts\dev\headless-capture.ps1 -PackageDirectory $stage -OutputDirectory $run `
+  -GameDirectory $game -SourceDataDirectory $source -World 'foggy village story' -Stereo `
+  -StereoEyeSize '3504x3504' -GodRayCoverageFrame 600 -First 660 -Count 1 -TimeoutSeconds 150
+```
+
+Here `$source` is an isolated source-save directory; use the approved pinned
+midday snapshot if the foggy village fixture is unavailable. Check the usual
+hidden, six-channel mute, clean exit and unchanged source-save receipts. A
+missing selected frame, disabled effect, unsupported subgroup or mismatched
+pack is not a zero result. A control with the same staged binaries but no
+`-GodRayCoverageFrame` must produce no coverage receipt. If those runs pass,
+repeat the probe in a fresh directory at an odd eye extent (for example
+`3505x3499`) to check grid placement. For the coverage comparison, use the
+recommended eye size in two fixed views with distinct sun placement (one can
+use a camera yaw action at scenario tick 0). Confirm the views differ in the
+captured images; changing eye size alone is not a second view.
+
+Per eye, the probe replays the native raster shader with the same inputs,
+samplers, full-size viewport scale, uniform values, mask test, and seed and loop
+fetches. It translates and scissors that viewport into 16×16 patches centered
+in the cells of a 12×12 grid over the ray target, packed into a 192×192 scratch
+atlas. The receipt includes each axis's patch origins. The stock output is not
+replaced. The probe counts exact zero after GPU filtering, and at each tap counts
+one event per nonempty ballot of active non-helper mask survivors. The denominators
+are `survivorLaneTaps` and `activeSubgroupTaps` respectively; both include the
+seed and loop. `repeatEdgeFallbackRays` counts padded mask-bound declines on at
+least one repeat-addressed axis, not individual wrap taps. Declined rays still
+contribute as survivors. Verify 36,864 sampled rays per eye, rejected + survivors
+= sampled, edge ≤ survivors, and zero counts ≤ their respective denominators.
+
+GPU reduction reads back only ten aggregate counters per eye. Report both eyes
+and views separately, including mask rejection, exact-zero survivor lane taps,
+and all-active-zero subgroup taps. These are stratified samples, not a census;
+the translated viewport, scissor, subgroup scheduling and probe shader can
+change interpolation rounding or lane membership relative to the stock draw.
+The grid also does not target border pixels, so use separate edge cases in
+same-input, both-eye attachment parity checks before timing a candidate.
 
 ## Outputs
 

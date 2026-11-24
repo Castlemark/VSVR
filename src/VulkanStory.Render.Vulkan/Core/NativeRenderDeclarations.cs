@@ -115,6 +115,9 @@ internal sealed class NativePipelineDescription
 
     /// <summary>The attachment formats of the target the pipeline renders into.</summary>
     public RenderTargetFormats Targets = null!;
+
+    // The owner may reuse the description, but never mutates a blend snapshot after publication.
+    internal NativePipelineDescription CopyForRetention() => (NativePipelineDescription)MemberwiseClone();
 }
 
 /// <summary>

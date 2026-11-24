@@ -6,10 +6,12 @@ namespace VulkanStory.Render.Vulkan;
 public sealed unsafe partial class VulkanDevice
 {
     internal bool OpenXrEnabled { get; set; }
+    internal bool OpenXrFoveationEnabled { get; set; }
     internal bool OpenXrSimulated { get; set; }
     internal (int Width, int Height) OpenXrSimulatedEyeSize { get; set; }
     internal (int Width, int Height) OpenXrSimulatedRightEyeSize { get; set; }
     internal XrRuntime? OpenXr { get; private set; }
+    internal bool OpenXrDesktopMirrorBypassedThisFrame { get; private set; }
     internal string OpenXrStatus => OpenXr is { } xr ? xr.Status + " " + xr.FrameStatus : openXrRefusal ?? "OpenXR disabled.";
     private string? openXrRefusal;
     private readonly int[] openXrTransfers = new int[2];
@@ -25,7 +27,7 @@ public sealed unsafe partial class VulkanDevice
             return;
         }
         if (headless) return;
-        try { OpenXr = OpenXrRuntime.Create(); }
+        try { OpenXr = OpenXrRuntime.Create(OpenXrFoveationEnabled); }
         catch (Exception error)
         {
             openXrRefusal = "OpenXR unavailable: " + error.Message;
@@ -71,6 +73,7 @@ public sealed unsafe partial class VulkanDevice
     {
         if (OpenXr is not { ShouldRender: true } xr) return;
         RequireFrameLifetime();
+        using GpuSection gpuSection = BeginGpuSection("xr_eye_copy");
         var (width, height) = xr.EyeExtent(eye);
         var source = DefaultColorTexture() ?? throw new InvalidOperationException("The eye frame has no finished colour image.");
         if (source.Width != (uint)width || source.Height != (uint)height)

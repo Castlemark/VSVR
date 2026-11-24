@@ -23,6 +23,8 @@ Requested ordinary capture count when no explicit Frames list is supplied.
 Requested interval between ordinary captures, forwarded to the child.
 .PARAMETER First
 First requested ordinary capture frame and default parity-capture frame.
+.PARAMETER GodRayCoverageFrame
+Hidden simulated stereo only: selected device frame for the native god-ray coverage probe, or 0 to disable.
 .PARAMETER CommandFrame
 Frame boundary at which the child runs the supplied commands.
 .PARAMETER FixedDt
@@ -111,6 +113,7 @@ param(
     [switch]$AoOutputs,
     [switch]$AsyncPipelines,
     [switch]$Stereo,
+    [ValidateRange(0,100000)][int]$GodRayCoverageFrame = 0,
     [ValidateScript({
         $_ -eq '' -or ($_ -match '^([0-9]{3,4})[xX]([0-9]{3,4})$' -and
             [int]$Matches[1] -ge 128 -and [int]$Matches[1] -le 8192 -and
@@ -130,6 +133,9 @@ param(
 )
 $ErrorActionPreference = 'Stop'
 if ($Focus -and (-not $Visible -or -not $Scenario)) { throw 'Focus requires Visible and an explicit scenario.' }
+if ($GodRayCoverageFrame -gt 0 -and (-not $Stereo -or $Visible)) {
+    throw 'GodRayCoverageFrame requires hidden simulated stereo.'
+}
 if ($KeepOpen -and -not $Visible) { throw 'KeepOpen requires the explicitly selected Visible diagnostic mode.' }
 if ($MainMenuOptions -and $Stereo) { throw 'MainMenuOptions cannot combine with Stereo.' }
 if ($MainMenuOptions -and ($Commands -or $ParityDump -or $ControllerEnabled -or $TouchEnabled)) {
@@ -501,7 +507,7 @@ function Test-ScenarioDocument($Root) {
 }
 
 $script:settingTypes = [System.Collections.Generic.Dictionary[string,string]]::new([StringComparer]::Ordinal)
-foreach ($name in @('Enabled','Taa','TaaJitterDev','ShowFpsCounter','AmbientOcclusionDebugView','GodRaysSampleCap','HandheldShadowTier','NativeShaders','Streamline','ControllerEnabled','TouchEnabled','ShadowFarFoliage','EntityShadowCull','UploadQueueSortSkip','AnimationLinqFree','FallingBlockMeshFix','MeshPartPool','ParticleDistanceGate','DroppedItemCull','OutfitShapeCache','ChunkVisibilityWalk','TerrainOcclusionCull','EntityOcclusionCull','ParallelChunkReads')) {
+foreach ($name in @('Enabled','OpenXrFoveation','OpenXrFoveatedGodRays','Taa','TaaJitterDev','ShowFpsCounter','AmbientOcclusionDebugView','GodRaysSampleCap','HandheldShadowTier','NativeShaders','Streamline','ControllerEnabled','TouchEnabled','ShadowFarFoliage','EntityShadowCull','UploadQueueSortSkip','AnimationLinqFree','FallingBlockMeshFix','MeshPartPool','ParticleDistanceGate','DroppedItemCull','OutfitShapeCache','ChunkVisibilityWalk','TerrainOcclusionCull','EntityOcclusionCull','ParallelChunkReads')) {
     $script:settingTypes.Add($name, 'bool')
 }
 foreach ($name in @('RenderScale','TaaSharpness','TaaMipBias','UpscalerLodBiasOffset')) { $script:settingTypes.Add($name, 'float') }
@@ -749,6 +755,10 @@ foreach ($argument in $launchArguments) { $info.ArgumentList.Add($argument) }
 $info.Environment['DOTNET_STARTUP_HOOKS'] = $hook
 $info.Environment['VULKANSTORY_HEADLESS'] = '1'
 $info.Environment['VULKANSTORY_HEADLESS_STEREO'] = if ($Stereo) { '1' } else { '0' }
+if ($GodRayCoverageFrame -gt 0) {
+    $info.Environment['VULKANSTORY_HEADLESS_GOD_RAY_COVERAGE_FRAME'] = "$GodRayCoverageFrame"
+    $info.Environment['VULKANSTORY_VULKAN_GPU_TIMESTAMPS'] = '0'
+} else { [void]$info.Environment.Remove('VULKANSTORY_HEADLESS_GOD_RAY_COVERAGE_FRAME') }
 if ($StereoEyeSize) { $info.Environment['VULKANSTORY_HEADLESS_STEREO_SIZE'] = $StereoEyeSize }
 else { [void]$info.Environment.Remove('VULKANSTORY_HEADLESS_STEREO_SIZE') }
 $info.Environment['VULKANSTORY_HEADLESS_VISIBLE'] = if ($Visible) { '1' } else { '0' }
@@ -918,6 +928,17 @@ $verifyArguments = @{
 if ($Scenario) { $verifyArguments.RequireScenario = $true }
 & (Join-Path $PSScriptRoot 'verify-headless-result.ps1') @verifyArguments
 if ($LASTEXITCODE -ne 0) { throw 'Headless result verification failed; inspect run artifacts.' }
+if ($GodRayCoverageFrame -gt 0) {
+    $coveragePath = Join-Path $runRoot 'frames/god-ray-coverage.json'
+    if (-not (Test-Path -LiteralPath $coveragePath -PathType Leaf)) {
+        throw "No both-eye god-ray coverage receipt for device frame $GodRayCoverageFrame."
+    }
+    $coverage = Get-Content -LiteralPath $coveragePath -Raw | ConvertFrom-Json
+    if ($coverage.deviceFrame -ne $GodRayCoverageFrame -or $coverage.eyes.Count -ne 2 -or
+        $coverage.eyes[0].eye -ne 0 -or $coverage.eyes[1].eye -ne 1) {
+        throw 'God-ray coverage receipt has the wrong frame or eyes.'
+    }
+}
 Write-Host "Captured $expectedFrameCount frames in $runRoot. No installed files or user settings changed."
 }
 finally {

@@ -33,7 +33,11 @@ internal sealed class StatedRenderState
     public const int MaxTextureUnits = RenderLimits.MaxTextureUnits;
 
     private readonly AttachmentBlend[] _blend = new AttachmentBlend[MaxColorAttachments];
+    internal readonly NativePipelineDescription DrawPipelineRequest = new();
+    internal readonly NativePassDescription DrawPassRequest = new() { Generic = true };
     private readonly Dictionary<(int FramebufferId, int Count), AttachmentBlend[]> _blendSnapshots = new();
+    private readonly Dictionary<BlendSignature, AttachmentBlend[]> _recentBlendValues = new();
+    private const int BlendValueLimit = 128;
     private readonly Dictionary<int, uint> _drawBuffers = new();
     private readonly Dictionary<int, int[]> _drawBufferRoutes = new();
     internal Action<int, int[]?>? ColorRoutesChanged;
@@ -94,8 +98,14 @@ internal sealed class StatedRenderState
     /// <summary><c>glEnable/glDisable(GL_BLEND)</c>: the functions stay.</summary>
     public void SetBlendEnabled(bool enabled)
     {
-        if (_blend.All(blend => blend.Enabled == enabled)) return;
-        for (int slot = 0; slot < _blend.Length; slot++) _blend[slot].Enabled = enabled;
+        bool changed = false;
+        for (int slot = 0; slot < _blend.Length; slot++)
+        {
+            if (_blend[slot].Enabled == enabled) continue;
+            _blend[slot].Enabled = enabled;
+            changed = true;
+        }
+        if (!changed) return;
         _blendSnapshots.Clear();
     }
 
@@ -122,8 +132,14 @@ internal sealed class StatedRenderState
     {
         ColorComponentFlags next = (r ? ColorComponentFlags.RBit : 0) | (g ? ColorComponentFlags.GBit : 0) |
                     (b ? ColorComponentFlags.BBit : 0) | (a ? ColorComponentFlags.ABit : 0);
-        if (_blend.All(blend => blend.WriteMask == next)) return;
-        for (int slot = 0; slot < _blend.Length; slot++) _blend[slot].WriteMask = next;
+        bool changed = false;
+        for (int slot = 0; slot < _blend.Length; slot++)
+        {
+            if (_blend[slot].WriteMask == next) continue;
+            _blend[slot].WriteMask = next;
+            changed = true;
+        }
+        if (!changed) return;
         _blendSnapshots.Clear();
     }
 
@@ -167,8 +183,15 @@ internal sealed class StatedRenderState
         if (_blendSnapshots.TryGetValue(key, out AttachmentBlend[]? snapshot))
             return snapshot;
 
-        snapshot = new AttachmentBlend[count];
-        for (int i = 0; i < count; i++) snapshot[i] = AttachmentFor(framebufferId, i);
+        Span<AttachmentBlend> values = stackalloc AttachmentBlend[count];
+        for (int i = 0; i < count; i++) values[i] = AttachmentFor(framebufferId, i);
+        var signature = new BlendSignature(values);
+        if (!_recentBlendValues.TryGetValue(signature, out snapshot))
+        {
+            if (_recentBlendValues.Count >= BlendValueLimit) _recentBlendValues.Clear();
+            snapshot = values.ToArray();
+            _recentBlendValues.Add(signature, snapshot);
+        }
         _blendSnapshots.Add(key, snapshot);
         return snapshot;
     }
@@ -351,7 +374,7 @@ internal static class StatedDraw
         int[] samplerUnits = device.NativeSamplerUnitsOf(programId);
         int depthTexture = device.NativeFramebufferDepthTexture(framebufferId);
         bool samplesBoundDepth = false;
-        var reads = new int[names.Length];
+        Span<int> reads = names.Length <= StackTextureLimit ? stackalloc int[names.Length] : new int[names.Length];
         Span<int> units = stackalloc int[names.Length];
         for (int i = 0; i < names.Length; i++)
         {
@@ -375,37 +398,34 @@ internal static class StatedDraw
         {
             if (((drawBuffers >> slot) & 1) != 0 || ((slots >> slot) & 1) == 0) continue;
             int attachment = device.NativeFramebufferColorTexture(framebufferId, slot);
-            if (attachment != 0 && Array.IndexOf(reads, attachment) >= 0) slots &= ~(1u << slot);
+            if (attachment != 0 && reads.Contains(attachment)) slots &= ~(1u << slot);
         }
         // Every attached slot states exactly the formats already read for the whole target.
         RenderTargetFormats? formats = slots == allSlots ? all : device.NativeTargetFormats(framebufferId, slots, !stated.FramebufferSrgb);
         if (formats == null) return Refused("no formats for framebuffer " + framebufferId, out refusal);
 
-        AttachmentBlend[] blend = stated.BlendFor(framebufferId, Math.Max(formats.ColorFormats.Length, 1));
-
-        var description = new NativePipelineDescription
-        {
-            ProgramId = programId,
-            FrontFace = frontFace ?? RenderLimits.FrontFace,
-            Blend = blend,
-            DepthTest = stated.DepthTest,
-            DepthWrite = stated.DepthWrite && !samplesBoundDepth,
-            DepthCompare = stated.DepthCompare,
-            StencilTest = stated.StencilTest,
-            StencilFront = stated.StencilFront, StencilBack = stated.StencilBack,
-            BlendConstants = stated.BlendConstants,
-            RasterizerDiscard = stated.RasterizerDiscard,
-            Cull = stated.CullMode,
-            Topology = meshId > 0 ? device.NativeMeshTopology(meshId) : PrimitiveTopology.TriangleList,
-            PolygonMode = stated.Wireframe ? PolygonMode.Line : PolygonMode.Fill,
-            LineWidth = stated.LineWidth,
-            DepthBiasConstant = (stated.Wireframe ? stated.PolygonOffsetLine : stated.PolygonOffsetFill) ? stated.PolygonOffsetUnits : 0f,
-            DepthBiasSlope = (stated.Wireframe ? stated.PolygonOffsetLine : stated.PolygonOffsetFill) ? stated.PolygonOffsetFactor : 0f,
-            VertexLayoutId = layoutId,
-            SamplesBoundDepth = samplesBoundDepth,
-            Targets = formats,
-        };
-        NativePipeline? pipeline = device.RequestNativePipeline(description, out string error);
+        var description = stated.DrawPipelineRequest;
+        description.ProgramId = programId;
+        description.FrontFace = frontFace ?? RenderLimits.FrontFace;
+        description.Blend = stated.BlendFor(framebufferId, Math.Max(formats.ColorFormats.Length, 1));
+        description.DepthTest = stated.DepthTest;
+        description.DepthWrite = stated.DepthWrite && !samplesBoundDepth;
+        description.DepthCompare = stated.DepthCompare;
+        description.StencilTest = stated.StencilTest;
+        description.StencilFront = stated.StencilFront;
+        description.StencilBack = stated.StencilBack;
+        description.BlendConstants = stated.BlendConstants;
+        description.RasterizerDiscard = stated.RasterizerDiscard;
+        description.Cull = stated.CullMode;
+        description.Topology = meshId > 0 ? device.NativeMeshTopology(meshId) : PrimitiveTopology.TriangleList;
+        description.PolygonMode = stated.Wireframe ? PolygonMode.Line : PolygonMode.Fill;
+        description.LineWidth = stated.LineWidth;
+        description.DepthBiasConstant = (stated.Wireframe ? stated.PolygonOffsetLine : stated.PolygonOffsetFill) ? stated.PolygonOffsetUnits : 0f;
+        description.DepthBiasSlope = (stated.Wireframe ? stated.PolygonOffsetLine : stated.PolygonOffsetFill) ? stated.PolygonOffsetFactor : 0f;
+        description.VertexLayoutId = layoutId;
+        description.SamplesBoundDepth = samplesBoundDepth;
+        description.Targets = formats;
+        NativePipeline? pipeline = device.RequestNativePipeline(description, out string error, reuseDescription: true);
         if (pipeline == null) return Refused(error, out refusal);
 
         Span<NativeTexture> textures = names.Length <= StackTextureLimit
@@ -418,40 +438,39 @@ internal static class StatedDraw
                 sampler != 0 ? device.NativeStandaloneSampler(sampler) : null);
         }
 
-        int[] passReads = reads;
-        if (declared != null && declared.Reads.Length > 0)
-            passReads = MergeReads(declared.Reads, reads);
+        int declaredCount = declared?.Reads.Length ?? 0;
+        int capacity = declaredCount == 0 ? 0 : declaredCount + reads.Length;
+        Span<int> merged = capacity <= 2 * StackTextureLimit ? stackalloc int[capacity] : new int[capacity];
+        ReadOnlySpan<int> passReads = declaredCount == 0 ? reads : merged[..MergeReads(declared!.Reads, reads, merged)];
         Rect2D viewport = stated.Viewport;
-        bool drawn = false;
-        if (device.BeginNativePass(new NativePassDescription
+        var pass = stated.DrawPassRequest;
+        pass.Name = declared?.Name ?? StatedPassName(framebufferId);
+        pass.FramebufferId = framebufferId;
+        pass.ColorSlots = slots;
+        pass.TransientSlots = declared?.TransientSlots ?? 0;
+        pass.Flags = declared?.Flags ?? PassFlags.AllowSplit;
+        pass.LinearColorAttachments = !stated.FramebufferSrgb;
+        pass.ViewportX = viewport.Offset.X;
+        pass.ViewportY = viewport.Offset.Y;
+        pass.ViewportWidth = (int)viewport.Extent.Width;
+        pass.ViewportHeight = (int)viewport.Extent.Height;
+        pass.Scissor = stated.ScissorEnabled ? stated.Scissor : null;
+
+        try
         {
-            Name = declared?.Name ?? StatedPassName(framebufferId),
-            FramebufferId = framebufferId,
-            ColorSlots = slots,
-            Reads = passReads,
-            TransientSlots = declared?.TransientSlots ?? 0,
-            Flags = declared?.Flags ?? PassFlags.AllowSplit,
-            Generic = true,
-            LinearColorAttachments = !stated.FramebufferSrgb,
-            ViewportX = viewport.Offset.X,
-            ViewportY = viewport.Offset.Y,
-            ViewportWidth = (int)viewport.Extent.Width,
-            ViewportHeight = (int)viewport.Extent.Height,
-            Scissor = stated.ScissorEnabled ? stated.Scissor : null,
-        }))
-        {
-            drawn = meshId <= 0
+            bool drawn = device.BeginNativePass(pass, passReads) && (meshId <= 0
                 ? device.DrawNativeFullscreen(pipeline, textures, requirePipeline)
                 : starts != null
                     ? device.DrawNativeMeshMulti(pipeline, meshId, starts, sizes!, groupCount, textures)
-                    : device.DrawNativeMeshInstanced(pipeline, meshId, instances, textures);
+                    : device.DrawNativeMeshInstanced(pipeline, meshId, instances, textures));
+            if (!drawn && refusal == null) refusal = device.NativeDrawRefusal ?? "native draw declined";
+            return drawn;
         }
-        // The scope stays open: the next stated draw on the same target and slots coalesces into
-        // this pass instead of ending the rendering scope and starting another; anything else
-        // declares its own pass, which ends this one.
-        if (!drawn && refusal == null) refusal = device.NativeDrawRefusal ?? "native draw declined";
-        device.EndNativePass(keepScope: true);
-        return drawn;
+        finally
+        {
+            // Release the borrowed description while keeping the rendering scope for coalescing.
+            device.EndNativePass(keepScope: true);
+        }
     }
 
     private static string StatedPassName(int framebufferId)
@@ -469,24 +488,15 @@ internal static class StatedDraw
         return false;
     }
 
-    private static int[] MergeReads(int[] declared, int[] sampled)
+    private static int MergeReads(ReadOnlySpan<int> declared, ReadOnlySpan<int> sampled, Span<int> merged)
     {
-        int extra = 0;
-        for (int i = 0; i < sampled.Length; i++)
-        {
-            int read = sampled[i];
-            if (Array.IndexOf(declared, read) < 0 && Array.IndexOf(sampled, read, 0, i) < 0)
-                extra++;
-        }
-
-        var merged = new int[declared.Length + extra];
-        Array.Copy(declared, merged, declared.Length);
+        declared.CopyTo(merged);
         int next = declared.Length;
         foreach (int read in sampled)
         {
-            if (Array.IndexOf(merged, read, 0, next) < 0)
+            if (!merged[..next].Contains(read))
                 merged[next++] = read;
         }
-        return merged;
+        return next;
     }
 }

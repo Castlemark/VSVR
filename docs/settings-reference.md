@@ -27,7 +27,7 @@ values to supported ranges, depending on the entry point.
 
 | Change | Takes effect |
 | --- | --- |
-| `Enabled`, `NativeShaders`, `Streamline`, `OpenXr` | Next game launch |
+| `Enabled`, `NativeShaders`, `Streamline`, `OpenXr`, `OpenXrFoveation` | Next game launch |
 | `ParallelChunkReads` | Next world load |
 | Reconstruction provider/quality, DLSS model preset, render scale, TAA/AO | Live; may rebuild targets and reset history |
 | Generation provider | Live; resets previous presentation/provider state |
@@ -52,20 +52,49 @@ occlusion histories for each eye.
 headset to the selected PC OpenXR runtime before restarting the game. VR renders
 two eye views with tracked head position/orientation and the runtime's eye FOVs.
 World drawing replays per eye, including shadows, while shared stock world updates
-advance once per frame. Multiview and shared shadow maps remain planned.
+advance once per frame. Eligible shadow cascades are shared between the eyes;
+multiview remains planned.
 Eye resolution comes from the runtime's recommendations and is independent of
-desktop resizing or minimization. The desktop mirrors the right eye during world
-rendering, with cursor coordinates mapped to the eye-sized game viewport.
-Keyboard, mouse and ordinary controllers remain the input devices. Menus and HUD
-stay on the desktop; world HUD/inventory panels and tracked motion-controller
+desktop resizing or minimization. Successful stereo world submissions leave the
+desktop image and HUD unchanged; desktop menus still present.
+Keyboard, mouse and ordinary controllers remain the input devices. In-headset
+HUD/inventory panels and tracked motion-controller
 input are later work. Both RGBA and BGRA sRGB runtimes are supported.
 
-TAA, temporal upscaling, frame generation and vendor latency pacing are inactive
-in this initial VR mode. Their saved desktop requests are retained. The OpenXR
+FXAA remains available in VR. TAA, temporal upscaling, frame generation and
+vendor latency pacing are inactive in VR; their saved desktop requests are
+retained. The OpenXR
 runtime owns headset frame pacing; headset layers are submitted before desktop
 acquisition, and a busy mirror can skip acquisition without delaying that layer.
+While the OpenXR session is running, the Graphics page's Max FPS slider shows
+Unlimited and does not change the saved desktop limit. In 2D the slider and
+frame limiter use the player's saved setting.
 Headset loss or missing tracking submits no
 scene layer; runtime session exit returns to desktop presentation.
+
+Foveation is on by default in OpenXR. To disable it, set `"OpenXrFoveation": false`
+in `ModConfig/vulkanstory.json` and restart the game. With OpenXR eye tracking,
+the rings follow gaze; without it, they are fixed at each eye image's center.
+On Steam Frame, enable eye tracking and allow Steam Link to share eye tracking
+with PC applications. This is separate from foveated streaming.
+Opaque and transparent world draws and raster post-processing
+(including SSAO, bloom, god rays, and final composition) use 1x1 shading around
+gaze and progressively coarser rates (1x2/2x1, 2x2, 2x4/4x2, then 4x4) away
+from it. The ring boundaries are 15%, 23%, 32%, and 43% of the shorter target
+dimension, measured from gaze to the nearest point of each tile. Eye resolution is
+unchanged. If the GPU lacks the required rates or an eye temporarily loses
+tracking, the affected eye stays at 1x1. Shadow maps, depth-only
+targets, luma/FXAA inputs, lookup textures, compute work, exact copies, UI, and
+desktop output are not foveated.
+Gaze is not logged.
+
+OpenXR foveation also combines pairs of god-ray samples in the outer ring by
+default, without changing the eye resolution or the god-ray buffer size. It
+uses the same per-eye gaze or fixed center as VRS, keeps a guard band at the
+ring boundary, and uses the ordinary taps at texture edges or when foveation
+is inactive. To keep global VRS but disable this optimization, set
+`"OpenXrFoveatedGodRays": false` in the same JSON file. This does not change
+`GodRaysSampleCap`.
 
 | Property | Values |
 | --- | --- |
@@ -145,6 +174,8 @@ choice and range definitions live in
 | --- | --- | --- | --- |
 | `Enabled` | bool | `true` | Whether early startup should create the Vulkan/SDL session; disabling takes effect at the next launch. |
 | `OpenXr` | bool | `false` | Enables the initial OpenXR headset stereo path on the next launch. |
+| `OpenXrFoveation` | bool | `true` | Enables OpenXR foveation on the next launch; uses fixed rings when eye tracking is unavailable. |
+| `OpenXrFoveatedGodRays` | bool | `true` | Reduces god-ray taps in the outer ring while OpenXR foveation is active. |
 | `RenderScale` | float | `1f` | Requested ordinary render fraction, normalized to 0.25 through 1; an active SR plan supplies its own scale. |
 | `Taa` | bool | `false` | Requests native TAA when SR does not replace it and session readiness permits it. |
 | `TaaSharpness` | float | `.2f` | Native TAA sharpening strength, normalized to zero through one. |

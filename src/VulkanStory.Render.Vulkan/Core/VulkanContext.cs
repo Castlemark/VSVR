@@ -59,6 +59,7 @@ internal sealed class VulkanContextOptions
     /// <summary>Initialized before Vulkan calls; owned by the created context.</summary>
     public StreamlineRuntime? Streamline;
     public Vr.XrRuntime? OpenXr;
+    public bool OpenXrFoveation;
 
     /// <summary>Reserve the four distinct queues required by the FidelityFX Vulkan FG proxy.</summary>
     public bool PrepareFrameGenerationQueues;
@@ -149,7 +150,7 @@ internal sealed class VulkanCapabilities
 /// OpenGL with a logged reason rather than failing, so every check reports
 /// instead of throwing.
 /// </summary>
-internal sealed unsafe class VulkanContext : IDisposable, IVulkanProviderContext
+internal sealed unsafe partial class VulkanContext : IDisposable, IVulkanProviderContext
 {
     /// <summary>
     /// The floor. 1.3 makes dynamic rendering and synchronization2 core, which
@@ -1195,6 +1196,16 @@ internal sealed unsafe class VulkanContext : IDisposable, IVulkanProviderContext
         };
 
         var deviceExtensions = new List<string>();
+        var shadingRate = new PhysicalDeviceFragmentShadingRateFeaturesKHR
+        {
+            SType = StructureType.PhysicalDeviceFragmentShadingRateFeaturesKhr,
+        };
+        if (options.OpenXr != null && options.OpenXrFoveation &&
+            deviceExtensionsAvailable.ContainsKey(ShadingRateExtension) && QueryXrShadingRate())
+        {
+            shadingRate.AttachmentFragmentShadingRate = true;
+            deviceExtensions.Add(ShadingRateExtension);
+        }
         if (!options.Headless) deviceExtensions.Add("VK_KHR_swapchain");
         if (wantCheckpoints) deviceExtensions.Add("VK_NV_device_diagnostic_checkpoints");
         if (wantDeviceFault) deviceExtensions.Add("VK_EXT_device_fault");
@@ -1255,6 +1266,7 @@ internal sealed unsafe class VulkanContext : IDisposable, IVulkanProviderContext
             contributor.ContributeDeviceRequirements(vendorRequirements);
 
         void* optionalFeatures = null;
+        if (shadingRate.AttachmentFragmentShadingRate) optionalFeatures = &shadingRate;
         if (wantDeviceFault) { faultFeatures.PNext = optionalFeatures; optionalFeatures = &faultFeatures; }
         if (colorWriteTier == ColorWriteTier.DynamicEnable)
         { colorWriteFeatures.PNext = optionalFeatures; optionalFeatures = &colorWriteFeatures; }

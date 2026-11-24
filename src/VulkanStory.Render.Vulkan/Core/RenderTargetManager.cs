@@ -23,6 +23,7 @@ internal struct AttachmentSlot
 internal sealed class VulkanFramebuffer
 {
     public int Id;
+    internal (string Role, uint Width, uint Height)? XrEyeSpace;
     public uint Width;
     public uint Height;
 
@@ -43,6 +44,10 @@ internal sealed class VulkanFramebuffer
     /// <summary>Cached interned id of the attachment formats, or -1 when stale.</summary>
     public int FormatsId = -1;
     public bool LinearColorAttachments;
+
+    // Keep both the full and feedback-split format tuples across consecutive draws.
+    internal RenderTargetFormats? RecentDeclaredFormats;
+    internal RenderTargetFormats? PreviousDeclaredFormats;
 
     /// <summary>
     /// Bound colour slots the declared frame-graph pass leaves out of its scope (the
@@ -325,42 +330,42 @@ internal sealed unsafe class RenderTargetManager : IDisposable
     /// </summary>
     public void DeclarePass(CommandBuffer commandBuffer, PassDeclaration declaration, int framebufferId)
     {
+        VulkanFramebuffer? target = BeginDeclaration(commandBuffer, framebufferId, declaration.Name, declaration.ColorSlots);
+        if (target != null) _recorder.Declare(declaration, target);
+    }
+
+    public void DeclareNativePass(CommandBuffer commandBuffer, NativePassDescription pass, int framebufferId,
+        ReadOnlySpan<int> reads, int[]? retainedReads)
+    {
+        VulkanFramebuffer? target = BeginDeclaration(commandBuffer, framebufferId, pass.Name, pass.ColorSlots);
+        if (target != null) _recorder.DeclareNative(pass, target, reads, retainedReads);
+    }
+
+    private VulkanFramebuffer? BeginDeclaration(CommandBuffer commandBuffer, int framebufferId, string name, uint colorSlots)
+    {
         if (!_graph.Enabled)
         {
             // No pass bookkeeping, but the scope still holds only the declared slots.
-            if (framebufferId <= 0) return;
+            if (framebufferId <= 0) return null;
             Bind(commandBuffer, framebufferId);
-            ApplyPassExclusion(commandBuffer, _bound!, declaration.ColorSlots);
-            return;
+            ApplyPassExclusion(commandBuffer, _bound!, colorSlots);
+            return null;
         }
 
         VulkanFramebuffer? target = framebufferId > 0 ? Get(framebufferId) : _bound;
         if (target == null)
         {
             EndPass(commandBuffer);
-            return;
+            return null;
         }
 
-        if (IsCurrentDeclaration(target, declaration.Name, declaration.ColorSlots)) return;
+        if (IsCurrentDeclaration(target, name, colorSlots)) return null;
 
         EndPass(commandBuffer);
         Bind(commandBuffer, target.Id);
 
-        ApplyPassExclusion(commandBuffer, target, declaration.ColorSlots);
-        _recorder.Declare(declaration, target);
-    }
-
-    /// <summary>
-    /// Whether <see cref="DeclarePass" /> with this name and these colour slots on
-    /// <paramref name="framebufferId" /> (0: the bound target) would coalesce into the current
-    /// declaration and change nothing, so a caller can skip building the declaration. False with
-    /// the frame graph off, where a declaration still applies the pass's slots.
-    /// </summary>
-    public bool IsCurrentDeclaration(int framebufferId, string name, uint colorSlots)
-    {
-        if (!_graph.Enabled) return false;
-        VulkanFramebuffer? target = framebufferId > 0 ? Get(framebufferId) : _bound;
-        return target != null && IsCurrentDeclaration(target, name, colorSlots);
+        ApplyPassExclusion(commandBuffer, target, colorSlots);
+        return target;
     }
 
     private bool IsCurrentDeclaration(VulkanFramebuffer target, string name, uint colorSlots)
@@ -457,6 +462,8 @@ internal sealed unsafe class RenderTargetManager : IDisposable
         framebuffer.FormatsId = -1;
     }
 
+    internal Func<CommandBuffer, VulkanFramebuffer, ImageView>? ResolveXrShadingRate;
+
     [MethodImpl(MethodImplOptions.NoInlining)]
     public void EnsureRendering(CommandBuffer commandBuffer)
     {
@@ -467,6 +474,9 @@ internal sealed unsafe class RenderTargetManager : IDisposable
         if (_renderingActive) EndRendering(commandBuffer);
 
         VulkanFramebuffer framebuffer = _bound;
+        ImageView shadingRateView = framebuffer.XrEyeSpace != null && ResolveXrShadingRate != null &&
+            SamplesOf(framebuffer) == SampleCountFlags.Count1Bit
+            ? ResolveXrShadingRate(commandBuffer, framebuffer) : default;
         int highest = HighestScopeAttachment(framebuffer);
         int count = highest + 1;
         bool graph = _graph.Enabled;
@@ -577,9 +587,17 @@ internal sealed unsafe class RenderTargetManager : IDisposable
 
         fixed (RenderingAttachmentInfo* attachmentsPtr = attachments)
         {
+            var shadingRate = new RenderingFragmentShadingRateAttachmentInfoKHR
+            {
+                SType = StructureType.RenderingFragmentShadingRateAttachmentInfoKhr,
+                ImageView = shadingRateView,
+                ImageLayout = ImageLayout.FragmentShadingRateAttachmentOptimalKhr,
+                ShadingRateAttachmentTexelSize = _context.XrShadingRateTile,
+            };
             var rendering = new RenderingInfo
             {
                 SType = StructureType.RenderingInfo,
+                PNext = shadingRateView.Handle != 0 ? &shadingRate : null,
                 RenderArea = new Rect2D(new Offset2D(0, 0), new Extent2D(framebuffer.Width, framebuffer.Height)),
                 LayerCount = 1,
                 ColorAttachmentCount = (uint)attachments.Length,
@@ -875,14 +893,26 @@ internal sealed unsafe class RenderTargetManager : IDisposable
     public RenderTargetFormats DeclaredFormats(VulkanFramebuffer framebuffer, uint colorSlots, bool linearColor = false)
     {
         int count = DeclaredColorCount(framebuffer, colorSlots);
-
-        var colorFormats = new Format[count];
+        Span<Format> colorFormats = stackalloc Format[count];
         for (int i = 0; i < count; i++)
         {
             colorFormats[i] = DeclaredColorFormat(framebuffer, colorSlots, i, linearColor);
         }
 
-        return new RenderTargetFormats(colorFormats, DepthFormatOf(framebuffer), StencilFormatOf(framebuffer), SamplesOf(framebuffer));
+        // Resolve live formats before comparing: routing and texture storage can change in place.
+        Format depth = DepthFormatOf(framebuffer);
+        Format stencil = StencilFormatOf(framebuffer);
+        SampleCountFlags samples = SamplesOf(framebuffer);
+        if (framebuffer.RecentDeclaredFormats is { } recent && recent.Matches(colorFormats, depth, stencil, samples))
+            return recent;
+
+        RenderTargetFormats result = framebuffer.PreviousDeclaredFormats is { } previous &&
+            previous.Matches(colorFormats, depth, stencil, samples)
+            ? previous
+            : new RenderTargetFormats(colorFormats.ToArray(), depth, stencil, samples);
+        framebuffer.PreviousDeclaredFormats = framebuffer.RecentDeclaredFormats;
+        framebuffer.RecentDeclaredFormats = result;
+        return result;
     }
 
     /// <summary>Colour attachments of the scope a pass declared with <paramref name="colorSlots" /> opens (highest bound slot among them + 1).</summary>

@@ -374,6 +374,7 @@ public sealed unsafe partial class VulkanDevice
             _targets.EndPass(Commands);
             _targets.EndRendering(Commands);
         }
+        ReleaseXrEyeSpaceTarget(framebufferId);
         _targets.Delete(framebufferId);
         foreach (var attachment in glLevelAttachments.Keys.Where(key => key.Framebuffer == framebufferId).ToArray()) glLevelAttachments.Remove(attachment);
         FramebufferDeleted?.Invoke(framebufferId);

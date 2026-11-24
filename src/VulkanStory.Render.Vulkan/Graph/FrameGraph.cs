@@ -67,7 +67,7 @@ internal readonly record struct PendingClear(VulkanTexture Texture, uint Layer, 
 /// The streaming frame graph (Vulkan-native plan, Phase 2 step 2). The client's
 /// frame is imperative, so passes are declared and recorded in frame order as they
 /// happen: <see cref="RenderTargetManager" /> asks for a pass index when a pass
-/// opens its one rendering scope (<see cref="OpenPass" />), and the load ops come
+/// opens its one rendering scope (<see cref="OpenRasterPass" />), and the load ops come
 /// from the <see cref="FramePlan" /> solved from the previous frame, applied only
 /// while every pass so far matches it exactly. Store ops stay STORE: a streaming
 /// recorder cannot know that the rest of the frame will still match (see
@@ -92,6 +92,8 @@ internal sealed class FrameGraph
 
     private readonly Dictionary<string, int> _names = new(StringComparer.Ordinal);
     private readonly List<PassSignature> _frame = new();
+    private const int RasterScratchLimit = 1024;
+    private readonly List<PassSignature?> _rasterScratch = new();
     private readonly List<PendingClear> _pending = new();
 
     // The plans of the last two frames: the TAA history ping-pong makes every frame's
@@ -138,6 +140,33 @@ internal sealed class FrameGraph
     /// frame. <paramref name="declared" /> is false for a scope no declaration
     /// covered (the inference path inside a graph frame).
     /// </summary>
+    public int OpenRasterPass(int nameId, List<AttachmentUse> attachments, int[]? reads, int width, int height,
+        int formatsId, bool declared)
+    {
+        // The frame owns the row until EndFrame. FramePlan.Build clones rows it retains.
+        int index = _frame.Count;
+        PassSignature signature;
+        if (index < RasterScratchLimit)
+        {
+            while (_rasterScratch.Count <= index) _rasterScratch.Add(null);
+            signature = _rasterScratch[index] ??= new PassSignature();
+        }
+        else signature = new PassSignature();
+
+        signature.NameId = nameId;
+        signature.Width = width;
+        signature.Height = height;
+        signature.FormatsId = formatsId;
+        if (signature.Attachments.Length != attachments.Count)
+            signature.Attachments = new AttachmentUse[attachments.Count];
+        attachments.CopyTo(signature.Attachments);
+        int readCount = reads?.Length ?? 0;
+        if (signature.Reads.Length != readCount)
+            signature.Reads = readCount == 0 ? Array.Empty<int>() : new int[readCount];
+        reads?.CopyTo(signature.Reads, 0);
+        return OpenPass(signature, declared);
+    }
+
     public int OpenPass(PassSignature signature, bool declared)
     {
         int index = RecordPass(signature);

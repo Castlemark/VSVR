@@ -17,6 +17,7 @@ internal sealed partial class GameGraphicsAdapter
     {
         if (!AoSettings.UpscalerReplacesTaa || !GameFrameBindings.RenderGodRays(platform!)) return;
         var renderer = RequireDevice();
+        using var gpuSection = renderer.OpenXr != null ? renderer.BeginGpuSection("xr_scene_god_rays") : default;
         var buffers = platform!.FrameBuffers;
         FrameBufferRef primary = NativePostTarget(buffers, PrimaryIndex) ??
             throw new InvalidOperationException("Required scene god-ray primary target is missing.");

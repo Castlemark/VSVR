@@ -249,7 +249,7 @@ internal sealed partial class GameGraphicsAdapter
         }
         finally { StatedProgram = 0; FinishTaaPass(); }
     }
-    private void BindOwnedInputs(int program, string[] names, int[] textures)
+    private void BindOwnedInputs(int program, string[] names, ReadOnlySpan<int> textures)
     {
         var renderer = RequireDevice();
         for (int index = 0; index < names.Length; index++)

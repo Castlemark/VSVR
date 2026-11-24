@@ -12,11 +12,14 @@ namespace VulkanStory.Game;
 internal static class MenuSettingsConsumerPatches
 {
     private const string Owner = "vulkanstory.routing.graphics-menu-settings";
+    internal const int UnlimitedMaxFps = 241;
     private static Func<bool>? enabled;
     private static readonly MethodInfo Header = AccessTools.Method(typeof(GuiCompositeSettings), "ComposerHeader", [typeof(string), typeof(string)]);
     private static readonly Type Escape = AccessTools.TypeByName("Vintagestory.Client.NoObf.GuiDialogEscapeMenu");
     private static readonly MethodInfo Graphics = AccessTools.Method(typeof(GuiCompositeSettings), "OnGraphicsOptions", [typeof(bool)]);
     private static readonly MethodInfo GraphicsValues = AccessTools.Method(typeof(GuiCompositeSettings), "SetGfxValues", []);
+    private static readonly MethodInfo MaxFpsChanged = AccessTools.Method(typeof(GuiCompositeSettings), "onMaxFpsChanged", [typeof(int)]);
+    private static readonly FieldInfo Composer = AccessTools.Field(typeof(GuiCompositeSettings), "composer");
     private static readonly Dictionary<MethodInfo, string> SelectionReaders = new()
     {
         [AccessTools.PropertyGetter(typeof(ClientSettings), nameof(ClientSettings.GraphicsPresetId))] = nameof(PresetSelection),
@@ -44,6 +47,8 @@ internal static class MenuSettingsConsumerPatches
             foreach (MethodInfo target in new[] { Graphics, GraphicsValues })
                 if (target == null || target.ReturnType != typeof(void) || target.GetMethodBody() == null)
                     throw new InvalidOperationException("Original Graphics dropdown composition changed.");
+            if (Composer?.FieldType != typeof(GuiComposer) || MaxFpsChanged?.ReturnType != typeof(bool))
+                throw new InvalidOperationException("Original Max FPS slider profile changed.");
         }, () =>
         {
             if (enabled != null) throw new InvalidOperationException("Options settings already have an owner.");
@@ -64,6 +69,8 @@ internal static class MenuSettingsConsumerPatches
     private static IEnumerable<(MethodInfo Target, string? Prefix, string? Postfix)> Patches()
     {
         yield return (Header, null, nameof(HeaderComposed));
+        yield return (GraphicsValues, null, nameof(ShowOpenXrMaxFps));
+        yield return (MaxFpsChanged, nameof(KeepDesktopMaxFps), null);
         yield return (AccessTools.Method(typeof(GuiScreen), "RenderToDefaultFramebuffer", [typeof(float)]), nameof(RenderOwner), null);
         yield return (AccessTools.Method(typeof(GuiScreen), "Dispose", []), nameof(CloseOwner), null);
         yield return (AccessTools.Method(Escape, "OnRenderGUI", [typeof(float)]), nameof(RenderOwner), null);
@@ -79,6 +86,23 @@ internal static class MenuSettingsConsumerPatches
         if (enabled?.Invoke() == true) OptionsSettingsOwner.RenderHost(__instance);
     }
     private static void CloseOwner(object __instance) => OptionsSettingsOwner.CloseHost(__instance);
+
+    private static void ShowOpenXrMaxFps(GuiComposer ___composer)
+    {
+        if (enabled?.Invoke() == true && OpenXrConsumerPatches.OpenXrRunning && ClientSettings.ShowMoreGfxOptions)
+            SetUnlimited(___composer);
+    }
+
+    private static bool KeepDesktopMaxFps(GuiComposer ___composer, ref bool __result)
+    {
+        if (enabled?.Invoke() != true || !OpenXrConsumerPatches.OpenXrRunning) return true;
+        SetUnlimited(___composer);
+        __result = true;
+        return false;
+    }
+
+    private static void SetUnlimited(GuiComposer composer) =>
+        composer.GetSlider("maxFpsSlider").SetValues(UnlimitedMaxFps, 15, UnlimitedMaxFps, 1);
 
     // The game's dropdown accepts an unchecked selected index and later indexes Names with it.
     // Normalize only reads made by its Graphics page, including the post-compose refresh;

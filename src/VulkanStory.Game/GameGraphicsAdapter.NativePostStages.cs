@@ -46,6 +46,7 @@ internal sealed partial class GameGraphicsAdapter
     internal void RenderBloomPost(int scene, int glow)
     {
         if (!GameFrameBindings.RenderBloom(platform!)) return;
+        using var gpuSection = BeginOpenXrPostGpuSection("xr_post_bloom");
 
         List<FrameBufferRef> buffers = platform!.FrameBuffers;
         ShaderProgramFindbright findbright = ShaderPrograms.Findbright;
@@ -131,9 +132,14 @@ internal sealed partial class GameGraphicsAdapter
         new[]
         {
             "invFrameSizeIn", "maxGodRaySamples", "sunPosScreenIn", "sunPos3dIn",
-            "playerViewVector", "dusk", "iGlobalTimeIn",
+            "playerViewVector", "dusk", "iGlobalTimeIn", "useRayMask", "outerRing",
         },
-        new[] { "inputTexture", "glowParts" });
+        new[] { "inputTexture", "glowParts", "rayMask" });
+
+    private static readonly ulong godRayCoverageFrame = HeadlessHarnessOptions.KeepWindowHidden &&
+        HeadlessHarnessOptions.Stereo && ulong.TryParse(Environment.GetEnvironmentVariable(
+            "VULKANSTORY_HEADLESS_GOD_RAY_COVERAGE_FRAME"), out ulong selectedFrame) ? selectedFrame : 0;
+    private object? godRayCoverageLeft, godRayCoverageRight;
 
     /// <summary>
     /// God rays, drawn natively into the half-resolution target. The OpenGL body
@@ -153,13 +159,17 @@ internal sealed partial class GameGraphicsAdapter
     internal void RenderGodRaysPost(int scene, int glow, bool requirePipeline = false)
     {
         if (!GameFrameBindings.RenderGodRays(platform!)) return;
+        // The pre-reconstruction path already measures this draw and its composite together.
+        using var gpuSection = requirePipeline ? default : BeginOpenXrPostGpuSection("xr_post_god_rays");
+        var renderer = RequireDevice();
+        bool stereo = !requirePipeline && renderer.TerrainEyeIndex is 0 or 1;
 
         List<FrameBufferRef> buffers = platform!.FrameBuffers;
         ShaderProgramGodrays godrays = ShaderPrograms.Godrays;
         FrameBufferRef? target = NativePostTarget(buffers, GodRaysIndex);
         if (!NativeProgramUsable(godrays) || target == null)
         {
-            if (requirePipeline)
+            if (requirePipeline || stereo)
                 throw new InvalidOperationException("Required scene god-ray shader or target is unavailable.");
             LegacyGodRays(scene, glow, requirePipeline);
             return;
@@ -169,40 +179,86 @@ internal sealed partial class GameGraphicsAdapter
             NativeStandardBlend(), depthTest: false, depthWrite: false, CompareOp.Less);
         if (pipeline == null)
         {
+            if (stereo)
+                throw new InvalidOperationException("The native stereo god-ray pipeline is unavailable.");
             LegacyGodRays(scene, glow, requirePipeline);
             return;
         }
 
         FrameBufferRef postTarget = buffers[FindBrightIndex];
         FrameBufferRef inputTarget = requirePipeline ? buffers[PrimaryIndex] : postTarget;
+        var outerRing = stereo && postSettings!.Settings.OpenXrFoveatedGodRays
+            ? renderer.XrOuterRingForEffect(target.FboId) : default;
+        if (outerRing.Z > 0 && !nativeGodRays.Uniforms[8].IsPresent)
+            throw new InvalidOperationException("OpenXR god-ray foveation requires the matching native shader pack.");
+        int mask = 0;
+        if (stereo)
+        {
+            if (!nativeGodRays.Samplers[2].IsPresent || !nativeGodRays.Uniforms[7].IsPresent)
+                throw new InvalidOperationException("Stereo god rays require the matching native shader pack.");
+            mask = renderer.BuildGodRayMask(scene, glow);
+        }
         bool drawn = false;
+        float globalTime = 0;
         try
         {
-            if (BeginNativePostPass("Post/" + GodRaysIndex, target.FboId, new[] { scene, glow }, transient: false))
+            if (BeginNativePostPass("Post/" + GodRaysIndex, target.FboId,
+                    stereo ? [scene, glow, mask] : [scene, glow], transient: false))
             {
-                // Describe the sampled scene grid, rather than the half-resolution output.
-                RequireDevice().WriteNative(pipeline, nativeGodRays.Uniforms[0],
-                    1f / inputTarget.Width, 1f / inputTarget.Height);
-                RequireDevice().WriteNative(pipeline, nativeGodRays.Uniforms[1], GodRaysSampleLimit);
-                WriteNativeVec3(pipeline, nativeGodRays.Uniforms[2], PostUniforms.SunPositionScreen);
-                WriteNativeVec3(pipeline, nativeGodRays.Uniforms[3], PostUniforms.LightPosition3D);
-                WriteNativeVec3(pipeline, nativeGodRays.Uniforms[4], PostUniforms.PlayerViewVector);
-                RequireDevice().WriteNative(pipeline, nativeGodRays.Uniforms[5], PostUniforms.Dusk);
-                RequireDevice().WriteNative(pipeline, nativeGodRays.Uniforms[6], (float)platform!.EllapsedMs / 1000f);
-                drawn = RequireDevice().DrawNativeFullscreen(pipeline, new[]
+                globalTime = (float)platform!.EllapsedMs / 1000f;
+                WriteGodRayUniforms(renderer, pipeline, inputTarget, stereo, nativeGodRays.Uniforms, globalTime, outerRing);
+                drawn = renderer.DrawNativeFullscreen(pipeline, new[]
                 {
                     new NativeTexture(nativeGodRays.Samplers[0], scene),
                     new NativeTexture(nativeGodRays.Samplers[1], glow),
-                }, requirePipeline);
+                    new NativeTexture(nativeGodRays.Samplers[2], stereo ? mask : glow),
+                }, requirePipeline || stereo);
             }
         }
         finally
         {
-            RequireDevice().EndNativePass();
+            renderer.EndNativePass();
             Viewport(postTarget.Width, postTarget.Height);
         }
-        if (requirePipeline && !drawn)
-            throw new InvalidOperationException("Required scene god-ray pass did not draw: " + RequireDevice().NativeDrawRefusal);
+        if (!drawn && (requirePipeline || stereo))
+            throw new InvalidOperationException("Required native god-ray pass did not draw: " + renderer.NativeDrawRefusal);
+        if (stereo && godRayCoverageFrame != 0 && renderer.LatencyFrameId == godRayCoverageFrame &&
+            HeadlessHarnessOptions.FrameDirectory is { } directory)
+        {
+            ref object? eye = ref (renderer.TerrainEyeIndex == 0 ? ref godRayCoverageLeft : ref godRayCoverageRight);
+            if (eye != null) return;
+            eye = renderer.CaptureGodRayCoverage(godrays.ProgramId, target.FboId, target.ColorTextureIds[0],
+                scene, glow, mask, target.Width, target.Height,
+                probe => WriteGodRayUniforms(renderer, probe, inputTarget, true,
+                    Array.ConvertAll(nativeGodRays.UniformNames, probe.Uniform), globalTime, outerRing));
+            if (godRayCoverageLeft != null && godRayCoverageRight != null)
+            {
+                System.IO.Directory.CreateDirectory(directory);
+                System.IO.File.WriteAllText(System.IO.Path.Combine(directory, "god-ray-coverage.json"),
+                    System.Text.Json.JsonSerializer.Serialize(new
+                    {
+                        deviceFrame = godRayCoverageFrame,
+                        sampleCap = GodRaysSampleLimit,
+                        taps = "actual glow fetches, including the seed",
+                        eyes = new[] { godRayCoverageLeft, godRayCoverageRight },
+                    }, new System.Text.Json.JsonSerializerOptions { WriteIndented = true }));
+            }
+        }
+    }
+
+    private void WriteGodRayUniforms(VulkanDevice renderer, NativePipeline pipeline, FrameBufferRef inputTarget,
+        bool masked, NativeUniform[] uniforms, float globalTime, System.Numerics.Vector4 outerRing)
+    {
+        // Describe the sampled scene grid, rather than the half-resolution output.
+        renderer.WriteNative(pipeline, uniforms[0], 1f / inputTarget.Width, 1f / inputTarget.Height);
+        renderer.WriteNative(pipeline, uniforms[1], GodRaysSampleLimit);
+        WriteNativeVec3(pipeline, uniforms[2], PostUniforms.SunPositionScreen);
+        WriteNativeVec3(pipeline, uniforms[3], PostUniforms.LightPosition3D);
+        WriteNativeVec3(pipeline, uniforms[4], PostUniforms.PlayerViewVector);
+        renderer.WriteNative(pipeline, uniforms[5], PostUniforms.Dusk);
+        renderer.WriteNative(pipeline, uniforms[6], globalTime);
+        renderer.WriteNative(pipeline, uniforms[7], masked ? 1 : 0);
+        renderer.WriteNative(pipeline, uniforms[8], outerRing.X, outerRing.Y, outerRing.Z, outerRing.W);
     }
 
     // -------------------------------------------------------- pass 8: FXAA luma or blit
@@ -223,6 +279,7 @@ internal sealed partial class GameGraphicsAdapter
     /// </summary>
     internal void RenderLumaPost(int scene)
     {
+        using var gpuSection = BeginOpenXrPostGpuSection("xr_post_luma");
         List<FrameBufferRef> buffers = platform!.FrameBuffers;
         FrameBufferRef? target = NativePostTarget(buffers, LumaIndex);
         FrameBufferRef? primary = NativePostTarget(buffers, PrimaryIndex);

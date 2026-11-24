@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Numerics;
 using System.Runtime.InteropServices;
 using System.Text;
@@ -18,6 +19,14 @@ internal readonly record struct OpenXrEyeView(Vector3 Position, Quaternion Orien
 // and finished colour; game types and Harmony never enter the runtime.
 internal sealed unsafe class OpenXrRuntime : XrRuntime
 {
+    private const string EyeGazeExtension = "XR_EXT_eye_gaze_interaction";
+    private readonly bool gazeRequested;
+    private bool gazeExtensionEnabled, gazeActionsAttached;
+    private ActionSet gazeActionSet;
+    private Silk.NET.OpenXR.Action gazeAction;
+    private Space gazeSpace;
+    private Vector2? leftGaze, rightGaze;
+
     private readonly XR api;
     private Instance instance;
     private KhrVulkanEnable2? vulkan;
@@ -37,15 +46,20 @@ internal sealed unsafe class OpenXrRuntime : XrRuntime
     private bool frameOpen, terminal, lossPending;
     private long displayTime;
     private long previousDisplayTime;
+    private long previousStereoEndFrame;
     private SessionState state;
     private readonly PriorityQueue<Quaternion, (long Time, long Order)> localChanges = new();
     private long localChangeOrder;
 
-    private OpenXrRuntime(XR api) => this.api = api;
-
-    internal static OpenXrRuntime Create()
+    private OpenXrRuntime(XR api, bool gazeRequested)
     {
-        var runtime = new OpenXrRuntime(XR.GetApi());
+        this.api = api;
+        this.gazeRequested = gazeRequested;
+    }
+
+    internal static OpenXrRuntime Create(bool gazeRequested)
+    {
+        var runtime = new OpenXrRuntime(XR.GetApi(), gazeRequested);
         try { runtime.CreateInstance(); return runtime; }
         catch { runtime.Dispose(); throw; }
     }
@@ -57,21 +71,37 @@ internal sealed unsafe class OpenXrRuntime : XrRuntime
         // renderer diagnostics are requested, so a headset failure identifies its XR object.
         if (!api.IsInstanceExtensionPresent(null, extension))
             throw new NotSupportedException("The active OpenXR runtime does not expose XR_KHR_vulkan_enable2.");
+        gazeExtensionEnabled = gazeRequested && api.IsInstanceExtensionPresent(null, EyeGazeExtension);
         nint name = SilkMarshal.StringToPtr(extension);
+        nint gazeName = 0;
         try
         {
-            byte* extensionName = (byte*)name;
+            if (gazeExtensionEnabled) gazeName = SilkMarshal.StringToPtr(EyeGazeExtension);
+            byte** names = stackalloc byte*[2];
+            names[0] = (byte*)name;
+            names[1] = (byte*)gazeName;
             var info = new InstanceCreateInfo { Type = StructureType.InstanceCreateInfo,
-                EnabledExtensionCount = 1, EnabledExtensionNames = &extensionName };
+                EnabledExtensionCount = gazeExtensionEnabled ? 2u : 1u, EnabledExtensionNames = names };
             Encoding.UTF8.GetBytes("VulkanStory", new Span<byte>(info.ApplicationInfo.ApplicationName, 128));
             Encoding.UTF8.GetBytes("VulkanStory", new Span<byte>(info.ApplicationInfo.EngineName, 128));
             info.ApplicationInfo.ApiVersion = 1ul << 48; // OpenXR 1.0, including the Vulkan enable2 extension.
             Instance created;
-            Check(api.CreateInstance(&info, &created), "xrCreateInstance");
+            Result result = api.CreateInstance(&info, &created);
+            if (gazeExtensionEnabled && result == Result.ErrorExtensionNotPresent)
+            {
+                gazeExtensionEnabled = false;
+                info.EnabledExtensionCount = 1;
+                result = api.CreateInstance(&info, &created);
+            }
+            Check(result, "xrCreateInstance");
             instance = created;
             api.CurrentInstance = instance;
         }
-        finally { SilkMarshal.Free(name); }
+        finally
+        {
+            if (gazeName != 0) SilkMarshal.Free(gazeName);
+            SilkMarshal.Free(name);
+        }
         var properties = new InstanceProperties { Type = StructureType.InstanceProperties };
         Check(api.GetInstanceProperties(instance, &properties), "xrGetInstanceProperties");
         RuntimeName = Marshal.PtrToStringUTF8((nint)properties.RuntimeName) ?? "OpenXR";
@@ -159,7 +189,57 @@ internal sealed unsafe class OpenXrRuntime : XrRuntime
         space = local;
         CreateSwapchains();
         Status = RuntimeName + ": session created; waiting for headset readiness.";
+        if (gazeRequested)
+        {
+            gazeActionsAttached = gazeExtensionEnabled && TryAttachGazeActions();
+            Console.WriteLine("[VulkanStory] OpenXR eye gaze capability: " + (gazeActionsAttached ? "available" : "unavailable"));
+            if (lossPending && !terminal) StopForLoss("session loss pending");
+        }
     }
+
+    private bool TryAttachGazeActions()
+    {
+        var gazeProperties = new SystemEyeGazeInteractionPropertiesEXT
+            { Type = StructureType.SystemEyeGazeInteractionPropertiesExt };
+        var properties = new SystemProperties { Type = StructureType.SystemProperties, Next = &gazeProperties };
+        if (!GazeCallSucceeded(api.GetSystemProperties(instance, system, &properties)) ||
+            gazeProperties.SupportsEyeGazeInteraction == 0) return false;
+
+        var setInfo = new ActionSetCreateInfo { Type = StructureType.ActionSetCreateInfo };
+        "eye_gaze"u8.CopyTo(new Span<byte>(setInfo.ActionSetName, 64));
+        "Eye gaze"u8.CopyTo(new Span<byte>(setInfo.LocalizedActionSetName, 128));
+        ActionSet actionSet;
+        if (!GazeCallSucceeded(api.CreateActionSet(instance, &setInfo, &actionSet))) return false;
+        gazeActionSet = actionSet;
+
+        var actionInfo = new ActionCreateInfo { Type = StructureType.ActionCreateInfo, ActionType = ActionType.PoseInput };
+        "gaze_pose"u8.CopyTo(new Span<byte>(actionInfo.ActionName, 64));
+        "Gaze pose"u8.CopyTo(new Span<byte>(actionInfo.LocalizedActionName, 128));
+        Silk.NET.OpenXR.Action action;
+        if (!GazeCallSucceeded(api.CreateAction(actionSet, &actionInfo, &action))) return false;
+        gazeAction = action;
+
+        ulong profile, path;
+        if (!GazeCallSucceeded(api.StringToPath(instance, "/interaction_profiles/ext/eye_gaze_interaction", &profile)) ||
+            !GazeCallSucceeded(api.StringToPath(instance, "/user/eyes_ext/input/gaze_ext/pose", &path))) return false;
+        var binding = new ActionSuggestedBinding { Action = action, Binding = path };
+        var bindings = new InteractionProfileSuggestedBinding { Type = StructureType.InteractionProfileSuggestedBinding,
+            InteractionProfile = profile, CountSuggestedBindings = 1, SuggestedBindings = &binding };
+        if (!GazeCallSucceeded(api.SuggestInteractionProfileBinding(instance, &bindings))) return false;
+
+        var spaceInfo = new ActionSpaceCreateInfo { Type = StructureType.ActionSpaceCreateInfo, Action = action,
+            PoseInActionSpace = new Posef { Orientation = new Quaternionf { W = 1 } } };
+        Space actionSpace;
+        Result created = api.CreateActionSpace(session, &spaceInfo, &actionSpace);
+        // A pending-loss success still creates an owned space.
+        if (created is Result.Success or Result.SessionLossPending) gazeSpace = actionSpace;
+        if (!GazeCallSucceeded(created)) return false;
+        var attach = new SessionActionSetsAttachInfo { Type = StructureType.SessionActionSetsAttachInfo,
+            CountActionSets = 1, ActionSets = &actionSet };
+        return GazeCallSucceeded(api.AttachSessionActionSets(session, &attach));
+    }
+
+    private bool GazeCallSucceeded(Result result) => !Lost(result) && result == Result.Success;
 
     private void CreateSwapchains()
     {
@@ -248,6 +328,7 @@ internal sealed unsafe class OpenXrRuntime : XrRuntime
             var change = (EventDataSessionStateChanged*)&buffer;
             if (change->Session.Handle != session.Handle) continue;
             state = change->State;
+            if (state != SessionState.Focused) leftGaze = rightGaze = null;
             if (state == SessionState.Ready && !Running)
             {
                 var begin = new SessionBeginInfo { Type = StructureType.SessionBeginInfo,
@@ -279,19 +360,49 @@ internal sealed unsafe class OpenXrRuntime : XrRuntime
         }
     }
 
+    internal XrFramePacing? Pacing { get; } = string.IsNullOrEmpty(XrFramePacing.OutputPath) ? null : new();
+
     internal override void BeginFrame()
     {
         if (frameOpen) throw new InvalidOperationException("The previous OpenXR frame has not ended.");
+        leftGaze = rightGaze = null;
+        var pacing = Pacing;
+        if (pacing is not null) pacing.Sample = default;
+        WorldSubmittedThisFrame = false;
+        if (ProfileTimedRun)
+        {
+            WaitFrameTicks = null;
+            ResetCallTimings();
+        }
         ShouldRender = false;
         FrameDeltaSeconds = null;
+        long stereoEndFrame = previousStereoEndFrame;
+        previousStereoEndFrame = 0;
         if (!Running || terminal) return;
         var wait = new FrameWaitInfo { Type = StructureType.FrameWaitInfo };
         var frame = new FrameState { Type = StructureType.FrameState };
-        Result result = api.WaitFrame(session, &wait, &frame);
+        long waitEnter = ProfileTimedRun || pacing is not null ? Stopwatch.GetTimestamp() : 0;
+        var result = api.WaitFrame(session, &wait, &frame);
+        long waitExit = waitEnter != 0 ? Stopwatch.GetTimestamp() : 0;
+        if (ProfileTimedRun) WaitFrameTicks = waitExit - waitEnter;
+        if (pacing is not null)
+        {
+            pacing.Sample.WaitEnter = waitEnter;
+            pacing.Sample.WaitExit = waitExit;
+            pacing.Sample.PredictedDisplayTime = frame.PredictedDisplayTime;
+            pacing.Sample.PredictedDisplayPeriod = frame.PredictedDisplayPeriod;
+        }
+        if (stereoEndFrame != 0)
+            RecordCallDuration(XrProfileCall.StereoEndFrameToNextWait, waitEnter - stereoEndFrame);
         if (Lost(result)) return;
         Check(result, "xrWaitFrame");
         var begin = new FrameBeginInfo { Type = StructureType.FrameBeginInfo };
-        lock (context!.QueueLock) result = api.BeginFrame(session, &begin);
+        lock (context!.QueueLock)
+        {
+            if (pacing is not null) pacing.Sample.BeginEnter = Stopwatch.GetTimestamp();
+            result = api.BeginFrame(session, &begin);
+            if (pacing is not null) pacing.Sample.BeginExit = Stopwatch.GetTimestamp();
+        }
         if (Lost(result)) return;
         Check(result, "xrBeginFrame");
         frameOpen = true;
@@ -331,7 +442,9 @@ internal sealed unsafe class OpenXrRuntime : XrRuntime
         {
             var acquire = new SwapchainImageAcquireInfo { Type = StructureType.SwapchainImageAcquireInfo };
             uint index;
+            long acquireStart = ProfileTimedRun ? Stopwatch.GetTimestamp() : 0;
             lock (context.QueueLock) result = api.AcquireSwapchainImage(swapchains[eye], &acquire, &index);
+            if (ProfileTimedRun) RecordCallTiming(XrProfileCall.xrAcquireSwapchainImage, acquireStart);
             if (Lost(result)) return;
             Check(result, "xrAcquireSwapchainImage");
             acquired[eye] = index; imageHeld[eye] = true;
@@ -340,8 +453,75 @@ internal sealed unsafe class OpenXrRuntime : XrRuntime
             if (lossPending) return;
             if (!WaitForImage(eye) || lossPending) return;
         }
+        SampleEyeGaze();
+        if (terminal || lossPending) return;
         ShouldRender = true;
         FrameStatus = "Eye images acquired and ready.";
+    }
+
+    private void SampleEyeGaze()
+    {
+        if (!gazeActionsAttached || state != SessionState.Focused) return;
+        var activeSet = new ActiveActionSet { ActionSet = gazeActionSet };
+        var sync = new ActionsSyncInfo { Type = StructureType.ActionsSyncInfo, CountActiveActionSets = 1,
+            ActiveActionSets = &activeSet };
+        if (!GazeCallSucceeded(api.SyncAction(session, &sync))) return;
+        var get = new ActionStateGetInfo { Type = StructureType.ActionStateGetInfo, Action = gazeAction };
+        var pose = new ActionStatePose { Type = StructureType.ActionStatePose };
+        if (!GazeCallSucceeded(api.GetActionStatePose(session, &get, &pose)) || pose.IsActive == 0) return;
+
+        var location = new SpaceLocation { Type = StructureType.SpaceLocation };
+        if (!GazeCallSucceeded(api.LocateSpace(gazeSpace, space, displayTime, &location))) return;
+        const SpaceLocationFlags tracked = SpaceLocationFlags.OrientationValidBit | SpaceLocationFlags.OrientationTrackedBit;
+        if ((location.LocationFlags & tracked) != tracked ||
+            !TryGetUnitRotation(location.Pose.Orientation, out var orientation)) return;
+
+        // The extension supplies a combined ray, not fixation depth. Project its
+        // direction at infinity instead of inventing a depth-dependent stereo offset.
+        Vector3 direction = Vector3.Transform(-Vector3.UnitZ, orientation);
+        leftGaze = ProjectGaze(direction, views[0]);
+        rightGaze = ProjectGaze(direction, views[1]);
+    }
+
+    private static Vector2? ProjectGaze(Vector3 direction, View view)
+    {
+        if (!TryGetUnitRotation(view.Pose.Orientation, out var orientation)) return null;
+        Vector3 ray = Vector3.Transform(direction, Quaternion.Conjugate(orientation));
+        if (!float.IsFinite(ray.Z) || ray.Z >= -1e-6f) return null;
+        double x = ray.X / -(double)ray.Z, y = ray.Y / -(double)ray.Z;
+        double left = FrustumTangent(view.Fov.AngleLeft), right = FrustumTangent(view.Fov.AngleRight);
+        double bottom = FrustumTangent(view.Fov.AngleDown), top = FrustumTangent(view.Fov.AngleUp);
+        if (!(left < right && bottom < top) || !double.IsFinite(x) || !double.IsFinite(y) ||
+            x < left || x > right || y < bottom || y > top) return null;
+
+        // OpenXR +Y is up; submitted-eye Vulkan raster UV increases downward.
+        // The GL-style source render has the opposite Y before the XR blit flips it.
+        return new Vector2((float)((x - left) / (right - left)), (float)((top - y) / (top - bottom)));
+    }
+
+    private static double FrustumTangent(float angle) =>
+        Math.Abs(angle) < Math.PI / 2 ? Math.Tan(angle) : double.NaN;
+
+    private static bool TryGetUnitRotation(Quaternionf value, out Quaternion rotation)
+    {
+        rotation = new Quaternion(value.X, value.Y, value.Z, value.W);
+        float error = Math.Abs(rotation.LengthSquared() - 1f);
+        if (!(error <= 0.01f)) return false;
+        rotation = Quaternion.Normalize(rotation);
+        return true;
+    }
+
+    internal override bool HasEyeTracking => gazeActionsAttached;
+
+    internal override bool TryGetEyeGaze(int eye, out Vector2 uv)
+    {
+        uv = default;
+        if (!frameOpen || !Running || !ShouldRender || terminal || lossPending || state != SessionState.Focused)
+            return false;
+        Vector2? gaze = eye switch { 0 => leftGaze, 1 => rightGaze, _ => null };
+        if (gaze is not Vector2 current) return false;
+        uv = current;
+        return true;
     }
 
     internal override (int Width, int Height) EyeExtent(int eye) => eyeExtents[eye];
@@ -357,7 +537,9 @@ internal sealed unsafe class OpenXrRuntime : XrRuntime
     private bool WaitForImage(int eye)
     {
         var wait = new SwapchainImageWaitInfo { Type = StructureType.SwapchainImageWaitInfo, Timeout = long.MaxValue };
+        long waitStart = ProfileTimedRun ? Stopwatch.GetTimestamp() : 0;
         Result result = api.WaitSwapchainImage(swapchains[eye], &wait);
+        if (ProfileTimedRun) RecordCallTiming(XrProfileCall.xrWaitSwapchainImage, waitStart);
         if (Lost(result)) return false;
         // XR_TIMEOUT_EXPIRED is positive; XR_SUCCEEDED alone does not grant image access.
         if (result == Result.TimeoutExpired) throw new TimeoutException("The infinite OpenXR image wait expired; image ownership is retained.");
@@ -372,15 +554,17 @@ internal sealed unsafe class OpenXrRuntime : XrRuntime
     internal override void SuppressFrame(string? reason)
     {
         if (terminal || lossPending) return;
+        leftGaze = rightGaze = null;
         ShouldRender = false;
         FrameStatus = reason ?? "Scene transition/loading hold; submitting no scene layer.";
     }
 
     // Called after the renderer has submitted both copies to the binding's graphics
     // queue. xrEndFrame shares that queue's external-synchronization lock.
-    internal override void EndFrame()
+    internal override void EndFrame(FrameTimeline? submittedTimeline = null, ulong submittedValue = 0)
     {
         if (!frameOpen) return;
+        leftGaze = rightGaze = null;
         if (terminal) { ClearFrame(); return; }
         for (int eye = 0; eye < 2; eye++)
         {
@@ -388,7 +572,9 @@ internal sealed unsafe class OpenXrRuntime : XrRuntime
             if (!imageReady[eye] && !WaitForImage(eye)) { ClearFrame(); return; }
             var release = new SwapchainImageReleaseInfo { Type = StructureType.SwapchainImageReleaseInfo };
             Result released;
+            long releaseStart = ProfileTimedRun ? Stopwatch.GetTimestamp() : 0;
             lock (context!.QueueLock) released = api.ReleaseSwapchainImage(swapchains[eye], &release);
+            if (ProfileTimedRun) RecordCallTiming(XrProfileCall.xrReleaseSwapchainImage, releaseStart);
             if (!Lost(released)) Check(released, "xrReleaseSwapchainImage");
             imageHeld[eye] = false;
             imageReady[eye] = false;
@@ -410,13 +596,58 @@ internal sealed unsafe class OpenXrRuntime : XrRuntime
         var end = new FrameEndInfo { Type = StructureType.FrameEndInfo, DisplayTime = displayTime,
             EnvironmentBlendMode = EnvironmentBlendMode.Opaque,
             LayerCount = submitWorld ? 1u : 0u, Layers = submitWorld ? &layer : null };
+        var pacing = Pacing;
+        long endStart = ProfileTimedRun || pacing is not null ? Stopwatch.GetTimestamp() : 0;
+        if (pacing is not null) pacing.Sample.EndWithLockEnter = endStart;
         Result ended;
-        lock (context!.QueueLock) ended = api.EndFrame(session, &end);
+        if (submitWorld && submittedTimeline is not null)
+            ended = EndFrameWithTimelineSample(&end, submittedTimeline, submittedValue);
+        else
+            lock (context!.QueueLock) ended = EndFrameNative(&end);
+        if (pacing is not null) pacing.Sample.EndWithLockExit = Stopwatch.GetTimestamp();
+        if (ProfileTimedRun) RecordCallTiming(XrProfileCall.xrEndFrame, endStart);
         if (!Lost(ended)) Check(ended, "xrEndFrame");
         if (lossPending && !terminal) StopForLoss("session loss pending");
         if (!terminal && submitWorld)
+        {
             FrameStatus = "Stereo scene submitted.";
+            WorldSubmittedThisFrame = ended == Result.Success;
+        }
         ClearFrame();
+        if (ProfileEndFrameDetail && WorldSubmittedThisFrame)
+            previousStereoEndFrame = Stopwatch.GetTimestamp();
+    }
+
+    private Result EndFrameWithTimelineSample(FrameEndInfo* end, FrameTimeline timeline, ulong submittedValue)
+    {
+        Result result;
+        bool completeAtEntry, completeAtExit;
+        long lockStart = Stopwatch.GetTimestamp();
+        long lockTicks, nativeTicks;
+        lock (context!.QueueLock)
+        {
+            lockTicks = Stopwatch.GetTimestamp() - lockStart;
+            completeAtEntry = timeline.FrameCompleted >= submittedValue;
+            long nativeStart = Stopwatch.GetTimestamp();
+            result = EndFrameNative(end);
+            nativeTicks = Stopwatch.GetTimestamp() - nativeStart;
+            completeAtExit = completeAtEntry || timeline.FrameCompleted >= submittedValue;
+        }
+        RecordCallDuration(XrProfileCall.EndFrameQueueLock, lockTicks);
+        RecordCallDuration(XrProfileCall.EndFrameNative, nativeTicks);
+        RecordCallDuration(completeAtEntry ? XrProfileCall.EndFrameGpuCompleteAtEntry
+            : completeAtExit ? XrProfileCall.EndFrameGpuCompletedBetweenSamples
+            : XrProfileCall.EndFrameGpuPendingAtExit, nativeTicks);
+        return result;
+    }
+
+    private Result EndFrameNative(FrameEndInfo* end)
+    {
+        var pacing = Pacing;
+        if (pacing is not null) pacing.Sample.EndEnter = Stopwatch.GetTimestamp();
+        var result = api.EndFrame(session, end);
+        if (pacing is not null) pacing.Sample.EndExit = Stopwatch.GetTimestamp();
+        return result;
     }
 
     private void ClearFrame()
@@ -441,8 +672,16 @@ internal sealed unsafe class OpenXrRuntime : XrRuntime
         // images must not be destroyed while our submitted copy commands reference them.
         if (frameOpen) { ShouldRender = false; EndFrame(); }
         DestroySwapchains();
+        if (gazeSpace.Handle != 0) { CheckDestroy(api.DestroySpace(gazeSpace), "xrDestroySpace"); gazeSpace = default; }
         if (space.Handle != 0) { CheckDestroy(api.DestroySpace(space), "xrDestroySpace"); space = default; }
         if (session.Handle != 0) { CheckDestroy(api.DestroySession(session), "xrDestroySession"); session = default; }
+        // Destroying the set also destroys its action.
+        if (gazeActionSet.Handle != 0)
+        {
+            CheckDestroy(api.DestroyActionSet(gazeActionSet), "xrDestroyActionSet");
+            gazeActionSet = default;
+            gazeAction = default;
+        }
         vulkan?.Dispose(); vulkan = null;
         if (instance.Handle != 0) { CheckDestroy(api.DestroyInstance(instance), "xrDestroyInstance"); instance = default; }
         api.Dispose();
@@ -472,6 +711,7 @@ internal sealed unsafe class OpenXrRuntime : XrRuntime
     private void StopForLoss(string reason)
     {
         terminal = true; Running = ShouldRender = false;
+        leftGaze = rightGaze = null;
         previousDisplayTime = 0;
         FrameDeltaSeconds = null;
         FrameStatus = "";

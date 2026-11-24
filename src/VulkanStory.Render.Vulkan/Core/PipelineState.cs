@@ -151,7 +151,7 @@ internal sealed class Interner<T> where T : notnull
 /// <summary>The attachment formats a pipeline renders into.</summary>
 internal sealed class RenderTargetFormats : IEquatable<RenderTargetFormats>
 {
-    /// <summary>Ordered color attachment formats included in rendering/pipeline compatibility.</summary>
+    /// <summary>Ordered color attachment formats included in rendering/pipeline compatibility. Read-only after construction.</summary>
     public Format[] ColorFormats { get; }
     /// <summary>Depth attachment format included in rendering/pipeline compatibility.</summary>
     public Format DepthFormat { get; }
@@ -168,15 +168,17 @@ internal sealed class RenderTargetFormats : IEquatable<RenderTargetFormats>
     }
 
     /// <inheritdoc/>
-    public bool Equals(RenderTargetFormats? other)
+    public bool Equals(RenderTargetFormats? other) =>
+        other is not null && Matches(other.ColorFormats, other.DepthFormat, other.StencilFormat, other.Samples);
+
+    internal bool Matches(ReadOnlySpan<Format> colors, Format depth, Format stencil, SampleCountFlags samples)
     {
-        if (other is null) return false;
-        if (DepthFormat != other.DepthFormat || StencilFormat != other.StencilFormat || Samples != other.Samples) return false;
-        if (ColorFormats.Length != other.ColorFormats.Length) return false;
+        if (DepthFormat != depth || StencilFormat != stencil || Samples != samples) return false;
+        if (ColorFormats.Length != colors.Length) return false;
 
         for (int i = 0; i < ColorFormats.Length; i++)
         {
-            if (ColorFormats[i] != other.ColorFormats[i]) return false;
+            if (ColorFormats[i] != colors[i]) return false;
         }
         return true;
     }
@@ -388,7 +390,7 @@ internal sealed class DynamicStateCache
             if (_last.StencilCompareMask != next.StencilCompareMask) dirty |= DynamicStateDirty.StencilCompareMask;
             if (_last.StencilWriteMask != next.StencilWriteMask) dirty |= DynamicStateDirty.StencilWriteMask;
             if (_last.StencilReference != next.StencilReference) dirty |= DynamicStateDirty.StencilReference;
-            if (!_last.StencilBack.Equals(next.StencilBack))
+            if (!StencilStateKey.Same(_last.StencilBack, next.StencilBack))
                 dirty |= DynamicStateDirty.StencilOp | DynamicStateDirty.StencilCompareMask | DynamicStateDirty.StencilWriteMask | DynamicStateDirty.StencilReference;
             // Bitwise, so a NaN width is not "changed" forever.
             if (BitConverter.SingleToInt32Bits(_last.LineWidth) != BitConverter.SingleToInt32Bits(next.LineWidth))

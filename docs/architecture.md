@@ -302,9 +302,11 @@ OpenXR replays this per-draw world path for each eye, including shadows. Shared
 world updates, animation and particle ticks advance once per logical frame;
 view-dependent visibility and drawing use each eye's pose and projection. The
 second replay uses zero delta time for render callbacks. Each completed raster
-eye is copied into the runtime's image, with headset submission before the desktop
-mirror. Temporal reconstruction, frame generation and vendor latency pacing stay
-inactive in stereo, retaining saved desktop settings. Multiview, shared shadow
+eye is copied into the runtime's image. Successful stereo world submissions skip
+primary desktop presentation; menus and other frames without a submitted stereo
+world layer still present on the desktop. Temporal reconstruction, frame
+generation and vendor latency pacing stay inactive in stereo, retaining saved
+desktop settings. Multiview, shared shadow
 maps, direct XR composition and late pose sampling remain planned. See
 [stereo rendering](rendering.md#stereo-rendering) and the
 [simulated stereo harness](headless-harness.md#simulated-stereo).

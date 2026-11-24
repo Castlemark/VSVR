@@ -38,6 +38,11 @@ internal sealed partial class GameGraphicsAdapter
             { Disposed: false, FboId: not 0, ColorTextureIds.Length: > 0 } target ? target : null;
     private static bool NativeProgramUsable(ShaderProgramBase? program) =>
         program is { LoadError: false, Disposed: false, ProgramId: > 0 };
+    private VulkanDevice.GpuSection BeginOpenXrPostGpuSection(string label)
+    {
+        var renderer = RequireDevice();
+        return renderer.OpenXr != null ? renderer.BeginGpuSection(label) : default;
+    }
     private bool BeginNativePostPass(string name, int framebuffer, int[] reads, bool transient) =>
         RequireDevice().BeginNativePass(new NativePassDescription
         {
@@ -55,17 +60,21 @@ internal sealed partial class GameGraphicsAdapter
         int framebuffer, uint slots, AttachmentBlend[] blend, bool depthTest, bool depthWrite, CompareOp depthCompare) =>
         NativePostPipeline(pass, program.ProgramId, framebuffer, slots, blend, depthTest, depthWrite, depthCompare);
     private NativePipeline? NativePostPipeline(NativeFullscreenPass pass, int program,
-        int framebuffer, uint slots, AttachmentBlend[] blend, bool depthTest, bool depthWrite, CompareOp depthCompare)
+        int framebuffer, uint slots, AttachmentBlend[] blend, bool depthTest, bool depthWrite, CompareOp depthCompare,
+        NativePipelineDescription? reuse = null)
     {
         var renderer = RequireDevice();
         RenderTargetFormats? formats = renderer.NativeTargetFormats(framebuffer, slots);
         if (formats == null) return null;
-        NativePipeline? pipeline = renderer.RequestNativePipeline(new NativePipelineDescription
-        {
-            ProgramId = program, PassName = pass.PassName, Blend = blend,
-            DepthTest = depthTest, DepthWrite = depthWrite, DepthCompare = depthCompare,
-            Cull = CullModeFlags.None, Topology = PrimitiveTopology.TriangleList, Targets = formats,
-        }, out string reason);
+        var request = reuse ?? new NativePipelineDescription();
+        request.ProgramId = program;
+        request.PassName = pass.PassName;
+        request.Blend = blend;
+        request.DepthTest = depthTest;
+        request.DepthWrite = depthWrite;
+        request.DepthCompare = depthCompare;
+        request.Targets = formats;
+        NativePipeline? pipeline = renderer.RequestNativePipeline(request, out string reason, reuseDescription: reuse != null);
         if (pipeline == null)
         {
             if (!pass.Reported) platform!.Logger.Warning("VulkanStory: no native pipeline for '{0}': {1}", pass.PassName, reason);

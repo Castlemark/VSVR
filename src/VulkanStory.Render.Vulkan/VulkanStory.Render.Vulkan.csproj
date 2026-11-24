@@ -25,7 +25,11 @@
     <Compile Include="VulkanDevice.cs" />
     <Compile Include="VulkanDevice.LatencyHost.cs" />
     <Compile Include="VulkanDevice.OpenXr.cs" />
+    <Compile Include="VulkanDevice.XrFoveation.cs" />
+    <Compile Include="Core\VulkanContext.XrFoveation.cs" />
+    <Compile Include="VulkanDevice.GodRayMask.cs" />
     <Compile Include="Vr/XrRuntime.cs" />
+    <Compile Include="Vr/XrFramePacing.cs" />
     <Compile Include="Vr/OpenXrRuntime.cs" />
     <Compile Include="Vr/SimulatedXrRuntime.cs" />
     <Compile Include="VulkanDevice.Binding.cs" />
@@ -84,6 +88,7 @@
     <Compile Include="Core/FramebufferCapture.cs" />
     <Compile Include="Core/GlEnums.cs" />
     <Compile Include="Core/PipelineState.cs" />
+    <Compile Include="Core/StencilStateKey.cs" />
     <Compile Include="Core/VertexLayout.cs" />
     <Compile Include="Core/MeshManager.cs" />
     <Compile Include="Core/MeshUploads.cs" />

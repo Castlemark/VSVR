@@ -1,14 +1,67 @@
+using System.Diagnostics;
 using System.Numerics;
 using VulkanStory.Render.Vulkan.Core;
 using V = Silk.NET.Vulkan;
 
 namespace VulkanStory.Render.Vulkan.Vr;
 
+internal enum XrProfileCall
+{
+    xrAcquireSwapchainImage,
+    xrWaitSwapchainImage,
+    xrReleaseSwapchainImage,
+    xrEndFrame,
+    EndFrameQueueLock,
+    EndFrameNative,
+    EndFrameGpuCompleteAtEntry,
+    EndFrameGpuCompletedBetweenSamples,
+    EndFrameGpuPendingAtExit,
+    StereoEndFrameToNextWait,
+    Count,
+}
+
+internal struct XrCallTiming
+{
+    internal int Calls;
+    internal long TotalTicks, MaxTicks;
+
+    internal void Accumulate(int calls, long totalTicks, long maxTicks)
+    {
+        Calls += calls;
+        TotalTicks += totalTicks;
+        MaxTicks = Math.Max(MaxTicks, maxTicks);
+    }
+}
+
 internal abstract unsafe class XrRuntime : IDisposable
 {
+    internal static readonly bool ProfileTimedRun =
+        Environment.GetEnvironmentVariable("VULKANSTORY_OPENXR_PROFILE") == "1";
+    internal static readonly bool ProfileEndFrameDetail = ProfileTimedRun &&
+        Environment.GetEnvironmentVariable("VULKANSTORY_OPENXR_END_FRAME_DETAIL") == "1";
+    internal static readonly bool TimedValidationRequested =
+        Environment.GetEnvironmentVariable("VULKANSTORY_OPENXR_TIMED_VALIDATION") == "1";
+    internal long? WaitFrameTicks { get; private protected set; }
+    private readonly XrCallTiming[]? callTimings = ProfileTimedRun ? new XrCallTiming[(int)XrProfileCall.Count] : null;
+    internal ReadOnlySpan<XrCallTiming> CallTimings => callTimings;
+
+    private protected void ResetCallTimings()
+    {
+        if (callTimings is not null) Array.Clear(callTimings);
+    }
+
+    private protected void RecordCallTiming(XrProfileCall call, long started) =>
+        RecordCallDuration(call, Stopwatch.GetTimestamp() - started);
+
+    private protected void RecordCallDuration(XrProfileCall call, long ticks)
+    {
+        if (callTimings is null) return;
+        callTimings[(int)call].Accumulate(1, ticks, ticks);
+    }
     internal Quaternion LocalToAnchorRotation { get; private protected set; } = Quaternion.Identity;
     internal bool Running { get; private protected set; }
     internal bool ShouldRender { get; private protected set; }
+    internal bool WorldSubmittedThisFrame { get; private protected set; }
     internal abstract (int Width, int Height) EyeExtent(int eye);
     internal V.Format ColorFormat { get; private protected set; }
     internal V.Format TransferFormat => ColorFormat == V.Format.B8G8R8A8Srgb ? V.Format.B8G8R8A8Unorm : V.Format.R8G8B8A8Unorm;
@@ -47,9 +100,18 @@ internal abstract unsafe class XrRuntime : IDisposable
     internal abstract void PollEvents();
     internal abstract void BeginFrame();
     internal abstract OpenXrEyeView Eye(int eye);
+    internal virtual bool HasEyeTracking => false;
+    // Render-owner query for the current focused renderable frame (0 = left, 1 = right).
+    // UV is normalized submitted-eye raster space (top-left origin), or default on failure.
+    internal virtual bool TryGetEyeGaze(int eye, out Vector2 uv)
+    {
+        uv = default;
+        return false;
+    }
+
     internal abstract V.Image Image(int eye);
     internal abstract void MarkCopied(int eye);
     internal abstract void SuppressFrame(string? reason = null);
-    internal abstract void EndFrame();
+    internal abstract void EndFrame(FrameTimeline? submittedTimeline = null, ulong submittedValue = 0);
     public abstract void Dispose();
 }

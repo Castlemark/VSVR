@@ -341,6 +341,18 @@ extern "C" int __cdecl hostfxr_main_startupinfo(int argc, const wchar_t** argv, 
             log.reset();
             trace("native.startup_hook.bypassed", error.what());
         }
+        std::optional<environment_change> gc_default_marker;
+        std::optional<environment_change> gc_server;
+        try {
+            if (hooks && !environment(L"DOTNET_gcServer") && !environment(L"COMPlus_gcServer")) {
+                gc_default_marker.emplace(L"VULKANSTORY_BOOTSTRAP_GC_DEFAULT", L"1");
+                gc_server.emplace(L"DOTNET_gcServer", L"1");
+            }
+        } catch (const std::exception& error) {
+            gc_server.reset();
+            gc_default_marker.reset();
+            trace("native.gc_default.unavailable", error.what());
+        }
         // The apphost selected this DLL as an app-local host. Supply the installed root
         // to the real hostfxr so framework resolution does not use the game directory.
         trace("native.hostfxr.forward", "Original entry; installed framework root.");

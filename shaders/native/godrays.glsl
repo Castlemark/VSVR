@@ -7,6 +7,10 @@
 #include "frame.glsl"
 #include "specialization.glsl"
 #elif defined(OPTIMUM_FRAGMENT)
+#ifdef GODRAY_COVERAGE_PROBE
+#extension GL_KHR_shader_subgroup_basic : require
+#extension GL_KHR_shader_subgroup_ballot : require
+#endif
 #extension GL_EXT_scalar_block_layout : require
 #extension GL_GOOGLE_include_directive : require
 // Native port of godrays.fsh (the Optimum override in sources/shaders, docs/vulkan.md).
@@ -24,6 +28,7 @@ layout(push_constant, scalar) uniform OptimumDraw
 {
     OPTIMUM_SAMPLER_SLOT(sampler2D, inputTexture);
     OPTIMUM_SAMPLER_SLOT(sampler2D, glowParts);
+    OPTIMUM_SAMPLER_SLOT(sampler2D, rayMask);
 };
 
 layout(set = OPTIMUM_SET_STORAGE, binding = OPTIMUM_BINDING_PROGRAM_RECORD, scalar) uniform OptimumProgram
@@ -37,6 +42,8 @@ layout(set = OPTIMUM_SET_STORAGE, binding = OPTIMUM_BINDING_PROGRAM_RECORD, scal
     int dusk;
 
     int maxGodRaySamples;
+    int useRayMask;
+    vec4 outerRing;
 };
 
 #if defined(OPTIMUM_VERTEX)
@@ -85,6 +92,27 @@ layout(location = 4) in float direction;
 
 layout(location = 0) out vec4 outColor;
 
+#ifdef GODRAY_COVERAGE_PROBE
+layout(location = 1) out vec4 coverage;
+uint rayStatus = 2u; // Survivor unless the stock test rejects it.
+uint laneTaps = 0u, zeroLaneTaps = 0u, groupTaps = 0u, zeroGroupTaps = 0u;
+
+void observeTap(float filteredGlow) {
+    bool realLane = !gl_HelperInvocation;
+    bool zero = filteredGlow == 0.0;
+    uvec4 activeLanes = subgroupBallot(realLane);
+    uvec4 zeroLanes = subgroupBallot(realLane && zero);
+    if (!realLane) return;
+    ++laneTaps;
+    if (zero) ++zeroLaneTaps;
+    // A real lane implies a nonempty ballot. Charge exactly one real lane.
+    if (gl_SubgroupInvocationID == subgroupBallotFindLSB(activeLanes)) {
+        ++groupTaps;
+        if (all(equal(activeLanes, zeroLanes))) ++zeroGroupTaps;
+    }
+}
+#endif
+
 
 // Falloff over distance
 const float decay = 0.9985;
@@ -102,7 +130,47 @@ vec2 clampDeltas(vec2 dtuv) {
 	return dtuv;
 }
 
-vec4 applyGodRays(in vec2 uv, in vec2 nSunPos) {
+float rayMaskPrefix(ivec2 p) {
+    if (any(lessThan(p, ivec2(0)))) return 0.0;
+    return texelFetch(optimumTextures2D[rayMask], p, 0).r;
+}
+
+vec2 rayEnd(vec2 uv, vec2 sdTuv, vec2 ldTuv, int samples) {
+    // The first step is short; subsequent long-step weights are 0..(samples-2)/samples.
+    float n = float(samples);
+    float longWeight = samples > 1 ? (n - 2.0) * (n - 1.0) / (2.0 * n) : 0.0;
+    return uv + (n - longWeight) * sdTuv + longWeight * ldTuv;
+}
+
+bool rayMaskEmpty(vec2 uv, vec2 end) {
+    end = clamp(end, 0.0, 1.0);
+    ivec2 size = textureSize(optimumTextures2D[glowParts], 0);
+    // Monotone UVs keep all taps in this rectangle. Include both bilinear
+    // neighbors and an extra texel on each side for accumulated rounding.
+    ivec2 first = ivec2(floor(min(uv, end) * vec2(size) - 0.5)) - 1;
+    ivec2 last = ivec2(floor(max(uv, end) * vec2(size) - 0.5)) + 2;
+    // The primary glow texture repeats. A wrapped footprint isn't covered by one rectangle.
+#ifdef GODRAY_COVERAGE_PROBE
+    if (first.x < 0 || last.x >= size.x) rayStatus |= 4u;
+    if (first.y < 0 || last.y >= size.y) rayStatus |= 8u;
+#endif
+    if (any(lessThan(first, ivec2(0))) || any(greaterThanEqual(last, size))) return false;
+    ivec2 lo = first / 32;
+    ivec2 hi = last / 32;
+    return rayMaskPrefix(hi) - rayMaskPrefix(ivec2(lo.x - 1, hi.y))
+        - rayMaskPrefix(ivec2(hi.x, lo.y - 1)) + rayMaskPrefix(lo - 1) == 0.0;
+}
+
+vec4 maskedRayTap(vec2 uv) {
+    float glow = textureLod(optimumTextures2D[glowParts], uv, 0.0).g;
+#ifdef GODRAY_COVERAGE_PROBE
+    observeTap(glow);
+#endif
+    if (glow == 0.0) return vec4(0.0);
+    return textureLod(optimumTextures2D[inputTexture], uv, 0.0) * glow;
+}
+
+vec4 applyGodRays(in vec2 uv, in vec2 nSunPos, bool masked) {
 	// Sample weight. Decays as we radiate outwards.
 	float weight = intensity / 23.0 / 1.5;
 
@@ -117,14 +185,69 @@ vec4 applyGodRays(in vec2 uv, in vec2 nSunPos) {
 
 	vec2 dTuv = sdTuv;
 
+    vec2 end = masked ? rayEnd(uv, sdTuv, ldTuv, samples) : uv;
+    if (masked && rayMaskEmpty(uv, end)) {
+#ifdef GODRAY_COVERAGE_PROBE
+        rayStatus = 1u;
+#endif
+        return vec4(0.0);
+    }
 
-	float glow = texture(optimumTextures2D[glowParts], uv).g;
-    vec4 col = texture(optimumTextures2D[inputTexture], uv) * glow;
+	float glow = masked ? textureLod(optimumTextures2D[glowParts], uv, 0.0).g
+        : texture(optimumTextures2D[glowParts], uv).g;
+#ifdef GODRAY_COVERAGE_PROBE
+    observeTap(glow);
+#endif
+    vec4 col;
+    // The masked path samples finite, nonnegative UNORM scene color.
+    if (masked && glow == 0.0)
+        col = vec4(0.0);
+    else
+        col = (masked ? textureLod(optimumTextures2D[inputTexture], uv, 0.0)
+            : texture(optimumTextures2D[inputTexture], uv)) * glow;
 
-    for (float i=0.0; i < samples; i++) {
+    vec2 gazeDelta = (uv - outerRing.xy) * outerRing.zw;
+    vec2 margin = 2.0 * invFrameSizeIn;
+    // Only pair interior taps. The endpoints stay inside the conservative
+    // mask rectangle and no tap in this branch needs clamping or wrapping.
+    if (masked && dot(gazeDelta, gazeDelta) > 1.0 && samples >= 4 &&
+        all(greaterThanEqual(min(uv, end), margin)) &&
+        all(lessThanEqual(max(uv, end), 1.0 - margin))) {
+        uv += sdTuv;
+        col += maskedRayTap(uv) * weight;
+        weight *= decay;
+
+        vec2 deltaIncrease = (ldTuv - sdTuv) / float(samples);
+        vec2 step = sdTuv;
+        int i = 1;
+        // Use the decay-weighted position and combined weight of each pair.
+        // Keep the first loop tap and last loop tap on the original lattice.
+        for (; i + 1 < samples - 1; i += 2) {
+            vec2 first = uv + step;
+            step += deltaIncrease;
+            col += maskedRayTap(first + step * (decay / (1.0 + decay))) * (weight * (1.0 + decay));
+            uv = first + step;
+            step += deltaIncrease;
+            weight *= decay * decay;
+        }
+        for (; i < samples; ++i) {
+            uv += step;
+            col += maskedRayTap(uv) * weight;
+            step += deltaIncrease;
+            weight *= decay;
+        }
+    } else for (float i=0.0; i < samples; i++) {
 		uv.x = clamp(uv.x + dTuv.x, 0, 1);
 		uv.y = clamp(uv.y + dTuv.y, 0, 1);
-        col += texture(optimumTextures2D[inputTexture], uv) * texture(optimumTextures2D[glowParts], uv).g * weight;
+        if (masked) {
+            float tapGlow = textureLod(optimumTextures2D[glowParts], uv, 0.0).g;
+            if (tapGlow != 0.0)
+                col += textureLod(optimumTextures2D[inputTexture], uv, 0.0) * tapGlow * weight;
+#ifdef GODRAY_COVERAGE_PROBE
+            observeTap(tapGlow);
+#endif
+        } else
+            col += texture(optimumTextures2D[inputTexture], uv) * texture(optimumTextures2D[glowParts], uv).g * weight;
         weight *= decay;
 
 		dTuv = mix(sdTuv, ldTuv, i/samples);
@@ -141,9 +264,14 @@ vec4 applyGodRays(in vec2 uv, in vec2 nSunPos) {
 
 void main(void) {
 	vec2 nSunPos = (clamp(sunPosScreen.xy, -10, 10) + 1) / 2;
-	outColor = applyGodRays(texCoord, nSunPos);
+	outColor = applyGodRays(texCoord, nSunPos, useRayMask != 0);
 
 	outColor.a=1;
+#ifdef GODRAY_COVERAGE_PROBE
+    // At most 181 taps per ray, so each pair fits in two bytes.
+    coverage = vec4(rayStatus, laneTaps | (zeroLaneTaps << 8),
+                    groupTaps | (zeroGroupTaps << 8), 0u);
+#endif
 }
 
 #endif

@@ -11,6 +11,10 @@ internal sealed record RendererSettings
     public bool Enabled { get; init; } = true;
     /// <summary>Creates an OpenXR stereo session on the next launch. The first VR path uses ordinary raster rendering.</summary>
     public bool OpenXr { get; init; }
+    /// <summary>Enables eye-tracked or fixed foveation when starting an OpenXR renderer.</summary>
+    public bool OpenXrFoveation { get; init; } = true;
+    /// <summary>Reduces god-ray taps in the outer ring when OpenXR foveation is active.</summary>
+    public bool OpenXrFoveatedGodRays { get; init; } = true;
     /// <summary>Requested ordinary render fraction, normalized to 0.25 through 1; an active SR plan supplies its own scale.</summary>
     public float RenderScale { get; init; } = 1f;
     /// <summary>Requests native TAA when SR does not replace it and session readiness permits it.</summary>

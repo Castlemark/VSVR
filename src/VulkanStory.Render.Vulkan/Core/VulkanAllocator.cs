@@ -139,7 +139,8 @@ internal sealed unsafe class VulkanAllocator : IDisposable
     [MethodImpl(MethodImplOptions.NoInlining)]
     public MemoryAllocation Allocate(
         MemoryRequirements requirements, MemoryPropertyFlags properties, bool linear, string what,
-        MemoryPoolClass poolClass, bool requiresDedicated, Buffer buffer, Image image)
+        MemoryPoolClass poolClass, bool requiresDedicated, Buffer buffer, Image image,
+        MemoryPropertyFlags preferredProperties = 0)
     {
         if (poolClass == MemoryPoolClass.Dedicated)
         {
@@ -153,6 +154,16 @@ internal sealed unsafe class VulkanAllocator : IDisposable
             ObjectDisposedException.ThrowIf(_disposed, this);
             if (poolClass == MemoryPoolClass.ReBar)
                 return AllocateReBarLocked(requirements, properties, linear, what, requiresDedicated, buffer, image);
+
+            if ((properties | preferredProperties) != properties)
+            {
+                Result preferredResult = TryAllocateTypesLocked(requirements, properties | preferredProperties,
+                    Avoided(properties), poolClass, linear, requiresDedicated, buffer, image, out var preferred);
+                if (preferredResult == Result.Success) return preferred;
+                if (preferredResult is not (Result.ErrorFeatureNotPresent or Result.ErrorOutOfDeviceMemory))
+                    throw AllocationFailureLocked(preferredResult, requirements.Size, what);
+                Log?.Invoke($"Vulkan preferred memory flags {preferredProperties} unavailable for {what} ({preferredResult}); trying required flags.");
+            }
 
             Result result = TryAllocateTypesLocked(requirements, properties, Avoided(properties), poolClass,
                 linear, requiresDedicated, buffer, image, out MemoryAllocation allocation);
@@ -465,6 +476,15 @@ internal sealed unsafe class VulkanAllocator : IDisposable
         {
             return _allocations.TryGetValue(allocation.Allocation, out VmaAllocationInfo info) &&
                 (info.MemoryProperties & (uint)MemoryPropertyFlags.DeviceLocalBit) != 0;
+        }
+    }
+
+    internal (uint TypeIndex, MemoryPropertyFlags Flags)? AllocationMemoryType(in MemoryAllocation allocation)
+    {
+        lock (_gate)
+        {
+            return _allocations.TryGetValue(allocation.Allocation, out VmaAllocationInfo info)
+                ? (info.MemoryTypeIndex, (MemoryPropertyFlags)info.MemoryProperties) : null;
         }
     }
 

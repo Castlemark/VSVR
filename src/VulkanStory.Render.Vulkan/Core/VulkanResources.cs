@@ -69,7 +69,7 @@ internal sealed unsafe class VulkanBuffer : IDisposable
 
     /// <summary>A buffer in an explicit pool class; two distinct queue families opt into concurrent sharing.</summary>
     public VulkanBuffer(VulkanContext context, ulong size, BufferUsageFlags usage, MemoryPropertyFlags properties,
-        MemoryPoolClass poolClass, ReadOnlySpan<uint> queueFamilies = default)
+        MemoryPoolClass poolClass, ReadOnlySpan<uint> queueFamilies = default, MemoryPropertyFlags preferredProperties = 0)
     {
         if (queueFamilies.Length > 2)
             throw new ArgumentException("Buffer sharing accepts at most the compute and graphics queue families.", nameof(queueFamilies));
@@ -102,7 +102,7 @@ internal sealed unsafe class VulkanBuffer : IDisposable
         {
             MemoryRequirements requirements = VulkanAllocator.BufferRequirements(context, buffer, out bool dedicated);
             _allocation = context.Allocator.Allocate(
-                requirements, properties, linear: true, $"a {size} byte buffer", poolClass, dedicated, buffer, default);
+                requirements, properties, linear: true, $"a {size} byte buffer", poolClass, dedicated, buffer, default, preferredProperties);
             VulkanResult.Check(api.BindBufferMemory(context.Device, buffer, _allocation.Memory, _allocation.Offset),
                 "vkBindBufferMemory");
             Mapped = _allocation.Mapped;
@@ -433,20 +433,22 @@ internal static unsafe class VulkanPoison
 
     /// <summary>Reports whether the retained poison/readback path recognizes the format as compressed.</summary>
     public static bool IsCompressed(Format format) =>
-        format.ToString().Contains("Block", StringComparison.Ordinal);
+        Enum.GetName(format)?.Contains("Block", StringComparison.Ordinal) == true;
 
     /// <summary>Reports whether poison clearing should use floating-point components for this format.</summary>
     public static bool IsFloat(Format format)
     {
-        string name = format.ToString();
-        return name.Contains("Sfloat", StringComparison.Ordinal) || name.Contains("Ufloat", StringComparison.Ordinal);
+        string? name = Enum.GetName(format);
+        return name != null &&
+            (name.Contains("Sfloat", StringComparison.Ordinal) || name.Contains("Ufloat", StringComparison.Ordinal));
     }
 
     /// <summary>Reports whether poison clearing should use integer components for this format.</summary>
     public static bool IsInteger(Format format)
     {
-        string name = format.ToString();
-        return name.Contains("Uint", StringComparison.Ordinal) || name.Contains("Sint", StringComparison.Ordinal);
+        string? name = Enum.GetName(format);
+        return name != null &&
+            (name.Contains("Uint", StringComparison.Ordinal) || name.Contains("Sint", StringComparison.Ordinal));
     }
 
     /// <summary>Constructs the debug poison clear color appropriate to the image's numeric format.</summary>

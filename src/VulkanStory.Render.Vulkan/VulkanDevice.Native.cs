@@ -64,7 +64,7 @@ public sealed unsafe partial class VulkanDevice
         CompareOp DepthCompare, CullModeFlags Cull, PrimitiveTopology Topology,
         int VertexLayoutId, PolygonMode PolygonMode, FrontFace FrontFace, float LineWidth,
         bool SamplesBoundDepth, float DepthBiasConstant, float DepthBiasSlope,
-        bool StencilTest, StencilOpState StencilFront, StencilOpState StencilBack, System.Numerics.Vector4 BlendConstants, bool RasterizerDiscard);
+        bool StencilTest, StencilStateKey StencilFront, StencilStateKey StencilBack, System.Numerics.Vector4 BlendConstants, bool RasterizerDiscard);
 
     /// <summary>Native passes declared and native draws recorded (every kind). Tests only.</summary>
     internal long NativePassesForTests => _nativePasses;
@@ -194,7 +194,8 @@ public sealed unsafe partial class VulkanDevice
     /// reason when the program is not linked, was linked as something else, or the request
     /// names no target formats.
     /// </summary>
-    internal NativePipeline? RequestNativePipeline(NativePipelineDescription description, out string error)
+    internal NativePipeline? RequestNativePipeline(NativePipelineDescription description, out string error,
+        bool reuseDescription = false)
     {
         error = "";
         if (!_programs.TryGetValue(description.ProgramId, out ShaderProgramResources? program))
@@ -246,7 +247,8 @@ public sealed unsafe partial class VulkanDevice
             description.DepthTest, description.DepthWrite, description.DepthCompare,
             description.Cull, description.Topology, description.VertexLayoutId, description.PolygonMode,
             description.FrontFace, description.LineWidth, description.SamplesBoundDepth, description.DepthBiasConstant, description.DepthBiasSlope,
-            description.StencilTest, description.StencilFront, description.StencilBack, description.BlendConstants, description.RasterizerDiscard);
+            description.StencilTest, new StencilStateKey(description.StencilFront), new StencilStateKey(description.StencilBack),
+            description.BlendConstants, description.RasterizerDiscard);
         if (_nativePipelines.TryGetValue(cacheKey, out NativePipeline? cached) &&
             ReferenceEquals(cached.Program, program))
         {
@@ -299,7 +301,8 @@ public sealed unsafe partial class VulkanDevice
             Topology = description.Topology,
         };
 
-        var pipeline = new NativePipeline(program, description, key, request, -(rawBlendId + 1),
+        var pipeline = new NativePipeline(program, reuseDescription ? description.CopyForRetention() : description,
+            key, request, -(rawBlendId + 1),
             NativeColorWrite(description, program));
         _nativePipelines[cacheKey] = pipeline;
 
@@ -416,7 +419,12 @@ public sealed unsafe partial class VulkanDevice
 
     /// <summary>Declares a native pass, resolves its target and prepares the native rendering scope.</summary>
     /// <returns>Whether the declared pass could be prepared; NativeDrawRefusal records a rejected operation.</returns>
-    internal bool BeginNativePass(NativePassDescription pass)
+    internal bool BeginNativePass(NativePassDescription pass) => BeginNativePass(pass, pass.Reads, pass.Reads);
+
+    internal bool BeginNativePass(NativePassDescription pass, ReadOnlySpan<int> reads)
+        => BeginNativePass(pass, reads, retainedReads: null);
+
+    private bool BeginNativePass(NativePassDescription pass, ReadOnlySpan<int> reads, int[]? retainedReads)
     {
         EndNativePass();
         NativeDrawRefusal = null;
@@ -433,20 +441,7 @@ public sealed unsafe partial class VulkanDevice
         CommandBuffer commandBuffer = Commands;
         _targets.SetColorInterpretation(commandBuffer, target, pass.LinearColorAttachments);
         MarkNativePassSection(pass.Name);
-        // A pass that coalesces into the current declaration (a GUI quad after the last one, an
-        // entity in the stage's pass) would build a declaration DeclarePass then ignores.
-        if (!_targets.IsCurrentDeclaration(id, pass.Name, pass.ColorSlots))
-        {
-            _targets.DeclarePass(commandBuffer, new PassDeclaration
-            {
-                Name = pass.Name,
-                FramebufferId = id,
-                ColorSlots = pass.ColorSlots,
-                Reads = pass.Reads,
-                TransientSlots = pass.TransientSlots,
-                Flags = pass.Flags,
-            }, id);
-        }
+        _targets.DeclareNativePass(commandBuffer, pass, id, reads, retainedReads);
         if (!ReferenceEquals(_targets.Bound, target)) _targets.Bind(commandBuffer, id);
 
         for (int slot = 0; slot < RenderLimits.MaxColorAttachments && pass.ClearSlots != 0; slot++)
@@ -463,7 +458,7 @@ public sealed unsafe partial class VulkanDevice
         if (RenderTrace.Enabled)
         {
             RenderTrace.Write("native pass '" + pass.Name + "' target=" + id + " slots=" + pass.ColorSlots +
-                " reads=" + string.Join(",", pass.Reads));
+                " reads=" + string.Join(",", reads.ToArray()));
         }
         return true;
     }

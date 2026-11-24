@@ -54,6 +54,11 @@ internal sealed unsafe class ReadbackManager : IDisposable
     /// <summary>The slot's previous frame has finished and every ticket into its arena was read.</summary>
     public void BeginSlot(int slotIndex) => _cursors[slotIndex] = 0;
 
+    internal static VulkanBuffer CreateHostBuffer(VulkanContext context, ulong size) =>
+        new(context, size, BufferUsageFlags.TransferDstBit,
+            MemoryPropertyFlags.HostVisibleBit | MemoryPropertyFlags.HostCoherentBit, MemoryPoolClass.Staging,
+            preferredProperties: MemoryPropertyFlags.HostCachedBit);
+
     /// <summary>Bytes the slot's arena can hold. Tests only.</summary>
     internal ulong ArenaCapacity(int slotIndex) => _arenas[slotIndex]?.Size ?? 0;
 
@@ -161,8 +166,7 @@ internal sealed unsafe class ReadbackManager : IDisposable
             // A submitted copy may still be writing the old arena and a ticket may
             // still name it; the timeline retires it after both.
             if (arena != null) _frames.DeferDeletion(arena);
-            arena = new VulkanBuffer(_context, size, BufferUsageFlags.TransferDstBit,
-                MemoryPropertyFlags.HostVisibleBit | MemoryPropertyFlags.HostCoherentBit, MemoryPoolClass.Staging);
+            arena = CreateHostBuffer(_context, size);
             _arenas[slotIndex] = arena;
             aligned = 0;
         }

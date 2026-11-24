@@ -558,15 +558,15 @@ internal static class BindlessKinds
         };
         if (!dimensions) return false;
 
-        string name = shape.Format.ToString();
+        string? name = Enum.GetName(shape.Format);
         // A combined depth/stencil format's Uint suffix describes stencil;
         // its default sampled view exposes floating-point depth only.
         bool depth = TextureManager.IsDepthFormat(shape.Format);
-        bool unsigned = !depth && name.Contains("Uint", StringComparison.Ordinal);
-        bool signed = !depth && name.Contains("Sint", StringComparison.Ordinal);
+        bool unsigned = !depth && name?.Contains("Uint", StringComparison.Ordinal) == true;
+        bool signed = !depth && name?.Contains("Sint", StringComparison.Ordinal) == true;
         return kind switch
         {
-            _ when IsShadow(kind) => TextureManager.IsDepthFormat(shape.Format),
+            _ when IsShadow(kind) => depth,
             TextureKind.UnsignedTexture2D => unsigned,
             TextureKind.SignedTexture2D => signed,
             _ => !unsigned && !signed,

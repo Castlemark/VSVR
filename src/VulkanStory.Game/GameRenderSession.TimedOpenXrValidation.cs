@@ -1,0 +1,194 @@
+using System.Diagnostics;
+using System.IO;
+using System.Runtime;
+using VulkanStory.Render.Vulkan.Vr;
+
+namespace VulkanStory.Game;
+
+internal sealed partial class GameRenderSession
+{
+    private const int OpenXrMeasurementSeconds = 60;
+    private readonly int openXrWarmupSeconds =
+        Environment.GetEnvironmentVariable("VULKANSTORY_OPENXR_LONG_WARMUP") == "1" ? 30 : 10;
+    private bool timedOpenXrValidation = XrRuntime.TimedValidationRequested;
+    private long? timedOpenXrWorldStart;
+    private bool timedOpenXrSampleStarted;
+    private int timedOpenXrSubmissions;
+    private int timedOpenXrMirrorBypasses;
+    private readonly (XrFramePacing.Frame Frame, long Observed, bool Submitted)[]? pacingRows =
+        string.IsNullOrEmpty(XrFramePacing.OutputPath) ? null : new (XrFramePacing.Frame, long, bool)[16384];
+    private int pacingRowCount, pacingRowsDropped;
+    private long previousProfileSubmission;
+    private long profileWaitTicks, profileDispatchTicks;
+    private long profileTerrainWallTicks;
+    private int profileWaitCount, profileDispatchCount;
+    private readonly XrCallTiming[]? profileXrCalls = XrRuntime.ProfileTimedRun ? new XrCallTiming[(int)XrProfileCall.Count] : null;
+    private int profileSingleRefreshGaps, profileDoubleRefreshGaps, profileLongGaps;
+    private readonly (long Tested, long Culled)[] profileTerrainFrame = new (long, long)[2];
+    private readonly (long Tested, long Culled, long HierarchyTicks, long CopyTicks, long ConvertTicks, long ReduceTicks, int Hierarchies)[] profileTerrain =
+        new (long, long, long, long, long, long, int)[2];
+
+    private void AdvanceTimedOpenXrValidation(long dispatchTicks)
+    {
+        long now = Stopwatch.GetTimestamp();
+        if (timedOpenXrWorldStart is not long start)
+        {
+            if (Device.OpenXr?.WorldSubmittedThisFrame != true) return;
+            platform.Logger.Notification("VulkanStory XR validation: active GC mode: {0}.",
+                GCSettings.IsServerGC ? "Server" : "Workstation");
+            timedOpenXrWorldStart = now;
+            platform.Logger.Notification("VulkanStory XR validation: world submitted; {0}-second warm-up started.",
+                openXrWarmupSeconds);
+            return;
+        }
+
+        double elapsed = Stopwatch.GetElapsedTime(start, now).TotalSeconds;
+        int deadlineSeconds = openXrWarmupSeconds + OpenXrMeasurementSeconds;
+        if (elapsed >= deadlineSeconds)
+        {
+            timedOpenXrValidation = false;
+            double fps = (double)timedOpenXrSubmissions / OpenXrMeasurementSeconds;
+            platform.Logger.Notification("VulkanStory XR validation: {0} successful stereo submissions in {1} seconds; average {2:F2} submission FPS.",
+                timedOpenXrSubmissions, OpenXrMeasurementSeconds, fps);
+            if (XrRuntime.ProfileTimedRun) ReportOpenXrProfile(start);
+            if (pacingRows is not null) WriteOpenXrPacingTrace();
+            platform.Logger.Notification("VulkanStory XR validation: {0}-second deadline reached; requesting normal save and exit.",
+                deadlineSeconds);
+            Input.RequestWindowExit();
+            return;
+        }
+
+        if (elapsed < openXrWarmupSeconds) return;
+        if (!timedOpenXrSampleStarted)
+        {
+            timedOpenXrSampleStarted = true;
+            platform.Logger.Notification("VulkanStory XR validation: warm-up complete; 60-second measurement window started.");
+        }
+        bool submitted = Device.OpenXr?.WorldSubmittedThisFrame == true;
+        if (submitted) timedOpenXrSubmissions++;
+        if (Device.OpenXrDesktopMirrorBypassedThisFrame) timedOpenXrMirrorBypasses++;
+        if (pacingRows is not null && Device.OpenXr is OpenXrRuntime { Pacing: { } pacing })
+        {
+            if (pacingRowCount < pacingRows.Length)
+                pacingRows[pacingRowCount++] = (pacing.Sample, now, submitted);
+            else
+                pacingRowsDropped++;
+        }
+        if (XrRuntime.ProfileTimedRun) RecordOpenXrProfile(now, dispatchTicks, submitted);
+    }
+
+    private void WriteOpenXrPacingTrace()
+    {
+        try
+        {
+            using (var stream = new FileStream(XrFramePacing.OutputPath!, FileMode.CreateNew, FileAccess.Write))
+            using (var writer = new StreamWriter(stream))
+            {
+                writer.WriteLine("frame,pid,qpc_frequency,observed_qpc,stereo_submitted,wait_enter_qpc,wait_exit_qpc,begin_enter_qpc,begin_exit_qpc,submit_enter_qpc,submit_exit_qpc,end_with_lock_enter_qpc,end_with_lock_exit_qpc,end_enter_qpc,end_exit_qpc,predicted_display_time_xr,predicted_display_period_ns,render_timeline_value");
+                int pid = Environment.ProcessId;
+                long frequency = Stopwatch.Frequency;
+                for (int i = 0; i < pacingRowCount; i++)
+                {
+                    var (f, observed, submitted) = pacingRows![i];
+                    writer.WriteLine(FormattableString.Invariant(
+                        $"{i + 1},{pid},{frequency},{observed},{(submitted ? 1 : 0)},{f.WaitEnter},{f.WaitExit},{f.BeginEnter},{f.BeginExit},{f.SubmitEnter},{f.SubmitExit},{f.EndWithLockEnter},{f.EndWithLockExit},{f.EndEnter},{f.EndExit},{f.PredictedDisplayTime},{f.PredictedDisplayPeriod},{f.RenderTimelineValue}"));
+                }
+            }
+            platform.Logger.Notification("[DEBUG-a4f2] XR pacing trace: wrote {0} rows; dropped {1}.",
+                pacingRowCount, pacingRowsDropped);
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+        {
+            platform.Logger.Notification("[DEBUG-a4f2] XR pacing trace write failed: {0}", error.Message);
+        }
+    }
+
+    private void RecordOpenXrProfile(long now, long dispatchTicks, bool submitted)
+    {
+        profileDispatchTicks += dispatchTicks;
+        profileDispatchCount++;
+        if (Device.OpenXr?.WaitFrameTicks is long waitTicks)
+        {
+            profileWaitTicks += waitTicks;
+            profileWaitCount++;
+        }
+        if (Device.OpenXr is { } xr && profileXrCalls is { } totals)
+        {
+            var timings = xr.CallTimings;
+            for (int i = 0; i < timings.Length; i++)
+            {
+                var timing = timings[i];
+                totals[i].Accumulate(timing.Calls, timing.TotalTicks, timing.MaxTicks);
+            }
+        }
+        if (!submitted) return;
+        profileTerrainWallTicks += Device.StereoOcclusionCollectWallTicks;
+        for (int eye = 0; eye < profileTerrain.Length; eye++)
+        {
+            ref var terrain = ref profileTerrain[eye];
+            terrain.Tested += profileTerrainFrame[eye].Tested;
+            terrain.Culled += profileTerrainFrame[eye].Culled;
+            if (Device.StereoOcclusionCollectTiming(eye) is { } timing)
+            {
+                terrain.HierarchyTicks += timing.Total;
+                terrain.CopyTicks += timing.Copy;
+                terrain.ConvertTicks += timing.Convert;
+                terrain.ReduceTicks += timing.Reduce;
+                terrain.Hierarchies++;
+            }
+        }
+        if (previousProfileSubmission != 0)
+        {
+            double gapMs = Stopwatch.GetElapsedTime(previousProfileSubmission, now).TotalMilliseconds;
+            if (gapMs < 1000.0 / 90 * 1.5) profileSingleRefreshGaps++;
+            else if (gapMs < 1000.0 / 90 * 2.5) profileDoubleRefreshGaps++;
+            else profileLongGaps++;
+        }
+        previousProfileSubmission = now;
+    }
+
+    private void ReportOpenXrProfile(long start)
+    {
+        long windowStart = start + openXrWarmupSeconds * Stopwatch.Frequency;
+        long windowEnd = windowStart + OpenXrMeasurementSeconds * Stopwatch.Frequency;
+        platform.Logger.Notification("[DEBUG-a4f2] XR profile: clock ticks [{0}, {1}); gaps at 90 Hz (<16.67 ms / <27.78 ms / longer): {2} / {3} / {4}.",
+            windowStart, windowEnd, profileSingleRefreshGaps, profileDoubleRefreshGaps, profileLongGaps);
+        platform.Logger.Notification("VulkanStory XR profile: desktop mirror bypass; {0} bypasses / {1} successful stereo submissions in the measurement window.",
+            timedOpenXrMirrorBypasses, timedOpenXrSubmissions);
+        if (profileDispatchCount > 0)
+            platform.Logger.Notification("[DEBUG-a4f2] XR profile: game frame dispatch mean {0:F3} ms ({1} frames; render-thread elapsed, not CPU execution).",
+                Stopwatch.GetElapsedTime(0, profileDispatchTicks).TotalMilliseconds / profileDispatchCount, profileDispatchCount);
+        if (profileWaitCount > 0)
+            platform.Logger.Notification("[DEBUG-a4f2] XR profile: xrWaitFrame mean {0:F3} ms ({1} calls).",
+                Stopwatch.GetElapsedTime(0, profileWaitTicks).TotalMilliseconds / profileWaitCount, profileWaitCount);
+        if (profileXrCalls is { } totals)
+            for (int i = 0; i < totals.Length; i++)
+            {
+                var timing = totals[i];
+                if (timing.Calls == 0) continue;
+                platform.Logger.Notification("[DEBUG-a4f2] XR profile: {0} mean {1:F3} ms, max {2:F3} ms ({3} calls).",
+                    (XrProfileCall)i, Stopwatch.GetElapsedTime(0, timing.TotalTicks).TotalMilliseconds / timing.Calls,
+                    Stopwatch.GetElapsedTime(0, timing.MaxTicks).TotalMilliseconds, timing.Calls);
+            }
+        platform.Logger.Notification(
+            "[DEBUG-a4f2] XR terrain profile: stereo hierarchy wall time {0:F3} ms total ({1} submitted frames).",
+            Stopwatch.GetElapsedTime(0, profileTerrainWallTicks).TotalMilliseconds, timedOpenXrSubmissions);
+        for (int eye = 0; eye < profileTerrain.Length; eye++)
+        {
+            var terrain = profileTerrain[eye];
+            platform.Logger.Notification(
+                "[DEBUG-a4f2] XR terrain profile: {0} eye tested {1} parts, culled {2}; CPU hierarchy collect/publish {3:F3} ms total ({4} builds; {5} submitted frames).",
+                eye == 0 ? "left" : "right", terrain.Tested, terrain.Culled,
+                Stopwatch.GetElapsedTime(0, terrain.HierarchyTicks).TotalMilliseconds, terrain.Hierarchies, timedOpenXrSubmissions);
+            platform.Logger.Notification(
+                "[DEBUG-a4f2] XR terrain profile: {0} eye CPU phases (ms total): copy {1:F3}, convert {2:F3}, reduce {3:F3}.",
+                eye == 0 ? "left" : "right", Stopwatch.GetElapsedTime(0, terrain.CopyTicks).TotalMilliseconds,
+                Stopwatch.GetElapsedTime(0, terrain.ConvertTicks).TotalMilliseconds,
+                Stopwatch.GetElapsedTime(0, terrain.ReduceTicks).TotalMilliseconds);
+            foreach (var memory in Device.StereoOcclusionReadbackMemory(eye))
+                platform.Logger.Notification(
+                    "[DEBUG-a4f2] XR terrain profile: {0} eye readback slot {1}: {2} bytes, memory type {3}; cached coherent type compatible: {4}.",
+                    eye == 0 ? "left" : "right", memory.Slot, memory.Bytes, memory.Memory, memory.CachedCoherentCompatible);
+        }
+    }
+}

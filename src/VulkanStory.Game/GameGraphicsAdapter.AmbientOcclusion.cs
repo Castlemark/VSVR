@@ -36,6 +36,9 @@ namespace VulkanStory.Game;
 // what keeps the final composition from applying it a second time.
 internal sealed partial class GameGraphicsAdapter
 {
+    private static readonly bool ProfileSsaoDetail =
+        Environment.GetEnvironmentVariable("VULKANSTORY_VULKAN_SSAO_DETAIL") == "1";
+
     // Vendor upscalers consume the motion attachment but do not allocate TAA history targets.
     // Both routes still need AO in scene color before their temporal reconstruction.
     private bool NativeAoTemporalActive => AoSettings.EffectiveTemporalPipeline &&
@@ -43,8 +46,13 @@ internal sealed partial class GameGraphicsAdapter
             (AoSettings.UpscalerReplacesTaa || AoSettings.Settings.FrameGeneration != "off")));
 
     private readonly NativeFullscreenPass nativeSsao = new("ssao",
-        new[] { "screenSize", "projection", "samples", "temporalFrameIndex" },
-        new[] { "gPosition", "gNormal", "texNoise", "revealage" });
+        new[] { "screenSize", "projection", "samples", "temporalFrameIndex", "compactPositionDepth" },
+        new[] { "gPosition", "gNormal", "texNoise", "revealage", "positionDepthTaps" });
+
+    private readonly NativeFullscreenPass nativeSsaoDepth = new("ssao-position-depth", [], ["gPosition"]);
+    private readonly FrameBufferRef?[] ssaoDepthTargets = new FrameBufferRef?[2];
+    private int ssaoDepthProgram;
+    private bool ssaoDepthProgramFailed;
 
     private readonly NativeFullscreenPass nativeBilateralBlur = new("bilateralblur",
         new[] { "frameSize", "isVertical" },
@@ -146,18 +154,20 @@ internal sealed partial class GameGraphicsAdapter
     /// <summary>
     /// The raw SSAO pass. One colour slot on frameBuffers[13], cleared white at pass entry the
     /// way the body's ClearSsaoTarget clears it, no blend, no depth, and the viewport the body's
-    /// LoadFramebuffer(SSAO) case sets - the target's own size. The four samplers and the four
-    /// uniform values follow the body's half-resolution screenSize rule using the actual
-    /// render targets. The temporal dither index uses the same compile condition.
+    /// LoadFramebuffer(SSAO) case sets - the target's own size. Screen size follows the body's
+    /// half-resolution rule using the actual render targets. The temporal dither index uses
+    /// the same compile condition.
     /// </summary>
     private void NativeVanillaSsaoPass(float[] projectMatrix, float ssaa)
     {
-        using VulkanDevice.GpuSection gpuSection = RequireDevice().BeginGpuSection("ao_vanilla_ssao");
+        VulkanDevice device = RequireDevice();
+        using VulkanDevice.GpuSection gpuSection = device.BeginGpuSection(
+            ProfileSsaoDetail ? "ao_ssao_setup" : "ao_vanilla_ssao");
         List<FrameBufferRef> buffers = platform!.FrameBuffers;
         FrameBufferRef primary = buffers[0];
         FrameBufferRef transparent = buffers[1];
         FrameBufferRef target = buffers[NativeSsaoTargetIndex];
-
+        bool stereo = AoSettings.StereoRendering;
         NativePipeline? pipeline = NativePostPipeline(nativeSsao, ShaderPrograms.Ssao, target.FboId, 1u,
             NativeOpaqueSlotZeroBlend(), depthTest: false, depthWrite: false, CompareOp.Less);
         if (pipeline == null) return;
@@ -166,31 +176,99 @@ internal sealed partial class GameGraphicsAdapter
         int gPosition = primary.ColorTextureIds[3];
         int noise = target.ColorTextureIds[1];
         int revealage = transparent.ColorTextureIds[1];
+        int depthTaps = stereo ? CopySsaoPositionDepth(primary, gPosition) : gPosition;
 
-        if (BeginNativeAoPass("SSAO/" + NativeSsaoTargetIndex, target.FboId, target.Width, target.Height,
-                new[] { gPosition, gNormal, noise, revealage }, clearWhite: true))
+        if (!BeginNativeAoPass("SSAO/" + NativeSsaoTargetIndex, target.FboId, target.Width, target.Height,
+                stereo ? [gPosition, gNormal, noise, revealage, depthTaps] : [gPosition, gNormal, noise, revealage],
+                clearWhite: true))
         {
-            // screenSize: the body's num is 0.5 at SSAA 1 and 1 otherwise, so the value is the
-            // SSAO target's resolution at SSAA 1 and the full render resolution above it.
-            RequireDevice().WriteNative(pipeline, nativeSsao.Uniforms[0],
+            device.EndNativePass();
+            return;
+        }
+        try
+        {
+            // The stock path uses the AO target extent at SSAA 1, otherwise the scene extent.
+            device.WriteNative(pipeline, nativeSsao.Uniforms[0],
                 ssaa == 1f ? target.Width : primary.Width,
                 ssaa == 1f ? target.Height : primary.Height);
             WriteNativeFloats(pipeline, nativeSsao.Uniforms[1], projectMatrix);
             WriteNativeFloats(pipeline, nativeSsao.Uniforms[2], GameFramebufferBindings.SsaoKernel(platform!));
             if (AoSettings.EffectiveTemporalPipeline)
             {
-                RequireDevice().WriteNative(pipeline, nativeSsao.Uniforms[3],
+                device.WriteNative(pipeline, nativeSsao.Uniforms[3],
                     (float)(AoTemporal.State.FrameIndex & 1023L));
             }
-            RequireDevice().DrawNativeFullscreen(pipeline, new[]
+            device.WriteNative(pipeline, nativeSsao.Uniforms[4], stereo ? 1 : 0);
+            if (ProfileSsaoDetail) device.GpuMark(stereo ? "ao_ssao_draw_compact_depth" : "ao_ssao_draw");
+            device.DrawNativeFullscreen(pipeline, new[]
             {
                 new NativeTexture(nativeSsao.Samplers[0], gPosition),
                 new NativeTexture(nativeSsao.Samplers[1], gNormal),
                 new NativeTexture(nativeSsao.Samplers[2], noise),
                 new NativeTexture(nativeSsao.Samplers[3], revealage),
+                new NativeTexture(nativeSsao.Samplers[4], depthTaps),
             });
         }
-        RequireDevice().EndNativePass();
+        finally { device.EndNativePass(); }
+    }
+
+    private int CopySsaoPositionDepth(FrameBufferRef primary, int source)
+    {
+        var renderer = RequireDevice();
+        using var section = renderer.BeginGpuSection("ao_ssao_depth_copy");
+        int program = OwnedProgram("ssao-position-depth", ref ssaoDepthProgram, ref ssaoDepthProgramFailed);
+        if (program <= 0) throw new InvalidOperationException("Stereo SSAO depth-copy shader program is unavailable.");
+
+        ref FrameBufferRef? cached = ref ssaoDepthTargets[rightStereoTargetsActive ? 1 : 0];
+        if (cached == null)
+        {
+            var target = new FrameBufferRef
+            {
+                Width = primary.Width, Height = primary.Height,
+                ColorTextureIds = new int[1],
+                FboId = renderer.CreateFramebuffer(primary.Width, primary.Height),
+            };
+            try
+            {
+                const int glR16f = 0x822D;
+                int texture = target.ColorTextureIds[0] = renderer.CreateTexture2DRaw(
+                    target.Width, target.Height, glR16f, IntPtr.Zero, 2);
+                SetupTextureSampler(texture, 9729, 33069);
+                renderer.SetTextureBorderColor(texture, 1f, 1f, 1f, 1f);
+                renderer.AttachTexture(target.FboId, VulkanStory.Contracts.FramebufferAttachment.ColorAttachment0,
+                    texture, 0);
+                if (!renderer.CheckFramebufferComplete(target.FboId, out string status))
+                    throw new InvalidOperationException("Stereo SSAO depth-copy framebuffer is incomplete: " + status);
+                cached = target;
+            }
+            finally
+            {
+                if (cached == null) ReleaseUnpublishedFramebuffer(target);
+            }
+        }
+
+        NativePipeline? pipeline = NativePostPipeline(nativeSsaoDepth, program, cached.FboId, 1u,
+            NativeOpaqueSlotZeroBlend(), false, false, CompareOp.Less);
+        if (pipeline == null) throw new InvalidOperationException("Stereo SSAO depth-copy pipeline is unavailable.");
+        try
+        {
+            if (!BeginNativeBlitPass("SSAOPositionDepth/" + cached.FboId, cached.FboId, cached.Width, cached.Height, [source]))
+                throw new InvalidOperationException("Could not begin the stereo SSAO depth-copy pass.");
+            if (!renderer.DrawNativeFullscreen(pipeline, [new NativeTexture(nativeSsaoDepth.Samplers[0], source)],
+                    requirePipeline: true))
+                throw new InvalidOperationException("Stereo SSAO depth-copy draw refused: " + renderer.NativeDrawRefusal);
+        }
+        finally { renderer.EndNativePass(); }
+        return cached.ColorTextureIds[0];
+    }
+
+    private void ReleaseSsaoDepthTargets()
+    {
+        foreach (ref FrameBufferRef? target in ssaoDepthTargets.AsSpan())
+        {
+            if (target != null) ReleaseUnpublishedFramebuffer(target);
+            target = null;
+        }
     }
 
     // ------------------------------------------------------------------ 2: bilateral blur
@@ -208,7 +286,9 @@ internal sealed partial class GameGraphicsAdapter
     /// </summary>
     private void NativeBilateralBlurPasses()
     {
-        using VulkanDevice.GpuSection gpuSection = RequireDevice().BeginGpuSection("ao_bilateral_blur");
+        VulkanDevice device = RequireDevice();
+        using VulkanDevice.GpuSection gpuSection = device.BeginGpuSection(
+            ProfileSsaoDetail ? "ao_blur_setup" : "ao_bilateral_blur");
         List<FrameBufferRef> buffers = platform!.FrameBuffers;
         FrameBufferRef primary = buffers[0];
         FrameBufferRef horizontal = buffers[NativeSsaoBlurHorizontalIndex];
@@ -223,7 +303,9 @@ internal sealed partial class GameGraphicsAdapter
         for (int i = 0; i < iterations; i++)
         {
             int source = buffers[i == 0 ? NativeSsaoTargetIndex : NativeSsaoBlurVerticalIndex].ColorTextureIds[0];
+            if (ProfileSsaoDetail) device.GpuMark("ao_blur_horizontal");
             NativeBilateralBlurHalf(pipeline, horizontal, source, depth, horizontal, isVertical: 0);
+            if (ProfileSsaoDetail) device.GpuMark("ao_blur_vertical");
             NativeBilateralBlurHalf(pipeline, vertical, horizontal.ColorTextureIds[0], depth, horizontal, isVertical: 1);
         }
     }
@@ -489,6 +571,7 @@ internal sealed partial class GameGraphicsAdapter
     /// <summary>The size-dependent targets go with the framebuffers; the next frame recreates them.</summary>
     internal void ReleaseAmbientOcclusionTargets()
     {
+        ReleaseSsaoDepthTargets();
         foreach (var ao in ambientOcclusionByExtent) ao?.ReleaseTargets();
         Array.Clear(ambientOcclusionOutputs);
         Array.Clear(ambientOcclusionSampledTextures);
@@ -503,6 +586,7 @@ internal sealed partial class GameGraphicsAdapter
 
     internal void ReleaseAmbientOcclusion()
     {
+        ReleaseSsaoDepthTargets();
         foreach (var ao in ambientOcclusionByExtent) ao?.Dispose();
         Array.Clear(ambientOcclusionByExtent);
         Array.Clear(ambientOcclusionOutputs);

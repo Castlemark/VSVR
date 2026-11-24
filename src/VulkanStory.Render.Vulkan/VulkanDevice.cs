@@ -534,6 +534,7 @@ public sealed unsafe partial class VulkanDevice : IDisposable, ILatencyStageList
             // native present owner, including overlay and auxiliary-window work.
             PrepareFrameGenerationQueues = false,
             OpenXr = OpenXr,
+            OpenXrFoveation = OpenXrFoveationEnabled,
         };
 
         var vendorLatencyRequirements = new VendorLatencyRequirements(headless);
@@ -620,6 +621,7 @@ public sealed unsafe partial class VulkanDevice : IDisposable, ILatencyStageList
         _meshes = new MeshManager(_context, _uploads, _frames);
         _meshUploads = new MeshUploads(_meshes);
         _targets = new RenderTargetManager(_context, _textures, _graph);
+        if (_context.XrShadingRateTile.Width != 0) _targets.ResolveXrShadingRate = ResolveXrShadingRate;
         // An inline upload records transfer commands into the frame command
         // buffer, which no rendering scope may enclose.
         _uploads.CloseRenderingScope = commandBuffer => _targets.EndRendering(commandBuffer);
@@ -1009,7 +1011,12 @@ public sealed unsafe partial class VulkanDevice : IDisposable, ILatencyStageList
             try
             {
                 // One sample is several lines (see VulkanStats); the first keeps the original format.
-                if (_gpuTimestamps != null) sample += "\n" + _gpuTimestamps.TakeLine();
+                if (_gpuTimestamps != null)
+                {
+                    sample += "\n" + _gpuTimestamps.TakeLine();
+                    if (OpenXr != null && Vr.XrRuntime.ProfileTimedRun)
+                        sample += $" sample_end_ticks={System.Diagnostics.Stopwatch.GetTimestamp()}";
+                }
                 System.IO.File.AppendAllText(StatsLogPath, sample + "\n");
             }
             catch (Exception error) when (error is System.IO.IOException or UnauthorizedAccessException)
@@ -1342,8 +1349,9 @@ public sealed unsafe partial class VulkanDevice : IDisposable, ILatencyStageList
     };
 
     /// <summary>
-    /// Ends the frame in two submissions. Submit A carries the upload batch and
-    /// the frame and signals the Frame timeline; only then does the CPU block on
+    /// Ends the frame with a render submission and optional present work.
+    /// Submit A carries the upload batch and the frame and signals the Frame
+    /// timeline; only then does the desktop path call
     /// vkAcquireNextImageKHR, with the whole frame already in flight. Submit B
     /// (the present path: the flipped blit) waits on the frame at
     /// TRANSFER and on the acquire semaphore at the image's first
@@ -1352,6 +1360,7 @@ public sealed unsafe partial class VulkanDevice : IDisposable, ILatencyStageList
     public void Present()
     {
         RequireFrameLifetime();
+        OpenXrDesktopMirrorBypassedThisFrame = false;
         if (!_frameActive) return;
 
         // A frame with no world stage or native draw still submits a clear and
@@ -1372,7 +1381,7 @@ public sealed unsafe partial class VulkanDevice : IDisposable, ILatencyStageList
         long presentEntry = System.Diagnostics.Stopwatch.GetTimestamp();
         // A slot first resolved while recording is written before its draws are submitted.
         _bindless?.Flush();
-        ulong renderValue = _frames.EndFrame();
+        ulong renderValue = _frames.EndFrame((OpenXr as Vr.OpenXrRuntime)?.Pacing);
         _frameActive = false;
         // Seam S4: the frame's work is queued (Submit A). Stamped before the acquire,
         // which is where the CPU may block, so the render-submit interval is recording
@@ -1382,7 +1391,7 @@ public sealed unsafe partial class VulkanDevice : IDisposable, ILatencyStageList
 
         // XR images are now queued on the binding's graphics queue. Release and
         // submit the headset layer before any desktop/auxiliary acquire can block.
-        OpenXr?.EndFrame();
+        OpenXr?.EndFrame(Vr.XrRuntime.ProfileEndFrameDetail ? _frames.Timeline : null, renderValue);
 
         PresentAuxiliaryTargets(renderValue);
 
@@ -1399,9 +1408,16 @@ public sealed unsafe partial class VulkanDevice : IDisposable, ILatencyStageList
 
         bool generatedPresented = PresentGeneratedFrame(renderValue);
 
+        // No ordinary mirror image or present timeline value has been acquired/reserved.
+        // Submit A and any auxiliary presents already own the slot's completion.
+        if (OpenXr is Vr.OpenXrRuntime { Running: true, WorldSubmittedThisFrame: true })
+        {
+            OpenXrDesktopMirrorBypassedThisFrame = true;
+            _vendorLatency?.SkipPresent();
+            return;
+        }
+
         bool acquired = _swapchain.TryAcquire(out PresentTarget target, nonBlocking: OpenXr?.Running == true);
-        // TODO(VR-01): if vkQueuePresentKHR itself stalls on an attended capture,
-        // move mirror presentation off the XR loop with explicit source/timeline ownership.
         long acquireReturned = System.Diagnostics.Stopwatch.GetTimestamp();
         bool renderCompletedAtAcquire = _frames.Timeline.FrameCompleted >= renderValue;
         ReportRebuildFailure();
@@ -1602,6 +1618,8 @@ public sealed unsafe partial class VulkanDevice : IDisposable, ILatencyStageList
             if (idle == Result.ErrorDeviceLost) VulkanResult.DeviceLost = true;
             else VulkanResult.Check(idle, "vkDeviceWaitIdle before device teardown");
         }
+        if (_xrRates != null)
+            foreach (var rate in _xrRates.Values) rate.Dispose();
         OpenXr?.Dispose(); OpenXr = null;
         DisposeAuxiliaryTargets();
 

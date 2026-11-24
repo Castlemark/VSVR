@@ -34,8 +34,53 @@ public sealed unsafe partial class VulkanDevice
 
     /// <summary>The terrain occlusion depth pyramid owner, created on first use.</summary>
     internal Culling.OcclusionDepth OcclusionDepth => TerrainEyeIndex is >= 0 and < 2
-        ? _stereoOcclusionDepths[TerrainEyeIndex] ??= new Culling.OcclusionDepth(this, _frames.FramesInFlight)
+        ? _stereoOcclusionDepths[TerrainEyeIndex] ??= new Culling.OcclusionDepth(this, _frames.FramesInFlight, preferRawDepth: true)
         : _occlusionDepth ??= new Culling.OcclusionDepth(this, _frames.FramesInFlight);
+
+    internal Culling.OcclusionCollectTiming? StereoOcclusionCollectTiming(int eye) =>
+        _stereoOcclusionDepths[eye]?.LastCollectTiming;
+
+    internal List<(int Slot, ulong Bytes, string Memory, bool CachedCoherentCompatible)> StereoOcclusionReadbackMemory(int eye)
+    {
+        var result = new List<(int, ulong, string, bool)>();
+        if (_stereoOcclusionDepths[eye] is not { } depth) return result;
+        var buffers = depth.ReadbackBuffers;
+        const MemoryPropertyFlags cachedCoherent = MemoryPropertyFlags.HostVisibleBit |
+            MemoryPropertyFlags.HostCoherentBit | MemoryPropertyFlags.HostCachedBit;
+        for (int slot = 0; slot < buffers.Length; slot++)
+        {
+            if (buffers[slot] is not { } buffer) continue;
+            var type = _context.Allocator.AllocationMemoryType(buffer.Allocation);
+            var requirements = VulkanAllocator.BufferRequirements(_context, buffer.Handle, out _);
+            result.Add((slot, buffer.Size, type is { } actual ? $"{actual.TypeIndex} ({actual.Flags})" : "unavailable",
+                _context.Allocator.HasMemoryType(requirements.MemoryTypeBits, cachedCoherent, avoid: 0)));
+        }
+        return result;
+    }
+
+    internal long StereoOcclusionCollectWallTicks { get; private set; }
+
+    private void CollectStereoOcclusion(int slotIndex, bool measure)
+    {
+        long started = measure ? System.Diagnostics.Stopwatch.GetTimestamp() : 0;
+        var left = _stereoOcclusionDepths[0];
+        var right = _stereoOcclusionDepths[1];
+        if (!standaloneGlRecording &&
+            left is not null && right is not null &&
+            left.HasPendingCapture(slotIndex) && right.HasPendingCapture(slotIndex))
+        {
+            // The slot is complete; each job reads its own buffer and both finish before slot reuse.
+            System.Threading.Tasks.Parallel.Invoke(
+                () => left.Collect(slotIndex, measure),
+                () => right.Collect(slotIndex, measure));
+        }
+        else
+        {
+            left?.Collect(slotIndex, measure);
+            right?.Collect(slotIndex, measure);
+        }
+        StereoOcclusionCollectWallTicks = measure ? System.Diagnostics.Stopwatch.GetTimestamp() - started : 0;
+    }
 
     internal void ResetTerrainOcclusion()
     {
@@ -44,8 +89,7 @@ public sealed unsafe partial class VulkanDevice
     }
 
     /// <summary>A persistently mapped host buffer a caller owns for its own readbacks (the shared arena can be replaced mid-frame).</summary>
-    internal VulkanBuffer CreateReadbackBuffer(ulong size) => new(_context, size, BufferUsageFlags.TransferDstBit,
-        MemoryPropertyFlags.HostVisibleBit | MemoryPropertyFlags.HostCoherentBit, MemoryPoolClass.Staging);
+    internal VulkanBuffer CreateReadbackBuffer(ulong size) => ReadbackManager.CreateHostBuffer(_context, size);
 
     /// <summary>Index of the frame slot being recorded.</summary>
     internal int CurrentFrameSlot => _frames.Current.Index;
@@ -240,9 +284,7 @@ public sealed unsafe partial class VulkanDevice
         // sized its destination for; the buffer holds them all, the caller gets its bytes.
         ulong copied = (ulong)width * height * (ulong)TextureReadbackFormats.BytesPerTexel(texture.Format, aspect);
         ulong handed = Math.Min(bytes, copied);
-        using var readback = new VulkanBuffer(_context, Math.Max(bytes, copied),
-            BufferUsageFlags.TransferDstBit,
-            MemoryPropertyFlags.HostVisibleBit | MemoryPropertyFlags.HostCoherentBit, MemoryPoolClass.Staging);
+        using var readback = ReadbackManager.CreateHostBuffer(_context, Math.Max(bytes, copied));
 
         ImageLayout restore = texture.Layout;
         CommandBuffer commandBuffer = _uploads.BeginRecording(inlineInFrame: false);

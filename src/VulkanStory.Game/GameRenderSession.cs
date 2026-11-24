@@ -58,6 +58,7 @@ internal sealed partial class GameRenderSession : IDisposable
     internal bool Matches(ClientPlatformWindows candidate) => ReferenceEquals(platform, candidate);
     internal SdlWindowHost Window => window ?? throw new ObjectDisposedException(nameof(GameRenderSession));
     internal VulkanDevice Device => device ?? throw new ObjectDisposedException(nameof(GameRenderSession));
+    internal bool OpenXrRunning => device?.OpenXr?.Running == true;
     internal GameGraphicsAdapter Graphics => graphics ?? throw new ObjectDisposedException(nameof(GameRenderSession));
     internal GamePlatformAdapter Input => input ?? throw new ObjectDisposedException(nameof(GameRenderSession));
     internal GameTemporalOwner Temporal => temporal ?? throw new ObjectDisposedException(nameof(GameRenderSession));
@@ -105,6 +106,7 @@ internal sealed partial class GameRenderSession : IDisposable
             session.device = new VulkanDevice { RenderLogger = new GameRenderLogger(platform.Logger) };
             session.ConfigureDevice();
             session.device.OpenXrEnabled = (services.RendererSettings.Settings.OpenXr && !HeadlessHarnessOptions.Enabled) || HeadlessHarnessOptions.Stereo;
+            session.device.OpenXrFoveationEnabled = services.RendererSettings.Settings.OpenXrFoveation;
             session.device.OpenXrSimulated = HeadlessHarnessOptions.Stereo;
             session.device.OpenXrSimulatedEyeSize = HeadlessHarnessOptions.StereoEyeSize;
             session.device.OpenXrSimulatedRightEyeSize = HeadlessHarnessOptions.StereoRightEyeSize;
@@ -222,7 +224,8 @@ internal sealed partial class GameRenderSession : IDisposable
             long pipelineSkipsAtStart = Device.PipelineDrawsSkipped;
             long dispatchStarted = Stopwatch.GetTimestamp();
             GameFrameBindings.Dispatch(platform, delta);
-            RecordFrameWork(Stopwatch.GetTimestamp() - dispatchStarted);
+            long dispatchTicks = Stopwatch.GetTimestamp() - dispatchStarted;
+            RecordFrameWork(dispatchTicks);
             Graphics.ComposeUiTarget(); // Flush any still-open owned UI scope before provider presentation.
             CompleteOptionsDiagnostic();
             CaptureDiagnosticWorldFrame();
@@ -235,6 +238,7 @@ internal sealed partial class GameRenderSession : IDisposable
                 frameGeneration!.Generate(Graphics, platform.FrameBuffers, Temporal.Snapshot(), hold);
             ObserveCompositionReadiness(pipelineSkipsAtStart);
             Device.Present();
+            if (timedOpenXrValidation) AdvanceTimedOpenXrValidation(dispatchTicks);
             SampleFps();
             PublishPresentation();
             PublishDiagnosticFrame();
@@ -263,8 +267,9 @@ internal sealed partial class GameRenderSession : IDisposable
         RequireActive();
         // A failed/unavailable FG provider no longer forces low latency On.
         Device.LatencySelection = services.RendererSettings.EffectiveLatencySelection(frameGeneration!.Unavailable);
+        Device.OpenXr?.PollEvents(); // Handle session transitions only between XR frames.
         GameFrameSettings settings = CaptureFrameSettings();
-        int frameCap = float.IsFinite(settings.MaxFps) && settings.MaxFps > 0 ? (int)settings.MaxFps : 0;
+        int frameCap = !OpenXrRunning && float.IsFinite(settings.MaxFps) && settings.MaxFps > 0 ? (int)settings.MaxFps : 0;
         if (appliedFrameCap != frameCap || appliedLatency != Device.LatencySelection)
         {
             Device.SetVendorLatencyFrameCap(frameCap);
@@ -272,9 +277,9 @@ internal sealed partial class GameRenderSession : IDisposable
         }
         // Limiting occurs before collecting input, alongside vendor sleep.
         // The original applies frame sleep in every VSync mode except "VSync only".
-        Device.OpenXr?.PollEvents(); // Handle session transitions only between XR frames.
         Device.OpenXr?.BeginFrame(); // Pace first; collect SDL input after the XR wait.
-        if (Device.OpenXr?.Running != true && settings.FrameSleep && !Device.VendorLatencyOwnsFrameCap && settings.MaxFps > 10 && settings.MaxFps < 241)
+        if (!OpenXrRunning && settings.FrameSleep && !Device.VendorLatencyOwnsFrameCap &&
+            settings.MaxFps > 10 && settings.MaxFps < MenuSettingsConsumerPatches.UnlimitedMaxFps)
         {
             // Fractional, high-resolution wait: Thread.Sleep(int) truncates and can
             // overshoot by a whole ~15.6 ms timer tick without 1 ms resolution.
@@ -400,6 +405,8 @@ internal sealed partial class GameRenderSession : IDisposable
             GodRaysSampleCap = next.GodRaysSampleCap,
             Enabled = next.Enabled,
             OpenXr = next.OpenXr,
+            OpenXrFoveation = next.OpenXrFoveation,
+            OpenXrFoveatedGodRays = next.OpenXrFoveatedGodRays,
             NativeShaders = next.NativeShaders,
             Streamline = next.Streamline,
         }) == next)

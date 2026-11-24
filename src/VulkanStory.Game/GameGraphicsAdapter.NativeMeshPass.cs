@@ -55,9 +55,10 @@ internal sealed partial class GameGraphicsAdapter
     /// </param>
     /// <param name="layoutId">Retained vertex layout identifier.</param>
     /// <param name="description">Requested fixed draw state, completed with program/layout/target formats.</param>
+    /// <param name="reuseDescription">The caller will edit the description again; retain a copy on a cache miss.</param>
     /// <returns>Matching live pipeline, or null after pipeline refusal.</returns>
     private NativePipeline? NativeMeshPipelineFor(NativeMeshPass pass, ShaderProgramBase program,
-        RenderTargetFormats formats, int layoutId, NativePipelineDescription description)
+        RenderTargetFormats formats, int layoutId, NativePipelineDescription description, bool reuseDescription = false)
     {
         if (pass.Pipeline != null && pass.Pipeline.ProgramId == program.ProgramId &&
             formats.Equals(pass.Formats) && pass.LayoutId == layoutId &&
@@ -71,7 +72,7 @@ internal sealed partial class GameGraphicsAdapter
         description.VertexLayoutId = layoutId;
         description.Targets = formats;
 
-        NativePipeline? pipeline = RequireDevice().RequestNativePipeline(description, out string error);
+        NativePipeline? pipeline = RequireDevice().RequestNativePipeline(description, out string error, reuseDescription);
         if (pipeline == null)
         {
             if (!pass.Reported)
@@ -103,7 +104,9 @@ internal sealed partial class GameGraphicsAdapter
     private static bool SameFixedState(NativePipelineDescription cached, NativePipelineDescription wanted)
     {
         if (cached.DepthTest != wanted.DepthTest || cached.DepthWrite != wanted.DepthWrite ||
-            cached.StencilTest != wanted.StencilTest || !cached.StencilFront.Equals(wanted.StencilFront) || !cached.StencilBack.Equals(wanted.StencilBack) ||
+            cached.StencilTest != wanted.StencilTest ||
+            !StencilStateKey.Same(cached.StencilFront, wanted.StencilFront) ||
+            !StencilStateKey.Same(cached.StencilBack, wanted.StencilBack) ||
             cached.BlendConstants != wanted.BlendConstants ||
             cached.RasterizerDiscard != wanted.RasterizerDiscard ||
             cached.DepthCompare != wanted.DepthCompare || cached.Cull != wanted.Cull ||
@@ -120,6 +123,18 @@ internal sealed partial class GameGraphicsAdapter
         return true;
     }
 
+    private readonly Dictionary<(string Name, int Target), string> nativeTargetPassNames = new();
+
+    private string NativeTargetPassName(string name, int target)
+    {
+        var key = (name, target);
+        if (nativeTargetPassNames.TryGetValue(key, out string? expanded)) return expanded;
+        if (nativeTargetPassNames.Count >= 256) nativeTargetPassNames.Clear();
+        expanded = name + "/" + target;
+        nativeTargetPassNames.Add(key, expanded);
+        return expanded;
+    }
+
     /// <summary>
     /// A native pass drawn with the stated viewport: what the client last set through
     /// glViewport, which a framebuffer bind does not change.
@@ -129,16 +144,22 @@ internal sealed partial class GameGraphicsAdapter
     /// <param name="colorSlots">Colour slots the pass writes.</param>
     /// <param name="reads">Textures the pass samples.</param>
     /// <param name="flags">Pass scheduling flags.</param>
-    /// <returns>A new description; the caller hands it to BeginNativePass.</returns>
+    /// <param name="reuse">Optional caller-owned description, not in use by an open pass.</param>
+    /// <returns>The filled description; the caller hands it to BeginNativePass.</returns>
     private NativePassDescription StatedViewportPass(string name, int framebufferId, uint colorSlots, int[] reads,
-        PassFlags flags)
+        PassFlags flags, NativePassDescription? reuse = null)
     {
         Rect2D viewport = Stated.Viewport;
-        return new NativePassDescription
-        {
-            Name = name, FramebufferId = framebufferId, ColorSlots = colorSlots, Reads = reads, Flags = flags,
-            ViewportX = viewport.Offset.X, ViewportY = viewport.Offset.Y,
-            ViewportWidth = (int)viewport.Extent.Width, ViewportHeight = (int)viewport.Extent.Height,
-        };
+        var pass = reuse ?? new NativePassDescription();
+        pass.Name = name;
+        pass.FramebufferId = framebufferId;
+        pass.ColorSlots = colorSlots;
+        pass.Reads = reads;
+        pass.Flags = flags;
+        pass.ViewportX = viewport.Offset.X;
+        pass.ViewportY = viewport.Offset.Y;
+        pass.ViewportWidth = (int)viewport.Extent.Width;
+        pass.ViewportHeight = (int)viewport.Extent.Height;
+        return pass;
     }
 }

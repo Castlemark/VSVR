@@ -21,6 +21,9 @@ internal sealed class SimulatedXrRuntime : XrRuntime
     private readonly bool[] copied = new bool[2];
     private long? previousBegin;
     private bool frameOpen, disposed;
+    private uint gazeFrame;
+    internal override bool HasEyeTracking { get; } =
+        Environment.GetEnvironmentVariable("VULKANSTORY_HEADLESS_FOVEATION_GAZE") == "1";
 
     private SimulatedXrRuntime((int Width, int Height) left, (int Width, int Height) right)
     {
@@ -73,12 +76,21 @@ internal sealed class SimulatedXrRuntime : XrRuntime
             ? (float)Math.Clamp((now - previous) / (double)Stopwatch.Frequency, 0, .1) : null;
         previousBegin = now;
         frameOpen = ShouldRender = true;
+        gazeFrame++;
         Array.Clear(copied);
         FrameStatus = "Simulated eye images ready.";
     }
 
     internal override (int Width, int Height) EyeExtent(int eye) => eyeExtents[eye];
     internal override OpenXrEyeView Eye(int eye) => eyes[eye];
+    internal override bool TryGetEyeGaze(int eye, out Vector2 uv)
+    {
+        // Move every frame to exercise slot reuse and map uploads; periodically
+        // simulate a lost sample to exercise full-rate rendering.
+        float shift = (gazeFrame % 37 - 18f) * .006f;
+        uv = eye == 0 ? new Vector2(.42f + shift, .43f - shift) : new Vector2(.57f + shift, .48f - shift);
+        return HasEyeTracking && ShouldRender && gazeFrame % 67 != 0;
+    }
     internal override V.Image Image(int eye) => images[eye]?.Handle ??
         throw new InvalidOperationException("The simulated XR eye image is not attached.");
     internal override void MarkCopied(int eye) => copied[eye] = true;
@@ -88,7 +100,7 @@ internal sealed class SimulatedXrRuntime : XrRuntime
         FrameStatus = reason ?? "Scene transition/loading hold; simulated frame suppressed.";
     }
 
-    internal override void EndFrame()
+    internal override void EndFrame(FrameTimeline? submittedTimeline = null, ulong submittedValue = 0)
     {
         if (!frameOpen) return;
         if (ShouldRender)

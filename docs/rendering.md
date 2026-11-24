@@ -103,23 +103,27 @@ requires it.
 OpenXR replays the world render path once per eye with tracked poses and asymmetric
 projections. Shared simulation, animation, particle ticks and other stock world
 updates advance once per logical frame; view-dependent visibility and draws run
-for each eye, including shadow passes. Each eye captures and queries its own
-occlusion history. Render callbacks still run for the second eye with zero delta
-time; arbitrary mod side effects need an explicit view-aware contract.
+for each eye. Each eye captures and queries its own occlusion history. OpenXR
+shares completed shadow cascades between eyes in the same frame by default when
+their render extents match and both use the same live depth target. Otherwise
+it retains per-eye shadow rendering. Set `VULKANSTORY_OPENXR_SHARED_SHADOWS=0`
+before launch to force per-eye shadows. Outside reused shadow stages, render
+callbacks still run for the second eye with zero delta time; arbitrary mod side
+effects need an explicit view-aware contract.
 
 The current path copies the completed world image into each runtime eye image
-before drawing UI, then submits a complete eye pair before the desktop mirror.
+before drawing UI, then submits a complete eye pair without presenting a desktop mirror.
 An active world without completed pre-UI output submits no layer and reports
 the missing output or unsupported offscreen/post-processing configuration in XR
-status. Flat menus and HUD stay on the desktop. The game anchors the first valid
+status. Menus stay on the desktop; the desktop HUD does not refresh on successful
+stereo world submissions. The game anchors the first valid
 heading and ignores head-center translation. Valid OpenXR LOCAL-space rotations
 are applied from the first frame whose predicted display time reaches the
 change time, even across a gap in tracking. The correction affects the game
 camera and eye separation; the compositor receives the
-original runtime poses. Multiview, shared shadow maps, direct XR
-composition and late pose sampling remain planned. TAA, temporal upscaling, frame
-generation and vendor latency pacing are inactive in stereo; saved desktop
-settings are retained.
+original runtime poses. Multiview, direct XR
+composition and late pose sampling remain planned. Stereo supports FXAA; TAA,
+temporal upscaling, frame generation and vendor latency pacing remain inactive.
 
 ### VR V1 Medium Quality Profile
 
@@ -154,6 +158,21 @@ separate shader define; it does not qualify for this profile.
 Record the effective settings and verify the effects in both eyes on the
 acceptance run. Static settings and allocation policy do not verify the live
 profile, post-processing path, headset mode, or frame delivery.
+
+### Desktop presentation during OpenXR
+
+After a real OpenXR frame successfully submits its stereo world layer, the
+renderer skips the primary desktop swapchain acquire, mirror blit, and present.
+The desktop image, including the HUD, does not update on those frames. Eye
+rendering, HUD composition, readbacks, and auxiliary presents still run. Menus,
+loading holds, frames without a successful stereo submission, non-XR, and
+simulated XR retain ordinary desktop presentation.
+
+Timed OpenXR profiling reports the number of skipped desktop presents.
+`StereoEndFrameToNextWait` measures app-thread elapsed time from completion of
+stereo end-frame bookkeeping to entry into the next `xrWaitFrame`, including
+auxiliary output and intervening loop work. Neither metric measures headset
+delivery.
 
 ## Streaming frame graph
 

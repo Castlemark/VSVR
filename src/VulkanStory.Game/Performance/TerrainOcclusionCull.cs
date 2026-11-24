@@ -29,7 +29,35 @@ internal static class TerrainOcclusionCull
     private static Func<(double X, double Y, double Z)?>? camera;
     private static Action? capture, reset;
     [ThreadStatic] private static CullSnapshot? cullSnapshot;
+    [ThreadStatic] private static StereoBounds? stereoBounds;
     private readonly record struct CullSnapshot(IOcclusionTest? Test, OcclusionCamera? Camera);
+
+    internal sealed class StereoBounds
+    {
+        private readonly Dictionary<ModelDataPoolLocation, PreparedBounds> parts = new(ReferenceEqualityComparer.Instance);
+        private readonly record struct PreparedBounds(double X, double Y, double Z, double HalfX, double HalfY, double HalfZ);
+
+        internal (double X, double Y, double Z) Prepare(ModelDataPoolLocation part, in Sphere sphere)
+        {
+            if (!parts.TryGetValue(part, out var bounds) ||
+                bounds.X != sphere.radius || bounds.Y != sphere.radiusY || bounds.Z != sphere.radiusZ)
+            {
+                var half = BaseHalfSize(sphere);
+                bounds = new(sphere.radius, sphere.radiusY, sphere.radiusZ, half.X, half.Y, half.Z);
+                parts[part] = bounds;
+            }
+            return (bounds.HalfX, bounds.HalfY, bounds.HalfZ);
+        }
+
+        internal void Clear() => parts.Clear();
+    }
+
+    internal static StereoBounds? SetStereoBounds(StereoBounds? bounds)
+    {
+        var previous = stereoBounds;
+        stereoBounds = bounds;
+        return previous;
+    }
 
     /// <summary>The active eye's completed occlusion test, or the desktop test in mono; null without a session.</summary>
     internal static IOcclusionTest? Source => source?.Invoke();
@@ -105,7 +133,10 @@ internal static class TerrainOcclusionCull
         if (camera?.Invoke() is not { } now) return;
         Interlocked.Increment(ref PerformanceCounters.OcclusionTests);
         Sphere sphere = __instance.FrustumCullSphere;
-        if (StockOccluded(sphere, captured, now, test))
+        var half = stereoBounds is { } bounds && cullSnapshot != null
+            ? bounds.Prepare(__instance, sphere)
+            : BaseHalfSize(sphere);
+        if (IsOccluded(sphere, half, captured, now, test))
         {
             __result = false;
             Interlocked.Increment(ref PerformanceCounters.OcclusionCulled);
@@ -113,15 +144,20 @@ internal static class TerrainOcclusionCull
     }
 
     internal static bool StockOccluded(in Sphere sphere, OcclusionCamera captured,
+        (double X, double Y, double Z) now, IOcclusionTest test) =>
+        IsOccluded(sphere, BaseHalfSize(sphere), captured, now, test);
+
+    // The game's "sphere" stores each half-extent multiplied by sqrt(3).
+    private static (double X, double Y, double Z) BaseHalfSize(in Sphere sphere) =>
+        (sphere.radius / Sqrt3, sphere.radiusY / Sqrt3, sphere.radiusZ / Sqrt3);
+
+    private static bool IsOccluded(in Sphere sphere, (double X, double Y, double Z) half, OcclusionCamera captured,
         (double X, double Y, double Z) now, IOcclusionTest test)
     {
-        // The game's "sphere" is the part's tight geometry box: centre plus 0.866 x the full size per axis
-        // (TesselatedChunk.SetBounds), so the box half-size is that extent / sqrt(3). Half a block of padding covers
-        // geometry that a block model draws past its block.
-        // Movement since the depth was captured widens it further: anything that movement could uncover stays drawn.
+        // Apply model overhang and movement padding separately for each eye's captured camera.
         double dx = now.X - captured.CameraX, dy = now.Y - captured.CameraY, dz = now.Z - captured.CameraZ;
         double grow = Math.Sqrt(dx * dx + dy * dy + dz * dz) + BoxPadding;
-        double hx = sphere.radius / Sqrt3 + grow, hy = sphere.radiusY / Sqrt3 + grow, hz = sphere.radiusZ / Sqrt3 + grow;
+        double hx = half.X + grow, hy = half.Y + grow, hz = half.Z + grow;
         return test.IsOccluded(sphere.x - hx, sphere.y - hy, sphere.z - hz, sphere.x + hx, sphere.y + hy, sphere.z + hz);
     }
 }

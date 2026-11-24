@@ -57,6 +57,7 @@ internal static class PostProcessingConsumerPatches
     {
         if (runtime?.Routing.RoutingEnabled != true) return true;
         if (!runtime.TrySession(__instance, out var session)) throw new InvalidOperationException("Active post routing lost its session.");
+        using var gpuSection = session.OpenXrEye >= 0 ? session.Device.BeginGpuSection("xr_post") : default;
         session.RenderPostProcessing(__0);
         return false;
     }
@@ -64,6 +65,7 @@ internal static class PostProcessingConsumerPatches
     {
         if (runtime?.Routing.RoutingEnabled != true) return true;
         if (!runtime.TrySession(__instance, out var session)) throw new InvalidOperationException("Active final composition lost its session.");
+        using var gpuSection = session.OpenXrEye >= 0 ? session.Device.BeginGpuSection("xr_final_composition") : default;
         if (session.Graphics.RenderFinalComposition()) session.MarkOpenXrWorldComposed();
         return false;
     }

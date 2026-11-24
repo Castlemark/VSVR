@@ -85,15 +85,15 @@ internal sealed partial class GameGraphicsAdapter
         programTextures.GetValueOrDefault((programId, samplerName));
 
     /// <summary>
-    /// The entity pipeline last handed out, with the state it was built for. The batched loop
-    /// draws every entity with the same program, target and mesh shape, so this hits on all but
-    /// the first draw of a stage and no draw allocates a description or a blend array.
+    /// Fast path for consecutive entity draws with the same program, target and mesh layout.
     /// </summary>
     private readonly record struct NativeEntityKey(
         int ProgramId, int FramebufferId, int LayoutId, int ColorCount, int MotionIndex, bool MotionOpen);
 
     private NativeEntityKey nativeEntityKey;
     private NativePipeline? nativeEntityPipeline;
+    private readonly NativePipelineDescription nativeEntityPipelineRequest = new() { DepthTest = true, DepthWrite = true };
+    private readonly Dictionary<(int ColorCount, int MotionIndex, bool MotionOpen), AttachmentBlend[]> nativeEntityBlends = new();
     private NativeTexture[] nativeEntityTextures = Array.Empty<NativeTexture>();
     private int[] nativeEntityReads = Array.Empty<int>();
     private bool nativeEntityReported;
@@ -253,23 +253,14 @@ internal sealed partial class GameGraphicsAdapter
         RenderTargetFormats? formats = RequireDevice().NativeTargetFormats(target.FboId, uint.MaxValue);
         if (formats == null) return null;
 
-        var description = new NativePipelineDescription
-        {
-            ProgramId = program.ProgramId,
-            PassName = program.PassName,
-            VertexLayoutId = layoutId,
-            Blend = NativeEntityBlend(formats.ColorFormats.Length, motionIndex, motionOpen),
-            // SystemRenderEntities sets these immediately before both loops; ClientMain set the
-            // depth function to LESS for the whole 3D render.
-            DepthTest = true,
-            DepthWrite = true,
-            DepthCompare = CompareOp.Less,
-            Cull = CullModeFlags.None,
-            Topology = PrimitiveTopology.TriangleList,
-            Targets = formats,
-        };
+        var description = nativeEntityPipelineRequest;
+        description.ProgramId = program.ProgramId;
+        description.PassName = program.PassName;
+        description.VertexLayoutId = layoutId;
+        description.Blend = NativeEntityBlend(formats.ColorFormats.Length, motionIndex, motionOpen);
+        description.Targets = formats;
 
-        NativePipeline? pipeline = RequireDevice().RequestNativePipeline(description, out string error);
+        NativePipeline? pipeline = RequireDevice().RequestNativePipeline(description, out string error, reuseDescription: true);
         if (pipeline == null)
         {
             if (!nativeEntityReported)
@@ -292,9 +283,11 @@ internal sealed partial class GameGraphicsAdapter
     /// the shaded slots, replace on the SSAO G-buffer slots, replace on the motion attachment
     /// while its window is open and no write at all when it is shut or the slot is past it.
     /// </summary>
-    private static AttachmentBlend[] NativeEntityBlend(int colorCount, int motionIndex, bool motionOpen)
+    private AttachmentBlend[] NativeEntityBlend(int colorCount, int motionIndex, bool motionOpen)
     {
-        var blend = new AttachmentBlend[Math.Max(colorCount, 1)];
+        var key = (colorCount, motionIndex, motionOpen);
+        if (nativeEntityBlends.TryGetValue(key, out var blend)) return blend;
+        blend = new AttachmentBlend[Math.Max(colorCount, 1)];
         // The attachments the shading pass writes: everything before the motion attachment, or
         // every bound slot when there is none. 2 without the SSAO G-buffer, 4 with it.
         int shaded = motionIndex >= 0 ? motionIndex : colorCount;
@@ -335,6 +328,7 @@ internal sealed partial class GameGraphicsAdapter
             }
             blend[i] = attachment;
         }
+        nativeEntityBlends.Add(key, blend);
         return blend;
     }
 

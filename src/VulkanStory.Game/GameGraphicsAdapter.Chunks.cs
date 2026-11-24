@@ -13,11 +13,14 @@ internal sealed partial class GameGraphicsAdapter
     private bool chunkScopeActive, chunkPassOpen;
     private SceneDrawCategory previousChunkDrawCategory;
     private string chunkScopeName = "";
+    private VulkanDevice.GpuSection chunkGpuSection;
     private int chunkTarget;
     private uint chunkSlots;
     private bool chunkBlend, chunkDepthTest, chunkDepthWrite;
     private CullModeFlags chunkCull;
     private readonly Dictionary<string, NativeMeshPass> chunkPasses = new(StringComparer.Ordinal);
+    private readonly NativePipelineDescription chunkPipelineRequest = new();
+    private readonly NativePassDescription chunkPassRequest = new();
     private NativeTexture[] chunkTextures = [];
     private int[] chunkReads = [];
     private AttachmentBlend[]? chunkBlendSource;
@@ -26,7 +29,8 @@ internal sealed partial class GameGraphicsAdapter
 
     /// <summary>Captures target/write-mask and fixed draw state for a named terrain pool; native pass opening is deferred to its first draw.</summary>
     /// <param name="name">Retained terrain pool/pass name.</param>
-    internal void BeginChunkPool(string name)
+    /// <param name="gpuLabel">Optional GPU-only label scoped to this pool call.</param>
+    internal void BeginChunkPool(string name, string? gpuLabel = null)
     {
         RequireDevice();
         if (chunkScopeActive) throw new InvalidOperationException("Recursive terrain pool draw.");
@@ -38,7 +42,8 @@ internal sealed partial class GameGraphicsAdapter
             if (!FrameState.MotionWriteActive) chunkSlots = (1u << motion) - 1u;
         chunkBlend = Stated.BlendEnabled; chunkDepthTest = Stated.DepthTest;
         chunkDepthWrite = Stated.DepthWrite; chunkCull = Stated.CullMode;
-        RequireDevice().GpuMark(name);
+        if (gpuLabel == null) RequireDevice().GpuMark(name);
+        else chunkGpuSection = RequireDevice().BeginGpuSection(gpuLabel);
         previousChunkDrawCategory = RequireDevice().SceneDrawCategory;
         RequireDevice().SceneDrawCategory = SceneDrawCategory.Terrain;
     }
@@ -49,6 +54,8 @@ internal sealed partial class GameGraphicsAdapter
         RequireDevice().SceneDrawCategory = previousChunkDrawCategory;
         chunkScopeActive = false;
         if (chunkPassOpen) { chunkPassOpen = false; RequireDevice().EndNativePass(); }
+        chunkGpuSection.Dispose();
+        chunkGpuSection = default;
         chunkScopeName = "";
     }
     private bool TryDrawChunkPoolNative(VAO vao, int[] starts, int[] sizes, int groups)
@@ -86,19 +93,20 @@ internal sealed partial class GameGraphicsAdapter
         }
         if (!chunkPasses.TryGetValue(program.PassName, out var pass))
             chunkPasses.Add(program.PassName, pass = new NativeMeshPass(program.PassName, [], []));
-        pipeline = NativeMeshPipelineFor(pass, program, formats, layout,
-            new NativePipelineDescription
-            {
-                Blend = ChunkBlend(Math.Max(formats.ColorFormats.Length, 1)), DepthTest = chunkDepthTest, DepthWrite = chunkDepthWrite, DepthCompare = CompareOp.Less,
-                Cull = chunkCull, Topology = PrimitiveTopology.TriangleList, SamplesBoundDepth = sampledDepth,
-            });
+        chunkPipelineRequest.Blend = ChunkBlend(Math.Max(formats.ColorFormats.Length, 1));
+        chunkPipelineRequest.DepthTest = chunkDepthTest;
+        chunkPipelineRequest.DepthWrite = chunkDepthWrite;
+        chunkPipelineRequest.Cull = chunkCull;
+        chunkPipelineRequest.SamplesBoundDepth = sampledDepth;
+        pipeline = NativeMeshPipelineFor(pass, program, formats, layout, chunkPipelineRequest, reuseDescription: true);
         if (pipeline == null) return false;
         for (int index = 0; index < names.Length; index++)
             chunkTextures[index] = chunkTextures[index] with { Sampler = pipeline.Sampler(names[index]) };
         if (!chunkPassOpen)
         {
-            if (!renderer.BeginNativePass(StatedViewportPass(chunkScopeName + "/" + chunkTarget, chunkTarget, chunkSlots,
-                    chunkReads.AsSpan(0, names.Length).ToArray(), PassFlags.AllowSplit))) return false;
+            string name = NativeTargetPassName(chunkScopeName, chunkTarget);
+            var request = StatedViewportPass(name, chunkTarget, chunkSlots, Array.Empty<int>(), PassFlags.AllowSplit, chunkPassRequest);
+            if (!renderer.BeginNativePass(request, chunkReads.AsSpan(0, names.Length))) return false;
             chunkPassOpen = true;
         }
         textureCount = names.Length;

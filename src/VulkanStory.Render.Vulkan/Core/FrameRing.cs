@@ -1,6 +1,8 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using Silk.NET.Vulkan;
+using VulkanStory.Render.Vulkan.Vr;
 
 using Buffer = Silk.NET.Vulkan.Buffer;
 using Semaphore = Silk.NET.Vulkan.Semaphore;
@@ -238,10 +240,10 @@ internal sealed unsafe class FrameSlot : IDisposable
     /// Every frame that begins must end here: a reserved Frame value that is never
     /// signalled holds back every deferred destruction recorded at or after it.
     /// </summary>
-    public ulong EndFrameAndSubmit()
+    public ulong EndFrameAndSubmit(XrFramePacing? pacing = null)
     {
         ulong submitted = FrameValue;
-        Submit(default, default, default, 0);
+        Submit(default, default, default, 0, pacing: pacing);
         VulkanStats.NoteUniformRingUse(_cursor, _regionSize);
         return submitted;
     }
@@ -300,7 +302,7 @@ internal sealed unsafe class FrameSlot : IDisposable
     /// <param name="externalSignalValue">External timeline value to signal after this submission completes, or zero to omit the signal.</param>
     private void Submit(Semaphore waitSemaphore, PipelineStageFlags waitStage, Semaphore signalSemaphore,
         ulong frameWaitValue, Semaphore externalSemaphore = default,
-        ulong externalWaitValue = 0, ulong externalSignalValue = 0)
+        ulong externalWaitValue = 0, ulong externalSignalValue = 0, XrFramePacing? pacing = null)
     {
         Vk api = _context.Api;
         CommandBuffer commandBuffer = CommandBuffer;
@@ -428,8 +430,14 @@ internal sealed unsafe class FrameSlot : IDisposable
                 }
                 else
                 {
-                    VulkanResult.Check(api.QueueSubmit(_context.GraphicsQueue, 1, &submit, default(Fence)),
-                        "vkQueueSubmit for a frame");
+                    if (pacing is not null)
+                    {
+                        pacing.Sample.RenderTimelineValue = FrameValue;
+                        pacing.Sample.SubmitEnter = Stopwatch.GetTimestamp();
+                    }
+                    var result = api.QueueSubmit(_context.GraphicsQueue, 1, &submit, default(Fence));
+                    if (pacing is not null) pacing.Sample.SubmitExit = Stopwatch.GetTimestamp();
+                    VulkanResult.Check(result, "vkQueueSubmit for a frame");
                 }
             }
             if (uploads) _timeline.NoteTransferSubmitted(transferValue);
@@ -678,7 +686,7 @@ internal sealed class FrameRing : IDisposable
         ulong signalValue) => Current.SubmitExternalPartial(sharedFence, waitValue, signalValue);
 
     /// <summary>Ends and submits the current frame (Submit A). Pairs with every BeginFrame. Returns its last Frame value.</summary>
-    public ulong EndFrame() => Current.EndFrameAndSubmit();
+    public ulong EndFrame(XrFramePacing? pacing = null) => Current.EndFrameAndSubmit(pacing);
 
     /// <summary>Starts the present command buffer; see <see cref="FrameSlot.BeginPresentCommands" />.</summary>
     public CommandBuffer BeginPresentCommands() => Current.BeginPresentCommands();

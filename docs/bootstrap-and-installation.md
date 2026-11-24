@@ -59,6 +59,12 @@ sequenceDiagram
 - Prepends the hook path to any existing `DOTNET_STARTUP_HOOKS` and sets
   `VULKANSTORY_BOOTSTRAP_LOG`. Both are restored after the host call returns,
   unless something else has changed them in the meantime.
+- Defaults the activated Windows client to Server GC before CoreCLR starts,
+  for both desktop and OpenXR. An existing `DOTNET_gcServer` or `COMPlus_gcServer`
+  setting takes precedence; set `DOTNET_gcServer=0` in the launch environment
+  to select Workstation GC. The startup hook removes VulkanStory's injected
+  value before game code can launch child processes. No machine-wide settings
+  or game runtime configuration files are changed.
 - If setting up the hook fails, only the hook is skipped and the game starts
   normally. If forwarding fails, the proxy returns a host error and tells the user
   to remove `hostfxr.dll`.

@@ -20,6 +20,9 @@ internal static class ChunkConsumerPatches
     private static readonly MethodInfo Sampler = typeof(GL).GetMethod(nameof(GL.BindSampler), [typeof(int), typeof(int)])!;
     private static readonly (string Name, int Pools, int Samplers)[] Profile =
         [("OnRenderBefore", 1, 0), ("RenderShadow", 4, 0), ("RenderOpaque", 5, 9), ("RenderOIT", 3, 0), ("RenderAfterOIT", 1, 0)];
+    private static readonly bool ProfileOpaquePools =
+        Environment.GetEnvironmentVariable("VULKANSTORY_VULKAN_TERRAIN_DETAIL") == "1";
+
     private static MethodInfo Target(string name) => AccessTools.Method(typeof(ChunkRenderer), name, [typeof(float)]) ??
         throw new MissingMethodException(typeof(ChunkRenderer).FullName, name);
     private static void Check(MethodBase method, IReadOnlyList<CodeInstruction> body)
@@ -80,6 +83,8 @@ internal static class ChunkConsumerPatches
     {
         var body = instructions.ToList(); Check(__originalMethod, body);
         int foliage = __originalMethod.Name == "RenderShadow" ? FoliageShadowSite(body) : -1;
+        bool profilePools = ProfileOpaquePools && __originalMethod.Name == "RenderOpaque";
+        int poolSite = 0;
         for (int index = 0; index < body.Count; index++)
         {
             var instruction = body[index];
@@ -90,8 +95,12 @@ internal static class ChunkConsumerPatches
                 label.blocks.AddRange(instruction.blocks.Where(block => block.blockType != ExceptionBlockType.EndExceptionBlock));
                 instruction.blocks.RemoveAll(block => block.blockType != ExceptionBlockType.EndExceptionBlock);
                 yield return label;
+                if (profilePools)
+                    yield return new CodeInstruction(OpCodes.Ldstr, "chunk-RenderOpaque-pool-" + ++poolSite);
                 instruction.opcode = OpCodes.Call;
-                instruction.operand = AccessTools.Method(typeof(ChunkConsumerPatches), index == foliage ? nameof(RenderShadowFoliagePool) : nameof(RenderPool));
+                instruction.operand = AccessTools.Method(typeof(ChunkConsumerPatches),
+                    profilePools ? nameof(RenderProfiledPool) :
+                    index == foliage ? nameof(RenderShadowFoliagePool) : nameof(RenderPool));
             }
             else if (instruction.Calls(Sampler))
             { instruction.opcode = OpCodes.Call; instruction.operand = AccessTools.Method(typeof(ChunkConsumerPatches), nameof(ClearSampler)); }
@@ -106,17 +115,22 @@ internal static class ChunkConsumerPatches
         return session.Graphics;
     }
     private static void RenderPool(MeshDataPoolManager pool, Vec3d position, string uniform, EnumFrustumCullMode mode, string name)
+        => RenderProfiledPool(pool, position, uniform, mode, name, null);
+
+    private static void RenderProfiledPool(MeshDataPoolManager pool, Vec3d position, string uniform, EnumFrustumCullMode mode,
+        string name, string? gpuLabel)
     {
         if (Adapter() is not { } graphics) { pool.Render(position, uniform, mode); return; }
         bool motion = graphics.BeginCameraMotionWrite();
         try
         {
-            graphics.BeginChunkPool(name);
+            graphics.BeginChunkPool(name, gpuLabel);
             try { pool.Render(position, uniform, mode); }
             finally { graphics.EndChunkPool(); }
         }
         finally { if (motion) graphics.EndMotionWrite(); }
     }
+
     /// <summary>Set by the performance feature once it validated; until then the foliage site renders like every other pool.</summary>
     internal static volatile bool FoliageSkipArmed;
     private static void RenderShadowFoliagePool(MeshDataPoolManager pool, Vec3d position, string uniform, EnumFrustumCullMode mode, string name)

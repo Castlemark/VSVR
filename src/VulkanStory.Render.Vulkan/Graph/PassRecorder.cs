@@ -34,6 +34,8 @@ internal sealed unsafe class PassRecorder
     private readonly FrameGraph _graph;
     private readonly List<PendingClear> _clears = new();
     private readonly List<AttachmentUse> _uses = new();
+    private readonly PassDeclaration _nativeDeclaration = new();
+    private readonly int[]?[] _nativeReadStorage = new int[2 * RenderLimits.MaxTextureUnits + 1][];
 
     /// <summary>Borrows the context, resource managers and frame graph used to record pass-entry transitions.</summary>
     public PassRecorder(VulkanContext context, TextureManager textures, BarrierBatcher barriers, FrameGraph graph)
@@ -62,6 +64,30 @@ internal sealed unsafe class PassRecorder
         Declared = declaration;
         DeclaredOn = framebuffer;
         Opened = false;
+    }
+
+    // Call only after ending the previous declaration; the graph records its own read snapshot.
+    public void DeclareNative(NativePassDescription pass, VulkanFramebuffer framebuffer, ReadOnlySpan<int> reads,
+        int[]? retainedReads)
+    {
+        var declaration = _nativeDeclaration;
+        declaration.Name = pass.Name;
+        declaration.FramebufferId = framebuffer.Id;
+        declaration.ColorSlots = pass.ColorSlots;
+        declaration.TransientSlots = pass.TransientSlots;
+        declaration.Flags = pass.Flags;
+        if (retainedReads != null)
+            declaration.Reads = retainedReads;
+        else if (reads.IsEmpty)
+            declaration.Reads = Array.Empty<int>();
+        else if (reads.Length < _nativeReadStorage.Length)
+        {
+            declaration.Reads = _nativeReadStorage[reads.Length] ??= new int[reads.Length];
+            reads.CopyTo(declaration.Reads);
+        }
+        else
+            declaration.Reads = reads.ToArray();
+        Declare(declaration, framebuffer);
     }
 
     public void ClearDeclaration()
@@ -189,16 +215,8 @@ internal sealed unsafe class PassRecorder
         }
         else
         {
-            var signature = new PassSignature
-            {
-                NameId = _graph.NameId(declaration?.Name ?? "~implicit"),
-                Attachments = _uses.ToArray(),
-                Reads = declaration != null ? (int[])declaration.Reads.Clone() : Array.Empty<int>(),
-                Width = (int)framebuffer.Width,
-                Height = (int)framebuffer.Height,
-                FormatsId = formatsId,
-            };
-            passIndex = _graph.OpenPass(signature, declaration != null);
+            passIndex = _graph.OpenRasterPass(_graph.NameId(declaration?.Name ?? "~implicit"), _uses,
+                declaration?.Reads, (int)framebuffer.Width, (int)framebuffer.Height, formatsId, declaration != null);
             if (declaration != null) Opened = true;
         }
 

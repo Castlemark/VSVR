@@ -36,7 +36,7 @@ Current release: [v0.1.5](https://github.com/KillerPixelCrew/VulkanStory/release
   - Outfit animator caching with separate mutable poses per entity, parallel Terrain columns with independent workspaces and a reusable worldgen worker pool, dedicated chisel LOD pools with live distance control, bounded Vulkan world-map pages with a compressed disk cache, and physics collection reuse with reader leases and activation capacity batching without delaying simulation.
 - **PERF-05: Performance inspection harness**: bounded EventPipe captures from `.vulkanstory profile start [seconds]`, stop/status; per-thread call stacks, sampled allocations, frame/system timings, searchable offline flame graphs and Speedscope export. GPU execution time is not measured.
 - **PERF-06: Profile-driven optimizations**
-  - Recurring costs: reusable occlusion hierarchy storage, descriptor comparisons without handle boxing, short chunk-map membership snapshots with visibility work outside the shared lock, indexed flood-fill traversal, and private coordinate reuse in the stock FluffyClouds updater. Optional algorithms have live controls.
+  - Recurring costs: reusable occlusion hierarchy storage, descriptor and stencil state comparisons without boxing, unboxed Vulkan format classification, reuse of matching framebuffer formats and blend snapshots, reusable terrain, generic, celestial and final composition pass requests, reusable pipeline requests for those paths and entities, reusable raster pass signature storage, stack-backed texture reads for final composition and typical generic and celestial draws, short chunk-map membership snapshots with visibility work outside the shared lock, indexed flood-fill traversal, and private coordinate reuse in the stock FluffyClouds updater. Optional algorithms have live controls.
   - Loading and streaming: background outfit metadata preparation, translation resolution caching with language/reload invalidation, bounded mesh-part capacity classes, independent static-shape templates for fruiting bushes, and pooled PCM accumulation with the original decoder and runtime unmute behavior.
 
 - **PERF-07: Drop and particle budgets** (ideas from RAM-Garbage-Collector, rebuilt as optional patches)
@@ -72,19 +72,20 @@ Current release: [v0.1.5](https://github.com/KillerPixelCrew/VulkanStory/release
 - **REN-08:** TAA / temporal reconstruction sometimes drops completely during play.
 - **REN-09:** Allocation crashes and severe stalls during framebuffer rebuilds, with device-local use above its reported budget and excessive process RAM. The reserved workspace covers full-resolution scene/OIT, TAA and GTAO targets before geometry growth; terrain pools share immutable quad indices, and abandoned game meshes retire through the GPU timeline. The reported lag and RAM growth remain open.
 - **REN-10:** Additional Vulkan correctness defects in supported attachment, shader translation, mod API and provider transition paths.
+- **VR-01 pause menu (fix deferred until in-headset HUD and menus):** On wireless Steam Frame, pressing Esc in the combined V1 build pauses the world, but no pause menu appears on the desktop or in the headset. Save and Quit is inaccessible; closing the window still saves and exits normally.
 
 ## Planned
 
 ### 1. Complete VR
 
 - **VR-01: OpenXR VR**
-  - Current stereo path: OpenXR session and runtime-sized eye swapchains on the renderer's Vulkan device; tracked eye views, runtime FOVs, predicted frame timing, and headset submission before the desktop mirror. Menus and HUD stay on the desktop. World rendering replays the game's per-draw path for each eye; shared world updates advance once per frame and occlusion histories stay separate per eye. Shadow passes still run per eye. Enable OpenXR on the Device settings page and restart with the headset connected. TAA, temporal upscaling, frame generation and vendor latency pacing stay off; saved desktop requests are retained.
+  - Current stereo path: OpenXR session and runtime-sized eye swapchains on the renderer's Vulkan device; tracked eye views, runtime FOVs, and predicted frame timing. Successful stereo world submissions skip primary desktop presentation. World rendering replays the game's per-draw path for each eye; shared world updates advance once per frame and occlusion histories stay separate per eye. Eligible shadow cascades are shared by default, with a per-eye fallback. Enable OpenXR on the Device settings page and restart with the headset connected. TAA, temporal upscaling, frame generation and vendor latency pacing stay off; saved desktop requests are retained.
   1. Per-eye temporal state: TAA history, motion vectors and jitter; per-eye or disabled upscaler and frame-generation contexts where the SDKs don't support VR.
   2. Motion-controller input through OpenXR actions: movement, look, interaction, hotbar, inventory, with bindings for common controllers.
   3. GUI on world-space panels, plus comfort options (snap/smooth turn, vignette, seated/standing).
   4. Full-body pose from head and hand tracking via inverse kinematics on the player model.
   5. Server companion mod that streams head/hand poses so other players see VR players' tracked movement, with fallback to normal animation for players without it.
-  6. Design renderer-owned geometry for multiview, with eye-indexed terrain, entity, post-effect and mod-pass inputs. Complete direct XR composition and late pose sampling. Shared shadow maps need a conservative caster set and shared pose/callback timing.
+  6. Design renderer-owned geometry for multiview, with eye-indexed terrain, entity, post-effect and mod-pass inputs. Complete direct XR composition and late pose sampling.
 
 ### 2. Desktop ray tracing
 

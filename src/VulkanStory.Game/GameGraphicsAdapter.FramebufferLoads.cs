@@ -100,6 +100,17 @@ internal sealed partial class GameGraphicsAdapter
         }
     }
 
+    internal void RestoreSharedShadowFramebufferState()
+    {
+        // Stock terrain shadows leave depth test/write enabled and blend/cull
+        // disabled. Restore those outputs without binding or clearing shadow depth.
+        Stated.DepthWrite = true;
+        Stated.DepthTest = true;
+        ToggleBlend(false, EnumBlendMode.Standard);
+        Stated.CullEnabled = false;
+        LoadFramebuffer(EnumFrameBuffer.Primary);
+    }
+
     internal void UnloadFramebuffer(EnumFrameBuffer kind)
     {
         RequireDevice();

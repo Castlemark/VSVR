@@ -1,4 +1,5 @@
 using System;
+using System.Diagnostics;
 using System.IO;
 using System.Reflection;
 using System.Runtime.InteropServices;
@@ -10,6 +11,8 @@ using VulkanStory.Render.Vulkan.Core;
 using VulkanStory.Render.Vulkan.Graph;
 
 namespace VulkanStory.Render.Vulkan.Culling;
+
+internal readonly record struct OcclusionCollectTiming(long Total, long Copy, long Convert, long Reduce);
 
 /// <summary>
 /// PERF-03 occlusion depth: after the caller's occluders are drawn, one compute pass reduces Primary's depth to the farthest
@@ -26,6 +29,7 @@ internal sealed class OcclusionDepth : IDisposable
     private sealed record Pending(int Width, int Height, OcclusionCamera Camera, OcclusionProjection Projection);
 
     private readonly VulkanDevice _device;
+    private readonly bool _preferRawDepth;
     private readonly Pending?[] _pending;
     // One mapped buffer per frame slot, owned here: the shared readback arena can be replaced (and retired) within a frame.
     private readonly VulkanBuffer?[] _readbacks;
@@ -39,9 +43,10 @@ internal sealed class OcclusionDepth : IDisposable
     /// <summary>Recycles retired storage only after its last query lease ends.</summary>
     public bool ReuseStorage { get; set; } = true;
 
-    public OcclusionDepth(VulkanDevice device, int framesInFlight)
+    public OcclusionDepth(VulkanDevice device, int framesInFlight, bool preferRawDepth = false)
     {
         _device = device;
+        _preferRawDepth = preferRawDepth;
         _pending = new Pending?[framesInFlight];
         _readbacks = new VulkanBuffer?[framesInFlight];
         Test = new LatestView(this);
@@ -55,6 +60,9 @@ internal sealed class OcclusionDepth : IDisposable
 
     /// <summary>Pyramids published since creation (diagnostics).</summary>
     public long Published { get; private set; }
+    internal OcclusionCollectTiming? LastCollectTiming { get; private set; }
+    internal bool HasPendingCapture(int slotIndex) => _pending[slotIndex] != null;
+    internal ReadOnlySpan<VulkanBuffer?> ReadbackBuffers => _readbacks;
 
     /// <summary>
     /// Records the reduction of <paramref name="depthTexture" /> and its copy to the host into the open frame. The caller has
@@ -94,7 +102,9 @@ internal sealed class OcclusionDepth : IDisposable
             if (_readbacks[slot] is { } old) _device.DeferBufferDeletion(old);
             buffer = _readbacks[slot] = _device.CreateReadbackBuffer(bytes);
         }
-        _device.CopyTextureToReadbackBuffer(_target, (uint)width, (uint)height, buffer);
+        using (var gpuSection = _device.TerrainEyeIndex >= 0 && Vr.XrRuntime.ProfileTimedRun
+                   ? _device.BeginGpuSection("xr_occlusion_readback") : default)
+            _device.CopyTextureToReadbackBuffer(_target, (uint)width, (uint)height, buffer);
         _pending[slot] = new Pending(width, height, camera, projection);
         return true;
     }
@@ -103,9 +113,11 @@ internal sealed class OcclusionDepth : IDisposable
     /// Called when <paramref name="slotIndex" /> begins a frame, after its previous frame completed and before its readback arena
     /// is reused: publishes the pyramid that frame captured.
     /// </summary>
-    public void Collect(int slotIndex)
+    public void Collect(int slotIndex, bool measure = false)
     {
+        LastCollectTiming = null;
         if (_pending[slotIndex] is not { } pending || _readbacks[slotIndex] is not { } buffer) return;
+        long started = measure ? Stopwatch.GetTimestamp() : 0;
         _pending[slotIndex] = null;
         OcclusionPyramid? reuse = null;
         if (ReuseStorage)
@@ -116,19 +128,22 @@ internal sealed class OcclusionDepth : IDisposable
         // The writer claim excludes even a delayed reader that fetched this
         // reference before retirement. Readers retry against the current epoch.
         OcclusionPyramid next = OcclusionPyramid.FromReadback(buffer.Mapped, pending.Width, pending.Height,
-            pending.Camera, pending.Projection, reuse);
+            pending.Camera, pending.Projection, reuse, measure, _preferRawDepth,
+            out var phases);
         if (reuse == null && ReuseStorage) _storage.Add(next);
         reuse?.EndWrite();
         Volatile.Write(ref _latest, next);
         for (int i = _storage.Count - 1; i >= 0; i--)
             if (!_storage[i].HasSize(pending.Width, pending.Height)) _storage.RemoveAt(i);
         Published++;
+        if (measure) LastCollectTiming = phases with { Total = Stopwatch.GetTimestamp() - started };
     }
 
     /// <summary>Drops pending captures and the published pyramid (a world change or a target rebuild).</summary>
     public void Reset()
     {
         Array.Clear(_pending);
+        LastCollectTiming = null;
         Volatile.Write(ref _latest, null);
         _storage.Clear();
     }
@@ -237,7 +252,7 @@ internal readonly record struct OcclusionProjection(float DepthUnpackMul, float 
 }
 
 /// <summary>
-/// One published occlusion depth: a max-reduced pyramid of forward view distances over the captured view, with the camera
+/// One published occlusion depth: a max-reduced pyramid over the captured view, with the camera
 /// that drew it. Immutable while published or leased; retired storage can be rebuilt after its last query finishes.
 /// </summary>
 internal sealed class OcclusionPyramid
@@ -249,6 +264,7 @@ internal sealed class OcclusionPyramid
     private readonly float[][] _levels;
     private readonly int[] _widths, _heights;
     private float[] _view, _projection;
+    private OcclusionProjection? _rawProjection;
     // -1 is an exclusive writer claim; nonnegative values count query leases.
     private int _readers;
     internal bool HasSize(int width, int height) => _widths[0] == width && _heights[0] == height;
@@ -280,17 +296,21 @@ internal sealed class OcclusionPyramid
     {
         OcclusionPyramid result = CreateStorage(width, height, camera);
         depth.AsSpan().CopyTo(result._levels[0]);
-        result.Reduce(camera, projection);
+        result.Reduce(camera, projection, preferRawDepth: false, measure: false, out _, out _);
         return result;
     }
 
     internal static OcclusionPyramid FromReadback(IntPtr mapped, int width, int height, OcclusionCamera camera,
-        OcclusionProjection projection, OcclusionPyramid? reuse)
+        OcclusionProjection projection, OcclusionPyramid? reuse, bool measure, bool preferRawDepth,
+        out OcclusionCollectTiming phases)
     {
         OcclusionPyramid result = reuse != null && reuse._widths[0] == width && reuse._heights[0] == height
             ? reuse : CreateStorage(width, height, camera);
+        long started = measure ? Stopwatch.GetTimestamp() : 0;
         Marshal.Copy(mapped, result._levels[0], 0, width * height);
-        result.Reduce(camera, projection);
+        long copy = measure ? Stopwatch.GetTimestamp() - started : 0;
+        result.Reduce(camera, projection, preferRawDepth, measure, out long convert, out long reduce);
+        phases = new(0, copy, convert, reduce);
         return result;
     }
 
@@ -308,24 +328,46 @@ internal sealed class OcclusionPyramid
         return new OcclusionPyramid(levels.ToArray(), widths.ToArray(), heights.ToArray(), camera);
     }
 
-    private void Reduce(OcclusionCamera camera, OcclusionProjection projection)
+    private void Reduce(OcclusionCamera camera, OcclusionProjection projection, bool preferRawDepth,
+        bool measure, out long convertTicks, out long reduceTicks)
     {
         Camera = camera; _view = camera.View; _projection = camera.Projection;
+        // Moving the conversion after max is valid only for a monotone unpack.
+        _rawProjection = preferRawDepth && projection.DepthUnpackMul > 0f &&
+            float.IsFinite(projection.DepthUnpackMul) && float.IsFinite(projection.DepthUnpackAdd)
+                ? projection : null;
         float[] level = _levels[0];
-        for (int i = 0; i < level.Length; i++) level[i] = projection.ViewDepth(level[i]);
+        long started = measure ? Stopwatch.GetTimestamp() : 0;
+        if (_rawProjection == null)
+            for (int i = 0; i < level.Length; i++) level[i] = projection.ViewDepth(level[i]);
+        long converted = measure ? Stopwatch.GetTimestamp() : 0;
+        convertTicks = _rawProjection == null ? converted - started : 0;
         for (int index = 1; index < _levels.Length; index++)
         {
             int width = _widths[index - 1], height = _heights[index - 1];
             int nextWidth = _widths[index], nextHeight = _heights[index];
             float[] next = _levels[index];
-            for (int y = 0; y < nextHeight; y++)
-                for (int x = 0; x < nextWidth; x++)
-                {
-                    int sx = x * 2, sy = y * 2, sx1 = Math.Min(sx + 1, width - 1), sy1 = Math.Min(sy + 1, height - 1);
-                    next[y * nextWidth + x] = MathF.Max(MathF.Max(level[sy * width + sx], level[sy * width + sx1]),
-                        MathF.Max(level[sy1 * width + sx], level[sy1 * width + sx1]));
-                }
+            ReduceRows(level, width, height, next, nextWidth, nextHeight);
             level = next;
+        }
+        reduceTicks = measure ? Stopwatch.GetTimestamp() - converted : 0;
+    }
+
+    private static void ReduceRows(float[] source, int width, int height, float[] target, int nextWidth, int nextHeight)
+    {
+        int pairs = width / 2;
+        for (int y = 0; y < nextHeight; y++)
+        {
+            int row0 = (y * 2) * width;
+            int row1 = y * 2 + 1 < height ? row0 + width : row0;
+            int output = y * nextWidth;
+            for (int x = 0, sx = 0; x < pairs; x++, sx += 2)
+            {
+                target[output + x] = MathF.Max(MathF.Max(source[row0 + sx], source[row0 + sx + 1]),
+                    MathF.Max(source[row1 + sx], source[row1 + sx + 1]));
+            }
+            if (pairs != nextWidth)
+                target[output + pairs] = MathF.Max(source[row0 + width - 1], source[row1 + width - 1]);
         }
     }
 
@@ -383,6 +425,7 @@ internal sealed class OcclusionPyramid
         for (int y = y0; y <= y1; y++)
             for (int x = x0; x <= x1; x++)
                 farthest = MathF.Max(farthest, texels[y * stride + x]);
+        if (_rawProjection is { } rawProjection) farthest = rawProjection.ViewDepth(farthest);
         return nearest > farthest * (1f + RelativeMargin) + AbsoluteMargin;
     }
 }

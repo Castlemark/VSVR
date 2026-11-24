@@ -1059,9 +1059,18 @@ internal sealed unsafe class GraphicsPipelineCache : IDisposable
 
                 // Dynamic rendering names the attachment formats here, so there
                 // is no render pass or framebuffer object anywhere in the design.
+                bool shadingRate = _context.XrShadingRateTile.Width != 0;
+                var rateInfo = new PipelineFragmentShadingRateStateCreateInfoKHR
+                {
+                    SType = StructureType.PipelineFragmentShadingRateStateCreateInfoKhr,
+                    FragmentSize = new Extent2D(1, 1),
+                };
+                rateInfo.CombinerOps[0] = FragmentShadingRateCombinerOpKHR.KeepKhr;
+                rateInfo.CombinerOps[1] = FragmentShadingRateCombinerOpKHR.ReplaceKhr;
                 var renderingInfo = new PipelineRenderingCreateInfo
                 {
                     SType = StructureType.PipelineRenderingCreateInfo,
+                    PNext = shadingRate ? &rateInfo : null,
                     ColorAttachmentCount = (uint)request.Targets.ColorFormats.Length,
                     PColorAttachmentFormats = request.Targets.ColorFormats.Length == 0 ? null : colorFormatsPtr,
                     DepthAttachmentFormat = request.Targets.DepthFormat,
@@ -1073,7 +1082,7 @@ internal sealed unsafe class GraphicsPipelineCache : IDisposable
                     SType = StructureType.GraphicsPipelineCreateInfo,
                     // FAIL_ON_PIPELINE_COMPILE_REQUIRED for a warm attempt: the driver
                     // returns VK_PIPELINE_COMPILE_REQUIRED instead of compiling.
-                    Flags = flags,
+                    Flags = shadingRate ? flags | PipelineCreateFlags.RasterizationStateCreateFragmentShadingRateAttachmentBitKhr : flags,
                     PNext = &renderingInfo,
                     StageCount = (uint)stages.Count,
                     PStages = stagesPtr,

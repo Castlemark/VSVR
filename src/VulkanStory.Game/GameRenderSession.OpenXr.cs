@@ -22,6 +22,7 @@ internal sealed partial class GameRenderSession
     private bool referenceReady;
     private Quaternion referenceRotation;
     private Quaternion eyeToGameRotation;
+    private Performance.TerrainOcclusionCull.StereoBounds? openXrTerrainBounds;
     private static readonly AccessTools.FieldRef<ScreenManager, GuiScreen> ActiveScreen = AccessTools.FieldRefAccess<ScreenManager, GuiScreen>("CurrentScreen");
     private static readonly AccessTools.FieldRef<ClientMain, FrustumCulling> EyeFrustum =
         AccessTools.FieldRefAccess<ClientMain, FrustumCulling>("frustumCuller");
@@ -29,6 +30,11 @@ internal sealed partial class GameRenderSession
     internal void RenderStereo(ScreenManager manager, float delta, Action<ScreenManager, float> render)
     {
         eyeClient = null;
+        if (SharedOpenXrShadowsEnabled)
+        {
+            farOpenXrShadow = default;
+            nearOpenXrShadow = default;
+        }
         GuiScreen screen = ActiveScreen(manager);
         if (screen is not GuiScreenRunningGame)
         {
@@ -36,6 +42,8 @@ internal sealed partial class GameRenderSession
             render(manager, delta);
             return;
         }
+        var sharedBounds = openXrTerrainBounds ??= new();
+        var previousBounds = Performance.TerrainOcclusionCull.SetStereoBounds(sharedBounds);
         try
         {
             for (int eye = 0; eye < 2; eye++)
@@ -46,9 +54,20 @@ internal sealed partial class GameRenderSession
                 Graphics.Stated.UiImageFramebuffer = 0;
                 Device.RedirectDefaultFramebuffer(0);
                 SelectEyeRasterTargets(eye);
+                Device.SetXrFoveationEye(eye);
                 Graphics.SceneNoHudCaptured = Graphics.UpscaledThisFrame = Graphics.UpscaledCompositeReady = false;
                 Graphics.TaaResolvedThisFrame = Graphics.GodRaysInScene = false;
-                render(manager, eye == 0 ? delta : 0);
+                if (timedOpenXrValidation && XrRuntime.ProfileTimedRun)
+                {
+                    long tested = Performance.PerformanceCounters.OcclusionTests;
+                    long culled = Performance.PerformanceCounters.OcclusionCulled;
+                    render(manager, eye == 0 ? delta : 0);
+                    profileTerrainFrame[eye] = (
+                        Performance.PerformanceCounters.OcclusionTests - tested,
+                        Performance.PerformanceCounters.OcclusionCulled - culled);
+                }
+                else render(manager, eye == 0 ? delta : 0);
+                Device.SetXrFoveationEye(-1);
                 Graphics.ComposeUiTarget();
                 if (!ReferenceEquals(screen, ActiveScreen(manager)))
                 {
@@ -69,8 +88,11 @@ internal sealed partial class GameRenderSession
         }
         finally
         {
+            Performance.TerrainOcclusionCull.SetStereoBounds(previousBounds);
+            sharedBounds?.Clear();
             OpenXrEye = -1;
             Device.TerrainEyeIndex = -1;
+            Device.SetXrFoveationEye(-1);
             Graphics.Stated.UiImageFramebuffer = 0;
             Device.RedirectDefaultFramebuffer(0);
             SelectEyeRasterTargets(0);

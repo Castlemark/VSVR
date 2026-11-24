@@ -31,6 +31,7 @@ internal sealed partial class GameRenderSession
         // The original disposal prefix may already have detached this world.
         // Still retire its outputs, but never invalidate a newer attached world.
         if (Temporal.CurrentClient != null && !ReferenceEquals(Temporal.CurrentClient, client)) return;
+        timedOpenXrValidation = false;
         ReleaseControllerWorld(client);
         AnalogClientConsumerPatches.ClientLeaving(client);
         diagnosticWorldReady = false;
