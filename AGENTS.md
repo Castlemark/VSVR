@@ -1,8 +1,8 @@
 # Workflow
 
 - `D:/Coding/VulkanStory-Rewrite` is the development target. Work, commit and push on `rewrite` by default, always. Do not create or push a feature branch unless the human explicitly requests one. The legacy `D:/Coding/VulkanStory` checkout is reference material.
-- Keep implementation, review and validation separate. In a normal chat, each turn covers the three phases, review should be performed by a subagents to avoid your own bias; for unattended runs, follow the stop rule below and keep both phases within the same response. In an implementation phase, edit code only: no builds, tests, packages or game runs.
-- A validation phase runs one planned batch (build, package, checks) once and reports the result. If it fails, diagnose from the logs and fix it in the same turn with a new implementation phase, then repeat review and validation again. Repeat this cycle until validation passes.
+- In a normal chat, each turn covers three phases, implementation, review and validation. Review should be performed by a subagents to avoid your own bias; for unattended runs, follow the stop rule below and keep both phases within the same response. In an implementation phase, edit code only: no builds, tests, packages or game runs.
+- A validation phase runs one planned batch (build, package, checks) once and reports the result. If it fails, diagnose from the logs and fix it in the same turn with a new implementation phase, then repeat review and validation again. Repeat this cycle until validation passes. A turn can't be considered ended until validation passes.
 - Routine renderer checks use the headless harness with an isolated copy of the **foggy village story** save, never development superflat. The harness must be silent (all six audio levels zeroed). DLSS-FG checks run visible and focused; everything else stays hidden.
 - Never deploy to, open, focus or close the user's game unless the user asks.
 - Tests are deferred until the renderer, SDL and provider integration is finished.
