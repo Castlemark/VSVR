@@ -1,11 +1,20 @@
 # Workflow
 
 - `D:/Coding/VulkanStory-Rewrite` is the development target. Work, commit and push on `rewrite` by default, always. Do not create or push a feature branch unless the human explicitly requests one. The legacy `D:/Coding/VulkanStory` checkout is reference material.
-- A turn is either implementation or validation. In an implementation turn, edit code only: no builds, tests, packages or game runs.
-- A validation turn runs one planned batch (build, package, checks) once and reports the result. If it fails, diagnose from the logs and fix it in a later implementation turn; don't rerun.
+- Keep implementation, review and validation separate. In a normal chat, each turn covers the three phases, review should be performed by a subagents to avoid your own bias; for unattended runs, follow the stop rule below and keep both phases within the same response. In an implementation phase, edit code only: no builds, tests, packages or game runs.
+- A validation phase runs one planned batch (build, package, checks) once and reports the result. If it fails, diagnose from the logs and fix it in the same turn with a new implementation phase, then repeat review and validation again. Repeat this cycle until validation passes.
 - Routine renderer checks use the headless harness with an isolated copy of the **foggy village story** save, never development superflat. The harness must be silent (all six audio levels zeroed). DLSS-FG checks run visible and focused; everything else stays hidden.
 - Never deploy to, open, focus or close the user's game unless the user asks.
 - Tests are deferred until the renderer, SDL and provider integration is finished.
+
+## Artifact retention
+
+- Keep only the baseline and current run's artifacts by default. When current becomes the baseline, delete the superseded baseline's artifacts.
+- Keep experiment artifacts while the experiment is active. When it ends, delete all of its artifacts unless the experiment becomes the baseline.
+
+## Learnings
+
+- **Unattended stop rule:** Use a finite backlog, save results and remaining work after each batch, and post interim updates as commentary. If a build fails with a known fix, for example, record the error, fix it in an implementation phase, and run a fresh validation batch without sending a final reply. End the response only when the agreed backlog is finished, the user asks you to stop, or a specific blocker prevents all remaining work. Before ending, check whether you can name a safe, authorized next action; if you can and the user hasn't asked you to stop, do it instead of listing it as "next."
 
 # Architecture
 
