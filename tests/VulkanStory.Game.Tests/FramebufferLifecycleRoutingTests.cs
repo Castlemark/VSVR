@@ -13,6 +13,27 @@ namespace VulkanStory.Game.Tests;
 public sealed class FramebufferLifecycleRoutingTests
 {
     [Fact]
+    public void WorldDialogCaptureIsReleasedAfterGraphicsRoutingStops()
+    {
+        var platform = (ClientPlatformWindows)RuntimeHelpers.GetUninitializedObject(typeof(ClientPlatformWindows));
+        using var device = new VulkanDevice();
+        bool enabled = true;
+        using var adapter = GameGraphicsAdapter.Attach(platform, device, () => enabled, () => true, () => 4,
+            () => false, new GameShaderCallbacks(() => false, (_, _) => { }, _ => { }));
+        var target = adapter.CreatePlaceholderTarget(640, 360);
+        AccessTools.Field(typeof(GameGraphicsAdapter), "worldDialogTarget").SetValue(adapter, target);
+        adapter.SetFramebuffer(target, keepViewport: true);
+
+        enabled = false;
+        Assert.Throws<InvalidOperationException>(() => adapter.DisposeFramebuffer(target, disposeTextures: true));
+        adapter.ReleaseWorldDialogCapture();
+        adapter.ReleaseWorldDialogCapture();
+
+        Assert.True(target.Disposed);
+        Assert.Null(platform.CurrentFrameBuffer);
+    }
+
+    [Fact]
     public void OriginalSetupAndLoadsUseConfiguredPixelsAndOwnedPlaceholderLifetime()
     {
         var platform = (ClientPlatformWindows)RuntimeHelpers.GetUninitializedObject(typeof(ClientPlatformWindows));

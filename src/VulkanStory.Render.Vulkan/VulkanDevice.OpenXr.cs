@@ -84,9 +84,8 @@ public sealed unsafe partial class VulkanDevice
         OpenXr?.BeginFrame();
     }
 
-    // The world may already have updated the desktop raster. Use separate
-    // scratch storage when replacing an incomplete world pair with the backdrop.
-    internal void SelectOpenXrLoadingBackdrop(int? eye)
+    // Keep the eye raster intact when drawing a loading backdrop or a flat desktop mirror.
+    internal void SelectOpenXrCompositionScratch(int? eye)
     {
         _targets.EndPass(Commands);
         int slot = openXrLoadingBackdropSlot;

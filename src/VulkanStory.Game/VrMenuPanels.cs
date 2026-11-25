@@ -1,0 +1,138 @@
+using System.Numerics;
+using Vintagestory.API.Common;
+using VulkanStory.Contracts;
+using VulkanStory.Game.Input;
+using VulkanStory.Render.Vulkan;
+using VulkanStory.Render.Vulkan.Graph;
+using VulkanStory.Render.Vulkan.Vr;
+
+namespace VulkanStory.Game;
+
+internal sealed partial class VrMenuPanels : IDisposable
+{
+    private static readonly Vector4 MenuSkyBlue = new(169f / 255f, 215f / 255f, 242f / 255f, 1f);
+    private readonly VulkanDevice Device;
+    private readonly GameGraphicsAdapter graphics;
+    private readonly GameInputBridge input;
+    private readonly ILogger logger;
+    private readonly VrMenuPanelCatalog catalog;
+    private readonly VulkanDevice.MenuSurface[] pointerSurfaces = new VulkanDevice.MenuSurface[2];
+    private MeshCache frontEndMesh, worldMesh;
+    private XrRuntime Xr => Device.OpenXr!;
+
+    internal VrMenuPanels(VulkanDevice device, GameGraphicsAdapter graphics, GameInputBridge input,
+        ILogger logger, VrMenuPanelCatalog catalog)
+    {
+        Device = device;
+        this.graphics = graphics;
+        this.input = input;
+        this.logger = logger;
+        this.catalog = catalog;
+        worldButtonFilter = CanPressWorldButton;
+    }
+
+    internal void EndPointer(bool enteringGameplay)
+    {
+        input.EndMenuPointer(enteringGameplay);
+        menuRay = null;
+    }
+
+    private Visuals PrepareVisuals(VrMenuPanelGeometry geometry, int texture, bool overlay, bool interactive)
+    {
+        ref var mesh = ref (overlay ? ref worldMesh : ref frontEndMesh);
+        VulkanDevice.MenuSurface panel = new(GetMesh(ref mesh, geometry), texture, geometry.PanelTransform,
+            Opaque: !overlay, Premultiplied: overlay);
+        if (!interactive) return new(geometry.Anchor, panel, [], 0);
+        var controllers = BuildMenuControllerSurfaces(geometry.Anchor);
+        var head = (Xr.MenuEye(0).Position + Xr.MenuEye(1).Position) * .5f;
+        int pointers = BuildMenuPointerSurfaces(pointerSurfaces, geometry, geometry.ToLocal(head));
+        return new(geometry.Anchor, panel, controllers, pointers);
+    }
+
+    private void DrawEye(int eye, Visuals visuals, Vector4? background = null)
+    {
+        if (background != null) Device.DrawMenuProjection(eye, [], background);
+        Device.DrawMenuProjection(eye, [visuals.Panel], null, visuals.Anchor);
+        // World depth must not occlude the tracked controllers or the ray.
+        if (background == null && (!visuals.Controllers.IsEmpty || visuals.PointerCount != 0))
+            Device.ClearNativeDepth(PassDeclaration.DefaultFramebuffer, 1f);
+        Device.DrawMenuProjection(eye, visuals.Controllers, null, visuals.Anchor);
+        Device.DrawMenuProjection(eye, pointerSurfaces.AsSpan(0, visuals.PointerCount), null, visuals.Anchor);
+    }
+
+    private int GetMesh(ref MeshCache cache, VrMenuPanelGeometry geometry)
+    {
+        var key = (geometry.Shape, geometry.Width, geometry.Height,
+            geometry.Shape == VrMenuPanelShape.Cylinder ? geometry.CurveRadius : 0);
+        if (cache.Mesh != 0 && cache.Key == key) return cache.Mesh;
+        int strips = geometry.Shape == VrMenuPanelShape.Cylinder ? 96 : 1;
+        int vertices = (strips + 1) * 2;
+        var xyz = new float[vertices * 3];
+        var uv = new float[vertices * 2];
+        var rgba = new byte[vertices * 4];
+        var indices = new int[strips * 6];
+        Array.Fill(rgba, byte.MaxValue);
+        for (int strip = 0; strip <= strips; strip++)
+        {
+            float u = strip / (float)strips;
+            int bottom = strip * 2, top = bottom + 1;
+            var low = geometry.SurfacePoint(u, 1);
+            var high = geometry.SurfacePoint(u, 0);
+            (xyz[bottom * 3], xyz[bottom * 3 + 1], xyz[bottom * 3 + 2]) = (low.X, low.Y, low.Z);
+            (xyz[top * 3], xyz[top * 3 + 1], xyz[top * 3 + 2]) = (high.X, high.Y, high.Z);
+            uv[bottom * 2] = uv[top * 2] = u;
+            uv[top * 2 + 1] = 1;
+            if (strip == strips) continue;
+            int i = strip * 6;
+            indices[i] = bottom;
+            indices[i + 1] = bottom + 2;
+            indices[i + 2] = top;
+            indices[i + 3] = bottom + 2;
+            indices[i + 4] = top + 2;
+            indices[i + 5] = top;
+        }
+        int next = Device.CreateMesh(new MeshUploadData
+        {
+            VerticesCount = vertices, IndicesCount = indices.Length, xyz = xyz, Uv = uv, Rgba = rgba, Indices = indices,
+        }, staticDraw: true);
+        if (cache.Mesh != 0) Device.DeleteMesh(cache.Mesh);
+        cache = new(next, key);
+        return next;
+    }
+
+    private (Vector3 Position, Quaternion Heading) ResolveAnchor(VrMenuPanelLayout layout, ref OpenAnchor? saved)
+    {
+        if (layout.Anchor == VrMenuPanelAnchor.RuntimeMenu) return Xr.MenuAnchor;
+        if (saved is { } existing && existing.LocalRotation == Xr.LocalToAnchorRotation) return existing.Pose;
+        var left = Xr.MenuEye(0);
+        var right = Xr.MenuEye(1);
+        var forward = Vector3.Transform(-Vector3.UnitZ, Quaternion.Slerp(left.Orientation, right.Orientation, .5f));
+        float yaw = forward.X * forward.X + forward.Z * forward.Z > 1e-6f
+            ? MathF.Atan2(-forward.X, -forward.Z) : 0;
+        var pose = ((left.Position + right.Position) * .5f, Quaternion.CreateFromAxisAngle(Vector3.UnitY, yaw));
+        saved = new(Xr.LocalToAnchorRotation, pose);
+        return pose;
+    }
+
+    public void Dispose()
+    {
+        ReleaseMenuControllerModels();
+        if (frontEndMesh.Mesh != 0) Device.DeleteMesh(frontEndMesh.Mesh);
+        if (worldMesh.Mesh != 0) Device.DeleteMesh(worldMesh.Mesh);
+        if (menuPointerMesh != 0) Device.DeleteMesh(menuPointerMesh);
+        if (menuPointerMarkerMesh != 0) Device.DeleteMesh(menuPointerMarkerMesh);
+        if (menuPointerTexture != 0) Device.DeleteTexture(menuPointerTexture);
+        graphics.ReleaseWorldDialogCapture();
+    }
+
+    private readonly record struct MeshCache(int Mesh, (VrMenuPanelShape Shape, float Width, float Height, float Radius) Key);
+    private readonly record struct OpenAnchor(Quaternion LocalRotation, (Vector3 Position, Quaternion Heading) Pose);
+    internal readonly ref struct Visuals((Vector3 Position, Quaternion Heading) anchor,
+        VulkanDevice.MenuSurface panel, ReadOnlySpan<VulkanDevice.MenuSurface> controllers, int pointerCount)
+    {
+        internal (Vector3 Position, Quaternion Heading) Anchor { get; } = anchor;
+        internal VulkanDevice.MenuSurface Panel { get; } = panel;
+        internal ReadOnlySpan<VulkanDevice.MenuSurface> Controllers { get; } = controllers;
+        internal int PointerCount { get; } = pointerCount;
+    }
+}

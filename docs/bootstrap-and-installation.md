@@ -227,7 +227,7 @@ Windows `native/win-x64` (from `packaging/native-win-x64.json`):
 
 | Component | Files |
 | --- | --- |
-| Core | `SDL3.dll`, `shaderc_shared.dll`, `VulkanStoryVma.dll`, `openxr_loader.dll` |
+| Core | `SDL3.dll`, `shaderc_shared.dll`, `VulkanStoryVma.dll`, `openxr_loader.dll` (loaded from the native package directory on Windows) |
 | Presentation | `VulkanStoryAuxPresent.dll`, `VulkanStoryWsi.dll`, `VulkanStoryWsi.json` |
 | DLSS | `VulkanStoryNgx.dll`, `nvngx_dlss.dll` |
 | FSR 3 | `VulkanStoryFsr3.dll`, `amd_fidelityfx_vk.dll` |

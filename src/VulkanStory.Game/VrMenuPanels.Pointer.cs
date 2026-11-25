@@ -1,5 +1,4 @@
 using System.Numerics;
-using Vintagestory.Client;
 using VulkanStory.Contracts;
 using VulkanStory.Game.Input;
 using VulkanStory.Render.Vulkan;
@@ -7,27 +6,19 @@ using VulkanStory.Render.Vulkan.Vr;
 
 namespace VulkanStory.Game;
 
-internal sealed partial class GameRenderSession
+internal sealed partial class VrMenuPanels
 {
     private GameInputBridge.MenuRay? menuRay;
     private int menuPointerMesh, menuPointerMarkerMesh, menuPointerTexture;
-
-    private void PrepareMenuPointer(GuiScreen screen, (int Width, int Height) extent)
+    private void SampleMenuPointer(GameInputBridge.MenuTarget target, VrMenuPanelGeometry panel, XrRuntime xr)
     {
-        menuRay = null;
-        if (!GameInputBridge.AllowsMenuPointer(screen) ||
-            Device.OpenXr is not { ShouldRender: true, SupportsScreenPanel: true } xr)
-        {
-            Input.Input.EndMenuPointer(restoreCursor: true, enteringGameplay: screen is GuiScreenRunningGame);
-            return;
-        }
         var aim = xr.MenuAim();
-        menuRay = Input.Input.UpdateMenuPointer(screen,
-            aim is { } pose ? (pose.Position, pose.Orientation) : null, xr.MenuAnchor, extent,
-            xr.MenuLeftTrigger());
+        menuRay = input.UpdateMenuPointer(target, aim is { } pose ? (pose.Position, pose.Orientation) : null,
+            panel, xr.MenuLeftTrigger());
     }
 
-    private int BuildMenuPointerSurfaces(Span<VulkanDevice.MenuSurface> surfaces)
+    private int BuildMenuPointerSurfaces(Span<VulkanDevice.MenuSurface> surfaces, VrMenuPanelGeometry geometry,
+        Vector3 localHead)
     {
         if (menuRay is not { } ray) return 0;
         int count = 0;
@@ -44,8 +35,8 @@ internal sealed partial class GameRenderSession
         }
         if (ray.Hit is { } marker)
         {
-            var normal = Vector3.Normalize(new Vector3(-marker.X, 0, -marker.Z));
-            var toHead = Device.OpenXr!.MenuHeadPosition() - marker;
+            var normal = geometry.InwardNormal(marker);
+            var toHead = localHead - marker;
             float distance = toHead.Length();
             if (distance <= .001f) return count;
             var facing = toHead / distance;

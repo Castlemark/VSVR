@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Reflection;
 using System.Runtime.CompilerServices;
+using HarmonyLib;
 using Vintagestory.API.Client;
 using Vintagestory.API.Common;
 using Vintagestory.Client;
@@ -37,79 +38,214 @@ public sealed class InputArbitrationTests
     [Fact]
     public void PassiveLoadingAndGameplayDoNotAcceptMenuAimOrTrigger()
     {
-        var f = new Fixture();
-        var cancel = RuntimeHelpers.GetUninitializedObject(
-            typeof(GuiScreen).Assembly.GetType("Vintagestory.Client.GuiScreenConnectingToServer", throwOnError: true)!);
-        var error = RuntimeHelpers.GetUninitializedObject(typeof(GuiScreenDisconnected));
         var passive = RuntimeHelpers.GetUninitializedObject(typeof(GuiScreenLoadingGame));
         var gameplay = RuntimeHelpers.GetUninitializedObject(typeof(GuiScreenRunningGame));
-        var center = (Vector3.Zero, Quaternion.Identity);
-        GameInputBridge.MenuRay? Sample(object screen, float trigger) =>
-            f.Input.UpdateMenuPointer(screen, center, center, (1600, 900), trigger);
+        Assert.False(GameInputBridge.AllowsMenuPointer(passive));
+        Assert.False(GameInputBridge.AllowsMenuPointer(gameplay));
+    }
 
-        Sample(cancel, 0);
-        Sample(cancel, 1);
-        Assert.Null(Sample(passive, 1));
-        var hover = f.Probe.Hover;
-        Assert.Null(Sample(passive, 0));
-        Assert.Null(Sample(passive, 1));
-        Assert.Equal(hover, f.Probe.Hover);
-        Assert.Equal(new[] { (true, 800, 450), (false, -1, -1) }, f.Probe.Buttons);
-        Assert.NotNull(Sample(error, 1)?.Hit);
-        Sample(error, 0);
-        Sample(error, 1);
-        Sample(error, 0);
-        Assert.Equal(new[] { (true, 800, 450), (false, -1, -1), (true, 800, 450), (false, 800, 450) },
-            f.Probe.Buttons);
-        Sample(error, 1);
-        hover = f.Probe.Hover;
-        Assert.Null(Sample(gameplay, 1));
-        Assert.Equal((false, -1, -1), f.Probe.Buttons[^1]);
-        Assert.Null(Sample(gameplay, 0));
-        Assert.Null(Sample(gameplay, 1));
-        Assert.Equal(6, f.Probe.Buttons.Count);
-        Assert.Equal(hover, f.Probe.Hover);
+    private sealed class GuiProbe : GuiElement
+    {
+        internal GuiProbe() : base(null!, ElementBounds.Fixed(0, 0, 1, 1)) { }
+        internal readonly List<(bool Down, int X, int Y)> Buttons = [];
+        internal (int X, int Y)? Hover;
+        public override void OnMouseDown(ICoreClientAPI api, MouseEvent e)
+        {
+            Buttons.Add((true, e.X, e.Y));
+            e.Handled = true;
+        }
+        public override void OnMouseUp(ICoreClientAPI api, MouseEvent e) => Buttons.Add((false, e.X, e.Y));
+        public override void OnMouseMove(ICoreClientAPI api, MouseEvent e) => Hover = (e.X, e.Y);
+    }
+
+    private static GameInputBridge.MenuTarget GuiTarget(GuiElement probe, ICoreClientAPI? api = null)
+    {
+        var composer = (GuiComposer)RuntimeHelpers.GetUninitializedObject(typeof(GuiComposer));
+        composer.Api = api!;
+        composer.Composed = composer.Enabled = true;
+        typeof(GuiComposer).GetField("interactiveElements", BindingFlags.NonPublic | BindingFlags.Instance)!
+            .SetValue(composer, new Dictionary<string, GuiElement> { ["probe"] = probe });
+        return new(composer, composer);
+    }
+
+    public class WorldListApiStub : DispatchProxy
+    {
+        protected override object? Invoke(MethodInfo? method, object?[]? args) => method?.Name switch
+        {
+            "get_Input" => Create<IInputAPI, WorldListApiStub>(),
+            "get_Gui" => Create<IGuiAPI, WorldListApiStub>(),
+            "get_MouseX" => 800,
+            "get_MouseY" => 450,
+            "PlaySound" => null,
+            _ => throw new NotSupportedException(method?.Name),
+        };
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void StockWorldRowActivatesOnTriggerReleaseOnlyWhenPressed(bool pressOnRow)
+    {
+        var fixture = new Fixture();
+        var api = DispatchProxy.Create<ICoreClientAPI, WorldListApiStub>();
+        var root = new ElementBounds { ParentBounds = ElementBounds.Empty, absInnerWidth = 1600, absInnerHeight = 900 };
+        var rowBounds = new ElementBounds
+        {
+            ParentBounds = root, absFixedX = 600, absFixedY = 400, absInnerWidth = 400, absInnerHeight = 100,
+        };
+        var cell = (GuiElementMainMenuCell)RuntimeHelpers.GetUninitializedObject(typeof(GuiElementMainMenuCell));
+        cell.Bounds = rowBounds;
+        AccessTools.Field(typeof(GuiElement), "api").SetValue(cell, api);
+        var activations = new List<int>();
+        cell.OnMouseDownOnCellLeft = activations.Add;
+        var list = new GuiElementCellList<SavegameCellEntry>(api, rowBounds, (_, _) => cell);
+        list.elementCells.Add(cell);
+        AccessTools.Field(typeof(GuiElementCellList<SavegameCellEntry>), "visibleCells")
+            .SetValue(list, new List<IGuiElementCell> { cell });
+
+        var target = GuiTarget(list, api);
+        var centre = (Vector3.Zero, Quaternion.Identity);
+        var miss = (new Vector3(0, .6f, 0), Quaternion.Identity);
+        VrMenuPanelGeometry panel = new(centre, (1600, 900));
+        var harmony = new Harmony("vulkanstory.tests.world-list-pointer");
+        try
+        {
+            foreach (var (method, prefix) in MenuGuiPointer.Bindings())
+                harmony.Patch(method, prefix: new HarmonyMethod(typeof(MenuGuiPointer), prefix));
+            fixture.Input.UpdateMenuPointer(target, centre, panel, leftTrigger: 0);
+            fixture.Input.UpdateMenuPointer(target, pressOnRow ? centre : miss, panel, leftTrigger: 1);
+            Assert.Empty(activations);
+            fixture.Input.UpdateMenuPointer(target, centre, panel, leftTrigger: 0);
+            Assert.Equal(pressOnRow ? [0] : Array.Empty<int>(), activations);
+            Assert.Empty(fixture.Probe.Buttons);
+        }
+        finally { harmony.UnpatchAll(harmony.Id); }
+    }
+
+    [Fact]
+    public void AdditionalDialogUsesTheExistingHooksAndPointerFromItsCatalogEntry()
+    {
+        var layout = new VrMenuPanelLayout(VrMenuPanelShape.Flat, 1.5f, 1.25f, VrMenuPanelAnchor.OnOpen,
+            Height: .8f, X: .25f, Y: -.15f);
+        VrWorldDialogPanel extra = new(typeof(GuiDialog), "test-dialog", layout);
+        var catalog = new VrMenuPanelCatalog(VrMenuPanelCatalog.NativeFallback,
+            [VrMenuPanelCatalog.Stock.ForDialog(VrMenuPanelCatalog.EscapeDialog)!, extra]);
+        var definition = Assert.IsType<VrWorldDialogPanel>(catalog.ForDialog(typeof(GuiDialog)));
+        var hooks = catalog.DialogHooks().ToArray();
+        var harmony = new Harmony("vulkanstory.tests.panel-catalog");
+        try
+        {
+            VrWorldDialogHooks.Install(harmony, hooks);
+            foreach (Type type in new[] { VrMenuPanelCatalog.EscapeDialog, typeof(GuiDialog) })
+            {
+                var render = AccessTools.Method(type, nameof(GuiDialog.OnRenderGUI), [typeof(float)]);
+                var installed = Harmony.GetPatchInfo(render);
+                Assert.Contains(installed.Prefixes, patch => patch.owner == harmony.Id &&
+                    patch.PatchMethod.Name == nameof(VrWorldDialogHooks.Begin));
+                Assert.Contains(installed.Finalizers, patch => patch.owner == harmony.Id &&
+                    patch.PatchMethod.Name == nameof(VrWorldDialogHooks.End));
+            }
+        }
+        finally { harmony.UnpatchAll(harmony.Id); }
+
+        var anchor = (Vector3.Zero, Quaternion.Identity);
+        var panel = definition.Layout.Place(anchor, (1600, 900));
+        var centre = Vector3.Transform(panel.SurfacePoint(.5f, .5f), panel.PanelTransform);
+        Assert.Equal(new Vector3(.25f, -.15f, -1.25f), centre);
+        var aim = (new Vector3(centre.X, centre.Y, 0), Quaternion.Identity);
+        var fixture = new Fixture();
+        var probe = new GuiProbe();
+        var target = GuiTarget(probe);
+        fixture.Input.UpdateMenuPointer(target, aim, panel, leftTrigger: 0);
+        fixture.Input.UpdateMenuPointer(target, aim, panel, leftTrigger: 1);
+        fixture.Input.UpdateMenuPointer(target, aim, panel, leftTrigger: 0);
+        Assert.Equal(new[] { (true, 800, 450), (false, 800, 450) }, probe.Buttons);
+        Assert.Null(panel.Hit(new(centre.X + 1, centre.Y, 0), -Vector3.UnitZ));
+        Assert.Empty(fixture.Probe.Buttons);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void PanelGeometryUsesTheSameDimensionsForDrawingAndHitTesting(bool flat)
+    {
+        var shape = flat ? VrMenuPanelShape.Flat : VrMenuPanelShape.Cylinder;
+        var layout = new VrMenuPanelLayout(shape, 1.8f, 1.3f, VrMenuPanelAnchor.OnOpen,
+            Height: .75f, Radius: 2.7f, X: -.2f, Y: .3f);
+        var panel = layout.Place((Vector3.Zero, Quaternion.Identity), (1600, 900));
+        var surface = Vector3.Transform(panel.SurfacePoint(.75f, .3f), panel.PanelTransform);
+        var hit = panel.Hit(new(surface.X, surface.Y, 0), -Vector3.UnitZ);
+        Assert.True(hit.HasValue);
+        Assert.InRange(Vector3.Distance(surface, hit.Value.Position), 0, .00001f);
+        Assert.InRange(Vector2.Distance(new(.75f, .3f), hit.Value.Uv), 0, .00001f);
+    }
+
+    [Fact]
+    public void TransparentDialogMarginsUseAnUnterminatedRayWithoutAMarker()
+    {
+        var f = new Fixture();
+        var target = GuiTarget(new GuiProbe());
+        var anchor = (Vector3.Zero, Quaternion.Identity);
+        var layout = VrMenuPanelCatalog.Stock.ForDialog(VrMenuPanelCatalog.EscapeDialog)!.Layout;
+        var fullRaster = layout.Place(anchor, (1600, 900));
+        var dialog = fullRaster with { RasterHitBounds = (600, 300, 1000, 600) };
+        var margin = (new Vector3(.65f, 0, 0), Quaternion.Identity);
+
+        var centreRay = f.Input.UpdateMenuPointer(target, anchor, dialog, leftTrigger: 0);
+        Assert.NotNull(centreRay!.Value.Hit);
+        Assert.Equal(new Vector2(.5f, .5f), centreRay.Value.PanelUv);
+        Assert.NotNull(f.Input.UpdateMenuPointer(target, margin, fullRaster, leftTrigger: 0)!.Value.Hit);
+        var marginRay = f.Input.UpdateMenuPointer(target, margin, dialog, leftTrigger: 0);
+        Assert.NotNull(marginRay);
+        Assert.Null(marginRay.Value.Hit);
+        Assert.Null(marginRay.Value.PanelUv);
     }
 
     [Fact]
     public void FreshLeftSqueezeReclaimsCursorAndReleasesAtTheDraggedPosition()
     {
         var f = new Fixture();
-        var screen = new object();
+        var gui = new GuiProbe();
+        var target = GuiTarget(gui);
         var center = (Vector3.Zero, Quaternion.Identity);
+        VrMenuPanelGeometry panel = new(center, (1600, 900));
         var right = (new Vector3(.25f, 0, 0), Quaternion.Identity);
-        f.Input.UpdateMenuPointer(screen, center, center, (1600, 900), leftTrigger: 0);
+        f.Input.UpdateMenuPointer(target, center, panel, leftTrigger: 0);
         f.Input.InjectPhysicalMouseMotion(22, 25, 4, 0);
-        f.Input.UpdateMenuPointer(screen, center, center, (1600, 900), leftTrigger: 1);
-        f.Input.UpdateMenuPointer(screen, right, center, (1600, 900), leftTrigger: 1);
-        Assert.Equal((960, 450), f.Probe.Hover);
-        Assert.Equal(new[] { (true, 800, 450) }, f.Probe.Buttons);
-        f.Input.UpdateMenuPointer(screen, right, center, (1600, 900), leftTrigger: 0);
-        Assert.Equal(new[] { (true, 800, 450), (false, 960, 450) }, f.Probe.Buttons);
+        f.Input.UpdateMenuPointer(target, center, panel, leftTrigger: 1);
+        f.Input.UpdateMenuPointer(target, right, panel, leftTrigger: 1);
+        Assert.Equal((960, 450), gui.Hover);
+        Assert.Equal(new[] { (true, 800, 450) }, gui.Buttons);
+        f.Input.UpdateMenuPointer(target, right, panel, leftTrigger: 0);
+        Assert.Equal(new[] { (true, 800, 450), (false, 960, 450) }, gui.Buttons);
+        Assert.Empty(f.Probe.Buttons);
+        Assert.Equal((22, 25), f.Probe.Hover);
     }
 
     [Fact]
     public void OffPanelSqueezeCannotStartADragAndOffPanelReleaseEndsOne()
     {
         var f = new Fixture();
-        object screen = new();
+        var gui = new GuiProbe();
+        var target = GuiTarget(gui);
         var center = (Vector3.Zero, Quaternion.Identity);
         var miss = (new Vector3(0, 3, 0), Quaternion.Identity);
         void Sample((Vector3, Quaternion) aim, float trigger) =>
-            f.Input.UpdateMenuPointer(screen, aim, center, (1600, 900), trigger);
+            f.Input.UpdateMenuPointer(target, aim, new(center, (1600, 900)), trigger);
 
         Sample(miss, 0);
         Sample(miss, 1);
         Sample(center, 1);
         Sample(center, 0);
-        Assert.Empty(f.Probe.Buttons);
+        Assert.Empty(gui.Buttons);
         Sample(center, 1);
         Sample(miss, 1);
-        Assert.Single(f.Probe.Buttons);
+        Assert.Single(gui.Buttons);
         Sample(miss, 0);
-        Assert.Equal(new[] { (true, 800, 450), (false, -1, -1) }, f.Probe.Buttons);
+        Assert.Equal(new[] { (true, 800, 450), (false, -1, -1) }, gui.Buttons);
         Sample(center, 0);
-        Assert.Equal(2, f.Probe.Buttons.Count);
+        Assert.Equal(2, gui.Buttons.Count);
+        Assert.Empty(f.Probe.Buttons);
     }
 
     [Theory]
@@ -119,31 +255,39 @@ public sealed class InputArbitrationTests
     [InlineData("panel")]
     [InlineData("mouse")]
     [InlineData("gamepad")]
+    [InlineData("focus")]
     public void InterruptedTriggerCannotClickUntilReleasedAndSqueezedAgain(string interruption)
     {
         var f = new Fixture();
-        object screen = new();
+        var gui = new GuiProbe();
+        var original = gui;
+        var target = GuiTarget(gui);
         var center = (Vector3.Zero, Quaternion.Identity);
-        void Sample(float trigger) => f.Input.UpdateMenuPointer(screen, center, center, (1600, 900), trigger);
+        VrMenuPanelGeometry panel = new(center, (1600, 900));
+        void Sample(float trigger) => f.Input.UpdateMenuPointer(target, center, panel, trigger);
         Sample(0);
         Sample(1);
         switch (interruption)
         {
-            case "aim": f.Input.UpdateMenuPointer(screen, null, center, (1600, 900), 1); break;
-            case "trigger": f.Input.UpdateMenuPointer(screen, center, center, (1600, 900)); break;
-            case "screen": screen = new(); Sample(1); break;
+            case "aim": f.Input.UpdateMenuPointer(target, null, panel, 1); break;
+            case "trigger": f.Input.UpdateMenuPointer(target, center, panel, null); break;
+            case "screen": gui = new(); target = GuiTarget(gui); Sample(1); break;
             case "panel": f.Input.EndMenuPointer(); break;
             case "mouse": f.Input.InjectPhysicalMouseMotion(22, 25, 4, 0); break;
             case "gamepad": f.Input.InjectControllerMouseMotion(22, 25, 4, 0); break;
+            case "focus": f.Input.ObserveMenuXrFocus(true); f.Input.ObserveMenuXrFocus(false);
+                f.Input.ObserveMenuXrFocus(true); break;
         }
         Sample(1);
         if (interruption is "mouse" or "gamepad") Assert.Equal((22, 25), f.Probe.Hover);
         Sample(0);
-        Assert.Equal(new[] { (true, 800, 450), (false, -1, -1) }, f.Probe.Buttons);
+        Assert.Equal(new[] { (true, 800, 450), (false, -1, -1) }, original.Buttons);
+        if (interruption == "screen") Assert.Empty(gui.Buttons);
+        gui.Buttons.Clear();
         Sample(1);
         Sample(0);
-        Assert.Equal(new[] { (true, 800, 450), (false, -1, -1), (true, 800, 450), (false, 800, 450) },
-            f.Probe.Buttons);
+        Assert.Equal(new[] { (true, 800, 450), (false, 800, 450) }, gui.Buttons);
+        Assert.Empty(f.Probe.Buttons);
     }
 
     [Theory]
@@ -152,13 +296,14 @@ public sealed class InputArbitrationTests
     public void MenuAimHoversDrawableCenterAndClearsOnMiss(int width, int height)
     {
         var f = new Fixture();
-        var screen = new object();
+        var gui = new GuiProbe();
+        var target = GuiTarget(gui);
+        VrMenuPanelGeometry panel = new((Vector3.Zero, Quaternion.Identity), (width, height), Vector3.UnitZ);
         var aim = (Position: new Vector3(0, 0, -.5f), Orientation: Quaternion.Identity);
-        Assert.NotNull(f.Input.UpdateMenuPointer(screen, aim, (Vector3.Zero, Quaternion.Identity), (width, height)));
-        Assert.Equal((width / 2, height / 2), f.Probe.Hover);
-        Assert.Null(f.Input.UpdateMenuPointer(screen, (new Vector3(0, 3, -.5f), aim.Orientation),
-            (Vector3.Zero, Quaternion.Identity), (width, height))?.Hit);
-        Assert.Equal((-1, -1), f.Probe.Hover);
+        Assert.Equal(new Vector3(0, 0, -1), f.Input.UpdateMenuPointer(target, aim, panel, null)?.Hit);
+        Assert.Equal((width / 2, height / 2), gui.Hover);
+        Assert.Null(f.Input.UpdateMenuPointer(target, (new Vector3(0, 3, -.5f), aim.Orientation), panel, null)?.Hit);
+        Assert.Equal((-1, -1), gui.Hover);
         Assert.Empty(f.Probe.Events);
     }
 
@@ -169,24 +314,25 @@ public sealed class InputArbitrationTests
         bool gamepad, int width, int height, int edgeX, int edgeY)
     {
         var f = new Fixture();
-        object screen = new();
+        var gui = new GuiProbe();
+        var target = GuiTarget(gui);
         var anchor = (new Vector3(4, 1, 2), Quaternion.CreateFromAxisAngle(Vector3.UnitY, MathF.PI / 2));
-        var extent = (width, height);
+        VrMenuPanelGeometry panel = new(anchor, (width, height));
         var center = (anchor.Item1, anchor.Item2);
-        Assert.NotNull(f.Input.UpdateMenuPointer(screen, center, anchor, extent)?.Hit);
+        Assert.NotNull(f.Input.UpdateMenuPointer(target, center, panel, null)?.Hit);
         if (gamepad) f.Input.InjectControllerMouseMotion(22, 25, 4, 0);
         else f.Input.InjectPhysicalMouseMotion(22, 25, 4, 0);
-        Assert.Null(f.Input.UpdateMenuPointer(screen, (center.Item1 + new Vector3(0, .002f, 0), center.Item2),
-            anchor, extent));
+        Assert.Null(f.Input.UpdateMenuPointer(target, (center.Item1 + new Vector3(0, .002f, 0), center.Item2),
+            panel, null));
         Assert.Equal((22, 25), f.Probe.Hover);
         // Parallel ray, at 0.5625 radians to the right and 40% of the height above center.
         var edge = (new Vector3(4, 1 + (width > height ? .56251f : 1.25001f), .93338f),
             anchor.Item2);
-        Assert.NotNull(f.Input.UpdateMenuPointer(screen, edge, anchor, extent)?.Hit);
-        Assert.InRange(f.Probe.Hover!.Value.X, edgeX - 1, edgeX + 1);
-        Assert.InRange(f.Probe.Hover!.Value.Y, edgeY - 1, edgeY + 1);
-        Assert.Null(f.Input.UpdateMenuPointer(screen, null, anchor, extent));
-        Assert.Equal((-1, -1), f.Probe.Hover);
+        Assert.NotNull(f.Input.UpdateMenuPointer(target, edge, panel, null)?.Hit);
+        Assert.InRange(gui.Hover!.Value.X, edgeX - 1, edgeX + 1);
+        Assert.InRange(gui.Hover!.Value.Y, edgeY - 1, edgeY + 1);
+        Assert.Null(f.Input.UpdateMenuPointer(target, null, panel, null));
+        Assert.Equal((-1, -1), gui.Hover);
         Assert.Empty(f.Probe.Events);
     }
 

@@ -10,13 +10,13 @@ namespace VulkanStory.Render.Vulkan;
 public sealed unsafe partial class VulkanDevice
 {
     internal readonly record struct MenuSurface(int Mesh, int Texture, Matrix4x4? Model = null, bool Opaque = false,
-        bool BlendVertexAlpha = false);
+        bool BlendVertexAlpha = false, bool Premultiplied = false);
     private int menuProjectionProgram;
 
-    private Matrix4x4 MenuViewProjection(int eye)
+    private Matrix4x4 MenuViewProjection(int eye, (Vector3 Position, Quaternion Heading)? anchor)
     {
         var xr = OpenXr!;
-        var (origin, heading) = xr.MenuAnchor;
+        var (origin, heading) = anchor ?? xr.MenuAnchor;
         var view = xr.MenuEye(eye);
         var inverseHeading = Quaternion.Inverse(heading);
         var position = Vector3.Transform(view.Position - origin, inverseHeading);
@@ -33,7 +33,8 @@ public sealed unsafe partial class VulkanDevice
             0, 0, -2 * near * far / (far - near), 0);
     }
 
-    internal void DrawMenuProjection(int eye, ReadOnlySpan<MenuSurface> surfaces, Vector4? clear)
+    internal void DrawMenuProjection(int eye, ReadOnlySpan<MenuSurface> surfaces, Vector4? clear,
+        (Vector3 Position, Quaternion Heading)? anchor = null)
     {
         var (width, height) = OpenXr!.EyeExtent(eye);
         const int target = PassDeclaration.DefaultFramebuffer;
@@ -43,7 +44,7 @@ public sealed unsafe partial class VulkanDevice
             ClearNativeDepth(target, 1);
         }
         if (surfaces.IsEmpty) return;
-        Matrix4x4 matrix = MenuViewProjection(eye);
+        Matrix4x4 matrix = MenuViewProjection(eye, anchor);
         if (menuProjectionProgram == 0) menuProjectionProgram = LinkMenuProjection();
         int program = menuProjectionProgram;
         var formats = NativeTargetFormats(target, 1) ?? throw new InvalidOperationException("Menu targets unavailable.");
@@ -51,6 +52,7 @@ public sealed unsafe partial class VulkanDevice
         for (int i = 0; i < surfaces.Length; i++) reads[i] = surfaces[i].Texture;
         int opaqueLocation = GetUniformLocation(program, "opaqueTexture");
         int vertexAlphaLocation = GetUniformLocation(program, "blendVertexAlpha");
+        int premultipliedLocation = GetUniformLocation(program, "premultiplied");
         int projectionLocation = GetUniformLocation(program, "viewProjection");
         try
         {
@@ -65,11 +67,14 @@ public sealed unsafe partial class VulkanDevice
             {
                 SetUniform(program, opaqueLocation, surface.Opaque ? 1f : 0f);
                 SetUniform(program, vertexAlphaLocation, surface.BlendVertexAlpha ? 1f : 0f);
+                SetUniform(program, premultipliedLocation, surface.Premultiplied ? 1f : 0f);
                 Matrix4x4 transform = surface.Model is { } model ? model * matrix : matrix;
                 SetUniformMatrix(program, projectionLocation,
                     MemoryMarshal.Cast<Matrix4x4, float>(MemoryMarshal.CreateReadOnlySpan(ref transform, 1)).ToArray());
                 var blend = AttachmentBlend.Default;
-                if (surface.BlendVertexAlpha)
+                if (surface.Premultiplied)
+                    blend = AttachmentBlend.For(true, RenderBlendMode.PremultipliedAlpha);
+                else if (surface.BlendVertexAlpha)
                 {
                     blend.Enabled = true;
                     blend.WriteMask &= ~ColorComponentFlags.ABit;
@@ -77,7 +82,8 @@ public sealed unsafe partial class VulkanDevice
                 var pipeline = RequestNativePipeline(new NativePipelineDescription
                 {
                     ProgramId = program, Targets = formats, VertexLayoutId = NativeMeshLayoutId(surface.Mesh),
-                    Blend = [blend], DepthTest = true, DepthWrite = !surface.BlendVertexAlpha,
+                    Blend = [blend], DepthTest = !surface.Premultiplied,
+                    DepthWrite = !surface.BlendVertexAlpha && !surface.Premultiplied,
                     Cull = surface.BlendVertexAlpha ? CullModeFlags.BackBit : CullModeFlags.None,
                 }, out string reason) ?? throw new InvalidOperationException("Menu pipeline: " + reason);
                 texture[0] = new(pipeline.Sampler("albedo"), surface.Texture);
@@ -111,9 +117,14 @@ public sealed unsafe partial class VulkanDevice
             uniform sampler2D albedo;
             uniform float opaqueTexture;
             uniform float blendVertexAlpha;
+            uniform float premultiplied;
             layout(location=0) out vec4 outColor;
             void main() {
                 vec4 texel = texture(albedo, texCoord);
+                if (premultiplied > 0.5) {
+                    outColor = texel;
+                    return;
+                }
                 if (opaqueTexture < 0.5 && texel.a < 0.5) discard;
                 outColor = vec4(texel.rgb * lightColor.rgb, blendVertexAlpha > 0.5 ? lightColor.a : 1.0);
             }

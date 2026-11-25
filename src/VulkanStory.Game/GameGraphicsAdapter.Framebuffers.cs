@@ -1,6 +1,7 @@
 using System.Runtime.CompilerServices;
 using Silk.NET.Vulkan;
 using Vintagestory.API.Client;
+using VulkanStory.Render.Vulkan;
 using VulkanStory.Render.Vulkan.Graph;
 
 namespace VulkanStory.Game;
@@ -95,8 +96,10 @@ internal sealed partial class GameGraphicsAdapter
     /// <param name="target">Owned target or null for default framebuffer.</param>
     /// <param name="keepViewport">True to leave the current viewport unchanged.</param>
     internal void SetFramebuffer(FrameBufferRef? target, bool keepViewport)
+        => SetFramebufferCore(RequireDevice(), target, keepViewport);
+
+    private void SetFramebufferCore(VulkanDevice renderer, FrameBufferRef? target, bool keepViewport)
     {
-        var renderer = RequireDevice();
         int handle = PassDeclaration.DefaultFramebuffer;
         if (target != null)
             handle = LiveFramebufferHandle(target);
@@ -158,12 +161,14 @@ internal sealed partial class GameGraphicsAdapter
     /// <param name="target">Owned game reference; null is accepted.</param>
     /// <param name="disposeTextures">Whether attachment textures should also be deleted.</param>
     internal void DisposeFramebuffer(FrameBufferRef? target, bool disposeTextures)
+        => DisposeFramebufferCore(RequireDevice(), target, disposeTextures);
+
+    private void DisposeFramebufferCore(VulkanDevice renderer, FrameBufferRef? target, bool disposeTextures)
     {
-        var renderer = RequireDevice();
         if (target is null) return;
         var owner = FramebufferOwnership(target);
         if (owner.Released) return;
-        if (ReferenceEquals(currentFramebuffer, target)) SetFramebuffer(null, keepViewport: true);
+        if (ReferenceEquals(currentFramebuffer, target)) SetFramebufferCore(renderer, null, keepViewport: true);
         if (disposeTextures)
         {
             foreach (int texture in target.ColorTextureIds) renderer.DeleteTexture(texture);

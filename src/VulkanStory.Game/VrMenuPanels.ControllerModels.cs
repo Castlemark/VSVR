@@ -9,7 +9,7 @@ using VulkanStory.Render.Vulkan.Vr;
 
 namespace VulkanStory.Game;
 
-internal sealed partial class GameRenderSession
+internal sealed partial class VrMenuPanels
 {
     private readonly MenuControllerCache[] menuControllerModels = [new(), new()];
     private readonly ConditionalWeakTable<byte[], object> failedMenuControllerAssets = new();
@@ -17,10 +17,11 @@ internal sealed partial class GameRenderSession
     private readonly int[] menuBatteryTextures = new int[5];
     private bool menuBatteryTextureFailed;
 
-    private ReadOnlySpan<VulkanDevice.MenuSurface> BuildMenuControllerSurfaces()
+    private ReadOnlySpan<VulkanDevice.MenuSurface> BuildMenuControllerSurfaces(
+        (Vector3 Position, Quaternion Heading)? anchor = null)
     {
         if (Device.OpenXr is not { } xr) return [];
-        var (origin, heading) = xr.MenuAnchor;
+        var (origin, heading) = anchor ?? xr.MenuAnchor;
         var localToMenu = Quaternion.Inverse(heading);
         int count = 0;
         for (int hand = 0; hand < menuControllerModels.Length; hand++)
@@ -31,7 +32,7 @@ internal sealed partial class GameRenderSession
             catch (Exception error)
             {
                 if (!cache.QueryFailed)
-                    platform.Logger.Warning("OpenXR menu controller query failed (hand {0}): {1}", hand, error.Message);
+                    logger.Warning("OpenXR menu controller query failed (hand {0}): {1}", hand, error.Message);
                 cache.QueryFailed = true;
                 continue;
             }
@@ -49,7 +50,7 @@ internal sealed partial class GameRenderSession
                         ReleaseMenuControllerModel(cache);
                         cache.Asset = glb;
                         failedMenuControllerAssets.Add(glb, new());
-                        platform.Logger.Warning("OpenXR menu controller model rejected (hand {0}): {1}", hand, error.Message);
+                        logger.Warning("OpenXR menu controller model rejected (hand {0}): {1}", hand, error.Message);
                     }
                 }
             }
@@ -134,7 +135,7 @@ internal sealed partial class GameRenderSession
         {
             if (texture != 0) Device.DeleteTexture(texture);
             menuBatteryTextureFailed = true;
-            platform.Logger.Warning("OpenXR menu controller battery graphic unavailable: {0}", error.Message);
+            logger.Warning("OpenXR menu controller battery graphic unavailable: {0}", error.Message);
             return 0;
         }
     }

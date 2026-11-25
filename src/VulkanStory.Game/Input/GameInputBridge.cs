@@ -130,6 +130,13 @@ internal sealed partial class GameInputBridge
 		return (wholeX, wholeY);
 	}
 
+	private void DispatchCursorMotion(float x, float y, int deltaX, int deltaY)
+	{
+		bindings.SetMousePosition(x, y);
+		foreach (MouseEventHandler handler in platform.mouseEventHandlers)
+			handler.OnMouseMove(new MouseEvent((int)x, (int)y, deltaX, deltaY));
+	}
+
 	/// <summary>Updates shared pixel coordinates and forwards synthetic cursor motion without claiming physical input ownership.</summary>
 	public void InjectControllerMouseMotion(float x, float y, float deltaX, float deltaY)
 	{
@@ -289,7 +296,7 @@ internal sealed partial class GameInputBridge
 	{
 		if (!focused)
 		{
-			EndMenuPointer(restoreCursor: true);
+			EndMenuPointer();
 			ResetMouseMotionRemainder();
 			if (physicalKeys != null)
 			{

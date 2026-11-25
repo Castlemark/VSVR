@@ -3,6 +3,7 @@ using System.Numerics;
 using System.Runtime.InteropServices;
 using System.Text;
 using Silk.NET.Core;
+using Silk.NET.Core.Contexts;
 using Silk.NET.Core.Native;
 using Silk.NET.OpenXR;
 using Silk.NET.OpenXR.Extensions.KHR;
@@ -65,7 +66,18 @@ internal sealed unsafe partial class OpenXrRuntime : XrRuntime
 
     internal static OpenXrRuntime Create(bool gazeRequested)
     {
-        var runtime = new OpenXrRuntime(XR.GetApi(), gazeRequested);
+        // The game host does not probe VulkanStory's native package directory.
+        XR api;
+        if (OperatingSystem.IsWindows())
+        {
+            const string name = "openxr_loader.dll";
+            string path = Path.Combine(ReScaleFrame.Vulkan.NativeRuntimePaths.DirectoryContaining(name), name);
+            if (ReScaleFrame.Vulkan.NativeRuntimePaths.IsDeployedPayload && !File.Exists(path))
+                throw new DllNotFoundException($"VulkanStory OpenXR loader is missing: {path}");
+            api = File.Exists(path) ? new XR(new DefaultNativeContext(path)) : XR.GetApi();
+        }
+        else api = XR.GetApi();
+        var runtime = new OpenXrRuntime(api, gazeRequested);
         try { runtime.CreateInstance(); return runtime; }
         catch { runtime.Dispose(); throw; }
     }

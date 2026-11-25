@@ -483,7 +483,7 @@ internal sealed partial class GameRenderSession : IDisposable
             graphics?.ReleaseQuadMotionProgram();
             graphics?.ReloadSceneGodRaysProgram();
             upscalers?.Dispose(); upscalers = null;
-            if (device != null) ReleaseMenuControllerModels();
+            menuPanels?.Dispose(); menuPanels = null;
             // Device disposal waits owned GPU work/presentation while SDL lives.
             device?.Dispose(); device = null;
             VulkanStats.ConfigurePresentationObserver(null, null);

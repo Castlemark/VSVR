@@ -18,6 +18,43 @@ internal sealed partial class GameGraphicsAdapter
     private int uiComposeProgram;
     private bool uiComposeFailed;
     internal bool UiScopeOpen => Stated.UiImageFramebuffer > 0;
+    private FrameBufferRef? worldDialogTarget;
+
+    internal int BeginWorldDialogCapture()
+    {
+        var ui = UiTarget(uiTargetIndex) ?? throw new InvalidOperationException("VR dialog capture requires the stock UI target.");
+        if (worldDialogTarget is not { } target || target.Width != ui.Width || target.Height != ui.Height)
+        {
+            ReleaseWorldDialogCapture();
+            worldDialogTarget = target = CreateOwnedTarget(ui.Width, ui.Height, withDepth: true);
+        }
+        var renderer = RequireDevice();
+        renderer.ClearNativeColor(target.FboId, 0, 0, 0, 0, 0);
+        renderer.ClearNativeDepth(target.FboId, 1);
+        int previous = Stated.UiImageFramebuffer;
+        SelectWorldDialogFramebuffer(target.FboId);
+        return previous;
+    }
+
+    internal void SelectWorldDialogFramebuffer(int framebuffer)
+    {
+        RequireDevice().RedirectDefaultFramebuffer(framebuffer);
+        Stated.UiImageFramebuffer = framebuffer;
+        LoadFramebuffer(EnumFrameBuffer.Default);
+    }
+
+    internal (int Texture, (int Width, int Height) Extent) WorldDialogImage()
+    {
+        var target = worldDialogTarget ?? throw new InvalidOperationException("No VR dialog image was captured.");
+        return (target.ColorTextureIds[0], (target.Width, target.Height));
+    }
+
+    internal void ReleaseWorldDialogCapture()
+    {
+        if (worldDialogTarget == null) return;
+        DisposeFramebufferCore(RequireLifecycleDevice(), worldDialogTarget, disposeTextures: true);
+        worldDialogTarget = null;
+    }
 
     private string OwnedShaderSource(string pass, string stage)
     {
@@ -105,14 +142,19 @@ internal sealed partial class GameGraphicsAdapter
         renderer.ClearNativeDepth(NativeDefaultTarget, 1f);
         ToggleBlend(true, EnumBlendMode.Standard);
         if (ui == null || uiComposeProgram <= 0) return;
-        int color = ui.ColorTextureIds[0];
         var display = RequireFramebufferHost().PixelSize();
+        ComposeUiImage(ui.ColorTextureIds[0], display.Width, display.Height);
+    }
+
+    internal void ComposeUiImage(int color, int width, int height)
+    {
+        var renderer = RequireDevice();
         AttachmentBlend[] blend = [AttachmentBlend.For(true, RenderBlendMode.PremultipliedAlpha)];
         var pipeline = NativePipelineFor(nativeUiCompose, uiComposeProgram, NativeDefaultTarget, blend);
         try
         {
             if (pipeline != null && BeginNativeBlitPass("UiCompose/Default", NativeDefaultTarget,
-                display.Width, display.Height, [color]))
+                width, height, [color]))
                 renderer.DrawNativeFullscreen(pipeline, [new NativeTexture(nativeUiCompose.Samplers[0], color)], requirePipeline: true);
         }
         finally { renderer.EndNativePass(); }

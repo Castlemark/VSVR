@@ -33,5 +33,8 @@ An uneven distribution of streamed video quality across the eye view, distinct f
 The fixed, curved surface displaying the stock front-end screens in VR.
 _Avoid_: Main screen (when referring to the surface)
 
+**Pause Panel**:
+The surface displaying the stock Pause dialog over the stereo world. It appears in front of the player each time Pause opens and stays fixed as they look around.
+
 **Menu Pointer**:
-The visible ray aimed by the left controller, with a marker where it meets the Menu Panel. Aiming at a control hovers it; the left trigger activates the stock primary-button behavior.
+The visible ray aimed by the left controller, with a marker where it meets the active panel. Aiming at a control hovers it; the left trigger activates the stock primary-button behavior.

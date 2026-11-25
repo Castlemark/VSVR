@@ -90,9 +90,17 @@ Keep the stock stereo path as the fallback when the chosen feature is unavailabl
 
 ## Post-V1 follow-up: in-headset HUD and menus
 
-In-headset Pause is outside the V1 acceptance scope. On wireless Steam Frame, Esc opens the stock pause menu, but the two eyes show it at incorrect positions, causing double vision.
+In-headset Pause is outside the V1 acceptance scope. The Pause Panel reuses the stock dialog and projects it as one curved surface over the stereo world, anchored in front of the player each time Pause opens. Its stereo placement was confirmed on wireless Steam Frame. Esc and the flat desktop mouse targets remain stock.
 
-The Pause Panel reuses the stock dialog and projects it as one curved surface over the stereo world, anchored in front of the player each time Pause opens. Esc and the flat desktop mouse targets remain stock. Headset confirmation comes before adding left-trigger Resume and Save and Quit; nested Settings, HUD, inventory, crafting and map remain outside this milestone.
+The centre of the Pause Panel sits one metre away. Its physical dimensions are unchanged, so it appears larger. The left-hand Menu Pointer activates stock Resume or Save and Quit when the trigger is pressed and released over the same button. Closing Pause or losing tracking or focus cancels the press and requires a release before another click. Nested Settings, HUD, inventory, crafting and map remain out of scope.
+
+Tracked controller models are part of every supported VR menu. Pause reuses the main menu's animated OpenXR models and battery indicators, independently of whether the pointer is active.
+
+The Menu Pointer shows its circular marker and stops the ray only when it hits the panel. Outside the panel, including the transparent margins around world dialogs, the marker disappears and the ray extends and fades as it does off the main menu.
+
+The main menu and Pause share one VR panel module for stereo projection, tracked controller models, and Menu Pointer hit testing and input. Pointer events go directly to the active stock GUI, not through desktop or gameplay input. Stock controls receive panel-local coordinates, including when dragging sliders. Singleplayer world rows handle activation on trigger release; starting the press outside a row and moving onto it does not activate it. A menu change, focus loss or tracking loss cancels the gesture without activating a control. This input path does not require desktop mouse input; running the full game without a desktop window is separate work.
+
+The [panel catalog](../src/VulkanStory.Game/VrMenuPanelCatalog.cs) defines flat or cylindrical surfaces, physical dimensions, placement, and anchoring. Register another compatible stock dialog by type and composer name; no new render-session code or pointer implementation is needed. The world-dialog source supports one active panel at a time and leaves other dialogs on their stock path. A front-end screen can override the default layout by type; if stereo menu projection is unavailable, the front end uses the fixed native cylinder. A GUI that cannot use either stock source or needs unsupported gestures still needs a reusable integration.
 
 Revisit skipping desktop-only HUD draws and composition when the HUD and menus move into VR. V1 leaves that rendering work unchanged: it skips presenting the primary desktop mirror after a successful stereo world submission, but still draws and composites the HUD. There is no separate desktop world render to remove.
 
