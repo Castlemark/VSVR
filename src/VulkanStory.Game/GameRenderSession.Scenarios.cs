@@ -952,6 +952,8 @@ internal sealed partial class GameRenderSession
 
     private void RecordHeadlessRenderFailure(Exception error)
     {
+        if (DialogWorkspaceHarness.Enabled && !headlessDone)
+            FinishDialogWorkspaceScenario(error, requestExit: false);
         if (!HeadlessHarnessOptions.Active) return;
         try
         {

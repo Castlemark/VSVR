@@ -28,6 +28,7 @@ public static class RuntimeBootstrap
         current = runtime;
         try
         {
+            if (DialogWorkspaceHarness.Enabled) DialogWorkspaceHarness.Install(gameDirectory);
             StartupObservation.StageEntering += runtime.NoteStartup;
             StartupObservation.Install(gameDirectory, trace);
             VersionProfile1227.Prepare(runtime, gameDirectory);

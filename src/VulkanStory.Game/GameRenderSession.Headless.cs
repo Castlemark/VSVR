@@ -28,6 +28,11 @@ internal sealed partial class GameRenderSession
         if (!HeadlessHarnessOptions.Active) return;
         if (HeadlessHarnessOptions.Enabled && headlessDeadline.Elapsed.TotalSeconds >= headlessTimeout)
         { FailHeadlessRun("timeout", "renderCycle"); return; }
+        if (DialogWorkspaceHarness.Enabled)
+        {
+            PrepareDialogWorkspaceScenario();
+            return;
+        }
         if (ScenarioWorldCyclePending) return;
         if (HeadlessHarnessOptions.MainMenuContext)
         {
@@ -70,6 +75,11 @@ internal sealed partial class GameRenderSession
     /// <summary>Reads and writes configured headless frame output only after the harness readiness/warmup boundaries are satisfied.</summary>
     private void CaptureHeadlessFrame()
     {
+        if (DialogWorkspaceHarness.Enabled)
+        {
+            ObserveDialogWorkspaceScenario();
+            return;
+        }
         if (ScenarioWorldCyclePending) return;
         if (HeadlessHarnessOptions.LegacyMainOptionsDiagnostic)
         { CaptureMainOptionsDiagnostic(); return; }

@@ -31,15 +31,18 @@ internal static class BootstrapEntry
             bool clientEntry = Assembly.GetEntryAssembly()?.GetName().Name == "Vintagestory";
             bool harness = Environment.GetEnvironmentVariable("VULKANSTORY_HEADLESS") == "1" &&
                 string.Equals(executable, windows ? "dotnet.exe" : "dotnet", processComparison);
+            bool workspaceHarness = Environment.GetEnvironmentVariable("VULKANSTORY_DIALOG_WORKSPACE_HARNESS") == "1";
             if ((!windows && !linux) || RuntimeInformation.ProcessArchitecture != Architecture.X64 || !clientEntry ||
                 (!string.Equals(executable, windows ? "Vintagestory.exe" : "Vintagestory", processComparison) && !harness))
             {
+                if (workspaceHarness) throw new InvalidOperationException("Unsupported Dialog Workspace harness entry point.");
                 SetStatus(trace, "bypassed", "Not a supported Windows/Linux x64 client process.");
                 return;
             }
 
             if (!IsBootstrapEnabled(Path.Combine(gameDirectory, "VulkanStory", "loader.ini")))
             {
+                if (workspaceHarness) throw new InvalidOperationException("Dialog Workspace harness requires enabled bootstrap.");
                 SetStatus(trace, "bypassed", "Disabled by VulkanStory/loader.ini.");
                 return;
             }

@@ -1,0 +1,146 @@
+<#
+.SYNOPSIS
+Runs the stock Dialog Workspace smoke scenario in the normal Vintage Story client.
+.DESCRIPTION
+Uses a staged startup hook, the normal profile and installed mods, and the explicitly
+designated disposable save. Both simulated eyes are 3504x3504. The child is hidden.
+Pass -PreflightOnly to validate inputs without creating a run or starting the game.
+#>
+[CmdletBinding()]
+param(
+    [Parameter(Mandatory)][string]$PackageDirectory,
+    [Parameter(Mandatory)][string]$OutputDirectory,
+    [ValidateRange(60,900)][int]$TimeoutSeconds = 300,
+    [switch]$PreflightOnly
+)
+$ErrorActionPreference = 'Stop'
+$save = 'PCVR_Disposable_Test_2026-11-06'
+$game = Join-Path $env:APPDATA 'Vintagestory'
+$profile = Join-Path $env:APPDATA 'VintagestoryData'
+$artifacts = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..\..\artifacts'))
+$output = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($OutputDirectory)
+$managed = Join-Path ($ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($PackageDirectory)) 'VulkanStory\managed'
+$hook = Join-Path $managed 'VulkanStory.Bootstrap.dll'
+$integration = Join-Path $managed 'VulkanStory.Game.dll'
+$mode = 'VULKANSTORY_DIALOG_WORKSPACE_HARNESS'
+
+function Assert-NoGame {
+    $running = @(Get-CimInstance Win32_Process -Filter "Name='Vintagestory.exe' OR Name='VintagestoryServer.exe' OR Name='dotnet.exe'" |
+        Where-Object { $_.Name -ne 'dotnet.exe' -or -not $_.CommandLine -or $_.CommandLine -match '(?i)vintagestory(?:server)?\.dll' })
+    if ($running.Count) {
+        throw "Vintage Story may already be running (PID $($running.ProcessId -join ', ')); no client launched."
+    }
+}
+
+if (-not [Environment]::Is64BitProcess) { throw 'Use 64-bit PowerShell.' }
+if (-not $output.StartsWith(($artifacts + '\'), [StringComparison]::OrdinalIgnoreCase) -or
+    (Test-Path -LiteralPath $output)) {
+    throw 'OutputDirectory must be a fresh directory beneath this worktree''s artifacts directory.'
+}
+for ($parent = [IO.DirectoryInfo]::new($output).Parent; $parent; $parent = $parent.Parent) {
+    if ($parent.Exists -and ($parent.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+        throw 'OutputDirectory cannot traverse a reparse point.'
+    }
+}
+foreach ($file in @($hook, $integration, (Join-Path $managed 'profiles\vs-1.22.7-win-x64.json'),
+        (Join-Path $game 'Vintagestory.dll'), (Join-Path $game 'Vintagestory.runtimeconfig.json'),
+        (Join-Path $game 'Vintagestory.deps.json'), (Join-Path $profile "Saves\$save.vcdbs"))) {
+    if (-not (Test-Path -LiteralPath $file -PathType Leaf)) { throw "Required file is missing: $file" }
+}
+# An older package must never start the stock world without the process-local guards.
+foreach ($assembly in @($hook, $integration)) {
+    $bytes = [IO.File]::ReadAllBytes($assembly)
+    if (-not [Text.Encoding]::Unicode.GetString($bytes).Contains($mode) -and
+        -not [Text.Encoding]::Unicode.GetString($bytes, 1, $bytes.Length - 1).Contains($mode)) {
+        throw "Stage a candidate with Dialog Workspace harness support: $assembly"
+    }
+}
+$database = Get-Item -LiteralPath (Join-Path $profile "Saves\$save.vcdbs")
+if (($database.Attributes -band [IO.FileAttributes]::ReparsePoint) -or
+    ($database.Directory.Attributes -band [IO.FileAttributes]::ReparsePoint) -or
+    ($database.Directory.Parent.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+    throw 'Disposable save and profile must not be reparse points.'
+}
+$dotnet = (Get-Command dotnet.exe -CommandType Application).Source
+Assert-NoGame
+if ($PreflightOnly) {
+    [ordered]@{ pass = $true; childStarted = $false; world = $save; eyeSize = '3504x3504'; input = 'simulated' } |
+        ConvertTo-Json -Compress
+    return
+}
+
+$mutex = [Threading.Mutex]::new($false, 'Local\VulkanStory.DialogWorkspaceHarness')
+$ownsMutex = $false
+$child = $null
+$locks = [Collections.Generic.List[IO.FileStream]]::new()
+try {
+    $ownsMutex = $mutex.WaitOne(0)
+    if (-not $ownsMutex) { throw 'Another Dialog Workspace harness owns the normal profile.' }
+    Assert-NoGame
+    # Do not read settings contents. Hold read-sharing handles against direct writes/replacements
+    # of existing settings, mod config, and unrelated world databases.
+    $protected = @(Get-ChildItem -LiteralPath $profile -File | Where-Object { $_.Extension -in '.json','.bkp' })
+    $protected += @(Get-ChildItem -LiteralPath (Join-Path $profile 'ModConfig') -File -Recurse)
+    $protected += @(Get-ChildItem -LiteralPath (Join-Path $profile 'Saves') -File |
+        Where-Object { $_.Name -notin @("$save.vcdbs","$save.vcdbs-wal","$save.vcdbs-shm","$save.vcdbs-journal") })
+    foreach ($file in $protected) {
+        $locks.Add([IO.File]::Open($file.FullName, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::Read))
+    }
+    New-Item -ItemType Directory -Path $output | Out-Null
+    $logs = Join-Path $output 'game-logs'
+    New-Item -ItemType Directory -Path $logs | Out-Null
+    $info = [Diagnostics.ProcessStartInfo]::new($dotnet)
+    $info.UseShellExecute = $false
+    $info.CreateNoWindow = $true
+    $info.WorkingDirectory = $game
+    $info.RedirectStandardOutput = $true
+    $info.RedirectStandardError = $true
+    # All arguments are fixed paths or a fixed save basename, not user-supplied game options.
+    $info.Arguments = 'exec --runtimeconfig "{0}\Vintagestory.runtimeconfig.json" --depsfile "{0}\Vintagestory.deps.json" "{0}\Vintagestory.dll" --logPath "{1}" --openWorld "{2}"' -f $game,$logs,$save
+    foreach ($name in @($info.EnvironmentVariables.Keys)) {
+        if ($name -match '^(VULKANSTORY_|DOTNET_STARTUP_HOOKS$)') { $info.EnvironmentVariables.Remove($name) }
+    }
+    $info.EnvironmentVariables['DOTNET_STARTUP_HOOKS'] = $hook
+    $info.EnvironmentVariables[$mode] = '1'
+    $info.EnvironmentVariables['VULKANSTORY_HEADLESS'] = '1'
+    $info.EnvironmentVariables['VULKANSTORY_HEADLESS_STEREO'] = '1'
+    $info.EnvironmentVariables['VULKANSTORY_HEADLESS_STEREO_SIZE'] = '3504x3504'
+    $info.EnvironmentVariables['VULKANSTORY_HEADLESS_TIMEOUT'] = "$($TimeoutSeconds - 20)"
+    $info.EnvironmentVariables['VULKANSTORY_HEADLESS_FRAMES'] = $output
+    $info.EnvironmentVariables['VULKANSTORY_HEADLESS_EXIT_WHEN_DONE'] = '1'
+    $info.EnvironmentVariables['VULKANSTORY_BOOTSTRAP_LOG'] = Join-Path $output 'bootstrap.jsonl'
+    $info.EnvironmentVariables['VULKANSTORY_CRASH_DIRECTORY'] = Join-Path $output 'crash'
+    Assert-NoGame
+    $child = [Diagnostics.Process]::Start($info)
+    $stdout = $child.StandardOutput.ReadToEndAsync()
+    $stderr = $child.StandardError.ReadToEndAsync()
+    Write-Host "Dialog Workspace PID $($child.Id): normal profile, $save, simulated 3504x3504 per eye."
+    try {
+        if (-not $child.WaitForExit($TimeoutSeconds * 1000)) {
+            Stop-Process -Id $child.Id
+            $null = $child.WaitForExit(10000)
+            throw "Owned game process exceeded ${TimeoutSeconds}s."
+        }
+    } finally {
+        if ($stdout.Wait(5000)) { [IO.File]::WriteAllText((Join-Path $output 'stdout.txt'), $stdout.Result) }
+        if ($stderr.Wait(5000)) { [IO.File]::WriteAllText((Join-Path $output 'stderr.txt'), $stderr.Result) }
+    }
+    if ($child.ExitCode -ne 0) { throw "Owned game exited $($child.ExitCode); see $output." }
+    $receipt = Join-Path $output 'dialog-workspace-result.json'
+    if (-not (Test-Path -LiteralPath $receipt)) { throw "Dialog Workspace result missing; see $output." }
+    $result = Get-Content -LiteralPath $receipt -Raw | ConvertFrom-Json
+    if (-not $result.pass) {
+        $blocked = @($result.checks | Where-Object { $_.status -eq 'blocked' } | ForEach-Object { $_.detail })
+        if ($blocked -and -not $result.error) { throw "Dialog Workspace blocked: $($blocked -join '; ') See $receipt." }
+        throw "Dialog Workspace did not pass; see $receipt."
+    }
+    Get-Content -LiteralPath $receipt -Raw
+} finally {
+    if ($child) {
+        if (-not $child.HasExited) { Stop-Process -Id $child.Id; $null = $child.WaitForExit(10000) }
+        $child.Dispose()
+    }
+    foreach ($lock in $locks) { $lock.Dispose() }
+    if ($ownsMutex) { $mutex.ReleaseMutex() }
+    $mutex.Dispose()
+}

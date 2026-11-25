@@ -1,8 +1,20 @@
 # Headless renderer harness
 
-This is a reference for existing captures and harness maintenance, not a game
-validation procedure. The current launcher cannot use the normal game profile.
-Follow [AGENTS.md](../AGENTS.md#workflow) for game validation.
+The routine renderer capture script (`scripts/dev/headless-capture.ps1`) uses
+an isolated profile. Follow [AGENTS.md](../AGENTS.md#workflow) for game validation.
+
+For Dialog Workspace only, use `scripts/dev/dialog-workspace.ps1` with a
+fresh `-OutputDirectory` under `artifacts` and a compatible staged
+`-PackageDirectory`. `-PreflightOnly` does not start the game. This separate
+entry point always uses the normal client, profile, and installed mods, and
+opens only the designated `PCVR_Disposable_Test_2026-11-06` save. It may
+save that world through the normal exit path. It records stock Pause,
+nested Settings, Inventory/chest and Map checks using two simulated
+3504×3504 eyes and writes `dialog-workspace-result.json`. The chest check is
+reported as blocked if the saved player cannot reach an existing stock chest;
+the harness does not place one. The Map check verifies wheel delivery and
+records the zoom again after rendering to expose a reset. It does not verify
+item transfer, physical headset output, or controller bindings.
 
 ## Capture options
 
