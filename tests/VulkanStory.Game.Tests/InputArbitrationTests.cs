@@ -69,6 +69,134 @@ public sealed class InputArbitrationTests
     }
 
     [Fact]
+    public void WorkspaceBumperSendsStockRightButtonPressAndRelease()
+    {
+        using var gui = new WorkspaceInput(trackFocus: true);
+        var top = new GuiProbe(ElementBounds.Fixed(610, 300, 240, 180));
+        var below = new GuiProbe(ElementBounds.Fixed(610, 300, 240, 180));
+        var chest = OpenStock(typeof(GuiDialogBlockEntityInventory));
+        var inventory = OpenStock(typeof(GuiDialogInventory));
+        gui.Add(chest, top);
+        gui.Add(inventory, below);
+        inventory.Focus();
+
+        gui.Sample(700, 400, 0, bumper: false);
+        gui.Sample(700, 400, 0, bumper: true);
+        gui.Sample(700, 400, 0, bumper: true);
+        gui.Sample(700, 400, 0, bumper: false);
+
+        Assert.Equal([EnumMouseButton.Right], top.PressButtons);
+        Assert.Equal([EnumMouseButton.Right], top.ReleaseButtons);
+        Assert.Equal([(true, 700, 400), (false, 700, 400)], top.Buttons);
+        Assert.Empty(below.PressButtons);
+        Assert.True(chest.Focused);
+        Assert.False(inventory.Focused);
+    }
+
+    [Fact]
+    public void WorkspaceScrollOnlyReachesTheHoveredControlInStockOrder()
+    {
+        using var gui = new WorkspaceInput();
+        var top = new GuiProbe(ElementBounds.Fixed(610, 300, 160, 180));
+        var below = new GuiProbe(ElementBounds.Fixed(610, 300, 500, 180));
+        gui.Add(OpenStock(typeof(GuiDialogBlockEntityInventory)), top, ElementBounds.Fixed(610, 300, 300, 180));
+        gui.Add(OpenStock(typeof(GuiDialogInventory)), below);
+
+        gui.Sample(700, 400, 0, scroll: 0);
+        gui.Sample(700, 400, 0, scroll: 1);
+        gui.Sample(850, 400, 0, scroll: 0);
+        gui.Sample(850, 400, 0, scroll: -1);
+        gui.Sample(1150, 400, 0, scroll: 0);
+        gui.Sample(1150, 400, 0, scroll: 1);
+
+        Assert.Equal([1], top.Wheel);
+        Assert.Equal([-1], below.Wheel);
+        Assert.Null(gui.GameplayWheel);
+    }
+
+    [Fact]
+    public void WorkspaceThumbstickZoomsStockMapWithoutScrollingTheDialogBehindIt()
+    {
+        using var gui = new WorkspaceInput();
+        var mapDialog = OpenStock(typeof(Vintagestory.GameContent.GuiDialogWorldMap));
+        AccessTools.Field(mapDialog.GetType(), "dialogType").SetValue(mapDialog, EnumDialogType.Dialog);
+        var map = (Vintagestory.GameContent.GuiElementMap)RuntimeHelpers.GetUninitializedObject(
+            typeof(Vintagestory.GameContent.GuiElementMap));
+        map.Bounds = ElementBounds.Fixed(0, 0, 240, 180);
+        var mapSection = ElementBounds.Fixed(610, 300, 240, 180);
+        map.ZoomLevel = 1;
+        map.CurrentBlockViewBounds = new(0, 0, 0, 240, 0, 180);
+        map.chunkViewBoundsBefore = new();
+        map.viewChanged = (_, _) => { };
+        map.viewChangedSync = (_, _, _, _) => { };
+        foreach (string name in new[] { "nowVisible", "nowHidden" })
+        {
+            var field = AccessTools.Field(map.GetType(), name);
+            field.SetValue(map, Activator.CreateInstance(field.FieldType));
+        }
+        var behind = new GuiProbe(ElementBounds.Fixed(610, 300, 500, 180));
+        gui.Add(mapDialog, map, mapSection);
+        map.Bounds.ParentBounds = mapSection;
+        gui.Add(new VrDialogWorkspaceTests.FixtureDialog(EnumDialogType.Dialog), behind);
+
+        gui.Sample(700, 400, 0, scroll: 0);
+        gui.Sample(700, 400, 0, scroll: 1);
+        gui.Sample(700, 400, 0, scroll: 1);
+        Assert.Equal(1.25f, map.ZoomLevel);
+        Assert.Empty(behind.Wheel);
+        gui.Sample(700, 400, 0, scroll: 0);
+        gui.Sample(700, 400, 0, scroll: -1);
+        Assert.Equal(1f, map.ZoomLevel);
+        Assert.Empty(behind.Wheel);
+        Assert.Null(gui.GameplayWheel);
+    }
+
+    [Theory]
+    [InlineData("focus")]
+    [InlineData("tracking")]
+    [InlineData("close")]
+    public void WorkspaceInterruptionsRequireFreshBumperAndStickInput(string interruption)
+    {
+        using var gui = new WorkspaceInput();
+        var original = OpenStock(typeof(GuiDialogInventory));
+        var control = new GuiProbe(ElementBounds.Fixed(610, 300, 240, 180), recordOutsideRelease: true);
+        gui.Add(original, control);
+        var drops = gui.ObserveDrops();
+        gui.Focus(true);
+
+        gui.Sample(700, 400, 0, bumper: false, scroll: 0);
+        gui.Sample(700, 400, 0, bumper: true, scroll: 1);
+        switch (interruption)
+        {
+            case "focus":
+                gui.Focus(false);
+                gui.Sample(700, 400, 0, bumper: true, scroll: 1);
+                gui.Focus(true);
+                break;
+            case "tracking": gui.LoseTracking(); break;
+            case "close":
+                gui.Close(original);
+                Assert.Null(gui.Sample(700, 400, 0, bumper: true, scroll: 1));
+                break;
+        }
+        var next = new GuiProbe(ElementBounds.Fixed(1000, 300, 240, 180));
+        gui.Add(OpenStock(typeof(GuiDialogBlockEntityInventory)), next);
+        gui.Sample(1100, 400, 0, bumper: true, scroll: 1);
+        Assert.Equal([(true, 700, 400), (false, -1, -1)], control.Buttons);
+        Assert.Equal([1], control.Wheel);
+        Assert.Empty(next.Buttons);
+        Assert.Empty(next.Wheel);
+        Assert.Empty(drops);
+        Assert.Null(gui.GameplayWheel);
+
+        gui.Sample(1100, 400, 0, bumper: false, scroll: 0);
+        gui.Sample(1100, 400, 0, bumper: true, scroll: -1);
+        gui.Sample(1100, 400, 0, bumper: false, scroll: 0);
+        Assert.Equal([EnumMouseButton.Right], next.PressButtons);
+        Assert.Equal([-1], next.Wheel);
+    }
+
+    [Fact]
     public void WorkspaceUsesStockOverlapOrderAndOnlyStockPaddingBlocksPresses()
     {
         using var gui = new WorkspaceInput();
@@ -106,10 +234,16 @@ public sealed class InputArbitrationTests
         gui.Click(700, 400);
         gui.Click(2100, 400);
         gui.Click(1100, 400);
+        gui.Sample(700, 400, 0, bumper: false, scroll: 0);
+        gui.Sample(700, 400, 0, bumper: true, scroll: 1); // Pause must block both inputs over Inventory.
+        gui.Sample(700, 400, 0, bumper: false, scroll: 0);
+        gui.Sample(1100, 400, 0, scroll: 1);
 
         Assert.Empty(inventory.Buttons);
+        Assert.Empty(inventory.Wheel);
         Assert.Empty(drops);
         Assert.Equal([(true, 1100, 400), (false, 1100, 400)], pauseControl.Buttons);
+        Assert.Equal([1], pauseControl.Wheel);
     }
 
     [Theory]
@@ -162,6 +296,9 @@ public sealed class InputArbitrationTests
             : base(null!, bounds ?? ElementBounds.Fixed(0, 0, 1, 1)) =>
             this.recordOutsideRelease = recordOutsideRelease;
         internal readonly List<(bool Down, int X, int Y)> Buttons = [];
+        internal readonly List<EnumMouseButton> PressButtons = [];
+        internal readonly List<EnumMouseButton> ReleaseButtons = [];
+        internal readonly List<int> Wheel = [];
         internal (int X, int Y)? Hover;
         internal float DrawTime;
         public override void RenderInteractiveElements(float deltaTime) => DrawTime += deltaTime;
@@ -169,14 +306,23 @@ public sealed class InputArbitrationTests
         {
             if (Bounds.ParentBounds != null && !Bounds.PointInside(e.X, e.Y)) return;
             Buttons.Add((true, e.X, e.Y));
+            PressButtons.Add(e.Button);
             e.Handled = true;
         }
         public override void OnMouseUp(ICoreClientAPI api, MouseEvent e)
         {
             if (recordOutsideRelease || Bounds.ParentBounds == null || Bounds.PointInside(e.X, e.Y))
+            {
                 Buttons.Add((false, e.X, e.Y));
+                ReleaseButtons.Add(e.Button);
+            }
         }
         public override void OnMouseMove(ICoreClientAPI api, MouseEvent e) => Hover = (e.X, e.Y);
+        public override void OnMouseWheel(ICoreClientAPI api, MouseWheelEventArgs e)
+        {
+            Wheel.Add(e.delta);
+            e.SetHandled();
+        }
     }
 
     private static GameInputBridge.MenuTarget GuiTarget(GuiElement probe, ICoreClientAPI? api = null, ElementBounds? bounds = null)
@@ -209,6 +355,26 @@ public sealed class InputArbitrationTests
             "PlaySound" => null,
             _ => throw new NotSupportedException(method?.Name),
         };
+    }
+
+    public class WorkspaceApi : DispatchProxy
+    {
+        internal ClientMain Client = null!;
+
+        protected override object? Invoke(MethodInfo? method, object?[]? args) => method?.Name switch
+        {
+            "get_Input" => Input(),
+            "get_MouseX" => Client.MouseCurrentX,
+            "get_MouseY" => Client.MouseCurrentY,
+            _ => throw new NotSupportedException(method?.Name),
+        };
+
+        private IInputAPI Input()
+        {
+            var input = Create<IInputAPI, WorkspaceApi>();
+            ((WorkspaceApi)(object)input).Client = Client;
+            return input;
+        }
     }
 
     [Theory]
@@ -317,8 +483,9 @@ public sealed class InputArbitrationTests
         private readonly VrMenuPanels panels;
         private readonly GameInputBridge.MenuTarget target;
         private readonly List<GuiDialog> opened = [];
+        private VrMenuPanelGeometry lastGeometry;
 
-        internal WorkspaceInput()
+        internal WorkspaceInput(bool trackFocus = false)
         {
             AccessTools.Field(typeof(ClientPlatformWindows), "windowsize").SetValue(fixture.Platform, new Vintagestory.API.MathTools.Size2i(1280, 960));
             Client.Platform = fixture.Platform;
@@ -326,7 +493,7 @@ public sealed class InputArbitrationTests
             AccessTools.Field(typeof(ClientMain), "OpenedGuis").SetValue(Client, opened);
             var manager = (GuiManager)RuntimeHelpers.GetUninitializedObject(typeof(GuiManager));
             AccessTools.Field(typeof(ClientSystem), "game").SetValue(manager, Client);
-            AccessTools.Field(typeof(GuiManager), "ignoreFocusEvents").SetValue(manager, true);
+            AccessTools.Field(typeof(GuiManager), "ignoreFocusEvents").SetValue(manager, !trackFocus);
             target = new(workspace, null, World: new(manager, workspace));
             var device = (VulkanStory.Render.Vulkan.VulkanDevice)RuntimeHelpers.GetUninitializedObject(
                 typeof(VulkanStory.Render.Vulkan.VulkanDevice));
@@ -336,9 +503,10 @@ public sealed class InputArbitrationTests
             VrWorldDialogHooks.Install(harmony);
         }
 
-        internal void Add(GuiDialog dialog, GuiProbe control, ElementBounds? padding = null, bool capture = true)
+        internal void Add(GuiDialog dialog, GuiElement control, ElementBounds? padding = null, bool capture = true)
         {
-            var api = DispatchProxy.Create<ICoreClientAPI, WorldListApiStub>();
+            var api = DispatchProxy.Create<ICoreClientAPI, WorkspaceApi>();
+            ((WorkspaceApi)(object)api).Client = Client;
             if (padding != null) _ = GuiTarget(control, api, control.Bounds);
             dialog.Composers["test"] = GuiTarget(control, api, padding ?? control.Bounds).Primary!;
             Client.RegisterDialog(dialog);
@@ -350,12 +518,15 @@ public sealed class InputArbitrationTests
         {
             var eye = new VulkanStory.Render.Vulkan.Vr.OpenXrEyeView { Orientation = Quaternion.Identity };
             workspace.Capture(dialog, eye, eye, Quaternion.Identity);
+            lastGeometry = workspace.Geometry!.Value;
         }
 
-        internal GameInputBridge.MenuRay? Sample(int x, int y, float trigger) =>
+        internal MouseWheelEventArgs? GameplayWheel => fixture.Probe.Wheel;
+
+        internal GameInputBridge.MenuRay? Sample(int x, int y, float trigger, bool? bumper = null, float? scroll = null) =>
             fixture.Input.UpdateMenuPointer(target,
                 (new Vector3((x + .5f - 960) * .00125f, (540 - y - .5f) * .00125f, 0), Quaternion.Identity),
-                workspace.Geometry!.Value, trigger);
+                lastGeometry, trigger, bumper, scroll, 1f / 90);
 
         internal void Click(int x, int y)
         {

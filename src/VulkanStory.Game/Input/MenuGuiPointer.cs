@@ -16,6 +16,16 @@ internal static class MenuGuiPointer
     [ThreadStatic] private static VrDialogWorkspace? activeWorkspace;
     [ThreadStatic] private static WorldGesture? worldGesture;
     [ThreadStatic] private static bool worldDown;
+    [ThreadStatic] private static MouseWheelEventArgs? worldWheel;
+
+    internal static bool AllowComposerWheel(GuiComposer composer, MouseWheelEventArgs args) =>
+        !ReferenceEquals(worldWheel, args) || (sample is { } point &&
+            composer is { Composed: true, Enabled: true } && composer.Bounds.PointInside(point.X, point.Y));
+
+    internal static void WheelFallback(GuiElement element, ICoreClientAPI api, MouseWheelEventArgs args)
+    {
+        if (!ReferenceEquals(worldWheel, args)) element.OnMouseWheel(api, args);
+    }
 
     // Called in the stock manager's ordered mouse loops, immediately before dispatch.
     internal static bool ReceivesWorldMouse(GuiDialog dialog)
@@ -29,11 +39,12 @@ internal static class MenuGuiPointer
         return true;
     }
 
-    internal sealed class WorldGesture(WorldTarget target)
+    internal sealed class WorldGesture(WorldTarget target, EnumMouseButton button)
     {
         private readonly List<GuiDialog> pendingRelease = [];
         private bool dispatchingDown;
         internal bool Cancelled { get; private set; }
+        internal EnumMouseButton Button => button;
 
         internal void ReceivedDown(GuiDialog dialog) => pendingRelease.Add(dialog);
         internal void ReceivedUp(GuiDialog dialog) => pendingRelease.Remove(dialog);
@@ -64,7 +75,7 @@ internal static class MenuGuiPointer
         {
             // A higher dialog can consume the real release before it reaches
             // the press recipient. Clear only recipients still owed a release.
-            foreach (GuiDialog dialog in pendingRelease) target.CancelRelease(dialog);
+            foreach (GuiDialog dialog in pendingRelease) target.CancelRelease(dialog, button);
             pendingRelease.Clear();
         }
     }
@@ -73,6 +84,8 @@ internal static class MenuGuiPointer
     {
         private static readonly AccessTools.FieldRef<ClientMain, List<GuiDialog>> OpenedDialogs =
             AccessTools.FieldRefAccess<ClientMain, List<GuiDialog>>("OpenedGuis");
+        private static readonly AccessTools.FieldRef<ClientMain, List<GuiDialog>> LoadedDialogs =
+            AccessTools.FieldRefAccess<ClientMain, List<GuiDialog>>("LoadedGuis");
 
         internal bool HasUncapturedDialog()
         {
@@ -86,13 +99,50 @@ internal static class MenuGuiPointer
             Dispatch(new MouseEvent(x, y, dx, dy), false, Manager.OnMouseMove);
 
         internal void Button(int x, int y, bool down, WorldGesture gesture) =>
-            Dispatch(new MouseEvent(x, y, EnumMouseButton.Left, 0), false,
+            Dispatch(new MouseEvent(x, y, gesture.Button, 0), false,
                 down ? Manager.OnMouseDown : Manager.OnMouseUp, gesture, down);
 
-        internal void CancelRelease(GuiDialog dialog) =>
-            Dispatch(new MouseEvent(-1, -1, EnumMouseButton.Left, 0), true, dialog.OnMouseUp);
+        internal void CancelRelease(GuiDialog dialog, EnumMouseButton button) =>
+            Dispatch(new MouseEvent(-1, -1, button, 0), true, dialog.OnMouseUp);
+
+        internal void Scroll(int x, int y, int step)
+        {
+            var args = new MouseWheelEventArgs { delta = step, deltaPrecise = step, value = step, valuePrecise = step };
+            var client = (ClientMain)Manager.World;
+            var workspace = Workspace;
+            var previous = worldWheel;
+            worldWheel = args;
+            try
+            {
+                Dispatch(x, y, false, () =>
+                {
+                    // Keep the stock modal priority and loaded GUI order, but
+                    // never run the desktop wheel's off-target fallback pass.
+                    var modal = OpenedDialogs(client).FirstOrDefault(d => workspace.Contains(d) && d.CaptureAllInputs());
+                    if (modal != null)
+                    {
+                        if (Hits(modal)) modal.OnMouseWheel(args);
+                        return;
+                    }
+                    foreach (var dialog in LoadedDialogs(client).ToArray())
+                    {
+                        if (!workspace.Contains(dialog) || !Hits(dialog)) continue;
+                        dialog.OnMouseWheel(args);
+                        if (args.IsHandled) break;
+                    }
+                });
+            }
+            finally { worldWheel = previous; }
+
+            bool Hits(GuiDialog dialog) => dialog.Composers.Values.Any(section =>
+                section is { Composed: true, Enabled: true } && section.Bounds.PointInside(x, y));
+        }
 
         private void Dispatch(MouseEvent e, bool cancel, Action<MouseEvent> dispatch,
+            WorldGesture? gesture = null, bool down = false) =>
+            Dispatch(e.X, e.Y, cancel, () => dispatch(e), gesture, down);
+
+        private void Dispatch(int x, int y, bool cancel, Action dispatch,
             WorldGesture? gesture = null, bool down = false)
         {
             var previous = sample;
@@ -101,12 +151,12 @@ internal static class MenuGuiPointer
             bool previousDown = worldDown;
             var client = (ClientMain)Manager.World;
             var mouse = (client.MouseCurrentX, client.MouseCurrentY);
-            sample = (e.X, e.Y, cancel);
+            sample = (x, y, cancel);
             activeWorkspace = Workspace;
             worldGesture = gesture;
             worldDown = down;
-            (client.MouseCurrentX, client.MouseCurrentY) = (e.X, e.Y);
-            try { VrDialogWorkspace.WithCanvas(client, () => dispatch(e)); }
+            (client.MouseCurrentX, client.MouseCurrentY) = (x, y);
+            try { VrDialogWorkspace.WithCanvas(client, dispatch); }
             finally
             {
                 (client.MouseCurrentX, client.MouseCurrentY) = mouse;

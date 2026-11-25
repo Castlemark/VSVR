@@ -12,6 +12,7 @@ internal static class VrWorldDialogHooks
     private static readonly MethodInfo Render = AccessTools.Method(typeof(GuiManager), nameof(GuiManager.OnRenderFrameGUI));
     private static readonly MethodInfo FinalizeFrame = AccessTools.Method(typeof(GuiManager), nameof(GuiManager.OnFinalizeFrame));
     private static readonly MethodInfo Closed = AccessTools.Method(typeof(GuiManager), "OnGuiClosed");
+    private static readonly MethodInfo ComposerWheel = AccessTools.Method(typeof(GuiComposer), nameof(GuiComposer.OnMouseWheel));
     private static readonly (MethodInfo Target, string StockCall, string Replacement)[] Dispatches =
     [
         (Render, nameof(GuiDialog.OnRenderGUI), nameof(RenderDialog)),
@@ -25,6 +26,7 @@ internal static class VrWorldDialogHooks
     {
         foreach (var (target, _, _) in Dispatches)
             _ = ReplaceDispatch(PatchProcessor.GetOriginalInstructions(target), target);
+        _ = ScopeComposerWheel(PatchProcessor.GetOriginalInstructions(ComposerWheel));
         if (Closed?.GetMethodBody() == null) throw new InvalidOperationException("Stock GUI close dispatch changed.");
     }
 
@@ -34,6 +36,7 @@ internal static class VrWorldDialogHooks
             harmony.Patch(target, prefix: target == Render ? Hook(nameof(Begin)) : null,
                 transpiler: Hook(nameof(ReplaceDispatch)));
         harmony.Patch(Closed, postfix: Hook(nameof(Close)));
+        harmony.Patch(ComposerWheel, prefix: Hook(nameof(AllowComposerWheel)), transpiler: Hook(nameof(ScopeComposerWheel)));
     }
 
     private static HarmonyMethod Hook(string name) => new(typeof(VrWorldDialogHooks), name);
@@ -53,10 +56,24 @@ internal static class VrWorldDialogHooks
 
     private static GameRenderSession? Session => MenuSettingsConsumerPatches.Routed ? RuntimeBootstrap.Current.Session : null;
 
-    private static void Begin(GuiManager __instance)
+    private static IEnumerable<CodeInstruction> ScopeComposerWheel(IEnumerable<CodeInstruction> instructions)
+    {
+        var call = AccessTools.Method(typeof(GuiElement), nameof(GuiElement.OnMouseWheel));
+        var body = instructions.ToList();
+        var dispatches = body.Where(instruction => instruction.Calls(call)).ToArray();
+        if (dispatches.Length != 2) throw new InvalidOperationException("Stock composer wheel dispatch changed.");
+        dispatches[1].opcode = OpCodes.Call;
+        dispatches[1].operand = AccessTools.Method(typeof(MenuGuiPointer), nameof(MenuGuiPointer.WheelFallback));
+        return body;
+    }
+
+    private static bool AllowComposerWheel(GuiComposer __instance, MouseWheelEventArgs __0) =>
+        MenuGuiPointer.AllowComposerWheel(__instance, __0);
+
+    private static void Begin(GuiManager __instance, float __0)
     {
         if (Session is { OpenXrEye: 0 } session && session.Graphics.UiScopeOpen)
-            session.MenuPanels.UpdateWorldPointer(__instance);
+            session.MenuPanels.UpdateWorldPointer(__instance, __0);
     }
 
     private static void RenderDialog(GuiDialog dialog, float delta)

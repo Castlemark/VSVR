@@ -50,7 +50,7 @@ public sealed class VrMenuTrackingTests
         }, () =>
         {
             aims++;
-            return (new(Vector3.One, Quaternion.Identity), .7f);
+            return new(new(Vector3.One, Quaternion.Identity), .7f);
         }, () => { }, _ =>
         {
             poses++;

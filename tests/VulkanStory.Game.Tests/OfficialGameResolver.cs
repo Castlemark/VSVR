@@ -33,7 +33,7 @@ internal static class OfficialGameResolver
         }
         AssemblyLoadContext.Default.Resolving += (_, name) =>
         {
-            foreach (string root in new[] { directory, Path.Combine(directory, "Lib") })
+            foreach (string root in new[] { directory, Path.Combine(directory, "Lib"), Path.Combine(directory, "Mods") })
             {
                 string path = Path.Combine(root, name.Name + ".dll");
                 if (File.Exists(path)) return AssemblyLoadContext.Default.LoadFromAssemblyPath(path);

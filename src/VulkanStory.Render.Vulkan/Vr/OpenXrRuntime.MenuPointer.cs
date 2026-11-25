@@ -11,7 +11,7 @@ internal sealed unsafe partial class OpenXrRuntime
     private bool frameControllerEnabled, menuActionsAttached;
     private ActionSet menuActionSet;
     private XrAction aimAction;
-    private XrAction leftTriggerAction;
+    private XrAction leftTriggerAction, leftBumperAction, leftScrollAction;
     private Space aimSpace;
     private readonly MenuTracking menuTracking;
     private ulong leftHandPath;
@@ -65,6 +65,11 @@ internal sealed unsafe partial class OpenXrRuntime
             }
             if (menuModelExtensionsEnabled && !terminal && !lossPending)
                 CreateMenuModelAction(set);
+            if (frameControllerEnabled)
+            {
+                leftBumperAction = CreateOptionalMenuAction(ActionType.BooleanInput, "left_menu_bumper"u8, "Left menu bumper"u8);
+                leftScrollAction = CreateOptionalMenuAction(ActionType.FloatInput, "left_menu_scroll"u8, "Left menu scroll"u8);
+            }
         }
 
         if (frameControllerEnabled) SuggestMenuBindings(FrameControllerProfile);
@@ -84,12 +89,24 @@ internal sealed unsafe partial class OpenXrRuntime
         return !terminal && !lossPending && aimSpace.Handle != 0;
     }
 
+    private XrAction CreateOptionalMenuAction(ActionType type, ReadOnlySpan<byte> name, ReadOnlySpan<byte> label)
+    {
+        if (terminal || lossPending) return default;
+        ulong path = leftHandPath;
+        var info = new ActionCreateInfo { Type = StructureType.ActionCreateInfo,
+            ActionType = type, CountSubactionPaths = 1, SubactionPaths = &path };
+        name.CopyTo(new Span<byte>(info.ActionName, 64));
+        label.CopyTo(new Span<byte>(info.LocalizedActionName, 128));
+        XrAction action;
+        return GazeCallSucceeded(api.CreateAction(menuActionSet, &info, &action)) ? action : default;
+    }
+
     private void SuggestMenuBindings(string profileName)
     {
         ulong profile, aim;
         if (!GazeCallSucceeded(api.StringToPath(instance, profileName, &profile)) ||
             !GazeCallSucceeded(api.StringToPath(instance, "/user/hand/left/input/aim/pose", &aim))) return;
-        var bindings = stackalloc ActionSuggestedBinding[4];
+        var bindings = stackalloc ActionSuggestedBinding[6];
         bindings[0] = new() { Action = aimAction, Binding = aim };
         uint count = 1;
         ulong trigger;
@@ -105,10 +122,28 @@ internal sealed unsafe partial class OpenXrRuntime
             bindings[count++] = new() { Action = menuModelAction, Binding = leftGrip };
             bindings[count++] = new() { Action = menuModelAction, Binding = rightGrip };
         }
+        uint legacyBindingCount = count;
+        if (profileName == FrameControllerProfile)
+        {
+            ulong path;
+            if (!terminal && !lossPending && leftBumperAction.Handle != 0 &&
+                GazeCallSucceeded(api.StringToPath(instance, "/user/hand/left/input/bumper/click", &path)))
+                bindings[count++] = new() { Action = leftBumperAction, Binding = path };
+            if (!terminal && !lossPending && leftScrollAction.Handle != 0 &&
+                GazeCallSucceeded(api.StringToPath(instance, "/user/hand/left/input/thumbstick/y", &path)))
+                bindings[count++] = new() { Action = leftScrollAction, Binding = path };
+        }
+        if (terminal || lossPending) return;
         var info = new InteractionProfileSuggestedBinding { Type = StructureType.InteractionProfileSuggestedBinding,
             InteractionProfile = profile, CountSuggestedBindings = count, SuggestedBindings = bindings };
         Result result = api.SuggestInteractionProfileBinding(instance, &info);
-        if (!GazeCallSucceeded(result) && !terminal && !lossPending && count != pointerBindingCount)
+        if (!GazeCallSucceeded(result) && !terminal && !lossPending && count != legacyBindingCount)
+        {
+            Console.WriteLine("[VulkanStory] Steam Frame bumper/scroll bindings not accepted: " + result);
+            info.CountSuggestedBindings = legacyBindingCount;
+            result = api.SuggestInteractionProfileBinding(instance, &info);
+        }
+        if (!GazeCallSucceeded(result) && !terminal && !lossPending && legacyBindingCount != pointerBindingCount)
         {
             Console.WriteLine("[VulkanStory] OpenXR controller model bindings unavailable for " + profileName + ": " + result);
             info.CountSuggestedBindings = pointerBindingCount;
@@ -131,38 +166,54 @@ internal sealed unsafe partial class OpenXrRuntime
         return count != 0 && GazeCallSucceeded(api.SyncAction(session, &sync));
     }
 
-    internal override (XrGripPose? Aim, float? Trigger) SampleMenuPointer() =>
+    internal override MenuPointerSample SampleMenuPointer() =>
         ShouldRender && menuActionsAttached && MenuInputFocused ? menuTracking.Pointer() : default;
 
     internal override (XrMenuControllerModel? Left, XrMenuControllerModel? Right) SampleMenuControllers() =>
         ShouldRender && menuActionsAttached && MenuInputFocused && menuModelAction.Handle != 0
             ? menuTracking.Controllers() : default;
 
-    private (XrGripPose? Aim, float? Trigger) ReadMenuPointer()
+    private MenuPointerSample ReadMenuPointer()
     {
         var aim = LocateMenuAim();
         if (!MenuInputFocused || aim == null) return default;
-        if (leftTriggerAction.Handle == 0) return (aim, null);
+        float? trigger = ReadMenuAxis(leftTriggerAction);
+        bool? bumper = null;
+        if (MenuInputFocused && leftBumperAction.Handle != 0)
+        {
+            var get = new ActionStateGetInfo { Type = StructureType.ActionStateGetInfo,
+                Action = leftBumperAction, SubactionPath = leftHandPath };
+            var state = new ActionStateBoolean { Type = StructureType.ActionStateBoolean };
+            if (GazeCallSucceeded(api.GetActionStateBoolean(session, &get, &state)) && state.IsActive != 0)
+                bumper = state.CurrentState != 0;
+        }
+        float? scroll = ReadMenuAxis(leftScrollAction);
+        return MenuInputFocused ? new(aim, trigger, bumper, scroll) : default;
+    }
+
+    private float? ReadMenuAxis(XrAction action)
+    {
+        if (!MenuInputFocused || action.Handle == 0) return null;
         var get = new ActionStateGetInfo { Type = StructureType.ActionStateGetInfo,
-            Action = leftTriggerAction, SubactionPath = leftHandPath };
-        var trigger = new ActionStateFloat { Type = StructureType.ActionStateFloat };
-        bool valid = GazeCallSucceeded(api.GetActionStateFloat(session, &get, &trigger)) &&
-            trigger.IsActive != 0 && float.IsFinite(trigger.CurrentState);
-        return MenuInputFocused ? (aim, valid ? trigger.CurrentState : null) : default;
+            Action = action, SubactionPath = leftHandPath };
+        var state = new ActionStateFloat { Type = StructureType.ActionStateFloat };
+        bool valid = GazeCallSucceeded(api.GetActionStateFloat(session, &get, &state)) &&
+            state.IsActive != 0 && float.IsFinite(state.CurrentState);
+        return valid ? state.CurrentState : null;
     }
 
     internal sealed class MenuTracking(
         Func<bool> sync,
-        Func<(XrGripPose? Aim, float? Trigger)> readPointer,
+        Func<MenuPointerSample> readPointer,
         System.Action refreshModels,
         Func<int, XrMenuControllerModel?> readModel)
     {
         private bool? synced;
         private bool pointerSampled, modelsSampled, modelsDirty = true;
-        private (XrGripPose? Aim, float? Trigger) pointer;
+        private MenuPointerSample pointer;
         private (XrMenuControllerModel? Left, XrMenuControllerModel? Right) controllers;
 
-        internal (XrGripPose? Aim, float? Trigger) Pointer()
+        internal MenuPointerSample Pointer()
         {
             if (!pointerSampled && (synced ??= sync()))
             {

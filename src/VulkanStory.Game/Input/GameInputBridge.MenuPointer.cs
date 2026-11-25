@@ -1,5 +1,6 @@
 using System.Numerics;
 using Vintagestory.API.Client;
+using Vintagestory.API.Common;
 using Vintagestory.Client;
 
 namespace VulkanStory.Game.Input;
@@ -16,7 +17,10 @@ internal sealed partial class GameInputBridge
     private MenuGuiPointer.WorldGesture? pressedWorld;
     private bool PointerPressed => pressedComposer != null || pressedWorld != null;
     private (int X, int Y)? pointerHover;
-    private bool traditionalCursor, triggerArmed, menuXrFocused;
+    private bool traditionalCursor, triggerArmed, bumperArmed, scrollArmed;
+    private bool? menuXrFocused;
+    private int scrollDirection;
+    private float scrollRepeat;
     private Vector3? lastPanelHit, takeoverHit;
     private object? resumeMenuPointerScreen;
 
@@ -25,7 +29,7 @@ internal sealed partial class GameInputBridge
 
     internal void ObserveMenuXrFocus(bool focused)
     {
-        if (menuXrFocused && !focused && menuTarget is { } target)
+        if (menuXrFocused != false && !focused && menuTarget is { } target)
         {
             if (!traditionalCursor) resumeMenuPointerScreen = target.Owner;
             CancelMenuPress();
@@ -34,7 +38,7 @@ internal sealed partial class GameInputBridge
     }
 
     internal MenuRay? UpdateMenuPointer(MenuTarget target, (Vector3 Position, Quaternion Orientation)? aim,
-        VrMenuPanelGeometry panel, float? leftTrigger)
+        VrMenuPanelGeometry panel, float? leftTrigger, bool? bumper = null, float? scroll = null, float delta = 0)
     {
         if (menuTarget != target)
         {
@@ -44,12 +48,12 @@ internal sealed partial class GameInputBridge
         }
         // A newly opened dialog can block the old targets before its logical layout
         // has been captured. Wait for that layout rather than clicking through it.
-        if (target.World is { } pending && pending.HasUncapturedDialog())
+        if (target.World is { } pending && (pending.Workspace.Geometry == null || pending.HasUncapturedDialog()))
         {
             EndMenuPointer();
             return null;
         }
-        if (aim is not { } pose)
+        if (aim is not { } pose || menuXrFocused == false)
         {
             CancelMenuPress();
             MoveMenuHover(null);
@@ -57,17 +61,39 @@ internal sealed partial class GameInputBridge
             return null;
         }
 
-        bool squeeze = false, release = false;
-        if (leftTrigger is not { } value) CancelMenuPress();
+        bool squeeze = false, release = false, secondaryPress = false;
+        if (leftTrigger is not { } value)
+        {
+            triggerArmed = false;
+            if (pressedWorld?.Button != EnumMouseButton.Right) Release(-1, -1, cancel: true);
+        }
         else if (value <= .4f)
         {
             triggerArmed = true;
-            release = PointerPressed;
+            release = PointerPressed && pressedWorld?.Button != EnumMouseButton.Right;
         }
         else if (value >= .6f && triggerArmed)
         {
             triggerArmed = false;
             squeeze = true;
+        }
+        if (target.World != null)
+        {
+            if (bumper == null)
+            {
+                bumperArmed = false;
+                if (pressedWorld?.Button == EnumMouseButton.Right) Release(-1, -1, cancel: true);
+            }
+            else if (bumper == false)
+            {
+                bumperArmed = true;
+                release |= pressedWorld?.Button == EnumMouseButton.Right;
+            }
+            else if (bumperArmed)
+            {
+                bumperArmed = false;
+                secondaryPress = true;
+            }
         }
 
         Vector3 origin = panel.ToLocal(pose.Position), direction = panel.AimDirection(pose.Orientation);
@@ -81,6 +107,7 @@ internal sealed partial class GameInputBridge
             if (!world.Workspace.HitSections(x, y)) hit = null;
         }
         lastPanelHit = hit?.Position;
+        int scrollStep = target.World != null ? SampleScroll(scroll, hit.HasValue, delta) : 0;
         if (physicalMouseButtons?.Count > 0 || controllerMouseButtons?.Count > 0 || touchMouseButtons?.Count > 0)
         {
             CancelMenuPress();
@@ -100,7 +127,8 @@ internal sealed partial class GameInputBridge
         {
             if (hit is not { } next) return null;
             takeoverHit ??= next.Position;
-            if (!squeeze && Vector3.DistanceSquared(next.Position, takeoverHit.Value) < .065f * .065f) return null;
+            if (!squeeze && !secondaryPress && scrollStep == 0 &&
+                Vector3.DistanceSquared(next.Position, takeoverHit.Value) < .065f * .065f) return null;
             traditionalCursor = false;
             takeoverHit = null;
         }
@@ -109,13 +137,18 @@ internal sealed partial class GameInputBridge
         {
             MoveMenuHover(worldPoint);
             var (x, y) = worldPoint ?? (-1, -1);
-            if (menuTarget == target && squeeze)
+            if (release && menuTarget == target) Release(x, y, cancel: worldTarget.HasUncapturedDialog());
+            // Some stock controls (e.g. Map drag) end their gesture on any
+            // mouse-up. Keep one active button; a second edge cannot end it.
+            if (menuTarget == target && !PointerPressed && (squeeze || secondaryPress) && !worldTarget.HasUncapturedDialog())
             {
-                var gesture = new MenuGuiPointer.WorldGesture(worldTarget);
+                var gesture = new MenuGuiPointer.WorldGesture(worldTarget,
+                    squeeze ? EnumMouseButton.Left : EnumMouseButton.Right);
                 pressedWorld = gesture;
                 gesture.Press(x, y);
             }
-            else if (release) Release(x, y, cancel: false);
+            if (menuTarget == target && scrollStep != 0 && !worldTarget.HasUncapturedDialog())
+                worldTarget.Scroll(x, y, scrollStep);
         }
         else if (hit is { Uv: var uv })
         {
@@ -184,8 +217,21 @@ internal sealed partial class GameInputBridge
 
     private void CancelMenuPress()
     {
-        triggerArmed = false;
+        triggerArmed = bumperArmed = scrollArmed = false;
+        scrollDirection = 0;
         Release(-1, -1, cancel: true);
+    }
+
+    private int SampleScroll(float? axis, bool hit, float delta)
+    {
+        if (axis is not { } value || !float.IsFinite(value)) scrollArmed = false;
+        else if (MathF.Abs(value) <= .25f) scrollArmed = true;
+        int direction = scrollArmed && hit && axis is { } y && MathF.Abs(y) >= .5f ? Math.Sign(y) : 0;
+        if (direction == 0) return scrollDirection = 0;
+        scrollRepeat -= float.IsFinite(delta) ? Math.Clamp(delta, 0, .1f) : 0;
+        if (direction == scrollDirection && scrollRepeat > 0) return 0;
+        scrollRepeat = direction == scrollDirection ? .12f : .25f;
+        return scrollDirection = direction;
     }
 
     private void Release(int x, int y, bool cancel)

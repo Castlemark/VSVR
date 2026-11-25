@@ -91,11 +91,11 @@ internal sealed partial class VrMenuPanels
         if (!interactive || !workspace.InReferenceSpace(Xr.LocalToAnchorRotation)) EndPointer(enteringGameplay: true);
     }
 
-    internal void UpdateWorldPointer(GuiManager manager)
+    internal void UpdateWorldPointer(GuiManager manager, float delta)
     {
         if (worldInteractive && Xr.ShouldRender && workspace.InReferenceSpace(Xr.LocalToAnchorRotation) &&
             workspace.Geometry is { } geometry)
-            SampleMenuPointer(new(workspace, null, World: new(manager, workspace)), geometry, Xr);
+            SampleMenuPointer(new(workspace, null, World: new(manager, workspace)), geometry, Xr, delta);
     }
 
     internal void BeginWorldCaptureFrame() => capturedWorkspace = false;

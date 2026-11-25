@@ -11,6 +11,7 @@
     <Reference Include="0Harmony" HintPath="$(VintageStoryPath)/Lib/0Harmony.dll" Private="false" />
     <Reference Include="VintagestoryAPI" HintPath="$(VintageStoryPath)/VintagestoryAPI.dll" Private="false" />
     <Reference Include="VintagestoryLib" HintPath="$(VintageStoryPath)/VintagestoryLib.dll" Private="false" />
+    <Reference Include="VSEssentials" HintPath="$(VintageStoryPath)/Mods/VSEssentials.dll" Private="false" />
     <Reference Include="OpenTK.Windowing.Common" HintPath="$(VintageStoryPath)/Lib/OpenTK.Windowing.Common.dll" Private="false" />
     <Reference Include="OpenTK.Graphics" HintPath="$(VintageStoryPath)/Lib/OpenTK.Graphics.dll" Private="false" />
     <AssemblyAttribute Include="System.Reflection.AssemblyMetadataAttribute">
