@@ -7,6 +7,7 @@ using Vintagestory.API.Common;
 using Vintagestory.API.Config;
 using Vintagestory.Client;
 using Vintagestory.Client.NoObf;
+using Vintagestory.Common;
 using VulkanStory.Game.Input;
 using System.Numerics;
 using Xunit;
@@ -37,6 +38,115 @@ public sealed class InputArbitrationTests
     }
 
     [Fact]
+    public void WorkspaceCrossDialogReleaseVisitsChestAndCleansUpInventoryWhenChestHandlesIt()
+    {
+        using var gui = new WorkspaceInput();
+        var source = new GuiProbe(ElementBounds.Fixed(610, 300, 240, 180), recordOutsideRelease: true);
+        var destination = new GuiProbe(ElementBounds.Fixed(1000, 340, 280, 220));
+        gui.Add(OpenStock(typeof(GuiDialogBlockEntityInventory)), destination);
+        gui.Add(OpenStock(typeof(GuiDialogInventory)), source);
+
+        gui.Sample(700, 400, 0);
+        gui.Sample(700, 400, 1);
+        gui.Sample(1100, 400, 1);
+        gui.Sample(1100, 400, 0);
+
+        Assert.Equal((1100, 400), destination.Hover);
+        Assert.Equal([(false, 1100, 400)], destination.Buttons);
+        Assert.Equal([(true, 700, 400), (false, -1, -1)], source.Buttons);
+
+        // Stock slot selection/placement is press-driven; release itself does not place.
+        gui.Sample(1100, 400, 1);
+        Assert.Equal([(false, 1100, 400), (true, 1100, 400)], destination.Buttons);
+    }
+
+    private static GuiDialog OpenStock(Type type)
+    {
+        var dialog = (GuiDialog)RuntimeHelpers.GetUninitializedObject(type);
+        AccessTools.Field(typeof(GuiDialog), "Composers").SetValue(dialog, new GuiDialog.DlgComposers(dialog));
+        AccessTools.Field(typeof(GuiDialog), "opened").SetValue(dialog, true);
+        return dialog;
+    }
+
+    [Fact]
+    public void WorkspaceUsesStockOverlapOrderAndOnlyStockPaddingBlocksPresses()
+    {
+        using var gui = new WorkspaceInput();
+        var top = new GuiProbe(ElementBounds.Fixed(610, 300, 160, 180));
+        var below = new GuiProbe(ElementBounds.Fixed(610, 300, 500, 180));
+        gui.Add(OpenStock(typeof(GuiDialogBlockEntityInventory)), top, ElementBounds.Fixed(610, 300, 300, 180));
+        gui.Add(OpenStock(typeof(GuiDialogInventory)), below);
+
+        gui.Click(700, 400); // overlapping controls
+        gui.Click(850, 400); // chest padding over an Inventory control
+        gui.Click(950, 400); // past chest padding
+
+        Assert.Equal([(true, 700, 400), (false, 700, 400)], top.Buttons);
+        Assert.Equal([(true, 950, 400), (false, 950, 400)], below.Buttons);
+    }
+
+    [Fact]
+    public void WorkspaceStockPauseConsumesPressesOverInventoryAndOutsideTheCanvas()
+    {
+        using var gui = new WorkspaceInput();
+        var inventory = new GuiProbe(ElementBounds.Fixed(610, 300, 240, 180));
+        var pauseType = typeof(GuiManager).Assembly.GetType("Vintagestory.Client.NoObf.GuiDialogEscapeMenu", true)!;
+        var pause = OpenStock(pauseType);
+        var settings = RuntimeHelpers.GetUninitializedObject(typeof(GuiCompositeSettings));
+        var capture = AccessTools.Field(typeof(GuiCompositeSettings), "hotkeyCapturer");
+        capture.SetValue(settings, RuntimeHelpers.GetUninitializedObject(capture.FieldType));
+        AccessTools.Field(pauseType, "gameSettingsMenu").SetValue(pause, settings);
+        var pauseControl = new GuiProbe(ElementBounds.Fixed(1000, 340, 280, 220));
+        gui.Add(pause, pauseControl, capture: false);
+        gui.Add(OpenStock(typeof(GuiDialogInventory)), inventory);
+        var drops = gui.ObserveDrops();
+
+        gui.Click(700, 400); // Pause opened since the previous stereo capture.
+        gui.Capture(pause);
+        gui.Click(700, 400);
+        gui.Click(2100, 400);
+        gui.Click(1100, 400);
+
+        Assert.Empty(inventory.Buttons);
+        Assert.Empty(drops);
+        Assert.Equal([(true, 1100, 400), (false, 1100, 400)], pauseControl.Buttons);
+    }
+
+    [Theory]
+    [InlineData("tracking")]
+    [InlineData("focus")]
+    [InlineData("close")]
+    public void WorkspaceInterruptionsCleanUpWithoutDroppingOrReusingAHeldPress(string interruption)
+    {
+        using var gui = new WorkspaceInput();
+        var source = new GuiProbe(ElementBounds.Fixed(610, 300, 240, 180), recordOutsideRelease: true);
+        var destination = new GuiProbe(ElementBounds.Fixed(1000, 340, 280, 220), recordOutsideRelease: true);
+        var inventory = OpenStock(typeof(GuiDialogInventory));
+        gui.Add(inventory, source);
+        gui.Add(OpenStock(typeof(GuiDialogBlockEntityInventory)), destination);
+        var drops = gui.ObserveDrops();
+
+        gui.Focus(true);
+        gui.Sample(700, 400, 0);
+        gui.Sample(700, 400, 1);
+        switch (interruption)
+        {
+            case "tracking": gui.LoseTracking(); break;
+            case "focus": gui.Focus(false); gui.Focus(true); break;
+            case "close": gui.Close(inventory); break;
+        }
+        gui.Sample(2100, 400, 1);
+        gui.Sample(1100, 400, 1);
+        gui.Sample(1100, 400, 0);
+
+        Assert.Equal([(true, 700, 400), (false, -1, -1)], source.Buttons);
+        Assert.Empty(destination.Buttons);
+        Assert.Empty(drops);
+        gui.Sample(1100, 400, 1);
+        Assert.Equal([(true, 1100, 400)], destination.Buttons);
+    }
+
+    [Fact]
     public void PassiveLoadingAndGameplayDoNotAcceptMenuAimOrTrigger()
     {
         var passive = RuntimeHelpers.GetUninitializedObject(typeof(GuiScreenLoadingGame));
@@ -47,7 +157,10 @@ public sealed class InputArbitrationTests
 
     private sealed class GuiProbe : GuiElement
     {
-        internal GuiProbe(ElementBounds? bounds = null) : base(null!, bounds ?? ElementBounds.Fixed(0, 0, 1, 1)) { }
+        private readonly bool recordOutsideRelease;
+        internal GuiProbe(ElementBounds? bounds = null, bool recordOutsideRelease = false)
+            : base(null!, bounds ?? ElementBounds.Fixed(0, 0, 1, 1)) =>
+            this.recordOutsideRelease = recordOutsideRelease;
         internal readonly List<(bool Down, int X, int Y)> Buttons = [];
         internal (int X, int Y)? Hover;
         internal float DrawTime;
@@ -60,7 +173,8 @@ public sealed class InputArbitrationTests
         }
         public override void OnMouseUp(ICoreClientAPI api, MouseEvent e)
         {
-            if (Bounds.ParentBounds == null || Bounds.PointInside(e.X, e.Y)) Buttons.Add((false, e.X, e.Y));
+            if (recordOutsideRelease || Bounds.ParentBounds == null || Bounds.PointInside(e.X, e.Y))
+                Buttons.Add((false, e.X, e.Y));
         }
         public override void OnMouseMove(ICoreClientAPI api, MouseEvent e) => Hover = (e.X, e.Y);
     }
@@ -139,6 +253,147 @@ public sealed class InputArbitrationTests
     }
 
     [Fact]
+    public void WorkspaceOutsidePressReachesStockDropHandlerButOutsideReleaseDoesNot()
+    {
+        using var gui = new WorkspaceInput();
+        var dialog = new VrDialogWorkspaceTests.FixtureDialog(EnumDialogType.Dialog);
+        var slot = new GuiProbe(ElementBounds.Fixed(610, 300, 240, 180));
+        gui.Add(dialog, slot);
+        var drops = gui.ObserveDrops();
+
+        gui.Sample(700, 400, 0);
+        gui.Sample(700, 400, 1);
+        Assert.Null(gui.Sample(900, 400, 1)?.Hit);
+        gui.Sample(900, 400, 0);
+        Assert.Empty(drops);
+        gui.Sample(900, 400, 1);
+        Assert.Equal([true], drops);
+    }
+
+    public class DropApi : DispatchProxy
+    {
+        internal List<GuiDialog> Dialogs = [];
+        private readonly ClientPlayer player = MakePlayer();
+
+        private static ClientPlayer MakePlayer()
+        {
+            var player = (ClientPlayer)RuntimeHelpers.GetUninitializedObject(typeof(ClientPlayer));
+            AccessTools.Field(typeof(ClientPlayer), "inventoryMgr").SetValue(player,
+                RuntimeHelpers.GetUninitializedObject(typeof(ClientPlayerInventoryManager)));
+            return player;
+        }
+
+        protected override object? Invoke(MethodInfo? method, object?[]? args) => method?.Name switch
+        {
+            "get_Gui" => Forward<IGuiAPI>(),
+            "get_OpenedGuis" => Dialogs,
+            "get_World" => Forward<IClientWorldAccessor>(),
+            "get_Player" => player,
+            _ => throw new NotSupportedException(method?.Name)
+        };
+
+        private T Forward<T>() where T : class
+        {
+            var proxy = Create<T, DropApi>();
+            ((DropApi)(object)proxy).Dialogs = Dialogs;
+            return proxy;
+        }
+    }
+
+    private static List<bool>? DropRequests;
+    private static bool ObserveDrop(bool fullStack, ref bool __result)
+    {
+        DropRequests!.Add(fullStack);
+        __result = true;
+        return false;
+    }
+
+    private sealed class WorkspaceInput : IDisposable
+    {
+        private readonly Fixture fixture = new();
+        private readonly Harmony harmony = new("vulkanstory.tests.workspace-input");
+        internal readonly ClientMain Client = (ClientMain)RuntimeHelpers.GetUninitializedObject(typeof(ClientMain));
+        private readonly VrDialogWorkspace workspace = new();
+        private readonly VrMenuPanels panels;
+        private readonly GameInputBridge.MenuTarget target;
+        private readonly List<GuiDialog> opened = [];
+
+        internal WorkspaceInput()
+        {
+            AccessTools.Field(typeof(ClientPlatformWindows), "windowsize").SetValue(fixture.Platform, new Vintagestory.API.MathTools.Size2i(1280, 960));
+            Client.Platform = fixture.Platform;
+            AccessTools.Field(typeof(ClientMain), "LoadedGuis").SetValue(Client, new List<GuiDialog>());
+            AccessTools.Field(typeof(ClientMain), "OpenedGuis").SetValue(Client, opened);
+            var manager = (GuiManager)RuntimeHelpers.GetUninitializedObject(typeof(GuiManager));
+            AccessTools.Field(typeof(ClientSystem), "game").SetValue(manager, Client);
+            AccessTools.Field(typeof(GuiManager), "ignoreFocusEvents").SetValue(manager, true);
+            target = new(workspace, null, World: new(manager, workspace));
+            var device = (VulkanStory.Render.Vulkan.VulkanDevice)RuntimeHelpers.GetUninitializedObject(
+                typeof(VulkanStory.Render.Vulkan.VulkanDevice));
+            panels = new(device, null!, fixture.Input, null!, VrMenuPanelCatalog.Stock);
+            AccessTools.Field(typeof(VrMenuPanels), "workspace").SetValue(panels, workspace);
+            VrWorldDialogHooks.Validate();
+            VrWorldDialogHooks.Install(harmony);
+        }
+
+        internal void Add(GuiDialog dialog, GuiProbe control, ElementBounds? padding = null, bool capture = true)
+        {
+            var api = DispatchProxy.Create<ICoreClientAPI, WorldListApiStub>();
+            if (padding != null) _ = GuiTarget(control, api, control.Bounds);
+            dialog.Composers["test"] = GuiTarget(control, api, padding ?? control.Bounds).Primary!;
+            Client.RegisterDialog(dialog);
+            opened.Add(dialog);
+            if (capture) Capture(dialog);
+        }
+
+        internal void Capture(GuiDialog dialog)
+        {
+            var eye = new VulkanStory.Render.Vulkan.Vr.OpenXrEyeView { Orientation = Quaternion.Identity };
+            workspace.Capture(dialog, eye, eye, Quaternion.Identity);
+        }
+
+        internal GameInputBridge.MenuRay? Sample(int x, int y, float trigger) =>
+            fixture.Input.UpdateMenuPointer(target,
+                (new Vector3((x + .5f - 960) * .00125f, (540 - y - .5f) * .00125f, 0), Quaternion.Identity),
+                workspace.Geometry!.Value, trigger);
+
+        internal void Click(int x, int y)
+        {
+            Sample(x, y, 0);
+            Sample(x, y, 1);
+            Sample(x, y, 0);
+        }
+
+        internal void LoseTracking() => fixture.Input.UpdateMenuPointer(target, null, workspace.Geometry!.Value, null);
+        internal void Focus(bool focused) => fixture.Input.ObserveMenuXrFocus(focused);
+
+        internal void Close(GuiDialog dialog)
+        {
+            AccessTools.Field(typeof(GuiDialog), "opened").SetValue(dialog, false);
+            opened.Remove(dialog);
+            panels.CloseDialog(dialog);
+        }
+
+        internal List<bool> ObserveDrops()
+        {
+            var stockDrop = OpenStock(typeof(HudDropItem));
+            var api = DispatchProxy.Create<ICoreClientAPI, DropApi>();
+            ((DropApi)(object)api).Dialogs = opened;
+            AccessTools.Field(typeof(GuiDialog), "capi").SetValue(stockDrop, api);
+            Client.RegisterDialog(stockDrop);
+            harmony.Patch(AccessTools.DeclaredMethod(typeof(PlayerInventoryManager), nameof(IPlayerInventoryManager.DropMouseSlotItems)),
+                prefix: new HarmonyMethod(typeof(InputArbitrationTests), nameof(ObserveDrop)));
+            return DropRequests = [];
+        }
+
+        public void Dispose()
+        {
+            harmony.UnpatchAll(harmony.Id);
+            DropRequests = null;
+        }
+    }
+
+    [Fact]
     public void WorkspacePointerHoversAndClicksAtTheEdgeOfASecondaryGuiSection()
     {
         var fixture = new Fixture();
@@ -148,6 +403,7 @@ public sealed class InputArbitrationTests
         var client = (ClientMain)RuntimeHelpers.GetUninitializedObject(typeof(ClientMain));
         client.Platform = fixture.Platform;
         AccessTools.Field(typeof(ClientMain), "LoadedGuis").SetValue(client, new List<GuiDialog> { hud, dialog });
+        AccessTools.Field(typeof(ClientMain), "OpenedGuis").SetValue(client, new List<GuiDialog> { hud, dialog });
         var manager = (GuiManager)RuntimeHelpers.GetUninitializedObject(typeof(GuiManager));
         AccessTools.Field(typeof(ClientSystem), "game").SetValue(manager, client);
         AccessTools.Field(typeof(GuiManager), "ignoreFocusEvents").SetValue(manager, true);

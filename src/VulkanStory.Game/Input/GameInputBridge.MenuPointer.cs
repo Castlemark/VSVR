@@ -13,7 +13,7 @@ internal sealed partial class GameInputBridge
     private MenuTarget? menuTarget;
     private object? menuPointerScreen => menuTarget?.Owner;
     private GuiComposer? pressedComposer;
-    private MenuGuiPointer.WorldTarget? pressedWorld;
+    private MenuGuiPointer.WorldGesture? pressedWorld;
     private bool PointerPressed => pressedComposer != null || pressedWorld != null;
     private (int X, int Y)? pointerHover;
     private bool traditionalCursor, triggerArmed, menuXrFocused;
@@ -42,6 +42,13 @@ internal sealed partial class GameInputBridge
             MoveMenuHover(null);
             menuTarget = target;
         }
+        // A newly opened dialog can block the old targets before its logical layout
+        // has been captured. Wait for that layout rather than clicking through it.
+        if (target.World is { } pending && pending.HasUncapturedDialog())
+        {
+            EndMenuPointer();
+            return null;
+        }
         if (aim is not { } pose)
         {
             CancelMenuPress();
@@ -65,9 +72,12 @@ internal sealed partial class GameInputBridge
 
         Vector3 origin = panel.ToLocal(pose.Position), direction = panel.AimDirection(pose.Orientation);
         var hit = panel.Hit(origin, direction);
+        (int X, int Y)? worldPoint = null;
         if (hit is { Uv: var canvasUv } && target.World is { } world)
         {
             var (x, y) = MenuGuiPointer.RasterPoint(canvasUv, panel.Extent);
+            worldPoint = (x, y);
+            // Section bounds place the visual marker; stock dispatch owns input hits.
             if (!world.Workspace.HitSections(x, y)) hit = null;
         }
         lastPanelHit = hit?.Position;
@@ -95,22 +105,26 @@ internal sealed partial class GameInputBridge
             takeoverHit = null;
         }
 
-        if (hit is { Uv: var uv })
+        if (target.World is { } worldTarget)
+        {
+            MoveMenuHover(worldPoint);
+            var (x, y) = worldPoint ?? (-1, -1);
+            if (menuTarget == target && squeeze)
+            {
+                var gesture = new MenuGuiPointer.WorldGesture(worldTarget);
+                pressedWorld = gesture;
+                gesture.Press(x, y);
+            }
+            else if (release) Release(x, y, cancel: false);
+        }
+        else if (hit is { Uv: var uv })
         {
             var (x, y) = MenuGuiPointer.RasterPoint(uv, panel.Extent);
             MoveMenuHover((x, y));
             if (menuTarget == target && squeeze)
             {
-                if (target.World is { } worldTarget)
-                {
-                    pressedWorld = worldTarget;
-                    worldTarget.Button(x, y, down: true);
-                }
-                else
-                {
-                    Press(target.Primary, x, y, target.PrimaryPress);
-                    if (menuTarget == target && pressedComposer == null) Press(target.Secondary, x, y);
-                }
+                Press(target.Primary, x, y, target.PrimaryPress);
+                if (menuTarget == target && pressedComposer == null) Press(target.Secondary, x, y);
             }
             else if (release) Release(x, y, cancel: false);
         }
@@ -180,7 +194,7 @@ internal sealed partial class GameInputBridge
         var world = pressedWorld;
         pressedComposer = null;
         pressedWorld = null;
-        world?.Button(x, y, down: false, cancel);
+        world?.Release(x, y, cancel);
         if (composer != null) MenuGuiPointer.Button(composer, x, y, down: false, cancel);
     }
 }

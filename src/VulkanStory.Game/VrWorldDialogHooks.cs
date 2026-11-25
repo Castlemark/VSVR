@@ -73,8 +73,7 @@ internal static class VrWorldDialogHooks
         else dialog.OnFinalizeFrame(delta);
     }
 
-    private static bool ReceivesMouse(GuiDialog dialog) =>
-        MenuGuiPointer.ActiveWorkspace is { } workspace ? workspace.Contains(dialog) : dialog.ShouldReceiveMouseEvents();
+    private static bool ReceivesMouse(GuiDialog dialog) => MenuGuiPointer.ReceivesWorldMouse(dialog);
 
     private static void Close(GuiDialog __0) => Session?.CloseVrDialog(__0);
 }

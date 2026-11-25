@@ -14,34 +14,105 @@ internal static class MenuGuiPointer
 {
     [ThreadStatic] private static (int X, int Y, bool Cancel)? sample;
     [ThreadStatic] private static VrDialogWorkspace? activeWorkspace;
-    internal static VrDialogWorkspace? ActiveWorkspace => activeWorkspace;
+    [ThreadStatic] private static WorldGesture? worldGesture;
+    [ThreadStatic] private static bool worldDown;
+
+    // Called in the stock manager's ordered mouse loops, immediately before dispatch.
+    internal static bool ReceivesWorldMouse(GuiDialog dialog)
+    {
+        if (activeWorkspace is not { } workspace) return dialog.ShouldReceiveMouseEvents();
+        if (worldDown && worldGesture is { Cancelled: true }) return false;
+        if (!workspace.Contains(dialog))
+            return worldDown && dialog is HudDropItem && dialog.ShouldReceiveMouseEvents();
+        if (worldDown) worldGesture?.ReceivedDown(dialog);
+        else worldGesture?.ReceivedUp(dialog);
+        return true;
+    }
+
+    internal sealed class WorldGesture(WorldTarget target)
+    {
+        private readonly List<GuiDialog> pendingRelease = [];
+        private bool dispatchingDown;
+        internal bool Cancelled { get; private set; }
+
+        internal void ReceivedDown(GuiDialog dialog) => pendingRelease.Add(dialog);
+        internal void ReceivedUp(GuiDialog dialog) => pendingRelease.Remove(dialog);
+
+        internal void Press(int x, int y)
+        {
+            dispatchingDown = true;
+            try { target.Button(x, y, down: true, this); }
+            finally
+            {
+                dispatchingDown = false;
+                if (Cancelled) CleanUp();
+            }
+        }
+
+        internal void Release(int x, int y, bool cancel)
+        {
+            Cancelled = cancel;
+            if (dispatchingDown) return; // A stock press handler can close a dialog.
+            try
+            {
+                if (!cancel) target.Button(x, y, down: false, this);
+            }
+            finally { CleanUp(); }
+        }
+
+        private void CleanUp()
+        {
+            // A higher dialog can consume the real release before it reaches
+            // the press recipient. Clear only recipients still owed a release.
+            foreach (GuiDialog dialog in pendingRelease) target.CancelRelease(dialog);
+            pendingRelease.Clear();
+        }
+    }
 
     internal readonly record struct WorldTarget(GuiManager Manager, VrDialogWorkspace Workspace)
     {
+        private static readonly AccessTools.FieldRef<ClientMain, List<GuiDialog>> OpenedDialogs =
+            AccessTools.FieldRefAccess<ClientMain, List<GuiDialog>>("OpenedGuis");
+
+        internal bool HasUncapturedDialog()
+        {
+            foreach (GuiDialog dialog in OpenedDialogs((ClientMain)Manager.World))
+                if (VrDialogWorkspace.Includes(dialog) && dialog.ShouldReceiveRenderEvents() && !Workspace.Contains(dialog))
+                    return true;
+            return false;
+        }
+
         internal void Move(int x, int y, int dx, int dy) =>
             Dispatch(new MouseEvent(x, y, dx, dy), false, Manager.OnMouseMove);
 
-        internal bool Button(int x, int y, bool down, bool cancel = false)
-        {
-            var e = new MouseEvent(x, y, EnumMouseButton.Left, 0);
-            Dispatch(e, cancel, down ? Manager.OnMouseDown : Manager.OnMouseUp);
-            return e.Handled;
-        }
+        internal void Button(int x, int y, bool down, WorldGesture gesture) =>
+            Dispatch(new MouseEvent(x, y, EnumMouseButton.Left, 0), false,
+                down ? Manager.OnMouseDown : Manager.OnMouseUp, gesture, down);
 
-        private void Dispatch(MouseEvent e, bool cancel, Action<MouseEvent> dispatch)
+        internal void CancelRelease(GuiDialog dialog) =>
+            Dispatch(new MouseEvent(-1, -1, EnumMouseButton.Left, 0), true, dialog.OnMouseUp);
+
+        private void Dispatch(MouseEvent e, bool cancel, Action<MouseEvent> dispatch,
+            WorldGesture? gesture = null, bool down = false)
         {
             var previous = sample;
             var previousWorkspace = activeWorkspace;
+            var previousGesture = worldGesture;
+            bool previousDown = worldDown;
             var client = (ClientMain)Manager.World;
             var mouse = (client.MouseCurrentX, client.MouseCurrentY);
             sample = (e.X, e.Y, cancel);
             activeWorkspace = Workspace;
+            worldGesture = gesture;
+            worldDown = down;
             (client.MouseCurrentX, client.MouseCurrentY) = (e.X, e.Y);
             try { VrDialogWorkspace.WithCanvas(client, () => dispatch(e)); }
             finally
             {
                 (client.MouseCurrentX, client.MouseCurrentY) = mouse;
                 activeWorkspace = previousWorkspace;
+                worldGesture = previousGesture;
+                worldDown = previousDown;
                 sample = previous;
             }
         }
