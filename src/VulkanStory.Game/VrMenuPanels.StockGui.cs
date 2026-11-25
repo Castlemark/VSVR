@@ -113,7 +113,7 @@ internal sealed partial class VrMenuPanels
             else graphics.BeginWorldDialogCapture();
             try
             {
-                WithWorldPointer(client, item, () => VrDialogWorkspace.RenderOnCanvas(client, item, dt));
+                WithWorldPointer(client, item, () => workspace.RenderOnCanvas(client, item, dt));
                 workspace.Capture(item, Xr.MenuEye(0), Xr.MenuEye(1), Xr.LocalToAnchorRotation);
                 capturedWorkspace = true;
             }
@@ -130,7 +130,7 @@ internal sealed partial class VrMenuPanels
     {
         if (workspace.Contains(dialog))
             WithWorldPointer(client, dialog,
-                () => VrDialogWorkspace.WithCanvas(client, () => dialog.OnFinalizeFrame(delta)));
+                () => workspace.WithCanvas(client, () => dialog.OnFinalizeFrame(delta)));
         else dialog.OnFinalizeFrame(delta);
     }
 
@@ -157,6 +157,7 @@ internal sealed partial class VrMenuPanels
     }
 
     internal bool HasWorldPanel => capturedWorkspace && workspace.Geometry != null;
+    internal VrDialogWorkspace DialogWorkspace => workspace;
 
     internal bool TryPrepareWorldVisuals(out Visuals visuals, out int texture)
     {

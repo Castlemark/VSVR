@@ -1,5 +1,6 @@
 using System.Numerics;
 using Vintagestory.API.Client;
+using Vintagestory.API.MathTools;
 using Vintagestory.Client.NoObf;
 using VulkanStory.Render.Vulkan.Vr;
 
@@ -14,6 +15,11 @@ internal sealed class VrDialogWorkspace
         1920 * MetersPerPixel, 1, VrMenuPanelAnchor.OnOpen);
 
     private readonly HashSet<GuiDialog> dialogs = new(ReferenceEqualityComparer.Instance);
+    private readonly Dictionary<string, Vec2i> positions = new(StringComparer.Ordinal);
+    // Stock title bars may store desktop pixel positions. Keep their XR layout
+    // separate so a desktop placement cannot put controls off the logical canvas.
+    [ThreadStatic] private static VrDialogWorkspace? activeCanvas;
+    internal static VrDialogWorkspace? ActiveCanvas => activeCanvas;
     private Quaternion referenceRotation;
     internal VrMenuPanelGeometry? Geometry { get; private set; }
 
@@ -38,16 +44,38 @@ internal sealed class VrDialogWorkspace
         return false;
     }
 
-    internal static void WithCanvas(ClientMain client, Action action)
+    internal (Size2i Size, int Width, int Height, VrDialogWorkspace? Previous) EnterCanvas(ClientMain client)
     {
         var size = client.Platform.WindowSize;
-        var saved = (size.Width, size.Height);
+        var saved = (size, size.Width, size.Height, activeCanvas);
+        activeCanvas = this;
         (size.Width, size.Height) = Extent;
-        try { action(); }
-        finally { (size.Width, size.Height) = saved; }
+        return saved;
     }
 
-    internal static void RenderOnCanvas(ClientMain client, GuiDialog dialog, float delta)
+    internal static void ExitCanvas((Size2i Size, int Width, int Height, VrDialogWorkspace? Previous) state)
+    {
+        (state.Size.Width, state.Size.Height) = (state.Width, state.Height);
+        activeCanvas = state.Previous;
+    }
+
+    internal void WithCanvas(ClientMain client, Action action)
+    {
+        var saved = EnterCanvas(client);
+        try { action(); }
+        finally { ExitCanvas(saved); }
+    }
+
+    internal Vec2i? GetPosition(string key) => positions.TryGetValue(key, out var position)
+        ? new Vec2i(position.X, position.Y) : null;
+
+    internal void SetPosition(string key, Vec2i? position)
+    {
+        if (position == null) positions.Remove(key);
+        else positions[key] = new Vec2i(position.X, position.Y);
+    }
+
+    internal void RenderOnCanvas(ClientMain client, GuiDialog dialog, float delta)
     {
         WithCanvas(client, () =>
         {

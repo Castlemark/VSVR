@@ -130,8 +130,6 @@ try {
     if (-not (Test-Path -LiteralPath $receipt)) { throw "Dialog Workspace result missing; see $output." }
     $result = Get-Content -LiteralPath $receipt -Raw | ConvertFrom-Json
     if (-not $result.pass) {
-        $blocked = @($result.checks | Where-Object { $_.status -eq 'blocked' } | ForEach-Object { $_.detail })
-        if ($blocked -and -not $result.error) { throw "Dialog Workspace blocked: $($blocked -join '; ') See $receipt." }
         throw "Dialog Workspace did not pass; see $receipt."
     }
     Get-Content -LiteralPath $receipt -Raw

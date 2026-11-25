@@ -14,21 +14,37 @@ internal sealed partial class VrMenuPanels
     {
         if (!DialogWorkspaceHarness.Enabled || workspace.Geometry is not { } panel)
             throw new InvalidOperationException("The Dialog Workspace is not ready for simulated input.");
-        var manager = world.clientSystems.OfType<GuiManager>().Single();
         var bounds = control.Bounds;
-        var uv = new Vector2((float)(bounds.absX + bounds.InnerWidth / 2) / panel.Extent.Width,
-            (float)(bounds.absY + bounds.InnerHeight / 2) / panel.Extent.Height);
-        Vector3 point = Vector3.Transform(panel.SurfacePoint(uv.X, uv.Y), panel.PanelTransform);
-        Vector3 origin = point + new Vector3(0, 0, 1);
-        var pose = (panel.Anchor.Position + Vector3.Transform(origin, panel.Anchor.Heading), panel.Anchor.Heading);
-        var target = new GameInputBridge.MenuTarget(workspace, null, World: new(manager, workspace));
-        input.ObserveMenuXrFocus(true);
-        input.UpdateMenuPointer(target, pose, panel, 0, false, 0, 1f / 90);
-        var ray = input.UpdateMenuPointer(target, pose, panel, 0, false, 1, 1f / 90);
+        var point = new Vector2((float)(bounds.absX + bounds.InnerWidth / 2),
+            (float)(bounds.absY + bounds.InnerHeight / 2));
+        Sample(world, panel, point, 0, 0);
+        var ray = Sample(world, panel, point, 0, 1);
         if (ray is not { Hit: not null, PanelUv: { } hit })
             throw new InvalidOperationException("Simulated ray missed the stock Map.");
         var (x, y) = MenuGuiPointer.RasterPoint(hit, panel.Extent);
         if (!control.IsPositionInside(x, y) || !bounds.ParentBounds.PointInside(x, y))
             throw new InvalidOperationException($"Simulated ray at ({x}, {y}) fell outside the stock map element or its parent.");
+    }
+
+    internal void ClickWorkspaceSlotForHarness(ClientMain world, ControllerSlotTarget slot)
+    {
+        if (!DialogWorkspaceHarness.Enabled || workspace.Geometry is not { } panel)
+            throw new InvalidOperationException("The Dialog Workspace is not ready for simulated input.");
+        Vector2 point = new(slot.Center.X, slot.Center.Y);
+        Sample(world, panel, point, 0, 0);
+        Sample(world, panel, point, 1, 0);
+        Sample(world, panel, point, 0, 0);
+    }
+
+    private GameInputBridge.MenuRay Sample(ClientMain world, VrMenuPanelGeometry panel, Vector2 pixel, float trigger, float scroll)
+    {
+        var manager = world.clientSystems.OfType<GuiManager>().Single();
+        Vector3 surface = Vector3.Transform(
+            panel.SurfacePoint(pixel.X / panel.Extent.Width, pixel.Y / panel.Extent.Height), panel.PanelTransform);
+        var pose = (panel.Anchor.Position + Vector3.Transform(surface + Vector3.UnitZ, panel.Anchor.Heading), panel.Anchor.Heading);
+        var target = new GameInputBridge.MenuTarget(workspace, null, World: new(manager, workspace));
+        input.ObserveMenuXrFocus(true);
+        return input.UpdateMenuPointer(target, pose, panel, trigger, false, scroll, 1f / 90)
+            ?? throw new InvalidOperationException("Simulated Dialog Workspace ray was not accepted.");
     }
 }

@@ -26,13 +26,15 @@ internal sealed partial class GameRenderSession
     private void PrepareHeadlessFrame(ref float delta)
     {
         if (!HeadlessHarnessOptions.Active) return;
-        if (HeadlessHarnessOptions.Enabled && headlessDeadline.Elapsed.TotalSeconds >= headlessTimeout)
-        { FailHeadlessRun("timeout", "renderCycle"); return; }
         if (DialogWorkspaceHarness.Enabled)
         {
-            PrepareDialogWorkspaceScenario();
+            if (!headlessDone && headlessDeadline.Elapsed.TotalSeconds >= headlessTimeout)
+                FinishDialogWorkspaceScenario(new TimeoutException("Dialog Workspace scenario timed out."));
+            else PrepareDialogWorkspaceScenario();
             return;
         }
+        if (HeadlessHarnessOptions.Enabled && headlessDeadline.Elapsed.TotalSeconds >= headlessTimeout)
+        { FailHeadlessRun("timeout", "renderCycle"); return; }
         if (ScenarioWorldCyclePending) return;
         if (HeadlessHarnessOptions.MainMenuContext)
         {

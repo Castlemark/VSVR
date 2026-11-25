@@ -1,26 +1,32 @@
+using System.Diagnostics;
 using System.Text.Json;
 using HarmonyLib;
 using Vintagestory.API.Client;
 using Vintagestory.API.Common;
-using Vintagestory.API.MathTools;
 using Vintagestory.Client.NoObf;
 using Vintagestory.GameContent;
+using VulkanStory.Game.Input;
 using VulkanStory.Render.Vulkan.Vr;
 
 namespace VulkanStory.Game;
 
 internal sealed partial class GameRenderSession
 {
-    private enum WorkspaceScenario { World, Pause, Settings, Inventory, Chest, Map, MapZoom, Closed, Done }
+    private enum WorkspaceScenario { World, Pause, Settings, Map, MapZoom, CloseMap, PrepareInventory, Inventory, Chest, Take, MoveToInventory, Retake, Return, Restore, Closed, Done }
     private WorkspaceScenario workspaceStage;
     private readonly List<object> workspaceChecks = [];
     private GuiDialog? workspacePause, workspaceInventory, workspaceChest;
     private WorldMapManager? workspaceMap;
     private bool workspaceStageStarted;
     private int workspaceChestWait;
-    private GuiElementMap? wheelTarget;
+    private int workspaceTransferWait;
+    private DialogWorkspaceChestFixture? fixture;
+    private EnumGameMode originalGameMode;
+    private ControllerSlotTarget chestSlot, inventorySlot;
+    private ControllerSlotTarget returnSlot;
+    private int mapZoomFrames;
+    private long mapZoomStart;
     private (float Before, float After) workspaceMapZoom;
-    private string? workspaceChestUnavailable;
 
     private void PrepareDialogWorkspaceScenario()
     {
@@ -43,28 +49,54 @@ internal sealed partial class GameRenderSession
                     Require(method.Invoke(ScenarioOptionsComposite(workspacePause!), null) is true,
                         "Stock nested Settings did not open.");
                     break;
-                case WorkspaceScenario.Inventory:
-                    Require(workspacePause!.OnEscapePressed(), "Stock Escape did not close Settings.");
-                    workspaceInventory = scenarioGui.LoadedGuis(world)!.OfType<GuiDialogInventory>().Single();
-                    Require(workspaceInventory.IsOpened() || workspaceInventory.TryOpen(), "Stock Inventory did not open.");
-                    break;
-                case WorkspaceScenario.Chest:
-                    if (!TryOpenNearbyChest(world)) workspaceChestUnavailable = "No stock chest in reach of the saved player position.";
-                    break;
                 case WorkspaceScenario.Map:
-                    workspaceChest?.TryClose();
-                    workspaceInventory!.TryClose();
+                    Require(workspacePause!.OnEscapePressed(), "Stock Escape did not close Settings.");
                     workspaceMap = world.api.ModLoader.GetModSystem<WorldMapManager>();
                     workspaceMap.ToggleMap(EnumDialogType.Dialog);
                     break;
+                case WorkspaceScenario.Inventory:
+                    workspaceInventory = scenarioGui.LoadedGuis(world)!.OfType<GuiDialogInventory>().Single();
+                    Require(workspaceInventory.IsOpened() || workspaceInventory.TryOpen(), "Stock Inventory did not open.");
+                    break;
+                case WorkspaceScenario.PrepareInventory:
+                    originalGameMode = world.player.WorldData.CurrentGameMode;
+                    fixture = new(world);
+                    fixture.PrepareInventory();
+                    break;
+                case WorkspaceScenario.Chest:
+                    fixture!.Open();
+                    break;
+                case WorkspaceScenario.Take:
+                    MenuPanels.ClickWorkspaceSlotForHarness(world, chestSlot);
+                    break;
+                case WorkspaceScenario.Return:
+                    var carried = world.player.InventoryManager.MouseItemSlot;
+                    var destinations = Targets(workspaceChest!);
+                    int destination = destinations.FindIndex(slot =>
+                        Slot(slot).Empty && Slot(slot).CanHold(carried) &&
+                        HitsSlot(slot, workspaceChest!, workspaceInventory!));
+                    Require(destination >= 0, "Stock chest has no visible destination outside the Inventory dialog.");
+                    returnSlot = destinations[destination];
+                    MenuPanels.ClickWorkspaceSlotForHarness(world, returnSlot);
+                    break;
+                case WorkspaceScenario.MoveToInventory:
+                case WorkspaceScenario.Retake:
+                    MenuPanels.ClickWorkspaceSlotForHarness(world, inventorySlot);
+                    break;
+                case WorkspaceScenario.Restore:
+                    workspaceChest!.TryClose();
+                    workspaceInventory!.TryClose();
+                    fixture!.Restore();
+                    fixture = null;
+                    break;
                 case WorkspaceScenario.MapZoom:
                     var map = MapElement();
-                    wheelTarget = map;
                     workspaceMapZoom.Before = map.ZoomLevel;
                     MenuPanels.ScrollDialogWorkspaceForHarness(world, map);
                     workspaceMapZoom.After = map.ZoomLevel;
+                    mapZoomStart = Stopwatch.GetTimestamp();
                     break;
-                case WorkspaceScenario.Closed:
+                case WorkspaceScenario.CloseMap:
                     workspaceMap!.ToggleMap(EnumDialogType.Dialog);
                     break;
             }
@@ -97,19 +129,65 @@ internal sealed partial class GameRenderSession
                     RequireCaptured(workspaceInventory!);
                     Require(!MenuPanels.IsWorldDialog(workspacePause!), "Closed Pause still owns the workspace.");
                     break;
+                case WorkspaceScenario.PrepareInventory:
+                    if (HeadlessGameBindings.CurrentRunningClient()!.player.WorldData.CurrentGameMode
+                        is not (EnumGameMode.Survival or EnumGameMode.Guest)) return;
+                    break;
                 case WorkspaceScenario.Chest:
-                    if (workspaceChestUnavailable != null) break;
                     var world = HeadlessGameBindings.CurrentRunningClient()!;
-                    workspaceChest = scenarioGui!.LoadedGuis(world)!.FirstOrDefault(dialog => dialog.IsOpened() &&
-                        dialog.GetType().Name == "GuiDialogBlockEntityInventory");
+                    workspaceChest = scenarioGui!.LoadedGuis(world)!.OfType<GuiDialogBlockEntityInventory>()
+                        .SingleOrDefault(dialog => dialog.IsOpened());
                     if (workspaceChest == null || !MenuPanels.IsWorldDialog(workspaceChest))
                     {
                         if (++workspaceChestWait < 120) return;
-                        workspaceChestUnavailable = "Stock chest interaction did not surface a captured container dialog.";
-                        break;
+                        throw new InvalidOperationException("Stock chest interaction did not surface a captured container dialog.");
                     }
                     RequireCaptured(workspaceInventory!);
+                    chestSlot = Targets(workspaceChest).Single(slot => fixture!.IsFixture(Slot(slot)));
+                    var destinations = Targets(workspaceInventory!);
+                    int destinationIndex = destinations.FindIndex(slot =>
+                        Slot(slot).Empty && Slot(slot).CanHold(Slot(chestSlot)) &&
+                        HitsSlot(slot, workspaceInventory!, workspaceChest));
+                    Require(destinationIndex >= 0, "Stock Inventory has no suitable empty slot: " +
+                        world.player.WorldData.CurrentGameMode + ", " +
+                        string.Join(", ", workspaceInventory!.Composers.Values.Select(composer => composer.DialogName)) + ": " +
+                        string.Join(", ", destinations.GroupBy(x => (Slot(x).GetType().Name, Slot(x).Empty))
+                            .Select(group => $"{group.Key}={group.Count()}")));
+                    inventorySlot = destinations[destinationIndex];
+                    Require(world.player.InventoryManager.MouseItemSlot.Empty, "Mouse inventory slot was not empty at fixture start.");
                     detail = workspaceChest.GetType().Name;
+                    break;
+                case WorkspaceScenario.Take:
+                case WorkspaceScenario.Retake:
+                case WorkspaceScenario.MoveToInventory:
+                case WorkspaceScenario.Return:
+                    RequireCaptured(workspaceChest!);
+                    RequireCaptured(workspaceInventory!);
+                    ItemSlot mouse = HeadlessGameBindings.CurrentRunningClient()!.player.InventoryManager.MouseItemSlot;
+                    bool transferred = workspaceStage switch
+                    {
+                        WorkspaceScenario.Take or WorkspaceScenario.Retake =>
+                            fixture!.IsFixture(mouse) && Slot(chestSlot).Empty && Slot(inventorySlot).Empty,
+                        WorkspaceScenario.MoveToInventory =>
+                            mouse.Empty && Slot(chestSlot).Empty && fixture!.IsFixture(Slot(inventorySlot)),
+                        _ => mouse.Empty && Slot(inventorySlot).Empty && fixture!.IsFixture(Slot(returnSlot)) &&
+                            fixture.IsReturnedOnServer(returnSlot.SlotId)
+                    };
+                    if (!transferred && ++workspaceTransferWait < 120) return;
+                    Require(transferred, $"Stock Menu Pointer transfer did not complete: {workspaceStage}. " +
+                        $"Chest={Slot(workspaceStage == WorkspaceScenario.Return ? returnSlot : chestSlot).StackSize}, " +
+                        $"Inventory={Slot(inventorySlot).StackSize}, Mouse={mouse.StackSize}, " +
+                        $"Tagged mouse={fixture!.IsFixture(mouse)}.");
+                    workspaceTransferWait = 0;
+                    detail = new { chest = Slot(workspaceStage == WorkspaceScenario.Return ? returnSlot : chestSlot).StackSize,
+                        inventory = Slot(inventorySlot).StackSize, carried = mouse.StackSize,
+                        serverReturnVerified = workspaceStage == WorkspaceScenario.Return ? true : (bool?)null };
+                    break;
+                case WorkspaceScenario.Restore:
+                    if (HeadlessGameBindings.CurrentRunningClient()!.player.WorldData.CurrentGameMode != originalGameMode)
+                        return;
+                    Require(!MenuPanels.HasWorldPanel, "Fixture dialogs remained open after restoration.");
+                    detail = "Original empty block location and game mode restored.";
                     break;
                 case WorkspaceScenario.Map:
                     RequireCaptured(workspaceMap!.worldMapDlg);
@@ -119,12 +197,16 @@ internal sealed partial class GameRenderSession
                     RequireCaptured(workspaceMap!.worldMapDlg);
                     Require(workspaceMapZoom.After > workspaceMapZoom.Before, "Simulated stick did not reach the stock Map wheel handler.");
                     var renderedMap = MapElement();
+                    Require(renderedMap.ZoomLevel == workspaceMapZoom.After, "Stock Map zoom was reset during stereo rendering.");
+                    if (++mapZoomFrames < 15 || Stopwatch.GetElapsedTime(mapZoomStart).TotalMilliseconds < 150)
+                        return; // Span stock Map's deferred 100 ms recompose tick.
                     detail = new
                     {
                         before = workspaceMapZoom.Before, afterInput = workspaceMapZoom.After,
-                        afterRender = renderedMap.ZoomLevel, sameMapElement = ReferenceEquals(wheelTarget, renderedMap)
+                        afterRender = renderedMap.ZoomLevel, renderedFrames = mapZoomFrames
                     };
                     break;
+                case WorkspaceScenario.CloseMap:
                 case WorkspaceScenario.Closed:
                     Require(!MenuPanels.HasWorldPanel, "Workspace remained after the last interactive dialog closed.");
                     break;
@@ -132,8 +214,7 @@ internal sealed partial class GameRenderSession
             workspaceChecks.Add(new
             {
                 scenario = workspaceStage.ToString(),
-                status = workspaceStage == WorkspaceScenario.Chest && workspaceChestUnavailable != null ? "blocked" : "pass",
-                detail = workspaceStage == WorkspaceScenario.Chest ? workspaceChestUnavailable ?? detail : detail
+                status = "pass", detail
             });
             workspaceStageStarted = false;
             if (++workspaceStage == WorkspaceScenario.Done) FinishDialogWorkspaceScenario(null);
@@ -148,50 +229,33 @@ internal sealed partial class GameRenderSession
     private GuiElementMap MapElement() => workspaceMap!.worldMapDlg.SingleComposer.GetElement("mapElem") as GuiElementMap
         ?? throw new InvalidOperationException("Stock map element is absent.");
 
-    private static bool TryOpenNearbyChest(ClientMain world)
+    private static List<ControllerSlotTarget> Targets(GuiDialog dialog) =>
+        ControllerGuiTargets.SlotTargets(dialog.Composers.Values.ToArray());
+
+    private static ItemSlot Slot(ControllerSlotTarget target) => target.Grid.renderedSlots[target.SlotId];
+
+    private static bool HitsSlot(ControllerSlotTarget slot, GuiDialog owner, GuiDialog other)
     {
-        var player = world.player;
-        var position = player.Entity.Pos.AsBlockPos;
-        double closest = 16;
-        BlockPos? target = null;
-        for (int x = -4; x <= 4; x++)
-        for (int y = -3; y <= 3; y++)
-        for (int z = -4; z <= 4; z++)
-        {
-            int distance = x * x + y * y + z * z;
-            if (distance >= closest) continue;
-            var pos = position.AddCopy(x, y, z);
-            Block block = world.BlockAccessor.GetBlock(pos);
-            if (block.Code.Domain != "game" || !(block.Code.Path == "chest" ||
-                block.Code.Path.StartsWith("chest-", StringComparison.Ordinal) ||
-                block.Code.Path.StartsWith("labeledchest", StringComparison.Ordinal)) ||
-                world.BlockAccessor.GetBlockEntity(pos) == null) continue;
-            (closest, target) = (distance, pos);
-        }
-        if (target == null) return false;
-        var server = Performance.WorldgenPipeline.IntegratedServer
-            ?? throw new InvalidOperationException("The disposable world's server is unavailable.");
-        long entity = player.Entity.EntityId;
-        var chestCode = world.BlockAccessor.GetBlock(target).Code;
-        server.EnqueueMainThreadTask(() =>
-        {
-            IWorldAccessor serverWorld = server;
-            var serverPlayer = serverWorld.AllOnlinePlayers.SingleOrDefault(p => p.Entity.EntityId == entity);
-            if (serverPlayer == null || serverWorld.BlockAccessor.GetBlock(target).Code != chestCode)
-                return;
-            var selection = new BlockSelection { Position = target, Face = BlockFacing.UP, HitPosition = new Vec3d(.5, .5, .5) };
-            serverWorld.BlockAccessor.GetBlock(target).OnBlockInteractStart(serverWorld, serverPlayer, selection);
-        });
-        return true;
+        var (x, y) = ((int)slot.Center.X, (int)slot.Center.Y);
+        return x >= 0 && x < VrDialogWorkspace.Extent.Width && y >= 0 && y < VrDialogWorkspace.Extent.Height &&
+            slot.Grid.IsPositionInside(x, y) && slot.Grid.Bounds.ParentBounds.PointInside(x, y) &&
+            owner.Composers.Values.Any(composer => composer.Bounds.PointInside(x, y)) &&
+            !other.Composers.Values.Any(composer => composer.Bounds.PointInside(x, y));
     }
 
     private void FinishDialogWorkspaceScenario(Exception? error, bool requestExit = true)
     {
         headlessDone = true;
+        if (fixture != null)
+        {
+            try { fixture.Restore(); }
+            catch (Exception cleanup) { error = error == null ? cleanup : new AggregateException(error, cleanup); }
+            fixture = null;
+        }
         string path = Path.Combine(HeadlessHarnessOptions.FrameDirectory!, "dialog-workspace-result.json");
         File.WriteAllText(path, JsonSerializer.Serialize(new
         {
-            pass = error == null && workspaceChestUnavailable == null, error = error?.ToString(),
+            pass = error == null && workspaceStage == WorkspaceScenario.Done, error = error?.ToString(),
             stage = workspaceStage.ToString(), input = "simulated (not SteamVR bindings or a physical controller)",
             eyeSize = new[] { 3504, 3504 }, checks = workspaceChecks
         }, new JsonSerializerOptions { WriteIndented = true }));
@@ -202,4 +266,5 @@ internal sealed partial class GameRenderSession
     {
         if (!condition) throw new InvalidOperationException(message);
     }
+
 }

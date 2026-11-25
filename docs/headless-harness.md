@@ -10,11 +10,13 @@ entry point always uses the normal client, profile, and installed mods, and
 opens only the designated `PCVR_Disposable_Test_2026-11-06` save. It may
 save that world through the normal exit path. It records stock Pause,
 nested Settings, Inventory/chest and Map checks using two simulated
-3504×3504 eyes and writes `dialog-workspace-result.json`. The chest check is
-reported as blocked if the saved player cannot reach an existing stock chest;
-the harness does not place one. The Map check verifies wheel delivery and
-records the zoom again after rendering to expose a reset. It does not verify
-item transfer, physical headset output, or controller bindings.
+3504×3504 eyes and writes `dialog-workspace-result.json`. The harness places a
+stock chest on a dry, empty tile in reach and moves its test stack into the
+Inventory and Crafting dialog and back via the Menu Pointer. It temporarily
+switches the disposable player to Survival if needed, then restores the original
+game mode and empty tile. The Map check requires zoom to persist for at least 15
+rendered stereo frames and 150 ms. Failures are not skipped. The harness does
+not verify physical headset output or controller bindings.
 
 ## Capture options
 

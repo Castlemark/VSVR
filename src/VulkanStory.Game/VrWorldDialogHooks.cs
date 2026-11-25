@@ -3,6 +3,7 @@ using System.Reflection.Emit;
 using HarmonyLib;
 using Vintagestory.API.Client;
 using Vintagestory.Client.NoObf;
+using Vintagestory.API.MathTools;
 using VulkanStory.Game.Input;
 
 namespace VulkanStory.Game;
@@ -12,6 +13,11 @@ internal static class VrWorldDialogHooks
     private static readonly MethodInfo Render = Declared<GuiManager>(nameof(GuiManager.OnRenderFrameGUI), typeof(void), typeof(float));
     private static readonly MethodInfo FinalizeFrame = Declared<GuiManager>(nameof(GuiManager.OnFinalizeFrame), typeof(void), typeof(float));
     private static readonly MethodInfo Closed = Declared<GuiManager>("OnGuiClosed", typeof(void), typeof(GuiDialog));
+    private static readonly MethodInfo Open = Declared<GuiDialog>(nameof(GuiDialog.TryOpen), typeof(bool), typeof(bool));
+    private static readonly MethodInfo GetPosition = Declared<GuiAPI>(nameof(GuiAPI.GetDialogPosition), typeof(Vec2i), typeof(string));
+    private static readonly MethodInfo SetPosition = Declared<GuiAPI>(nameof(GuiAPI.SetDialogPosition), typeof(void), typeof(string), typeof(Vec2i));
+    private static readonly AccessTools.FieldRef<GuiDialog, ICoreClientAPI> DialogApi =
+        AccessTools.FieldRefAccess<GuiDialog, ICoreClientAPI>("capi");
     private static readonly MethodInfo ComposerWheel = Declared<GuiComposer>(nameof(GuiComposer.OnMouseWheel), typeof(void), typeof(MouseWheelEventArgs));
     private static readonly MethodInfo ElementWheel = Declared<GuiElement>(nameof(GuiElement.OnMouseWheel),
         typeof(void), typeof(ICoreClientAPI), typeof(MouseWheelEventArgs));
@@ -40,6 +46,9 @@ internal static class VrWorldDialogHooks
         foreach (var (target, _, _) in Dispatches)
             _ = ReplaceDispatch(PatchProcessor.GetOriginalInstructions(target), target);
         _ = ScopeComposerWheel(PatchProcessor.GetOriginalInstructions(ComposerWheel));
+        var onOpened = Declared<GuiDialog>(nameof(GuiDialog.OnGuiOpened), typeof(void));
+        if (PatchProcessor.GetOriginalInstructions(Open).Count(instruction => instruction.Calls(onOpened)) != 1)
+            throw new InvalidOperationException("Stock dialog opening dispatch changed.");
     }
 
     internal static void Install(Harmony harmony)
@@ -48,6 +57,9 @@ internal static class VrWorldDialogHooks
             harmony.Patch(target, prefix: target == Render ? Hook(nameof(Begin)) : null,
                 transpiler: Hook(nameof(ReplaceDispatch)));
         harmony.Patch(Closed, postfix: Hook(nameof(Close)));
+        harmony.Patch(Open, prefix: Hook(nameof(BeginOpen)), finalizer: Hook(nameof(EndOpen)));
+        harmony.Patch(GetPosition, prefix: Hook(nameof(GetCanvasPosition)));
+        harmony.Patch(SetPosition, prefix: Hook(nameof(SetCanvasPosition)));
         harmony.Patch(ComposerWheel, prefix: Hook(nameof(AllowComposerWheel)), transpiler: Hook(nameof(ScopeComposerWheel)));
     }
 
@@ -66,6 +78,36 @@ internal static class VrWorldDialogHooks
     }
 
     private static GameRenderSession? Session => MenuSettingsConsumerPatches.Routed ? RuntimeBootstrap.Current.Session : null;
+
+    private static void BeginOpen(GuiDialog __instance, out (Size2i Size, int Width, int Height, VrDialogWorkspace? Previous)? __state)
+    {
+        __state = null;
+        if (Session is not { OpenXrRunning: true } session || __instance.IsOpened() ||
+            __instance.DialogType != EnumDialogType.Dialog || DialogApi(__instance)?.World is not ClientMain client ||
+            client.Platform is not ClientPlatformWindows platform || !session.Matches(platform)) return;
+        // Stock callbacks may construct a fresh composer on every open. Build it on
+        // the logical canvas initially so its first capture does not look like a resize.
+        __state = session.MenuPanels.DialogWorkspace.EnterCanvas(client);
+    }
+
+    private static void EndOpen((Size2i Size, int Width, int Height, VrDialogWorkspace? Previous)? __state)
+    {
+        if (__state is { } state) VrDialogWorkspace.ExitCanvas(state);
+    }
+
+    private static bool GetCanvasPosition(string __0, ref Vec2i? __result)
+    {
+        if (VrDialogWorkspace.ActiveCanvas is not { } workspace) return true;
+        __result = workspace.GetPosition(__0);
+        return false;
+    }
+
+    private static bool SetCanvasPosition(string __0, Vec2i? __1)
+    {
+        if (VrDialogWorkspace.ActiveCanvas is not { } workspace) return true;
+        workspace.SetPosition(__0, __1);
+        return false;
+    }
 
     private static IEnumerable<CodeInstruction> ScopeComposerWheel(IEnumerable<CodeInstruction> instructions)
     {

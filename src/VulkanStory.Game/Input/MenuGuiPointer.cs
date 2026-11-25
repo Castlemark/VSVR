@@ -166,11 +166,12 @@ internal static class MenuGuiPointer
             bool previousDown = worldDown;
             var client = (ClientMain)Manager.World;
             var modal = Modal(client);
-            activeWorkspace = Workspace;
+            var workspace = Workspace;
+            activeWorkspace = workspace;
             activeModal = modal;
             worldGesture = gesture;
             worldDown = down;
-            try { WithPointer(x, y, cancel, () => VrDialogWorkspace.WithCanvas(client, dispatch), client); }
+            try { WithPointer(x, y, cancel, () => workspace.WithCanvas(client, dispatch), client); }
             finally
             {
                 activeWorkspace = previousWorkspace;
