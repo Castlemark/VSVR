@@ -1,34 +1,80 @@
 using System.Reflection;
+using System.Reflection.Emit;
 using HarmonyLib;
 using Vintagestory.API.Client;
+using Vintagestory.Client.NoObf;
+using VulkanStory.Game.Input;
 
 namespace VulkanStory.Game;
 
 internal static class VrWorldDialogHooks
 {
-    internal static void Install(Harmony harmony, IEnumerable<(MethodInfo Target, string Hook)> bindings)
+    private static readonly MethodInfo Render = AccessTools.Method(typeof(GuiManager), nameof(GuiManager.OnRenderFrameGUI));
+    private static readonly MethodInfo FinalizeFrame = AccessTools.Method(typeof(GuiManager), nameof(GuiManager.OnFinalizeFrame));
+    private static readonly MethodInfo Closed = AccessTools.Method(typeof(GuiManager), "OnGuiClosed");
+    private static readonly (MethodInfo Target, string StockCall, string Replacement)[] Dispatches =
+    [
+        (Render, nameof(GuiDialog.OnRenderGUI), nameof(RenderDialog)),
+        (FinalizeFrame, nameof(GuiDialog.OnFinalizeFrame), nameof(FinalizeDialog)),
+        (AccessTools.Method(typeof(GuiManager), nameof(GuiManager.OnMouseMove)), nameof(GuiDialog.ShouldReceiveMouseEvents), nameof(ReceivesMouse)),
+        (AccessTools.Method(typeof(GuiManager), nameof(GuiManager.OnMouseDown)), nameof(GuiDialog.ShouldReceiveMouseEvents), nameof(ReceivesMouse)),
+        (AccessTools.Method(typeof(GuiManager), nameof(GuiManager.OnMouseUp)), nameof(GuiDialog.ShouldReceiveMouseEvents), nameof(ReceivesMouse))
+    ];
+
+    internal static void Validate()
     {
-        foreach (var (target, hook) in bindings.Distinct())
-            harmony.Patch(target, prefix: new HarmonyMethod(typeof(VrWorldDialogHooks), hook),
-                finalizer: hook == nameof(Begin) ? new HarmonyMethod(typeof(VrWorldDialogHooks), nameof(End)) : null);
+        foreach (var (target, _, _) in Dispatches)
+            _ = ReplaceDispatch(PatchProcessor.GetOriginalInstructions(target), target);
+        if (Closed?.GetMethodBody() == null) throw new InvalidOperationException("Stock GUI close dispatch changed.");
     }
 
-    internal static bool Begin(GuiDialog __instance, out VrMenuPanels.DialogCapture? __state)
+    internal static void Install(Harmony harmony)
     {
-        __state = null;
-        if (!MenuSettingsConsumerPatches.Routed) return true;
-        var session = RuntimeBootstrap.Current.Session;
-        return session.OpenXrEye < 0 || session.MenuPanels.BeginDialogCapture(session.OpenXrEye, __instance, out __state);
+        foreach (var (target, _, _) in Dispatches)
+            harmony.Patch(target, prefix: target == Render ? Hook(nameof(Begin)) : null,
+                transpiler: Hook(nameof(ReplaceDispatch)));
+        harmony.Patch(Closed, postfix: Hook(nameof(Close)));
     }
 
-    internal static void End(VrMenuPanels.DialogCapture? __state, Exception? __exception)
+    private static HarmonyMethod Hook(string name) => new(typeof(VrWorldDialogHooks), name);
+
+    private static IEnumerable<CodeInstruction> ReplaceDispatch(IEnumerable<CodeInstruction> instructions, MethodBase original)
     {
-        if (__state is { } capture) capture.Owner.EndDialogCapture(capture, __exception == null);
+        var binding = Dispatches.Single(entry => entry.Target == original);
+        var call = AccessTools.Method(typeof(GuiDialog), binding.StockCall);
+        var replacement = AccessTools.Method(typeof(VrWorldDialogHooks), binding.Replacement);
+        var body = instructions.ToList();
+        var dispatch = body.SingleOrDefault(instruction => instruction.Calls(call)) ??
+            throw new InvalidOperationException($"Missing stock GUI dispatch: {original.Name} → {binding.StockCall}.");
+        dispatch.opcode = OpCodes.Call;
+        dispatch.operand = replacement;
+        return body;
     }
 
-    internal static void Close(GuiDialog __instance)
+    private static GameRenderSession? Session => MenuSettingsConsumerPatches.Routed ? RuntimeBootstrap.Current.Session : null;
+
+    private static void Begin(GuiManager __instance)
     {
-        if (MenuSettingsConsumerPatches.Routed)
-            RuntimeBootstrap.Current.Session.CloseVrDialog(__instance);
+        if (Session is { OpenXrEye: 0 } session && session.Graphics.UiScopeOpen)
+            session.MenuPanels.UpdateWorldPointer(__instance);
     }
+
+    private static void RenderDialog(GuiDialog dialog, float delta)
+    {
+        if (Session is { OpenXrEye: >= 0, WorldGuiClient: { } client } session && session.Graphics.UiScopeOpen)
+            session.MenuPanels.DispatchWorldDialog(session.OpenXrEye, client, dialog, delta);
+        else dialog.OnRenderGUI(delta);
+    }
+
+    private static void FinalizeDialog(GuiDialog dialog, float delta)
+    {
+        if (Session is { OpenXrEye: >= 0, WorldGuiClient: { } client } session && session.MenuPanels.IsWorldDialog(dialog))
+            VrDialogWorkspace.WithCanvas(client, () => dialog.OnFinalizeFrame(delta));
+        else dialog.OnFinalizeFrame(delta);
+    }
+
+    private static bool ReceivesMouse(GuiDialog dialog) =>
+        MenuGuiPointer.ActiveWorkspace is { } workspace ? workspace.Contains(dialog) : dialog.ShouldReceiveMouseEvents();
+
+    private static void Close(GuiDialog __0) => Session?.CloseVrDialog(__0);
 }

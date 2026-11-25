@@ -8,11 +8,13 @@ internal sealed partial class GameInputBridge
 {
     internal readonly record struct MenuRay(Vector3 Origin, Vector3 Direction, Vector3? Hit, Vector2? PanelUv);
     internal readonly record struct MenuTarget(object Owner, GuiComposer? Primary, GuiComposer? Secondary = null,
-        Func<int, int, bool>? CanPress = null, Action<MouseEvent>? PrimaryPress = null);
+        Action<MouseEvent>? PrimaryPress = null, MenuGuiPointer.WorldTarget? World = null);
 
     private MenuTarget? menuTarget;
     private object? menuPointerScreen => menuTarget?.Owner;
     private GuiComposer? pressedComposer;
+    private MenuGuiPointer.WorldTarget? pressedWorld;
+    private bool PointerPressed => pressedComposer != null || pressedWorld != null;
     private (int X, int Y)? pointerHover;
     private bool traditionalCursor, triggerArmed, menuXrFocused;
     private Vector3? lastPanelHit, takeoverHit;
@@ -53,7 +55,7 @@ internal sealed partial class GameInputBridge
         else if (value <= .4f)
         {
             triggerArmed = true;
-            release = pressedComposer != null;
+            release = PointerPressed;
         }
         else if (value >= .6f && triggerArmed)
         {
@@ -63,6 +65,11 @@ internal sealed partial class GameInputBridge
 
         Vector3 origin = panel.ToLocal(pose.Position), direction = panel.AimDirection(pose.Orientation);
         var hit = panel.Hit(origin, direction);
+        if (hit is { Uv: var canvasUv } && target.World is { } world)
+        {
+            var (x, y) = MenuGuiPointer.RasterPoint(canvasUv, panel.Extent);
+            if (!world.Workspace.HitSections(x, y)) hit = null;
+        }
         lastPanelHit = hit?.Position;
         if (physicalMouseButtons?.Count > 0 || controllerMouseButtons?.Count > 0 || touchMouseButtons?.Count > 0)
         {
@@ -90,20 +97,22 @@ internal sealed partial class GameInputBridge
 
         if (hit is { Uv: var uv })
         {
-            var (width, height) = panel.Extent;
-            int x = Math.Clamp((int)(uv.X * width), 0, width - 1);
-            int y = Math.Clamp((int)(uv.Y * height), 0, height - 1);
+            var (x, y) = MenuGuiPointer.RasterPoint(uv, panel.Extent);
             MoveMenuHover((x, y));
-            if (squeeze && target.CanPress?.Invoke(x, y) != false)
+            if (menuTarget == target && squeeze)
             {
-                Press(target.Primary, x, y, target.PrimaryPress);
-                if (menuTarget == target && pressedComposer == null) Press(target.Secondary, x, y);
+                if (target.World is { } worldTarget)
+                {
+                    pressedWorld = worldTarget;
+                    worldTarget.Button(x, y, down: true);
+                }
+                else
+                {
+                    Press(target.Primary, x, y, target.PrimaryPress);
+                    if (menuTarget == target && pressedComposer == null) Press(target.Secondary, x, y);
+                }
             }
-            else if (release)
-            {
-                if (target.CanPress?.Invoke(x, y) == false) CancelMenuPress();
-                else Release(x, y, cancel: false);
-            }
+            else if (release) Release(x, y, cancel: false);
         }
         else
         {
@@ -126,7 +135,7 @@ internal sealed partial class GameInputBridge
     private void TakeTraditionalCursor((float X, float Y)? position = null)
     {
         if (menuTarget == null) return;
-        if (pressedComposer != null) CancelMenuPress();
+        if (PointerPressed) CancelMenuPress();
         MoveMenuHover(null);
         traditionalCursor = true;
         takeoverHit = lastPanelHit ?? takeoverHit;
@@ -142,10 +151,11 @@ internal sealed partial class GameInputBridge
         if (point == pointerHover || menuTarget is not { } target) return;
         var previous = pointerHover;
         pointerHover = point;
-        int x = point?.X ?? (pressedComposer != null ? previous?.X ?? -1 : -1);
+        int x = point?.X ?? (PointerPressed ? previous?.X ?? -1 : -1);
         int y = point?.Y ?? -1;
         int dx = point.HasValue && previous.HasValue ? x - previous.Value.X : 0;
         int dy = point.HasValue && previous.HasValue ? y - previous.Value.Y : 0;
+        if (target.World is { } world) world.Move(x, y, dx, dy);
         if (target.Primary is { } primary) MenuGuiPointer.Move(primary, x, y, dx, dy);
         if (menuTarget == target && target.Secondary is { } secondary) MenuGuiPointer.Move(secondary, x, y, dx, dy);
     }
@@ -167,7 +177,10 @@ internal sealed partial class GameInputBridge
     private void Release(int x, int y, bool cancel)
     {
         var composer = pressedComposer;
+        var world = pressedWorld;
         pressedComposer = null;
+        pressedWorld = null;
+        world?.Button(x, y, down: false, cancel);
         if (composer != null) MenuGuiPointer.Button(composer, x, y, down: false, cancel);
     }
 }

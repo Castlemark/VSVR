@@ -17,7 +17,7 @@ internal static class MenuSettingsConsumerPatches
     private static Func<bool>? enabled;
     private static readonly MethodInfo Header = AccessTools.Method(typeof(GuiCompositeSettings), "ComposerHeader", [typeof(string), typeof(string)]);
     internal static bool Routed => enabled?.Invoke() == true;
-    private static readonly Type Escape = VrMenuPanelCatalog.EscapeDialog;
+    private static readonly Type Escape = AccessTools.TypeByName("Vintagestory.Client.NoObf.GuiDialogEscapeMenu");
     private static readonly MethodInfo EscapeRender = AccessTools.Method(Escape, "OnRenderGUI", [typeof(float)]);
     private static readonly MethodInfo Graphics = AccessTools.Method(typeof(GuiCompositeSettings), "OnGraphicsOptions", [typeof(bool)]);
     private static readonly MethodInfo GraphicsValues = AccessTools.Method(typeof(GuiCompositeSettings), "SetGfxValues", []);
@@ -39,7 +39,6 @@ internal static class MenuSettingsConsumerPatches
     internal static StartupPatchGroup CreateGroup(Func<bool> routing)
     {
         var harmony = new Harmony(Owner); bool attempted = false;
-        var dialogHooks = VrMenuPanelCatalog.Stock.DialogHooks().ToArray();
         return new StartupPatchGroup("graphics-menu-settings", () =>
         {
             if (Header == null || Header.ReturnType != typeof(GuiComposer) || Header.GetMethodBody() == null || Escape == null)
@@ -51,9 +50,7 @@ internal static class MenuSettingsConsumerPatches
             foreach (var (target, _) in MenuGuiPointer.Bindings())
                 if (target?.GetMethodBody() == null)
                     throw new InvalidOperationException("Stock GUI pointer profile changed.");
-            foreach (var (target, _) in dialogHooks)
-                if (target?.GetMethodBody() == null)
-                    throw new InvalidOperationException("Stock VR dialog profile changed.");
+            VrWorldDialogHooks.Validate();
             foreach (MethodInfo target in new[] { Graphics, GraphicsValues })
                 if (target == null || target.ReturnType != typeof(void) || target.GetMethodBody() == null)
                     throw new InvalidOperationException("Original Graphics dropdown composition changed.");
@@ -66,7 +63,7 @@ internal static class MenuSettingsConsumerPatches
             foreach (var (target, prefix, postfix) in Patches())
                 harmony.Patch(target, prefix: prefix == null ? null : new HarmonyMethod(typeof(MenuSettingsConsumerPatches), prefix),
                     postfix: postfix == null ? null : new HarmonyMethod(typeof(MenuSettingsConsumerPatches), postfix));
-            VrWorldDialogHooks.Install(harmony, dialogHooks);
+            VrWorldDialogHooks.Install(harmony);
             foreach (var (target, prefix) in MenuGuiPointer.Bindings())
                 harmony.Patch(target, prefix: new HarmonyMethod(typeof(MenuGuiPointer), prefix));
             foreach (MethodInfo target in new[] { Graphics, GraphicsValues })

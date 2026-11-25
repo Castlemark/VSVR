@@ -1,4 +1,6 @@
 using System.Numerics;
+using Vintagestory.API.Client;
+using VulkanStory.Render.Vulkan;
 using VulkanStory.Render.Vulkan.Core;
 using VulkanStory.Render.Vulkan.Vr;
 using Xunit;
@@ -8,6 +10,32 @@ namespace VulkanStory.Game.Tests;
 
 public sealed class VrPanelCompositionTests
 {
+    [Fact]
+    public void AsymmetricEyesProjectTheSameWorkspacePointThatThePointerHits()
+    {
+        var workspace = new VrDialogWorkspace();
+        var left = new OpenXrEyeView { Position = new(-.032f, 0, 0), Orientation = Quaternion.Identity,
+            AngleLeft = MathF.Atan(-1.2f), AngleRight = MathF.Atan(.8f), AngleUp = .7f, AngleDown = -.7f };
+        var right = new OpenXrEyeView { Position = new(.032f, 0, 0), Orientation = Quaternion.Identity,
+            AngleLeft = MathF.Atan(-.8f), AngleRight = MathF.Atan(1.2f), AngleUp = .75f, AngleDown = -.6f };
+        workspace.Capture(new VrDialogWorkspaceTests.FixtureDialog(EnumDialogType.Dialog), left, right, Quaternion.Identity);
+        var panel = workspace.Geometry!.Value;
+        var point = Vector3.Transform(panel.SurfacePoint(.55f, .5f), panel.PanelTransform);
+        var hit = panel.Hit(Vector3.Zero, Vector3.Normalize(new(.12f, 0, -1)));
+
+        Assert.InRange(Vector3.Distance(point, hit!.Value.Position), 0, .00001f);
+        Assert.Equal((1920, 1080), panel.Extent);
+        Assert.InRange(Project(left).X, .35199f, .35201f);
+        Assert.InRange(Project(right).X, -.11201f, -.11199f);
+        Assert.NotEqual(Project(left).Y, Project(right).Y);
+
+        Vector2 Project(OpenXrEyeView eye)
+        {
+            var clip = Vector4.Transform(new Vector4(point, 1), VulkanDevice.MenuViewProjection(eye, panel.Anchor));
+            return new(clip.X / clip.W, clip.Y / clip.W);
+        }
+    }
+
     [Theory]
     [InlineData("main menu", 0, true, false)]
     [InlineData("retained loading", 1, true, false)]

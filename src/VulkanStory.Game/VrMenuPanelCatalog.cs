@@ -1,7 +1,4 @@
 using System.Numerics;
-using System.Reflection;
-using HarmonyLib;
-using Vintagestory.API.Client;
 using VulkanStory.Render.Vulkan.Vr;
 
 namespace VulkanStory.Game;
@@ -20,38 +17,15 @@ internal readonly record struct VrMenuPanelLayout(
     }
 }
 
-internal sealed record VrWorldDialogPanel(
-    Type DialogType, string ComposerName, VrMenuPanelLayout Layout, IReadOnlyList<string>? ButtonActions = null);
-
 internal sealed class VrMenuPanelCatalog(
-    VrMenuPanelLayout frontEnd, IReadOnlyList<VrWorldDialogPanel> dialogs,
+    VrMenuPanelLayout frontEnd,
     IReadOnlyDictionary<Type, VrMenuPanelLayout>? screens = null)
 {
     internal static readonly VrMenuPanelLayout DefaultFrontEnd = new(
         VrMenuPanelShape.Cylinder, XrRuntime.MenuPanelArcWidth, XrRuntime.MenuPanelRadius, VrMenuPanelAnchor.RuntimeMenu);
-    internal static readonly Type EscapeDialog = AccessTools.TypeByName("Vintagestory.Client.NoObf.GuiDialogEscapeMenu");
-    internal static VrMenuPanelCatalog Stock { get; } = new(DefaultFrontEnd,
-        [new(EscapeDialog, "escapemenu", DefaultFrontEnd with { Distance = 1, Anchor = VrMenuPanelAnchor.OnOpen },
-            ["OnBackToGame", "OnLeaveWorld"])]);
+    internal static VrMenuPanelCatalog Stock { get; } = new(DefaultFrontEnd);
 
     internal VrMenuPanelLayout ForScreen(Type type) =>
         screens != null && screens.TryGetValue(type, out var layout) ? layout : frontEnd;
 
-    internal VrWorldDialogPanel? ForDialog(Type type)
-    {
-        foreach (var panel in dialogs)
-            if (panel.DialogType == type) return panel;
-        return null;
-    }
-
-    internal IEnumerable<(MethodInfo Target, string Hook)> DialogHooks()
-    {
-        foreach (var panel in dialogs)
-        {
-            Type type = panel.DialogType ?? throw new InvalidOperationException("Stock VR dialog type was not found.");
-            yield return (AccessTools.Method(type, nameof(GuiDialog.OnRenderGUI), [typeof(float)]), nameof(VrWorldDialogHooks.Begin));
-            yield return (AccessTools.Method(type, nameof(GuiDialog.OnGuiClosed), []), nameof(VrWorldDialogHooks.Close));
-            yield return (AccessTools.Method(type, nameof(GuiDialog.Dispose), []), nameof(VrWorldDialogHooks.Close));
-        }
-    }
 }

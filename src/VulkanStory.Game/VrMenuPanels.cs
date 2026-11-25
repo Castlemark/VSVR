@@ -29,7 +29,6 @@ internal sealed partial class VrMenuPanels : IDisposable
         controllerVisuals = new(device, message => logger.Warning(message));
         this.catalog = catalog;
         composer = new(message => logger.Error(message), device);
-        worldButtonFilter = CanPressWorldButton;
     }
 
     internal void EndPointer(bool enteringGameplay)

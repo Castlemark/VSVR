@@ -20,6 +20,7 @@ internal sealed partial class GameRenderSession
             device?.OpenXr?.EyeExtent(OpenXrEye == 1 ? 1 : 0) ?? Window.PixelSize;
     internal (int Width, int Height) UiInputExtent => openXrMirrorExtent ?? RenderExtent;
     private ClientMain? eyeClient;
+    internal ClientMain? WorldGuiClient => eyeClient;
     private bool eyeCameraApplied;
     private bool eyeSceneBlitted;
     private bool eyeSceneComposed;
@@ -207,7 +208,7 @@ internal sealed partial class GameRenderSession
                 {
                     if (eye == 0 && MenuPanels.HasWorldPanel)
                     {
-                        dialogPanel = MenuPanels.WorldPanelName;
+                        dialogPanel = VrMenuPanels.WorldPanelName;
                         if (!MenuPanels.TryPrepareWorldVisuals(out dialogVisuals, out int dialogTexture)) return false;
                         if (!Window.RelativeMouseMode) dialogMirror = DrawWorldDialogMirror(dialogTexture);
                     }

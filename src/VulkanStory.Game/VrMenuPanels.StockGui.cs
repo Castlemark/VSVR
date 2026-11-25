@@ -1,8 +1,8 @@
 using System.Numerics;
 using HarmonyLib;
 using Vintagestory.API.Client;
-using Vintagestory.API.Common;
 using Vintagestory.Client;
+using Vintagestory.Client.NoObf;
 using VulkanStory.Game.Input;
 using VulkanStory.Render.Vulkan.Vr;
 
@@ -11,23 +11,17 @@ namespace VulkanStory.Game;
 internal sealed partial class VrMenuPanels
 {
     private GuiScreen? frontEndScreen;
-    private OpenAnchor? screenAnchor, dialogAnchor;
+    private OpenAnchor? screenAnchor;
     private VrMenuPanelGeometry frontEndGeometry;
     private bool frontEndUsesRuntimeAnchor;
     private string frontEndName = "front end";
-    private GuiDialog? worldDialog, capturedDialog;
-    private VrWorldDialogPanel? worldDefinition;
-    private GuiComposer? worldComposer;
-    private bool capturing;
-    private readonly System.Func<int, int, bool> worldButtonFilter;
+    private readonly VrDialogWorkspace workspace = new();
+    private bool capturedWorkspace;
+    private bool worldInteractive;
     private static readonly AccessTools.FieldRef<ScreenManager, GuiComposer> MainMenuComposer =
         AccessTools.FieldRefAccess<ScreenManager, GuiComposer>("mainMenuComposer");
     private static readonly AccessTools.FieldRef<ScreenManager, GuiCompositeMainMenuLeft> MainMenuNavigation =
         AccessTools.FieldRefAccess<ScreenManager, GuiCompositeMainMenuLeft>("guiMainmenuLeft");
-    private static readonly AccessTools.FieldRef<GuiComposer, Dictionary<string, GuiElement>> DialogControls =
-        AccessTools.FieldRefAccess<GuiComposer, Dictionary<string, GuiElement>>("interactiveElements");
-    private static readonly AccessTools.FieldRef<GuiElementTextButton, ActionConsumable> StockButtonAction =
-        AccessTools.FieldRefAccess<GuiElementTextButton, ActionConsumable>("onClick");
 
     internal void PrepareFrontEnd(GuiScreen screen, (int Width, int Height) extent)
     {
@@ -93,115 +87,84 @@ internal sealed partial class VrMenuPanels
         frontEndScreen = null;
         screenAnchor = null;
         menuRay = null;
-        if (!interactive || worldDialog is not { } dialog || !dialog.IsOpened() ||
-            worldDefinition is not { } definition ||
-            ConfiguredComposer(dialog, definition) is not { Composed: true, Enabled: true } composer ||
-            !Xr.ShouldRender || (dialogAnchor is { } saved && saved.LocalRotation != Xr.LocalToAnchorRotation))
-        {
-            EndPointer(enteringGameplay: true);
-            worldComposer = null;
-            return;
-        }
-        if (!ReferenceEquals(worldComposer, composer))
-        {
-            EndPointer(enteringGameplay: true);
-            worldComposer = composer;
-        }
-        var geometry = definition.Layout.Place(ResolveAnchor(definition.Layout, ref dialogAnchor), graphics.WorldDialogImage().Extent);
-        // The capture covers the whole raster, but only the composer occupies it.
-        var bounds = composer.Bounds;
-        int left = (int)bounds.renderX, top = (int)bounds.renderY;
-        geometry = geometry with { RasterHitBounds = (left, top, left + bounds.OuterWidthInt, top + bounds.OuterHeightInt) };
-        SampleMenuPointer(new(composer, composer, CanPress: definition.ButtonActions == null ? null : worldButtonFilter),
-            geometry, Xr);
-        if (worldComposer == null) menuRay = null;
+        worldInteractive = interactive;
+        if (!interactive || !workspace.InReferenceSpace(Xr.LocalToAnchorRotation)) EndPointer(enteringGameplay: true);
     }
 
-    internal static GuiComposer? ConfiguredComposer(GuiDialog dialog, VrWorldDialogPanel definition) =>
-        dialog.SingleComposer is { } composer && composer.DialogName == definition.ComposerName ? composer : null;
-
-    private bool CanPressWorldButton(int x, int y)
+    internal void UpdateWorldPointer(GuiManager manager)
     {
-        foreach (GuiElement element in DialogControls(worldComposer!).Values)
+        if (worldInteractive && Xr.ShouldRender && workspace.InReferenceSpace(Xr.LocalToAnchorRotation) &&
+            workspace.Geometry is { } geometry)
+            SampleMenuPointer(new(workspace, null, World: new(manager, workspace)), geometry, Xr);
+    }
+
+    internal void BeginWorldCaptureFrame() => capturedWorkspace = false;
+
+    internal void DispatchWorldDialog(int eye, ClientMain client, GuiDialog dialog, float delta) =>
+        workspace.Dispatch(dialog, delta, (item, dt) =>
         {
-            if (element is not GuiElementTextButton { Visible: true, Enabled: true } button ||
-                !button.Bounds.PointInside(x, y)) continue;
-            var action = StockButtonAction(button);
-            if (ReferenceEquals(action.Target, worldDialog) &&
-                worldDefinition!.ButtonActions!.Contains(action.Method.Name, StringComparer.Ordinal)) return true;
-        }
-        return false;
-    }
+            // Both eyes project the image captured by the first eye, not two GUI replays.
+            if (eye != 0) return;
+            int previous = graphics.Stated.UiImageFramebuffer;
+            var viewport = graphics.Stated.Viewport;
+            var scissor = graphics.Stated.Scissor;
+            bool scissorEnabled = graphics.Stated.ScissorEnabled;
+            if (capturedWorkspace) graphics.ResumeWorldDialogCapture();
+            else graphics.BeginWorldDialogCapture();
+            try
+            {
+                MenuGuiPointer.RenderWithPointer(menuRay, VrDialogWorkspace.Extent,
+                    () => VrDialogWorkspace.RenderOnCanvas(client, item, dt));
+                workspace.Capture(item, Xr.MenuEye(0), Xr.MenuEye(1), Xr.LocalToAnchorRotation);
+                capturedWorkspace = true;
+            }
+            finally
+            {
+                graphics.SelectWorldDialogFramebuffer(previous);
+                graphics.Stated.Viewport = viewport;
+                graphics.Stated.Scissor = scissor;
+                graphics.Stated.ScissorEnabled = scissorEnabled;
+            }
+        });
 
-    internal void BeginWorldCaptureFrame() => capturedDialog = null;
-
-    internal bool BeginDialogCapture(int eye, GuiDialog dialog, out DialogCapture? capture)
-    {
-        capture = null;
-        if (eye < 0 || !graphics.UiScopeOpen || !dialog.IsOpened() ||
-            catalog.ForDialog(dialog.GetType()) is not { } definition || ConfiguredComposer(dialog, definition) == null)
-            return true;
-        if (eye != 0) return !ReferenceEquals(capturedDialog, dialog);
-        // A world frame has one interactive panel. Other dialogs keep their stock draw path.
-        if (capturing || capturedDialog != null) return true;
-        capture = new(this, dialog, definition, graphics.BeginWorldDialogCapture());
-        capturing = true;
-        return true;
-    }
-
-    internal void EndDialogCapture(DialogCapture capture, bool completed)
-    {
-        capturing = false;
-        graphics.SelectWorldDialogFramebuffer(capture.PreviousFramebuffer);
-        if (!completed || !capture.Dialog.IsOpened()) return;
-        if (!ReferenceEquals(worldDialog, capture.Dialog))
-        {
-            ResetWorldDialog();
-            worldDialog = capture.Dialog;
-            worldDefinition = capture.Definition;
-        }
-        ResolveAnchor(capture.Definition.Layout, ref dialogAnchor);
-        capturedDialog = capture.Dialog;
-    }
+    internal bool IsWorldDialog(GuiDialog dialog) => workspace.Contains(dialog);
 
     internal void CloseDialog(GuiDialog dialog)
     {
-        if (ReferenceEquals(worldDialog, dialog)) ResetWorldDialog();
+        if (!workspace.Close(dialog)) return;
+        EndPointer(enteringGameplay: workspace.Geometry == null);
     }
 
     internal void FinishWorldCaptureFrame()
     {
-        if (capturedDialog == null) ResetWorldDialog();
+        if (!capturedWorkspace) ResetWorldDialog();
     }
 
     internal void ResetWorldDialog()
     {
-        if (worldComposer != null) EndPointer(enteringGameplay: true);
-        capturedDialog = worldDialog = null;
-        worldDefinition = null;
-        dialogAnchor = null;
-        worldComposer = null;
+        if (workspace.Geometry != null) EndPointer(enteringGameplay: true);
+        workspace.Reset();
+        capturedWorkspace = false;
     }
 
-    internal bool HasWorldPanel => capturedDialog != null;
+    internal bool HasWorldPanel => capturedWorkspace && workspace.Geometry != null;
 
     internal bool TryPrepareWorldVisuals(out Visuals visuals, out int texture)
     {
         visuals = default;
         texture = 0;
-        var definition = worldDefinition!;
         try
         {
-            var (capturedTexture, extent) = graphics.WorldDialogImage();
+            var (capturedTexture, _) = graphics.WorldDialogImage();
             texture = capturedTexture;
-            visuals = PrepareVisuals(definition.Layout.Place(ResolveAnchor(definition.Layout, ref dialogAnchor), extent),
+            visuals = PrepareVisuals(workspace.Geometry!.Value,
                 texture, overlay: true, interactive: true);
             return true;
         }
         catch (XrCompositionException error)
         {
             EndPointer(enteringGameplay: true);
-            return composer.Drop(Xr, definition.ComposerName, null, "prepare dialog image", error);
+            return composer.Drop(Xr, WorldPanelName, null, "prepare dialog image", error);
         }
     }
 
@@ -212,8 +175,5 @@ internal sealed partial class VrMenuPanels
         return false;
     }
 
-    internal string WorldPanelName => worldDefinition!.ComposerName;
-
-    internal readonly record struct DialogCapture(VrMenuPanels Owner, GuiDialog Dialog,
-        VrWorldDialogPanel Definition, int PreviousFramebuffer);
+    internal const string WorldPanelName = "Dialog Workspace";
 }

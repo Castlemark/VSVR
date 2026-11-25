@@ -2,6 +2,8 @@ using System.Reflection;
 using HarmonyLib;
 using Vintagestory.API.Client;
 using Vintagestory.API.Common;
+using Vintagestory.Client.NoObf;
+using System.Numerics;
 
 namespace VulkanStory.Game.Input;
 
@@ -11,6 +13,53 @@ namespace VulkanStory.Game.Input;
 internal static class MenuGuiPointer
 {
     [ThreadStatic] private static (int X, int Y, bool Cancel)? sample;
+    [ThreadStatic] private static VrDialogWorkspace? activeWorkspace;
+    internal static VrDialogWorkspace? ActiveWorkspace => activeWorkspace;
+
+    internal readonly record struct WorldTarget(GuiManager Manager, VrDialogWorkspace Workspace)
+    {
+        internal void Move(int x, int y, int dx, int dy) =>
+            Dispatch(new MouseEvent(x, y, dx, dy), false, Manager.OnMouseMove);
+
+        internal bool Button(int x, int y, bool down, bool cancel = false)
+        {
+            var e = new MouseEvent(x, y, EnumMouseButton.Left, 0);
+            Dispatch(e, cancel, down ? Manager.OnMouseDown : Manager.OnMouseUp);
+            return e.Handled;
+        }
+
+        private void Dispatch(MouseEvent e, bool cancel, Action<MouseEvent> dispatch)
+        {
+            var previous = sample;
+            var previousWorkspace = activeWorkspace;
+            var client = (ClientMain)Manager.World;
+            var mouse = (client.MouseCurrentX, client.MouseCurrentY);
+            sample = (e.X, e.Y, cancel);
+            activeWorkspace = Workspace;
+            (client.MouseCurrentX, client.MouseCurrentY) = (e.X, e.Y);
+            try { VrDialogWorkspace.WithCanvas(client, () => dispatch(e)); }
+            finally
+            {
+                (client.MouseCurrentX, client.MouseCurrentY) = mouse;
+                activeWorkspace = previousWorkspace;
+                sample = previous;
+            }
+        }
+    }
+
+    internal static void RenderWithPointer(GameInputBridge.MenuRay? ray, (int Width, int Height) extent, Action render)
+    {
+        if (ray is not { } pointer) { render(); return; }
+        var previous = sample;
+        var (x, y) = pointer.PanelUv is { } point ? RasterPoint(point, extent) : (-1, -1);
+        sample = (x, y, false);
+        try { render(); }
+        finally { sample = previous; }
+    }
+
+    internal static (int X, int Y) RasterPoint(Vector2 uv, (int Width, int Height) extent) =>
+        (Math.Clamp((int)(uv.X * extent.Width), 0, extent.Width - 1),
+         Math.Clamp((int)(uv.Y * extent.Height), 0, extent.Height - 1));
 
     internal static IEnumerable<(MethodInfo Target, string Prefix)> Bindings()
     {

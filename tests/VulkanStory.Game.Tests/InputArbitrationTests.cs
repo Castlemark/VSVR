@@ -4,6 +4,7 @@ using System.Runtime.CompilerServices;
 using HarmonyLib;
 using Vintagestory.API.Client;
 using Vintagestory.API.Common;
+using Vintagestory.API.Config;
 using Vintagestory.Client;
 using Vintagestory.Client.NoObf;
 using VulkanStory.Game.Input;
@@ -46,23 +47,38 @@ public sealed class InputArbitrationTests
 
     private sealed class GuiProbe : GuiElement
     {
-        internal GuiProbe() : base(null!, ElementBounds.Fixed(0, 0, 1, 1)) { }
+        internal GuiProbe(ElementBounds? bounds = null) : base(null!, bounds ?? ElementBounds.Fixed(0, 0, 1, 1)) { }
         internal readonly List<(bool Down, int X, int Y)> Buttons = [];
         internal (int X, int Y)? Hover;
+        internal float DrawTime;
+        public override void RenderInteractiveElements(float deltaTime) => DrawTime += deltaTime;
         public override void OnMouseDown(ICoreClientAPI api, MouseEvent e)
         {
+            if (Bounds.ParentBounds != null && !Bounds.PointInside(e.X, e.Y)) return;
             Buttons.Add((true, e.X, e.Y));
             e.Handled = true;
         }
-        public override void OnMouseUp(ICoreClientAPI api, MouseEvent e) => Buttons.Add((false, e.X, e.Y));
+        public override void OnMouseUp(ICoreClientAPI api, MouseEvent e)
+        {
+            if (Bounds.ParentBounds == null || Bounds.PointInside(e.X, e.Y)) Buttons.Add((false, e.X, e.Y));
+        }
         public override void OnMouseMove(ICoreClientAPI api, MouseEvent e) => Hover = (e.X, e.Y);
     }
 
-    private static GameInputBridge.MenuTarget GuiTarget(GuiElement probe, ICoreClientAPI? api = null)
+    private static GameInputBridge.MenuTarget GuiTarget(GuiElement probe, ICoreClientAPI? api = null, ElementBounds? bounds = null)
     {
         var composer = (GuiComposer)RuntimeHelpers.GetUninitializedObject(typeof(GuiComposer));
         composer.Api = api!;
         composer.Composed = composer.Enabled = true;
+        if (bounds != null)
+        {
+            bounds.ParentBounds = ElementBounds.Empty;
+            float scale = RuntimeEnv.GUIScale;
+            RuntimeEnv.GUIScale = 1;
+            try { bounds.CalcWorldBounds(); }
+            finally { RuntimeEnv.GUIScale = scale; }
+            AccessTools.Field(typeof(GuiComposer), "bounds").SetValue(composer, bounds);
+        }
         typeof(GuiComposer).GetField("interactiveElements", BindingFlags.NonPublic | BindingFlags.Instance)!
             .SetValue(composer, new Dictionary<string, GuiElement> { ["probe"] = probe });
         return new(composer, composer);
@@ -123,45 +139,57 @@ public sealed class InputArbitrationTests
     }
 
     [Fact]
-    public void AdditionalDialogUsesTheExistingHooksAndPointerFromItsCatalogEntry()
+    public void WorkspacePointerHoversAndClicksAtTheEdgeOfASecondaryGuiSection()
     {
-        var layout = new VrMenuPanelLayout(VrMenuPanelShape.Flat, 1.5f, 1.25f, VrMenuPanelAnchor.OnOpen,
-            Height: .8f, X: .25f, Y: -.15f);
-        VrWorldDialogPanel extra = new(typeof(GuiDialog), "test-dialog", layout);
-        var catalog = new VrMenuPanelCatalog(VrMenuPanelCatalog.DefaultFrontEnd,
-            [VrMenuPanelCatalog.Stock.ForDialog(VrMenuPanelCatalog.EscapeDialog)!, extra]);
-        var definition = Assert.IsType<VrWorldDialogPanel>(catalog.ForDialog(typeof(GuiDialog)));
-        var hooks = catalog.DialogHooks().ToArray();
-        var harmony = new Harmony("vulkanstory.tests.panel-catalog");
+        var fixture = new Fixture();
+        AccessTools.Field(typeof(ClientPlatformWindows), "windowsize").SetValue(fixture.Platform, new Vintagestory.API.MathTools.Size2i(1280, 960));
+        var dialog = new VrDialogWorkspaceTests.FixtureDialog(EnumDialogType.Dialog);
+        var hud = new VrDialogWorkspaceTests.FixtureDialog(EnumDialogType.HUD);
+        var client = (ClientMain)RuntimeHelpers.GetUninitializedObject(typeof(ClientMain));
+        client.Platform = fixture.Platform;
+        AccessTools.Field(typeof(ClientMain), "LoadedGuis").SetValue(client, new List<GuiDialog> { hud, dialog });
+        var manager = (GuiManager)RuntimeHelpers.GetUninitializedObject(typeof(GuiManager));
+        AccessTools.Field(typeof(ClientSystem), "game").SetValue(manager, client);
+        AccessTools.Field(typeof(GuiManager), "ignoreFocusEvents").SetValue(manager, true);
+        var first = new GuiProbe(ElementBounds.Fixed(610, 300, 240, 180));
+        var second = new GuiProbe(ElementBounds.Fixed(1000, 340, 280, 220));
+        var api = DispatchProxy.Create<ICoreClientAPI, WorldListApiStub>();
+        dialog.Composers["first"] = Section(first);
+        dialog.Composers["second"] = Section(second);
+        var workspace = new VrDialogWorkspace();
+        var eye = new VulkanStory.Render.Vulkan.Vr.OpenXrEyeView { Orientation = Quaternion.Identity };
+        workspace.Capture(dialog, eye, eye, Quaternion.Identity);
+        var panel = workspace.Geometry!.Value;
+        var target = new GameInputBridge.MenuTarget(workspace, null, World: new(manager, workspace));
+        var harmony = new Harmony("vulkanstory.tests.dialog-dispatch");
         try
         {
-            VrWorldDialogHooks.Install(harmony, hooks);
-            foreach (Type type in new[] { VrMenuPanelCatalog.EscapeDialog, typeof(GuiDialog) })
-            {
-                var render = AccessTools.Method(type, nameof(GuiDialog.OnRenderGUI), [typeof(float)]);
-                var installed = Harmony.GetPatchInfo(render);
-                Assert.Contains(installed.Prefixes, patch => patch.owner == harmony.Id &&
-                    patch.PatchMethod.Name == nameof(VrWorldDialogHooks.Begin));
-                Assert.Contains(installed.Finalizers, patch => patch.owner == harmony.Id &&
-                    patch.PatchMethod.Name == nameof(VrWorldDialogHooks.End));
-            }
+            VrWorldDialogHooks.Validate();
+            VrWorldDialogHooks.Install(harmony);
+            workspace.Dispatch(dialog, .25f, (item, dt) => item.OnRenderGUI(dt));
+            Assert.Equal(.25f, first.DrawTime);
+            Assert.Equal(.25f, second.DrawTime);
+            // 1000.5 canvas pixels is the centre of the first pixel inside section two.
+            var aim = (new Vector3(.050625f, .05f, 0), Quaternion.Identity);
+            Assert.NotNull(fixture.Input.UpdateMenuPointer(target, aim, panel, leftTrigger: 0)?.Hit);
+            fixture.Input.UpdateMenuPointer(target, aim, panel, leftTrigger: 1);
+            fixture.Input.UpdateMenuPointer(target, aim, panel, leftTrigger: 0);
+            Assert.Equal((1000, 500), second.Hover);
+            Assert.Equal(new[] { (true, 1000, 500), (false, 1000, 500) }, second.Buttons);
+            Assert.Empty(first.Buttons);
+            Assert.Empty(fixture.Probe.Buttons);
+            Assert.Equal((1280, 960), (client.Platform.WindowSize.Width, client.Platform.WindowSize.Height));
         }
         finally { harmony.UnpatchAll(harmony.Id); }
 
-        var anchor = (Vector3.Zero, Quaternion.Identity);
-        var panel = definition.Layout.Place(anchor, (1600, 900));
-        var centre = Vector3.Transform(panel.SurfacePoint(.5f, .5f), panel.PanelTransform);
-        Assert.Equal(new Vector3(.25f, -.15f, -1.25f), centre);
-        var aim = (new Vector3(centre.X, centre.Y, 0), Quaternion.Identity);
-        var fixture = new Fixture();
-        var probe = new GuiProbe();
-        var target = GuiTarget(probe);
-        fixture.Input.UpdateMenuPointer(target, aim, panel, leftTrigger: 0);
-        fixture.Input.UpdateMenuPointer(target, aim, panel, leftTrigger: 1);
-        fixture.Input.UpdateMenuPointer(target, aim, panel, leftTrigger: 0);
-        Assert.Equal(new[] { (true, 800, 450), (false, 800, 450) }, probe.Buttons);
-        Assert.Null(panel.Hit(new(centre.X + 1, centre.Y, 0), -Vector3.UnitZ));
-        Assert.Empty(fixture.Probe.Buttons);
+        GuiComposer Section(GuiProbe probe)
+        {
+            var section = GuiTarget(probe, api, probe.Bounds).Primary!;
+            section.OnlyDynamic();
+            AccessTools.Field(typeof(GuiComposer), "interactiveElementsInDrawOrder")
+                .SetValue(section, new List<GuiElement> { probe });
+            return section;
+        }
     }
 
     [Theory]
@@ -186,7 +214,7 @@ public sealed class InputArbitrationTests
         var f = new Fixture();
         var target = GuiTarget(new GuiProbe());
         var anchor = (Vector3.Zero, Quaternion.Identity);
-        var layout = VrMenuPanelCatalog.Stock.ForDialog(VrMenuPanelCatalog.EscapeDialog)!.Layout;
+        var layout = VrMenuPanelCatalog.DefaultFrontEnd with { Distance = 1 };
         var fullRaster = layout.Place(anchor, (1600, 900));
         var dialog = fullRaster with { RasterHitBounds = (600, 300, 1000, 600) };
         var margin = (new Vector3(.65f, 0, 0), Quaternion.Identity);

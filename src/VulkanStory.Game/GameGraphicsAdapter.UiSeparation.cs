@@ -21,20 +21,25 @@ internal sealed partial class GameGraphicsAdapter
     internal bool UiScopeOpen => Stated.UiImageFramebuffer > 0;
     private FrameBufferRef? worldDialogTarget;
 
-    internal int BeginWorldDialogCapture()
+    internal void BeginWorldDialogCapture()
     {
-        var ui = UiTarget(uiTargetIndex) ?? throw new InvalidOperationException("VR dialog capture requires the stock UI target.");
-        if (worldDialogTarget is not { } target || target.Width != ui.Width || target.Height != ui.Height)
+        if (!UiScopeOpen) throw new InvalidOperationException("VR dialog capture requires the stock UI target.");
+        if (worldDialogTarget is not { } target)
         {
-            ReleaseWorldDialogCapture();
-            worldDialogTarget = target = CreateOwnedTarget(ui.Width, ui.Height, withDepth: true);
+            var (width, height) = VrDialogWorkspace.Extent;
+            worldDialogTarget = target = CreateOwnedTarget(width, height, withDepth: true);
         }
         var renderer = RequireDevice();
         renderer.ClearNativeColor(target.FboId, 0, 0, 0, 0, 0);
         renderer.ClearNativeDepth(target.FboId, 1);
-        int previous = Stated.UiImageFramebuffer;
+        ResumeWorldDialogCapture();
+    }
+
+    internal void ResumeWorldDialogCapture()
+    {
+        var target = worldDialogTarget!;
         SelectWorldDialogFramebuffer(target.FboId);
-        return previous;
+        Viewport(target.Width, target.Height);
     }
 
     internal void SelectWorldDialogFramebuffer(int framebuffer)

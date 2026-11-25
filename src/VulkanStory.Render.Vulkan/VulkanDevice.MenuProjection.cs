@@ -14,11 +14,9 @@ public sealed unsafe partial class VulkanDevice
         bool BlendVertexAlpha = false, bool Premultiplied = false);
     private int menuProjectionProgram;
 
-    private Matrix4x4 MenuViewProjection(int eye, (Vector3 Position, Quaternion Heading)? anchor)
+    internal static Matrix4x4 MenuViewProjection(OpenXrEyeView view, (Vector3 Position, Quaternion Heading) anchor)
     {
-        var xr = OpenXr!;
-        var (origin, heading) = anchor ?? xr.MenuAnchor;
-        var view = xr.MenuEye(eye);
+        var (origin, heading) = anchor;
         var inverseHeading = Quaternion.Inverse(heading);
         var position = Vector3.Transform(view.Position - origin, inverseHeading);
         var rotation = Quaternion.Concatenate(view.Orientation, inverseHeading);
@@ -45,7 +43,8 @@ public sealed unsafe partial class VulkanDevice
             ClearNativeDepth(target, 1);
         }
         if (surfaces.IsEmpty) return;
-        Matrix4x4 matrix = MenuViewProjection(eye, anchor);
+        var xr = OpenXr!;
+        Matrix4x4 matrix = MenuViewProjection(xr.MenuEye(eye), anchor ?? xr.MenuAnchor);
         if (menuProjectionProgram == 0) menuProjectionProgram = LinkMenuProjection();
         int program = menuProjectionProgram;
         var formats = NativeTargetFormats(target, 1) ?? throw new XrCompositionException("Menu targets unavailable");
