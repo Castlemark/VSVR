@@ -15,6 +15,22 @@ internal sealed partial class GameRenderSession
     /// </remarks>
     private (int Width, int Height, byte[] Pixels) ReadCapturedFrame()
     {
+        bool selectMenu = openXrMirrorTexture != 0 &&
+            !letterboxOpenXrDesktopMirror && !OpenXrScreenReplay;
+        if (selectMenu) Device.SelectOpenXrMenuFramebuffer(Device.OpenXrMenuExtent);
+        try { return ReadCaptureTarget(); }
+        finally
+        {
+            if (selectMenu)
+            {
+                Device.SelectOpenXrMenuFramebuffer(null);
+                Graphics.LoadFramebuffer(EnumFrameBuffer.Default);
+            }
+        }
+    }
+
+    private (int Width, int Height, byte[] Pixels) ReadCaptureTarget()
+    {
         Graphics.LoadFramebuffer(EnumFrameBuffer.Default);
         int color = Device.NativeFramebufferColorTexture(Graphics.CurrentTargetId, 0);
         if (!Device.TryGetTexture2DDescription(color, out int width, out int height, out _, out _))

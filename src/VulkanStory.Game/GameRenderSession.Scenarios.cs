@@ -1022,6 +1022,7 @@ internal sealed partial class GameRenderSession
         }
         headlessDone = true;
         scenarioTerminal = HeadlessHarnessOptions.Scenario != null;
+        stockHandoffMenuPassed = success && HeadlessHarnessOptions.MainMenuContext;
         try { platform.Logger.Notification("VulkanStory headless: {0} frames; {1}", headlessWritten, reason); }
         catch { }
         if (HeadlessHarnessOptions.ExitWhenDone) Input.RequestWindowExit();

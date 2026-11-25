@@ -594,8 +594,9 @@ public sealed unsafe partial class VulkanDevice
     /// One indexed draw of one mesh: the sky dome, an entity shape, a GUI quad. The OpenGL body
     /// is <c>ClientPlatformWindows.RenderMesh(MeshRef)</c>.
     /// </summary>
-    internal bool DrawNativeMesh(NativePipeline pipeline, int meshId, ReadOnlySpan<NativeTexture> textures) =>
-        DrawNativeMeshInstanced(pipeline, meshId, 1, textures);
+    internal bool DrawNativeMesh(NativePipeline pipeline, int meshId, ReadOnlySpan<NativeTexture> textures,
+        bool requirePipeline = false) =>
+        DrawNativeMeshInstanced(pipeline, meshId, 1, textures, requirePipeline);
 
     /// <summary>
     /// One indexed draw of one mesh with <paramref name="instanceCount" /> instances, the
@@ -603,12 +604,12 @@ public sealed unsafe partial class VulkanDevice
     /// pools). The OpenGL body is <c>ClientPlatformWindows.RenderMeshInstanced</c>.
     /// </summary>
     internal bool DrawNativeMeshInstanced(NativePipeline pipeline, int meshId, int instanceCount,
-        ReadOnlySpan<NativeTexture> textures)
+        ReadOnlySpan<NativeTexture> textures, bool requirePipeline = false)
     {
         if (instanceCount <= 0) return false;
         if (!NativeMeshIsDrawable(pipeline, meshId, out VulkanMesh? mesh)) return false;
         if (!BeginNativeDraw(pipeline, textures, meshId, out CommandBuffer commandBuffer,
-                out VulkanFramebuffer? target, instanceCount: instanceCount)) return false;
+                out VulkanFramebuffer? target, requirePipeline: requirePipeline, instanceCount: instanceCount)) return false;
         Checkpoint(commandBuffer,
             CheckpointMarker.Draw(CheckpointKind.Draw, pipeline.ProgramId, target!.Id, meshId));
         if (RenderTrace.Enabled)

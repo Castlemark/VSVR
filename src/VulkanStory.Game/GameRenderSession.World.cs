@@ -62,9 +62,9 @@ internal sealed partial class GameRenderSession
             Graphics.PrepareTemporalPipelines(platform.FrameBuffers, worldLoaded: true);
         if (Temporal.State.RenderedFrameId != Device.LatencyFrameId)
         {
-            // Outside a world (and while held) this is the image a hold keeps on screen. A world
-            // frame that skipped its scene once the gate opened needs no copy.
-            if (readiness.Holding || Temporal.CurrentClient == null) Device.CaptureHeldFrame();
+            // Use the same source as desktop Present: during the XR front end the active
+            // default image can contain an eye, while the mirror is the stock UI raster.
+            if (readiness.Holding || Temporal.CurrentClient == null) Device.CaptureHeldFrame(openXrMirrorTexture);
             return readiness.Holding;
         }
         if (readiness.Holding) Device.OverwriteDefaultWithHeld();

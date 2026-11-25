@@ -25,12 +25,14 @@
     <Compile Include="VulkanDevice.cs" />
     <Compile Include="VulkanDevice.LatencyHost.cs" />
     <Compile Include="VulkanDevice.OpenXr.cs" />
+    <Compile Include="VulkanDevice.MenuProjection.cs" />
     <Compile Include="VulkanDevice.XrFoveation.cs" />
     <Compile Include="Core\VulkanContext.XrFoveation.cs" />
     <Compile Include="VulkanDevice.GodRayMask.cs" />
     <Compile Include="Vr/XrRuntime.cs" />
     <Compile Include="Vr/XrFramePacing.cs" />
     <Compile Include="Vr/OpenXrRuntime.cs" />
+    <Compile Include="Vr/OpenXrRuntime.MenuHands.cs" />
     <Compile Include="Vr/SimulatedXrRuntime.cs" />
     <Compile Include="VulkanDevice.Binding.cs" />
     <Compile Include="VulkanDevice.Dlss.cs" />

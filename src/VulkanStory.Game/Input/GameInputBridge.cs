@@ -9,7 +9,7 @@ namespace VulkanStory.Game.Input;
 // 386e0d05386d0b228b439d09aeca851428f7bbf3. Source arbitration is retained.
 /// <summary>Routes physical, touch, and reference-counted controller input into original game handlers without duplicate releases.</summary>
 /// <remarks>Per-source held state prevents one source from releasing a key/button that another source still owns.</remarks>
-internal sealed class GameInputBridge
+internal sealed partial class GameInputBridge
 {
     private readonly ClientPlatformWindows platform;
     private readonly GamePlatformBindings bindings;
@@ -110,11 +110,11 @@ internal sealed class GameInputBridge
 	/// <remarks>The original handlers take whole deltas; the fractional part is carried into the next motion instead of being dropped.</remarks>
 	public void InjectPhysicalMouseMotion(float x, float y, float deltaX, float deltaY)
 	{
+		if (menuPointerScreen != null && !traditionalCursor && deltaX == 0 && deltaY == 0) return;
+		if (deltaX != 0 || deltaY != 0) TakeTraditionalCursor();
 		notePhysicalInput();
-		bindings.SetMousePosition(x, y);
 		(int wholeX, int wholeY) = WholeMotion(deltaX, deltaY);
-		foreach (MouseEventHandler handler in platform.mouseEventHandlers)
-			handler.OnMouseMove(new MouseEvent((int)bindings.MouseX, (int)bindings.MouseY, wholeX, wholeY));
+		DispatchCursorMotion(x, y, wholeX, wholeY);
 	}
 
 	/// <summary>Discards carried fractional physical motion, for example after focus or capture changes.</summary>
@@ -133,15 +133,16 @@ internal sealed class GameInputBridge
 	/// <summary>Updates shared pixel coordinates and forwards synthetic cursor motion without claiming physical input ownership.</summary>
 	public void InjectControllerMouseMotion(float x, float y, float deltaX, float deltaY)
 	{
-		bindings.SetMousePosition(x, y);
-		foreach (MouseEventHandler handler in platform.mouseEventHandlers)
-			handler.OnMouseMove(new MouseEvent((int)bindings.MouseX, (int)bindings.MouseY, (int)deltaX, (int)deltaY));
+		if (menuPointerScreen != null && !traditionalCursor && deltaX == 0 && deltaY == 0) return;
+		TakeTraditionalCursor();
+		DispatchCursorMotion(x, y, (int)deltaX, (int)deltaY);
 	}
 
 	/// <summary>Tracks a physical mouse transition at pixel coordinates, dispatching only when touch/controller ownership permits it.</summary>
 	public void InjectPhysicalMouseButton(EnumMouseButton button, bool down, float x, float y)
 	{
 		if (button == EnumMouseButton.None) return;
+		if (down) TakeTraditionalCursor((x, y));
 		bindings.SetMousePosition(x, y);
 		if (down)
 		{
@@ -166,6 +167,7 @@ internal sealed class GameInputBridge
 	/// <summary>Marks physical input and applies the current sensitivity to a wheel amount at pixel coordinates.</summary>
 	public void InjectPhysicalMouseWheel(float verticalAmount, float x, float y)
 	{
+		if (verticalAmount != 0) TakeTraditionalCursor((x, y));
 		notePhysicalInput();
 		bindings.SetMousePosition(x, y);
 		float amount = verticalAmount * wheelSensitivity();
@@ -174,7 +176,11 @@ internal sealed class GameInputBridge
 	}
 
 	/// <summary>Applies one synthetic wheel amount using the shared cumulative wheel position.</summary>
-	public void InjectControllerMouseWheel(int direction) => InjectMouseWheel(direction);
+	public void InjectControllerMouseWheel(int direction)
+	{
+		if (direction != 0 && menuPointerScreen != null) TakeTraditionalCursor(cursorPosition());
+		InjectMouseWheel(direction);
+	}
 
 	private void InjectMouseWheel(float amount)
 	{
@@ -193,6 +199,7 @@ internal sealed class GameInputBridge
 	public void InjectTouchMouseButton(EnumMouseButton button, bool down, float x, float y)
 	{
 		if (button == EnumMouseButton.None) return;
+		if (down) TakeTraditionalCursor((x, y));
 		bindings.SetMousePosition(x, y);
 		if (down)
 		{
@@ -211,6 +218,7 @@ internal sealed class GameInputBridge
 	/// <summary>Acquires/releases one controller reference for a game key, emitting only the first press or final unshared release.</summary>
 	public void InjectControllerKey(KeyEvent source, bool down)
 	{
+		if (down && menuPointerScreen != null) TakeTraditionalCursor(cursorPosition());
 		int keyCode = source.KeyCode;
 		if (down)
 		{
@@ -247,6 +255,7 @@ internal sealed class GameInputBridge
 	/// <summary>Acquires/releases a controller button reference and dispatches at the current cursor when source arbitration allows it.</summary>
 	public void InjectControllerMouseButton(EnumMouseButton button, bool down)
 	{
+		if (down && menuPointerScreen != null) TakeTraditionalCursor(cursorPosition());
 		if (down)
 		{
 			var counts = controllerMouseButtons ??= new Dictionary<EnumMouseButton, int>();
@@ -280,6 +289,7 @@ internal sealed class GameInputBridge
 	{
 		if (!focused)
 		{
+			EndMenuPointer(restoreCursor: true);
 			ResetMouseMotionRemainder();
 			if (physicalKeys != null)
 			{

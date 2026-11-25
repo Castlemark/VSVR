@@ -227,6 +227,9 @@ internal sealed partial class GameRenderSession : IDisposable
             letterboxOpenXrDesktopMirror = false;
             openXrMirrorTexture = 0;
             openXrMirrorExtent = null;
+            frontEndSubmittedThisFrame = false;
+            worldPairCopiedThisFrame = false;
+            stockBackdropSubmittedThisFrame = false;
             GameFrameBindings.Dispatch(platform, delta);
             long dispatchTicks = Stopwatch.GetTimestamp() - dispatchStarted;
             RecordFrameWork(dispatchTicks);
@@ -237,12 +240,24 @@ internal sealed partial class GameRenderSession : IDisposable
             CaptureScenarioReadbacks();
             // Diagnostics above read the composed frame; a hold replaces only what is presented.
             bool hold = ApplyCompositionHold();
-            if (hold) Device.OpenXr?.SuppressFrame();
+            if (worldPairCopiedThisFrame && frontEndPanelRetained)
+            {
+                if (hold)
+                {
+                    Device.OpenXr!.DiscardProjection();
+                    PresentRetainedFrontEnd();
+                }
+                else frontEndPanelRetained = false;
+            }
+            if (hold && !frontEndSubmittedThisFrame) Device.OpenXr?.SuppressFrame();
             if (!services.RendererSettings.StereoRendering)
                 frameGeneration!.Generate(Graphics, platform.FrameBuffers, Temporal.Snapshot(), hold);
             ObserveCompositionReadiness(pipelineSkipsAtStart);
             Device.Present(keepOpenXrDesktopMirror || (OpenXrRunning && !Window.RelativeMouseMode),
                 preserveMirrorAspect: letterboxOpenXrDesktopMirror, mirrorTexture: openXrMirrorTexture);
+            TraceLoadingFixture();
+            WriteMenuEyeCaptures();
+            WriteMenuHandCaptures();
             if (timedOpenXrValidation) AdvanceTimedOpenXrValidation(dispatchTicks);
             SampleFps();
             PublishPresentation();
@@ -282,7 +297,7 @@ internal sealed partial class GameRenderSession : IDisposable
         }
         // Limiting occurs before collecting input, alongside vendor sleep.
         // The original applies frame sleep in every VSync mode except "VSync only".
-        Device.OpenXr?.BeginFrame(); // Pace first; collect SDL input after the XR wait.
+        Device.BeginOpenXrFrame(); // Pace first; collect SDL input after the XR wait.
         if (!OpenXrRunning && settings.FrameSleep && !Device.VendorLatencyOwnsFrameCap &&
             settings.MaxFps > 10 && settings.MaxFps < MenuSettingsConsumerPatches.UnlimitedMaxFps)
         {
@@ -467,6 +482,7 @@ internal sealed partial class GameRenderSession : IDisposable
             graphics?.ReleasePreviousAnimations();
             graphics?.ReleaseLiquidMotionProgram();
             graphics?.ReleaseQuadMotionProgram();
+            graphics?.ReleaseStockMenuBackdrop();
             graphics?.ReloadSceneGodRaysProgram();
             upscalers?.Dispose(); upscalers = null;
             // Device disposal waits owned GPU work/presentation while SDL lives.

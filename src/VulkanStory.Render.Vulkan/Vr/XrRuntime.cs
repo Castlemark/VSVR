@@ -111,9 +111,44 @@ internal abstract unsafe class XrRuntime : IDisposable
 
     internal abstract V.Image Image(int eye);
     internal abstract void MarkCopied(int eye);
+    internal abstract void DiscardProjection();
+    protected const int PanelImageSlot = 2;
+    protected const int FirstHandImageSlot = 3;
+    internal virtual int AcquireMenuHandImage(int eye) => -1;
+    internal virtual void MarkMenuHandCopied(int eye) { }
+    internal virtual bool SupportsMenuHandOverlay => false;
+    internal virtual (XrGripPose? Left, XrGripPose? Right) MenuGrips() => default;
+    internal virtual XrGripPose? MenuAim() => null;
+    internal virtual float? MenuLeftTrigger() => null;
+    internal const float MenuPanelRadius = 2f;
+    internal const float MenuPanelArcWidth = 2.5f;
+    internal virtual int AcquireScreenPanelImage() => PanelImageSlot;
+    internal virtual bool SupportsMenuProjection => SupportsScreenPanel;
+    internal abstract (Vector3 Position, Quaternion Heading) MenuAnchor { get; }
+    internal virtual OpenXrEyeView MenuEye(int eye) => Eye(eye);
     internal (int Width, int Height)? ScreenPanelExtent { get; private protected set; }
+    internal float ScreenPanelAspect { get; private set; }
+    internal bool MenuPanelInProjection { get; private protected set; }
+    internal bool MenuHandsInProjection { get; private protected set; }
+    internal void MarkComposedMenu(bool hands)
+    {
+        MenuPanelInProjection = true;
+        MenuHandsInProjection = hands;
+    }
+
+    protected void ClearComposedMenu()
+    {
+        MenuPanelInProjection = false;
+        MenuHandsInProjection = false;
+    }
     internal virtual bool SupportsScreenPanel => true;
-    internal void MarkScreenPanelCopied(int width, int height) => ScreenPanelExtent = (width, height);
+    internal void MarkScreenPanelCopied(int width, int height, float aspect)
+    {
+        ScreenPanelExtent = (width, height);
+        ScreenPanelAspect = aspect;
+    }
+
+    internal readonly record struct XrGripPose(Vector3 Position, Quaternion Orientation);
     internal abstract void SuppressFrame(string? reason = null);
     internal abstract void EndFrame(FrameTimeline? submittedTimeline = null, ulong submittedValue = 0);
     public abstract void Dispose();

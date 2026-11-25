@@ -1,5 +1,123 @@
 # Headless renderer harness
 
+To capture the simulated Menu Hands, set `VULKANSTORY_HEADLESS_MENU_HANDS=1`
+and run `scripts/dev/scenarios/stereo-menu-backdrop.json` with `-Stereo` and
+`-First 60 -Count 1`. In Windows PowerShell, run
+`scripts/dev/verify-menu-hands.ps1 -FrameDirectory <run>\frames` to verify
+independent placement, loss and recovery in both eyes. Repeat with
+`VULKANSTORY_HEADLESS_NO_MEADOW=1` for the panel-only fallback. Neither run
+verifies native compositor behavior or physical controller alignment.
+
+Use `VULKANSTORY_HEADLESS_MENU_POINTER=1` with `stereo-menu-pointer.json` to add
+simulated left aim to those overlay captures. The four phases show a hit,
+left tracking loss, a miss with the left hand tracked, and a recovered aim
+near Settings on the full-size main-menu fixture.
+The cyan ray is in the two eye overlays, and the marker is in the XR-only
+panel image. Neither is baked into the desktop capture. Use `-StereoEyeSize`
+below to force panel downscaling.
+
+Use `VULKANSTORY_HEADLESS_MENU_TRIGGER=1` with `stereo-menu-trigger.json`,
+`-Stereo -First 80 -Count 1` to test
+the left trigger against the stock Settings button. The scenario checks that
+neither tracking recovery while held nor release after recovery or mouse
+takeover opens Settings, then checks that a fresh squeeze and release opens it.
+It drags the stock gamma slider, leaves the panel while held, releases
+off-panel, and verifies that re-entering the slider without pressing does not
+change its value. Repeat with `VULKANSTORY_HEADLESS_NO_MENU_OVERLAY=1` for
+the two-layer path or `VULKANSTORY_HEADLESS_PANEL_ONLY=1` for panel-only XR.
+No headset, visible window, or save is required. The fixture resizes the
+client and drags the game's gamma slider; the game may persist these changes
+when run against a non-disposable profile.
+
+For stock backdrop captures, set `VULKANSTORY_HEADLESS_MENU_EYES=1` and run
+`stereo-menu-stock.json` with hidden `-Stereo -First 60 -Count 1`. Inspect
+both `menu-eye-*.png` files for the scenery before the panel is drawn. Repeat
+with `VULKANSTORY_HEADLESS_NO_MEADOW=1` for the black control, or
+`VULKANSTORY_HEADLESS_MENU_LEAN=0.25` for a 25 cm simulated lean.
+For a composed preview, add `VULKANSTORY_HEADLESS_MENU_COMPOSED=1` and
+`VULKANSTORY_HEADLESS_MENU_POINTER=1` to capture the panel, hands and pointer.
+Use `VULKANSTORY_HEADLESS_STOCK_MENU_FAIL=1` instead of the black control to
+exercise failure recovery after the left eye has drawn the stock scenery.
+
+For the cast-shadow A/B, use `stereo-menu-stock.json` with
+`-Stereo -StereoEyeSize 960x960 -First 60 -Count 1` and both menu-eye capture
+variables (`VULKANSTORY_HEADLESS_MENU_EYES` and `VULKANSTORY_HEADLESS_MENU_COMPOSED`)
+set to `1`. Keep the pose neutral, leave simulated hands/pointer off, and use
+matching isolated profiles with clouds off and `intSettings.shadowMapQuality`
+set to `0` and `2`, respectively. Run `scripts/dev/verify-stereo-menu-shadows.ps1
+-ShadowsOff <off-run> -ShadowsOn <on-run>` to check the three cast-shadow
+locations, a sunlit reference and the unlit stock control column in both eyes.
+
+For the live stock Clouds check, prepare an offline `clientsettings.json`
+that can reach the main menu, with `boolSettings.showMoreGfxOptions` set to
+`true` and `intSettings.cloudRenderMode` set to `0` (Off). Supply that file
+via `-StockMenuCloudFixture` and run `scripts/dev/scenarios/stereo-menu-clouds.json`
+with `-Stereo -StereoEyeSize 960x960 -First 110 -Count 1`. Use the neutral pose
+without simulated hands or pointer. The scenario resizes the hidden fixture
+window so the stock Graphics dropdown is reachable. The harness copies only the fixture into
+fresh run data; it does not use or change the normal profile. The scenario
+selects Volumetric and then Off through the stock Graphics dropdown, capturing
+both composed eyes from the same session at each state. Run
+`scripts/dev/verify-stereo-menu-clouds.ps1 -Run <run>` to check the sky change,
+Off recovery, unchanged backdrop samples below the neutral horizon, and
+unchanged stock panel control pixels in both eyes.
+This fixture check does not cover Classic or count as normal-profile evidence.
+Do not use the normal profile for this mutating scenario: the harness has no
+guaranteed stock-menu rollback if the client exits before the restore click.
+
+For the fixed-viewpoint motion check, use `stereo-menu-motion.json` with
+`-UseNormalProfileForStockMenuProof -Stereo -StereoEyeSize 960x960 -First 85
+-Count 1`. Use a profile with Volumetric clouds and Waving Foliage already
+enabled. Leave simulated lean, hands and pointer off. The scenario only
+captures; it does not change settings or open a world. Run
+`scripts/dev/verify-stereo-menu-motion.ps1 -Run <run>` to check both eyes at
+0 and 8 seconds of backdrop motion. The checker uses exposed cloud and
+foliage regions, fixed sun and building regions, and the stock control
+column (excluding stock title animation). The `motion-start` and
+`motion-later` composed eye PNGs are for visual review. The live Clouds
+A/B fixture above keeps both cloud drift and foliage sway frozen.
+
+For the Stock Menu Backdrop menu check against the usual login, use
+`-UseNormalProfileForStockMenuProof`, `-Stereo`, and an explicit main-context
+scenario. Close any running client first. This
+opt-in uses the normal profile in place and leaves audio settings alone.
+The game can see real saves and may write its normal
+settings; the harness does not copy, edit, or clean up the profile. It does not
+open a world unless `-StockMenuHandoffFixture` is supplied. Routine harness
+runs still use isolated data.
+
+For a read-only presentation check, set `VULKANSTORY_HEADLESS_MENU_POINTER=1`
+and use `stereo-menu-presentation.json` with `-UseNormalProfileForStockMenuProof
+-Stereo -StereoEyeSize 960x960 -First 55 -Count 1`. Run
+`scripts/dev/verify-stereo-menu-presentation.ps1 -Run <run>`. It compares the
+same frame's stock desktop raster before the XR copies with the desktop mirror
+input after XR composition, including the same stock hover state in both
+samples. Separate runs need not match because the menu animates. The checker verifies
+that the ray shaft and both hands visibly cover
+panel pixels in each composed eye by comparing backdrop, panel, and final
+images of that frame. Repeat with `VULKANSTORY_HEADLESS_NO_MEADOW=1` for the
+black control. This scenario does not resize the window or activate any stock
+control, and it does not inspect the desktop swapchain or native headset.
+
+For the Stock Menu Backdrop handoff, pass `-StockMenuHandoffFixture` an offline
+disposable `.vcdbs` outside the normal profile, and run
+`stereo-menu-stock.json`. The launcher copies the fixture into the run
+directory. Only after the menu scenario passes does the hidden client load
+that copy through stock singleplayer startup. The check requires a presented
+stock backdrop in the frame that deliberately skips the right gameplay eye,
+followed by submission of both gameplay eyes and a restored stock backdrop
+after the stock soft exit. This check does not verify filesystem isolation.
+
+For loading handoff, set `VULKANSTORY_HEADLESS_LOADING_HANDOFF=1` and
+`VULKANSTORY_HEADLESS_MENU_POINTER=1` with `-Stereo`. The trace in `stdout.log`
+reports the screen, overlay, and submitted layer set. Run the main-context
+`stereo-menu-backdrop.json` scenario without a save for startup and resize.
+For the explicit gameplay transition, omit the main-context scenario and use
+an isolated copy of the approved world. The fixture skips one right-eye copy:
+expect the loading panel (without an overlay) on `IncompleteGameplayPair`,
+followed by a complete stereo scene with no panel. Repeat with
+`VULKANSTORY_HEADLESS_NO_MEADOW=1` to check the panel-only handoff.
+
 `scripts/dev/headless-capture.ps1` runs the official client with the VulkanStory
 runtime from a staged package. It uses an isolated data directory and a snapshot of
 an existing world, captures frames and attachments, and verifies the result.

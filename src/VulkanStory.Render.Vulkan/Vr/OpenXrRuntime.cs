@@ -17,7 +17,7 @@ internal readonly record struct OpenXrEyeView(Vector3 Position, Quaternion Orien
 
 // The renderer owns XR and Vulkan together. The game adapter supplies only eye cameras
 // and finished colour; game types and Harmony never enter the runtime.
-internal sealed unsafe class OpenXrRuntime : XrRuntime
+internal sealed unsafe partial class OpenXrRuntime : XrRuntime
 {
     private const string EyeGazeExtension = "XR_EXT_eye_gaze_interaction";
     private readonly bool gazeRequested;
@@ -35,18 +35,19 @@ internal sealed unsafe class OpenXrRuntime : XrRuntime
     private Space space;
     private bool cylinderEnabled, panelAnchored;
     internal override bool SupportsScreenPanel => cylinderEnabled;
+    internal override bool SupportsMenuProjection => swapchains[PanelImageSlot].Handle != 0 && multipleLayers;
+    private bool multipleLayers;
     private Vector3 panelAnchor;
     private Quaternion panelHeading;
-    private const float MenuPanelDistance = 2f;
     private VulkanContext? context;
     private readonly View[] views = new View[2];
     private readonly ViewConfigurationView[] configuration = new ViewConfigurationView[2];
     private readonly (int Width, int Height)[] eyeExtents = new (int, int)[2];
-    private readonly Swapchain[] swapchains = new Swapchain[2];
-    private readonly SwapchainImageVulkanKHR[][] images = new SwapchainImageVulkanKHR[2][];
-    private readonly uint[] acquired = new uint[2];
-    private readonly bool[] imageHeld = new bool[2];
-    private readonly bool[] imageReady = new bool[2];
+    private readonly Swapchain[] swapchains = new Swapchain[5];
+    private readonly SwapchainImageVulkanKHR[][] images = new SwapchainImageVulkanKHR[5][];
+    private readonly uint[] acquired = new uint[5];
+    private readonly bool[] imageHeld = new bool[5];
+    private readonly bool[] imageReady = new bool[5];
     private readonly bool[] copied = new bool[2];
     private bool frameOpen, terminal, lossPending;
     private long displayTime;
@@ -79,18 +80,22 @@ internal sealed unsafe class OpenXrRuntime : XrRuntime
         gazeExtensionEnabled = gazeRequested && api.IsInstanceExtensionPresent(null, EyeGazeExtension);
         const string cylinderExtension = "XR_KHR_composition_layer_cylinder";
         cylinderEnabled = api.IsInstanceExtensionPresent(null, cylinderExtension);
+        frameControllerEnabled = cylinderEnabled && api.IsInstanceExtensionPresent(null, FrameControllerExtension);
         nint name = SilkMarshal.StringToPtr(extension);
         nint gazeName = 0;
         nint cylinderName = 0;
+        nint frameControllerName = 0;
         try
         {
             if (gazeExtensionEnabled) gazeName = SilkMarshal.StringToPtr(EyeGazeExtension);
             if (cylinderEnabled) cylinderName = SilkMarshal.StringToPtr(cylinderExtension);
-            byte** names = stackalloc byte*[3];
+            if (frameControllerEnabled) frameControllerName = SilkMarshal.StringToPtr(FrameControllerExtension);
+            byte** names = stackalloc byte*[4];
             uint extensionCount = 1;
             names[0] = (byte*)name;
             if (gazeExtensionEnabled) names[extensionCount++] = (byte*)gazeName;
             if (cylinderEnabled) names[extensionCount++] = (byte*)cylinderName;
+            if (frameControllerEnabled) names[extensionCount++] = (byte*)frameControllerName;
             var info = new InstanceCreateInfo { Type = StructureType.InstanceCreateInfo,
                 EnabledExtensionCount = extensionCount, EnabledExtensionNames = names };
             Encoding.UTF8.GetBytes("VulkanStory", new Span<byte>(info.ApplicationInfo.ApplicationName, 128));
@@ -98,10 +103,16 @@ internal sealed unsafe class OpenXrRuntime : XrRuntime
             info.ApplicationInfo.ApiVersion = 1ul << 48; // OpenXR 1.0, including the Vulkan enable2 extension.
             Instance created;
             Result result = api.CreateInstance(&info, &created);
+            if (frameControllerEnabled && result == Result.ErrorExtensionNotPresent)
+            {
+                frameControllerEnabled = false;
+                info.EnabledExtensionCount = --extensionCount;
+                result = api.CreateInstance(&info, &created);
+            }
             if (extensionCount > 1 && result == Result.ErrorExtensionNotPresent)
             {
                 gazeExtensionEnabled = false;
-                cylinderEnabled = false;
+                cylinderEnabled = frameControllerEnabled = false;
                 info.EnabledExtensionCount = 1;
                 result = api.CreateInstance(&info, &created);
             }
@@ -111,6 +122,7 @@ internal sealed unsafe class OpenXrRuntime : XrRuntime
         }
         finally
         {
+            if (frameControllerName != 0) SilkMarshal.Free(frameControllerName);
             if (gazeName != 0) SilkMarshal.Free(gazeName);
             if (cylinderName != 0) SilkMarshal.Free(cylinderName);
             SilkMarshal.Free(name);
@@ -202,15 +214,13 @@ internal sealed unsafe class OpenXrRuntime : XrRuntime
         space = local;
         CreateSwapchains();
         Status = RuntimeName + ": session created; waiting for headset readiness.";
+        AttachInputActions();
         if (gazeRequested)
-        {
-            gazeActionsAttached = gazeExtensionEnabled && TryAttachGazeActions();
             Console.WriteLine("[VulkanStory] OpenXR eye gaze capability: " + (gazeActionsAttached ? "available" : "unavailable"));
-            if (lossPending && !terminal) StopForLoss("session loss pending");
-        }
+        if (lossPending && !terminal) StopForLoss("session loss pending");
     }
 
-    private bool TryAttachGazeActions()
+    private bool TryCreateGazeActions()
     {
         var gazeProperties = new SystemEyeGazeInteractionPropertiesEXT
             { Type = StructureType.SystemEyeGazeInteractionPropertiesExt };
@@ -246,10 +256,7 @@ internal sealed unsafe class OpenXrRuntime : XrRuntime
         Result created = api.CreateActionSpace(session, &spaceInfo, &actionSpace);
         // A pending-loss success still creates an owned space.
         if (created is Result.Success or Result.SessionLossPending) gazeSpace = actionSpace;
-        if (!GazeCallSucceeded(created)) return false;
-        var attach = new SessionActionSetsAttachInfo { Type = StructureType.SessionActionSetsAttachInfo,
-            CountActionSets = 1, ActionSets = &actionSet };
-        return GazeCallSucceeded(api.AttachSessionActionSets(session, &attach));
+        return GazeCallSucceeded(created);
     }
 
     private bool GazeCallSucceeded(Result result) => !Lost(result) && result == Result.Success;
@@ -258,6 +265,7 @@ internal sealed unsafe class OpenXrRuntime : XrRuntime
     {
         var properties = new SystemProperties { Type = StructureType.SystemProperties };
         Check(api.GetSystemProperties(instance, system, &properties), "xrGetSystemProperties");
+        multipleLayers = properties.GraphicsProperties.MaxLayerCount >= 2;
         for (int eye = 0; eye < 2; eye++)
         {
             var view = configuration[eye];
@@ -289,26 +297,41 @@ internal sealed unsafe class OpenXrRuntime : XrRuntime
         // rather than treating a UNORM/HDR swapchain as gamma-encoded desktop bytes.
         try
         {
-            for (int eye = 0; eye < 2; eye++)
-            {
-                var (width, height) = EyeExtent(eye);
-                var info = new SwapchainCreateInfo { Type = StructureType.SwapchainCreateInfo,
-                    UsageFlags = SwapchainUsageFlags.ColorAttachmentBit | SwapchainUsageFlags.TransferDstBit,
-                    Format = (long)ColorFormat, SampleCount = 1,
-                    Width = (uint)width, Height = (uint)height, FaceCount = 1, ArraySize = 1, MipCount = 1 };
-                Swapchain chain;
-                Check(api.CreateSwapchain(session, &info, &chain), $"xrCreateSwapchain (eye {eye}, recommended {width}x{height})");
-                swapchains[eye] = chain;
-                Check(api.EnumerateSwapchainImages(chain, 0, &count, null), "xrEnumerateSwapchainImages");
-                if (count == 0) throw new InvalidOperationException("OpenXR created a swapchain without images.");
-                images[eye] = new SwapchainImageVulkanKHR[count];
-                for (int index = 0; index < count; index++)
-                    images[eye][index] = new SwapchainImageVulkanKHR { Type = StructureType.SwapchainImageVulkanKhr };
-                fixed (SwapchainImageVulkanKHR* output = images[eye])
-                    Check(api.EnumerateSwapchainImages(chain, count, &count, (SwapchainImageBaseHeader*)output), "xrEnumerateSwapchainImages");
-            }
+            for (int eye = 0; eye < 2; eye++) CreateSwapchain(eye, EyeExtent(eye));
         }
         catch { DestroySwapchains(); throw; }
+        if (cylinderEnabled && multipleLayers)
+        {
+            try { CreateSwapchain(PanelImageSlot, EyeExtent(0)); }
+            catch (InvalidOperationException)
+            {
+                if (swapchains[PanelImageSlot].Handle != 0)
+                    CheckDestroy(api.DestroySwapchain(swapchains[PanelImageSlot]), "xrDestroySwapchain (menu panel)");
+                swapchains[PanelImageSlot] = default;
+            }
+            if (SupportsMenuProjection && properties.GraphicsProperties.MaxLayerCount >= 3)
+                CreateMenuHandSwapchains();
+        }
+    }
+
+    private void CreateSwapchain(int slot, (int Width, int Height) extent)
+    {
+        var (width, height) = extent;
+        var info = new SwapchainCreateInfo { Type = StructureType.SwapchainCreateInfo,
+            UsageFlags = SwapchainUsageFlags.ColorAttachmentBit | SwapchainUsageFlags.TransferDstBit,
+            Format = (long)ColorFormat, SampleCount = 1,
+            Width = (uint)width, Height = (uint)height, FaceCount = 1, ArraySize = 1, MipCount = 1 };
+        Swapchain chain;
+        Check(api.CreateSwapchain(session, &info, &chain), $"xrCreateSwapchain (slot {slot}, {width}x{height})");
+        swapchains[slot] = chain;
+        uint count;
+        Check(api.EnumerateSwapchainImages(chain, 0, &count, null), "xrEnumerateSwapchainImages");
+        if (count == 0) throw new InvalidOperationException("OpenXR created a swapchain without images.");
+        images[slot] = new SwapchainImageVulkanKHR[count];
+        for (int index = 0; index < count; index++)
+            images[slot][index] = new SwapchainImageVulkanKHR { Type = StructureType.SwapchainImageVulkanKhr };
+        fixed (SwapchainImageVulkanKHR* output = images[slot])
+            Check(api.EnumerateSwapchainImages(chain, count, &count, (SwapchainImageBaseHeader*)output), "xrEnumerateSwapchainImages");
     }
 
     internal override void PollEvents()
@@ -379,6 +402,9 @@ internal sealed unsafe class OpenXrRuntime : XrRuntime
     {
         if (frameOpen) throw new InvalidOperationException("The previous OpenXR frame has not ended.");
         leftGaze = rightGaze = null;
+        Array.Clear(menuHandsCopied);
+        menuGripsSampled = false;
+        menuGrips = default;
         var pacing = Pacing;
         if (pacing is not null) pacing.Sample = default;
         WorldSubmittedThisFrame = false;
@@ -454,18 +480,7 @@ internal sealed unsafe class OpenXrRuntime : XrRuntime
         { FrameStatus = "Eye tracking is not valid; submitting no scene layer."; return; }
         for (int eye = 0; eye < 2; eye++)
         {
-            var acquire = new SwapchainImageAcquireInfo { Type = StructureType.SwapchainImageAcquireInfo };
-            uint index;
-            long acquireStart = ProfileTimedRun ? Stopwatch.GetTimestamp() : 0;
-            lock (context.QueueLock) result = api.AcquireSwapchainImage(swapchains[eye], &acquire, &index);
-            if (ProfileTimedRun) RecordCallTiming(XrProfileCall.xrAcquireSwapchainImage, acquireStart);
-            if (Lost(result)) return;
-            Check(result, "xrAcquireSwapchainImage");
-            acquired[eye] = index; imageHeld[eye] = true;
-            if (index >= images[eye].Length) throw new InvalidOperationException("OpenXR acquired an invalid image index.");
-            // If acquire itself reported pending loss, EndFrame will wait and release.
-            if (lossPending) return;
-            if (!WaitForImage(eye) || lossPending) return;
+            if (!AcquireImage(eye)) return;
         }
         SampleEyeGaze();
         if (terminal || lossPending) return;
@@ -473,13 +488,29 @@ internal sealed unsafe class OpenXrRuntime : XrRuntime
         FrameStatus = "Eye images acquired and ready.";
     }
 
+    private bool AcquireImage(int slot)
+    {
+        var acquire = new SwapchainImageAcquireInfo { Type = StructureType.SwapchainImageAcquireInfo };
+        uint index;
+        long acquireStart = ProfileTimedRun ? Stopwatch.GetTimestamp() : 0;
+        Result result;
+        lock (context!.QueueLock) result = api.AcquireSwapchainImage(swapchains[slot], &acquire, &index);
+        if (ProfileTimedRun) RecordCallTiming(XrProfileCall.xrAcquireSwapchainImage, acquireStart);
+        if (Lost(result)) return false;
+        Check(result, "xrAcquireSwapchainImage");
+        acquired[slot] = index; imageHeld[slot] = true;
+        if (index >= images[slot].Length) throw new InvalidOperationException("OpenXR acquired an invalid image index.");
+        // If acquire itself reported pending loss, EndFrame will wait and release.
+        return !lossPending && WaitForImage(slot) && !lossPending;
+    }
+
+    internal override int AcquireScreenPanelImage() =>
+        !SupportsMenuProjection ? 0 : AcquireImage(PanelImageSlot) ? PanelImageSlot : -1;
+
     private void SampleEyeGaze()
     {
         if (!gazeActionsAttached || state != SessionState.Focused) return;
-        var activeSet = new ActiveActionSet { ActionSet = gazeActionSet };
-        var sync = new ActionsSyncInfo { Type = StructureType.ActionsSyncInfo, CountActiveActionSets = 1,
-            ActiveActionSets = &activeSet };
-        if (!GazeCallSucceeded(api.SyncAction(session, &sync))) return;
+        if (!SyncInputActions(includeGrips: false)) return;
         var get = new ActionStateGetInfo { Type = StructureType.ActionStateGetInfo, Action = gazeAction };
         var pose = new ActionStatePose { Type = StructureType.ActionStatePose };
         if (!GazeCallSucceeded(api.GetActionStatePose(session, &get, &pose)) || pose.IsActive == 0) return;
@@ -565,6 +596,7 @@ internal sealed unsafe class OpenXrRuntime : XrRuntime
     internal override V.Image Image(int eye) => imageReady[eye] ? new(images[eye][acquired[eye]].Image) :
         throw new InvalidOperationException("OpenXR eye image has not completed its acquire/wait sequence.");
     internal override void MarkCopied(int eye) => copied[eye] = true;
+    internal override void DiscardProjection() => Array.Clear(copied);
     internal override void SuppressFrame(string? reason)
     {
         if (terminal || lossPending) return;
@@ -580,7 +612,7 @@ internal sealed unsafe class OpenXrRuntime : XrRuntime
         if (!frameOpen) return;
         leftGaze = rightGaze = null;
         if (terminal) { ClearFrame(); return; }
-        for (int eye = 0; eye < 2; eye++)
+        for (int eye = 0; eye < imageHeld.Length; eye++)
         {
             if (!imageHeld[eye]) continue;
             if (!imageReady[eye] && !WaitForImage(eye)) { ClearFrame(); return; }
@@ -605,30 +637,47 @@ internal sealed unsafe class OpenXrRuntime : XrRuntime
         }
         var projection = new CompositionLayerProjection { Type = StructureType.CompositionLayerProjection,
             Space = space, ViewCount = 2, Views = projectionViews };
-        bool submitPanel = !lossPending && ShouldRender && ScreenPanelExtent.HasValue && copied[0];
-        bool submitWorld = !submitPanel && !lossPending && ShouldRender && copied[0] && copied[1];
+        bool submitProjection = !lossPending && ShouldRender && copied[0] && copied[1];
+        bool submitComposedMenu = submitProjection && MenuPanelInProjection;
+        bool submitPanel = !lossPending && ShouldRender && ScreenPanelExtent.HasValue && !submitComposedMenu;
+        bool submitWorld = submitProjection && !submitPanel && !submitComposedMenu;
         CompositionLayerCylinderKHR cylinder = default;
-        CompositionLayerBaseHeader* layer = (CompositionLayerBaseHeader*)&projection;
+        CompositionLayerProjection handProjection = default;
+        var handViews = stackalloc CompositionLayerProjectionView[2];
+        var layers = stackalloc CompositionLayerBaseHeader*[3];
+        uint layerCount = 0;
+        bool submitHandOverlay = submitPanel && menuHandsCopied[0] && menuHandsCopied[1];
+        if (submitProjection)
+            layers[layerCount++] = (CompositionLayerBaseHeader*)&projection;
         if (submitPanel && ScreenPanelExtent is { } extent)
         {
-            if (!panelAnchored) AnchorMenuPanel();
-            const float panelWidth = 2.5f;
-            float aspect = extent.Width / (float)extent.Height;
-            var image = projectionViews[0].SubImage;
-            image.ImageRect.Extent = new Extent2Di { Width = extent.Width, Height = extent.Height };
-            var orientation = new Quaternionf { Y = panelHeading.Y, W = panelHeading.W };
+            var (position, heading) = MenuAnchor;
+            var image = new SwapchainSubImage { Swapchain = swapchains[SupportsMenuProjection ? PanelImageSlot : 0],
+                ImageRect = new Rect2Di { Extent = new Extent2Di { Width = extent.Width, Height = extent.Height } } };
+            var orientation = new Quaternionf { Y = heading.Y, W = heading.W };
             cylinder = new CompositionLayerCylinderKHR
             {
                 Type = StructureType.CompositionLayerCylinderKhr, Space = space, EyeVisibility = EyeVisibility.Both,
-                SubImage = image, Pose = new Posef { Orientation = orientation, Position = XrPosition(panelAnchor) },
-                Radius = MenuPanelDistance, CentralAngle = panelWidth / MenuPanelDistance, AspectRatio = aspect,
+                SubImage = image, Pose = new Posef { Orientation = orientation, Position = XrPosition(position) },
+                Radius = MenuPanelRadius, CentralAngle = MenuPanelArcWidth / MenuPanelRadius, AspectRatio = ScreenPanelAspect,
             };
-            layer = (CompositionLayerBaseHeader*)&cylinder;
+            layers[layerCount++] = (CompositionLayerBaseHeader*)&cylinder;
+            if (submitHandOverlay)
+            {
+                for (int eye = 0; eye < 2; eye++)
+                {
+                    handViews[eye] = projectionViews[eye];
+                    handViews[eye].SubImage.Swapchain = swapchains[FirstHandImageSlot + eye];
+                }
+                handProjection = new CompositionLayerProjection { Type = StructureType.CompositionLayerProjection,
+                    LayerFlags = CompositionLayerFlags.BlendTextureSourceAlphaBit,
+                    Space = space, ViewCount = 2, Views = handViews };
+                layers[layerCount++] = (CompositionLayerBaseHeader*)&handProjection;
+            }
         }
-        bool submitLayer = submitPanel || submitWorld;
         var end = new FrameEndInfo { Type = StructureType.FrameEndInfo, DisplayTime = displayTime,
             EnvironmentBlendMode = EnvironmentBlendMode.Opaque,
-            LayerCount = submitLayer ? 1u : 0u, Layers = submitLayer ? &layer : null };
+            LayerCount = layerCount, Layers = layerCount != 0 ? layers : null };
         var pacing = Pacing;
         long endStart = ProfileTimedRun || pacing is not null ? Stopwatch.GetTimestamp() : 0;
         if (pacing is not null) pacing.Sample.EndWithLockEnter = endStart;
@@ -647,11 +696,22 @@ internal sealed unsafe class OpenXrRuntime : XrRuntime
             FrameStatus = "Stereo scene submitted.";
             WorldSubmittedThisFrame = ended == Result.Success;
         }
+        else if (!terminal && submitComposedMenu && ended == Result.Success)
+            FrameStatus = "Stereo front end submitted with depth-tested hands and panel.";
         else if (!terminal && submitPanel && ended == Result.Success)
-            FrameStatus = "Curved menu panel submitted.";
+            FrameStatus = submitProjection ? "Stereo menu projection and curved panel submitted." : "Curved menu panel submitted.";
         ClearFrame();
         if (ProfileEndFrameDetail && WorldSubmittedThisFrame)
             previousStereoEndFrame = Stopwatch.GetTimestamp();
+    }
+
+    internal override (Vector3 Position, Quaternion Heading) MenuAnchor
+    {
+        get
+        {
+            if (!panelAnchored) AnchorMenuPanel();
+            return (panelAnchor, panelHeading);
+        }
     }
 
     private void AnchorMenuPanel()
@@ -715,12 +775,13 @@ internal sealed unsafe class OpenXrRuntime : XrRuntime
     {
         frameOpen = false; ShouldRender = false;
         ScreenPanelExtent = null;
+        ClearComposedMenu();
         Array.Clear(imageHeld); Array.Clear(imageReady); Array.Clear(copied);
     }
 
     private void DestroySwapchains()
     {
-        for (int eye = 0; eye < 2; eye++)
+        for (int eye = 0; eye < swapchains.Length; eye++)
         {
             if (swapchains[eye].Handle != 0) CheckDestroy(api.DestroySwapchain(swapchains[eye]), "xrDestroySwapchain");
             swapchains[eye] = default; images[eye] = [];
@@ -734,9 +795,12 @@ internal sealed unsafe class OpenXrRuntime : XrRuntime
         // images must not be destroyed while our submitted copy commands reference them.
         if (frameOpen) { ShouldRender = false; EndFrame(); }
         DestroySwapchains();
+        DestroyGripSpaces();
         if (gazeSpace.Handle != 0) { CheckDestroy(api.DestroySpace(gazeSpace), "xrDestroySpace"); gazeSpace = default; }
         if (space.Handle != 0) { CheckDestroy(api.DestroySpace(space), "xrDestroySpace"); space = default; }
         if (session.Handle != 0) { CheckDestroy(api.DestroySession(session), "xrDestroySession"); session = default; }
+        if (gripActionSet.Handle != 0)
+            CheckDestroy(api.DestroyActionSet(gripActionSet), "xrDestroyActionSet (menu grips)");
         // Destroying the set also destroys its action.
         if (gazeActionSet.Handle != 0)
         {

@@ -105,6 +105,8 @@ public sealed unsafe partial class VulkanDevice
     {
         VulkanTexture texture = _textures.Get(textureId) ?? throw new InvalidOperationException("readback texture missing");
         CommandBuffer commandBuffer = Commands;
+        // A clear-only raster can still hold a deferred load-op clear.
+        FlushPendingClears(textureId);
         _targets.EndRendering(commandBuffer);
         ImageLayout restore = texture.Layout;
         _textures.TransitionTexture(commandBuffer, texture, ImageLayout.TransferSrcOptimal);

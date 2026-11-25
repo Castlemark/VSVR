@@ -63,7 +63,7 @@ loading image is presented.
 
 ## Scene submission and occlusion
 
-All scene content uses the game's per-draw path through `GameGraphicsAdapter`.
+Gameplay scene content uses the game's per-draw path through `GameGraphicsAdapter`.
 The game walks terrain pools and entity renderers, supplies visibility and draw
 inputs, and VulkanStory records the corresponding Vulkan commands. Entity
 skinning and warps remain in the vertex shaders. Native replacements and runtime
@@ -120,9 +120,42 @@ The OpenXR panel starts upright at eye height, 2 m in front of the player, and
 stays fixed in the room as the player turns. The panel is 2.5 m wide along
 the arc and requires `XR_KHR_composition_layer_cylinder`. Without that extension,
 the menu stays on the desktop.
+The VR front end draws stock scenery and the unlit curved panel in the same
+stereo projection. The meadow uses a homestead, unstaffed trader stall, trees,
+and grass tessellated from installed game assets, plus the stock sky dome, sun and volumetric
+cloud shaders with fixed calendar and cloud-map inputs. It does not initialize a
+world or load a save. Geometry responds to head rotation and translation, while
+the sky follows rotation only. If the stock scene fails, the panel, hands and
+pointer still draw against black. The native cylinder remains the fallback when
+the shared stereo projection itself cannot be presented.
+
+The meadow geometry uses the current texture mip level, effective terrain sampler
+mip bias, extra gamma, brightness, contrast and sepia. Atmosphere does not yet
+receive those display adjustments. Cloud selection is read from the active game
+settings: Off does not load the volumetric shader or its inputs. Volumetric
+loads them on first use; if that path fails, it logs once and the headset menu
+stays against black while Volumetric is selected. Switching Off restores the meadow.
+Classic is not implemented and logs a warning rather than substituting another mode.
+When effective VR shadows are enabled, both eyes sample the same cached sun
+shadow map for the meadow. The panel does not sample that map.
+Volumetric clouds drift through a fixed cloud field. The cloud pass uses a
+fixed ray distance so its reach does not change as the player turns. Foliage sways when
+Waving Foliage is enabled. Time of day and weather stay fixed. World post-processing,
+dynamic lighting and terrain/chunk LOD are not implemented for the meadow. The Menu Panel
+is not processed by scenery effects.
+
+In interactive front-end screens, two original, faceted Menu Hands follow
+independent OpenXR controller grip poses. An inactive or untracked grip hides its
+own hand. Hands do not draw on passive loading screens or on the desktop.
+In the shared projection, depth testing keeps the hands and ray visible where
+they are physically in front of the panel. The hit marker is drawn just in front
+of the ray's intersection with the panel. On the cylinder fallback, the marker
+is included in the XR panel copy so aim and trigger interaction remain usable.
+Neither marker is drawn into the desktop image.
+
 An active world without completed output normally submits no layer; if the
-cursor is free and only UI was drawn, that screen can instead feed both eyes.
-The game anchors the first valid
+cursor is free and only UI was drawn, that screen can instead use the binocular panel.
+In gameplay the game anchors the first valid
 heading and ignores head-center translation. Valid OpenXR LOCAL-space rotations
 are applied from the first frame whose predicted display time reaches the
 change time, even across a gap in tracking. The correction affects the game
@@ -171,7 +204,8 @@ During mouse-grabbed gameplay, a successful real OpenXR submission skips
 the primary desktop swapchain acquire, mirror blit, and present. The mirror
 remains active for menus and when the cursor is free. Loading holds, frames
 without a successful stereo submission, non-XR, and simulated XR also retain
-ordinary desktop presentation.
+ordinary desktop presentation. The desktop composition hold captures the stock
+menu or loading raster when that is the mirror source, not a headset eye.
 
 Timed OpenXR profiling reports the number of skipped desktop presents.
 `StereoEndFrameToNextWait` measures app-thread elapsed time from completion of
@@ -209,7 +243,7 @@ There are two shader paths:
 | Path | Input | Compilation |
 | --- | --- | --- |
 | Native replacement | Maintained GLSL under `shaders/native` | Compiled offline into SPIR-V and packaged in `shaders-vk.pak` |
-| Game program | Game shader source and compatible mod overrides | Rewritten for Vulkan and compiled with shaderc at runtime |
+| Runtime program | Game shader source, compatible mod overrides, and renderer-owned GLSL (such as the menu projection) | Rewritten for Vulkan and compiled with shaderc at runtime |
 
 The native pack contains an index, shader manifest and hashed blobs. A loose
 `shaders-vk/` directory is a development fallback when the pack is absent.

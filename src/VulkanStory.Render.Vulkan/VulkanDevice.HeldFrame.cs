@@ -11,15 +11,14 @@ namespace VulkanStory.Render.Vulkan;
 ///
 /// While a newly entered world is still building its passes (pipelines compiling, motion
 /// coverage and temporal history not yet valid), the host keeps the last non-world image on
-/// screen. <see cref="CaptureHeldFrame" /> copies the default colour image - what
-/// <see cref="Present()" /> copies to the swapchain - into a retained texture, and
-/// <see cref="OverwriteDefaultWithHeld" /> copies it back over a hidden world frame. Both work on
-/// the default image itself, so every present path (the ordinary blit, the Streamline and FSR3
-/// proxies, the XeSS-FG pass-through) shows the held image without a path of its own.
+/// screen. <see cref="CaptureHeldFrame" /> copies the desktop presentation source
+/// (normally the default colour image) into a retained texture, and
+/// <see cref="OverwriteDefaultWithHeld" /> copies it back over the default image for a hidden
+/// world frame, so the existing desktop present paths can show it without a path of its own.
 /// </summary>
 public sealed unsafe partial class VulkanDevice
 {
-    /// <summary>The retained copy of the last captured default image; 0 when none is held.</summary>
+    /// <summary>The retained copy of the last captured desktop image; 0 when none is held.</summary>
     private int _heldFrame;
 
     /// <summary>Lookups that skipped their draw because the pipeline was still compiling, since the device came up.</summary>
@@ -29,15 +28,15 @@ public sealed unsafe partial class VulkanDevice
     internal int PendingDemandPipelines => _pipelines?.PendingDemandKeys ?? 0;
 
     /// <summary>
-    /// Copies the current default colour image into the retained held texture, recreating it when
-    /// the default image's extent or format changed. Called after the frame's UI composition.
+    /// Copies the desktop mirror texture, or the default colour image if no mirror was selected.
+    /// Recreates the held texture when the source's extent or format changes.
     /// </summary>
-    /// <returns>False outside a frame or without a default image.</returns>
-    internal bool CaptureHeldFrame()
+    /// <returns>False outside a frame or without the source image.</returns>
+    internal bool CaptureHeldFrame(int mirrorTexture = 0)
     {
         using GpuSection gpuSection = BeginGpuSection("composition_hold_capture");
         if (!_frameActive) return false;
-        VulkanTexture? source = DefaultColorTexture();
+        VulkanTexture? source = mirrorTexture > 0 ? _textures.Get(mirrorTexture) : DefaultColorTexture();
         if (source == null) return false;
         VulkanTexture? held = _textures.Get(_heldFrame);
         if (held == null || held.Width != source.Width || held.Height != source.Height || held.Format != source.Format)
@@ -48,12 +47,10 @@ public sealed unsafe partial class VulkanDevice
             if (held == null) { _heldFrame = 0; return false; }
         }
         CommandBuffer commands = Commands;
-        // Clears still pending on the default image land first: they are part of what it shows.
-        _targets.FlushAllPendingClears(commands);
+        _targets.FlushPendingClears(commands, source);
         _targets.EndPass(commands);
         _targets.EndRendering(commands);
-        RecordHeldTransfer(commands, source, held);
-        return true;
+        return RecordHeldTransfer(commands, source, held);
     }
 
     /// <summary>
@@ -72,8 +69,8 @@ public sealed unsafe partial class VulkanDevice
         VulkanTexture? target = DefaultColorTexture();
         if (target == null) return false;
         CommandBuffer commands = Commands;
-        // A clear still pending on the default image would otherwise land after the copy.
-        _targets.FlushAllPendingClears(commands);
+        // A clear still pending on the destination would otherwise land after the copy.
+        _targets.FlushPendingClears(commands, target);
         _targets.EndPass(commands);
         _targets.EndRendering(commands);
         VulkanTexture? held = _textures.Get(_heldFrame);

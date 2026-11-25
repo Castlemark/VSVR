@@ -248,6 +248,7 @@ internal sealed class GamePlatformAdapter : IDisposable
     internal void WarpControllerCursor(float pixelX, float pixelY)
     {
         RequireActive();
+        Input.NoteGamepadCursorWarp(pixelX, pixelY);
         Vector2 pixels = new(pixelX, pixelY);
         var extents = Extents();
         Vector2 logical;

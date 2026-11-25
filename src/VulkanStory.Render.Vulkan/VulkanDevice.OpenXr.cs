@@ -1,3 +1,4 @@
+using System.Numerics;
 using Silk.NET.Vulkan;
 using VulkanStory.Render.Vulkan.Core;
 using VulkanStory.Render.Vulkan.Vr;
@@ -18,6 +19,10 @@ public sealed unsafe partial class VulkanDevice
     private readonly int[] openXrTransfers = new int[2];
     private (int Framebuffer, int Color, int Depth) openXrAlternateDefault;
     private (int Framebuffer, int Color, int Depth) openXrMenuDefault;
+    private readonly (int Framebuffer, int Color, int Depth)[] openXrLoadingBackdrops = new (int, int, int)[2];
+    private int openXrLoadingBackdropSlot = -1;
+    private int openXrCopiedSlots;
+    private int openXrPanelMarkerTexture;
     private bool openXrRightDefaultActive;
 
     private void PrepareOpenXr(bool headless)
@@ -71,6 +76,34 @@ public sealed unsafe partial class VulkanDevice
 
     internal (int Width, int Height) OpenXrMenuExtent { get; private set; }
 
+    internal void BeginOpenXrFrame()
+    {
+        openXrCopiedSlots = 0;
+        OpenXr?.BeginFrame();
+    }
+
+    // The world may already have updated the desktop raster. Use separate
+    // scratch storage when replacing an incomplete world pair with the backdrop.
+    internal void SelectOpenXrLoadingBackdrop(int? eye)
+    {
+        _targets.EndPass(Commands);
+        int slot = openXrLoadingBackdropSlot;
+        if (eye is { } index)
+        {
+            var xr = OpenXr!;
+            var size = xr.EyeExtent(index);
+            slot = index == 1 && size != xr.EyeExtent(0) ? 1 : 0;
+            // Eye extents are fixed for the runtime. Keep one target per distinct
+            // extent instead of retiring and reallocating on every eye switch.
+            if (openXrLoadingBackdrops[slot].Framebuffer == 0)
+                openXrLoadingBackdrops[slot] = AllocateDefaultFramebuffer((uint)size.Width, (uint)size.Height);
+        }
+        ref var scratch = ref openXrLoadingBackdrops[slot];
+        (_defaultFramebuffer, _defaultColor, _defaultDepth, scratch) =
+            (scratch.Framebuffer, scratch.Color, scratch.Depth, (_defaultFramebuffer, _defaultColor, _defaultDepth));
+        openXrLoadingBackdropSlot = eye.HasValue ? slot : -1;
+    }
+
     internal void SelectOpenXrMenuFramebuffer((int Width, int Height)? extent)
     {
         _targets.EndPass(Commands);
@@ -93,38 +126,52 @@ public sealed unsafe partial class VulkanDevice
 
     // Capture the finished eye before another draw. XR owns the destination;
     // the renderer owns the raster and transfer images.
-    internal void CopyOpenXrScreenPanel()
+    internal bool CopyOpenXrScreenPanel(Vector2? marker = null)
     {
-        if (OpenXr is not { ShouldRender: true } xr) return;
+        if (OpenXr is not { ShouldRender: true } xr) return false;
         if (!xr.SupportsScreenPanel)
         {
             xr.SuppressFrame("OpenXR cylinder layers are unavailable; menu shown on the desktop.");
-            return;
+            return false;
         }
+        int slot = xr.AcquireScreenPanelImage();
+        if (slot < 0) return false;
         var source = DefaultColorTexture()!;
         var (eyeWidth, eyeHeight) = xr.EyeExtent(0);
         int width = (int)source.Width, height = (int)source.Height;
         var fit = BlitPresentPath.Fit(width, height, Math.Min(width, eyeWidth), Math.Min(height, eyeHeight));
-        CopyOpenXrEye(0, (fit.Width, fit.Height));
-        xr.MarkScreenPanelCopied(fit.Width, fit.Height);
+        if (marker.HasValue && openXrPanelMarkerTexture == 0)
+        {
+            byte* rgba = stackalloc byte[] { 36, 255, 227, 255 };
+            openXrPanelMarkerTexture = CreateTexture2DRaw(1, 1, 0x1908, (nint)rgba, 4, false);
+        }
+        CopyOpenXrImage(xr, source, openXrTransfers[0], slot, fit.Width, fit.Height, marker);
+        xr.MarkScreenPanelCopied(fit.Width, fit.Height, width / (float)height);
+        return true;
     }
 
-    internal void CopyOpenXrEye(int eye, (int Width, int Height)? panelExtent = null)
+    internal void CopyOpenXrEye(int eye, int menuHandSlot = -1)
     {
         if (OpenXr is not { ShouldRender: true } xr) return;
-        RequireFrameLifetime();
-        using GpuSection gpuSection = BeginGpuSection("xr_eye_copy");
         var (width, height) = xr.EyeExtent(eye);
         var source = DefaultColorTexture() ?? throw new InvalidOperationException("The eye frame has no finished colour image.");
-        if (panelExtent is { } panel)
-            (width, height) = panel;
-        else if (source.Width != (uint)width || source.Height != (uint)height)
+        if (source.Width != (uint)width || source.Height != (uint)height)
             throw new InvalidOperationException($"XR eye {eye} output is {source.Width}x{source.Height}; expected {width}x{height}.");
+        CopyOpenXrImage(xr, source, openXrTransfers[eye], menuHandSlot < 0 ? eye : menuHandSlot, width, height);
+        if (menuHandSlot < 0) xr.MarkCopied(eye);
+        else xr.MarkMenuHandCopied(eye);
+    }
+
+    private void CopyOpenXrImage(XrRuntime xr, VulkanTexture source, int transferId, int slot, int width, int height,
+        Vector2? marker = null)
+    {
+        RequireFrameLifetime();
+        using GpuSection gpuSection = BeginGpuSection("xr_image_copy");
         CommandBuffer commands = Commands;
-        _targets.FlushAllPendingClears(commands);
+        _targets.FlushPendingClears(commands, source);
         _targets.EndPass(commands);
         _targets.EndRendering(commands);
-        var transfer = _textures.Get(openXrTransfers[eye]) ?? throw new InvalidOperationException("The eye transfer texture was lost.");
+        var transfer = _textures.Get(transferId) ?? throw new InvalidOperationException("The XR transfer texture was lost.");
         _textures.TransitionTexture(commands, source, ImageLayout.TransferSrcOptimal);
         _textures.TransitionTexture(commands, transfer, ImageLayout.TransferDstOptimal);
         var blit = new ImageBlit {
@@ -138,14 +185,16 @@ public sealed unsafe partial class VulkanDevice
         bool scaled = width != (int)source.Width || height != (int)source.Height;
         _context.Api.CmdBlitImage(commands, source.Image, ImageLayout.TransferSrcOptimal,
             transfer.Image, ImageLayout.TransferDstOptimal, 1, &blit, scaled ? Filter.Linear : Filter.Nearest);
+        if (marker is { } uv) BlitOpenXrPanelMarker(commands, transfer, width, height, uv);
         _textures.TransitionTexture(commands, transfer, ImageLayout.TransferSrcOptimal);
-        Image destination = xr.Image(eye);
+        Image destination = xr.Image(slot);
         // Simulated images are reused across in-flight frames. Real XR acquire/wait
-        // owns that ordering; the simulated copies need a dependency on earlier writes.
-        bool simulated = xr is SimulatedXrRuntime;
+        // owns ordering across frames, not when the retained front end replaces
+        // a partial world pair (including a cylinder using eye slot zero).
+        bool orderEarlierWrites = (openXrCopiedSlots & (1 << slot)) != 0 || xr is SimulatedXrRuntime;
         var barrier = new ImageMemoryBarrier2 { SType = StructureType.ImageMemoryBarrier2,
-            SrcStageMask = simulated ? PipelineStageFlags2.AllCommandsBit : PipelineStageFlags2.None,
-            SrcAccessMask = simulated ? AccessFlags2.MemoryWriteBit : AccessFlags2.None,
+            SrcStageMask = orderEarlierWrites ? PipelineStageFlags2.AllCommandsBit : PipelineStageFlags2.None,
+            SrcAccessMask = orderEarlierWrites ? AccessFlags2.MemoryWriteBit : AccessFlags2.None,
             DstStageMask = PipelineStageFlags2.TransferBit, DstAccessMask = AccessFlags2.TransferWriteBit,
             OldLayout = ImageLayout.Undefined, NewLayout = ImageLayout.TransferDstOptimal,
             SrcQueueFamilyIndex = Vk.QueueFamilyIgnored, DstQueueFamilyIndex = Vk.QueueFamilyIgnored,
@@ -170,6 +219,30 @@ public sealed unsafe partial class VulkanDevice
         barrier.OldLayout = ImageLayout.TransferDstOptimal;
         barrier.NewLayout = ImageLayout.ColorAttachmentOptimal;
         _context.Api.CmdPipelineBarrier2(commands, &dependency);
-        xr.MarkCopied(eye);
+        openXrCopiedSlots |= 1 << slot;
+    }
+
+    private void BlitOpenXrPanelMarker(CommandBuffer commands, VulkanTexture transfer, int width, int height, Vector2 uv)
+    {
+        var marker = _textures.Get(openXrPanelMarkerTexture)!;
+        _textures.TransitionTexture(commands, marker, ImageLayout.TransferSrcOptimal);
+        var orderBlits = new MemoryBarrier2 { SType = StructureType.MemoryBarrier2,
+            SrcStageMask = PipelineStageFlags2.TransferBit, SrcAccessMask = AccessFlags2.TransferWriteBit,
+            DstStageMask = PipelineStageFlags2.TransferBit, DstAccessMask = AccessFlags2.TransferWriteBit };
+        var dependency = new DependencyInfo { SType = StructureType.DependencyInfo,
+            MemoryBarrierCount = 1, PMemoryBarriers = &orderBlits };
+        _context.Api.CmdPipelineBarrier2(commands, &dependency);
+
+        int x = Math.Clamp((int)(uv.X * width), 0, width - 1);
+        int y = Math.Clamp((int)(uv.Y * height), 0, height - 1);
+        int radius = Math.Max(2, (int)(width * .004f));
+        var blit = new ImageBlit {
+            SrcSubresource = new ImageSubresourceLayers(ImageAspectFlags.ColorBit, 0, 0, 1),
+            DstSubresource = new ImageSubresourceLayers(ImageAspectFlags.ColorBit, 0, 0, 1) };
+        blit.SrcOffsets.Element1 = new Offset3D(1, 1, 1);
+        blit.DstOffsets.Element0 = new Offset3D(Math.Max(0, x - radius), Math.Max(0, y - radius), 0);
+        blit.DstOffsets.Element1 = new Offset3D(Math.Min(width, x + radius + 1), Math.Min(height, y + radius + 1), 1);
+        _context.Api.CmdBlitImage(commands, marker.Image, ImageLayout.TransferSrcOptimal,
+            transfer.Image, ImageLayout.TransferDstOptimal, 1, &blit, Filter.Nearest);
     }
 }

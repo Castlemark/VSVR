@@ -1,0 +1,17 @@
+{
+  "schema": 1,
+  "id": "stereo-menu-clouds",
+  "context": "main",
+  "actions": [
+    { "id": "full-size-stock-menu", "tick": 0, "kind": "resize", "width": 3926, "height": 2186 },
+    { "id": "baseline-off", "tick": 30, "kind": "capture", "name": "clouds-off-before", "attachments": false },
+    { "id": "open-graphics-for-volumetric", "tick": 35, "kind": "options", "operation": "open-stock-graphics" },
+    { "id": "select-volumetric", "tick": 45, "kind": "options", "operation": "clouds-volumetric" },
+    { "id": "return-with-volumetric", "tick": 50, "kind": "options", "operation": "close" },
+    { "id": "capture-volumetric", "tick": 65, "kind": "capture", "name": "clouds-volumetric", "attachments": false },
+    { "id": "open-graphics-for-off", "tick": 70, "kind": "options", "operation": "open-stock-graphics" },
+    { "id": "select-off", "tick": 80, "kind": "options", "operation": "clouds-off" },
+    { "id": "return-with-off", "tick": 85, "kind": "options", "operation": "close" },
+    { "id": "capture-restored-off", "tick": 100, "kind": "capture", "name": "clouds-off-after", "attachments": false }
+  ]
+}

@@ -1,0 +1,14 @@
+{
+  "schema": 1,
+  "id": "stereo-menu-trigger",
+  "context": "main",
+  "actions": [
+    { "id": "full-size-stock-menu", "tick": 0, "kind": "resize", "width": 3926, "height": 2186 },
+    { "id": "held-after-recovery", "tick": 23, "kind": "assert", "field": "optionsHost", "op": "eq", "expected": "none" },
+    { "id": "release-after-recovery", "tick": 29, "kind": "assert", "field": "optionsHost", "op": "eq", "expected": "none" },
+    { "id": "release-after-takeover", "tick": 41, "kind": "assert", "field": "optionsHost", "op": "eq", "expected": "none" },
+    { "id": "fresh-stock-click", "tick": 52, "kind": "assert", "field": "optionsHost", "op": "eq", "expected": "main" },
+    { "id": "opened-settings", "tick": 53, "kind": "capture", "name": "opened-settings", "attachments": false },
+    { "id": "after-stock-slider-release", "tick": 74, "kind": "capture", "name": "after-stock-slider-release", "attachments": false }
+  ]
+}

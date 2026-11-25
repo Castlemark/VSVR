@@ -141,9 +141,10 @@ internal sealed partial class GameRenderSession
         WriteHeadlessPng(Path.Combine(HeadlessHarnessOptions.FrameDirectory!,
             Path.ChangeExtension(HeadlessHarnessOptions.FrameFileName(frame), ".png")), width, height, bgra);
 
-    private static void WriteHeadlessPng(string path, int width, int height, byte[] bgra)
+    private static void WriteHeadlessPng(string path, int width, int height, byte[] bgra, bool preserveAlpha = false)
     {
-        using var bitmap = new SKBitmap(width, height, SKColorType.Bgra8888, SKAlphaType.Opaque);
+        using var bitmap = new SKBitmap(width, height, SKColorType.Bgra8888,
+            preserveAlpha ? SKAlphaType.Unpremul : SKAlphaType.Opaque);
         int rowBytes = checked(width * 4);
         // PPM retains GL row order for comparisons; PNG is top-down for viewing.
         for (int row = 0; row < height; row++)

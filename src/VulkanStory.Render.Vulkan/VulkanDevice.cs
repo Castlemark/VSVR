@@ -777,12 +777,23 @@ public sealed unsafe partial class VulkanDevice : IDisposable, ILatencyStageList
 
     private (int Framebuffer, int Color, int Depth) AllocateDefaultFramebuffer(uint width, uint height)
     {
-        int color = _textures.Create(width, height, Format.R8G8B8A8Unorm);
-        int depth = _textures.Create(width, height, Format.D32Sfloat);
-        int framebuffer = _targets.Create(width, height);
-        _targets.Attach(framebuffer, 0, color);
-        _targets.Attach(framebuffer, -1, depth);
-        return (framebuffer, color, depth);
+        int color = 0, depth = 0, framebuffer = 0;
+        try
+        {
+            color = _textures.Create(width, height, Format.R8G8B8A8Unorm);
+            depth = _textures.Create(width, height, Format.D32Sfloat);
+            framebuffer = _targets.Create(width, height);
+            _targets.Attach(framebuffer, 0, color);
+            _targets.Attach(framebuffer, -1, depth);
+            return (framebuffer, color, depth);
+        }
+        catch
+        {
+            if (framebuffer != 0) _targets.Delete(framebuffer);
+            if (depth != 0) ReleaseTexture(depth);
+            if (color != 0) ReleaseTexture(color);
+            throw;
+        }
     }
 
     /// <summary>

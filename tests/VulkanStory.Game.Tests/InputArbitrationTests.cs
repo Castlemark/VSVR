@@ -6,6 +6,7 @@ using Vintagestory.API.Common;
 using Vintagestory.Client;
 using Vintagestory.Client.NoObf;
 using VulkanStory.Game.Input;
+using System.Numerics;
 using Xunit;
 
 namespace VulkanStory.Game.Tests;
@@ -22,13 +23,171 @@ public sealed class InputArbitrationTests
         internal readonly List<string> Events = new();
         internal KeyEvent? LastKey;
         internal MouseWheelEventArgs? Wheel;
+        internal (int X, int Y)? Hover;
+        internal readonly List<(bool Down, int X, int Y)> Buttons = new();
         public void OnKeyDown(KeyEvent e) { LastKey = e; Events.Add("key-down:" + e.KeyCode); }
         public void OnKeyUp(KeyEvent e) => Events.Add("key-up:" + e.KeyCode);
         public void OnKeyPress(KeyEvent e) => Events.Add("text:" + e.KeyChar);
-        public void OnMouseDown(MouseEvent e) => Events.Add("mouse-down:" + e.Button);
-        public void OnMouseUp(MouseEvent e) => Events.Add("mouse-up:" + e.Button);
-        public void OnMouseMove(MouseEvent e) { }
+        public void OnMouseDown(MouseEvent e) { Events.Add("mouse-down:" + e.Button); Buttons.Add((true, e.X, e.Y)); }
+        public void OnMouseUp(MouseEvent e) { Events.Add("mouse-up:" + e.Button); Buttons.Add((false, e.X, e.Y)); }
+        public void OnMouseMove(MouseEvent e) => Hover = (e.X, e.Y);
         public void OnMouseWheel(MouseWheelEventArgs e) => Wheel = e;
+    }
+
+    [Fact]
+    public void PassiveLoadingAndGameplayDoNotAcceptMenuAimOrTrigger()
+    {
+        var f = new Fixture();
+        var cancel = RuntimeHelpers.GetUninitializedObject(
+            typeof(GuiScreen).Assembly.GetType("Vintagestory.Client.GuiScreenConnectingToServer", throwOnError: true)!);
+        var error = RuntimeHelpers.GetUninitializedObject(typeof(GuiScreenDisconnected));
+        var passive = RuntimeHelpers.GetUninitializedObject(typeof(GuiScreenLoadingGame));
+        var gameplay = RuntimeHelpers.GetUninitializedObject(typeof(GuiScreenRunningGame));
+        var center = (Vector3.Zero, Quaternion.Identity);
+        GameInputBridge.MenuRay? Sample(object screen, float trigger) =>
+            f.Input.UpdateMenuPointer(screen, center, center, (1600, 900), trigger);
+
+        Sample(cancel, 0);
+        Sample(cancel, 1);
+        Assert.Null(Sample(passive, 1));
+        var hover = f.Probe.Hover;
+        Assert.Null(Sample(passive, 0));
+        Assert.Null(Sample(passive, 1));
+        Assert.Equal(hover, f.Probe.Hover);
+        Assert.Equal(new[] { (true, 800, 450), (false, -1, -1) }, f.Probe.Buttons);
+        Assert.NotNull(Sample(error, 1)?.Hit);
+        Sample(error, 0);
+        Sample(error, 1);
+        Sample(error, 0);
+        Assert.Equal(new[] { (true, 800, 450), (false, -1, -1), (true, 800, 450), (false, 800, 450) },
+            f.Probe.Buttons);
+        Sample(error, 1);
+        hover = f.Probe.Hover;
+        Assert.Null(Sample(gameplay, 1));
+        Assert.Equal((false, -1, -1), f.Probe.Buttons[^1]);
+        Assert.Null(Sample(gameplay, 0));
+        Assert.Null(Sample(gameplay, 1));
+        Assert.Equal(6, f.Probe.Buttons.Count);
+        Assert.Equal(hover, f.Probe.Hover);
+    }
+
+    [Fact]
+    public void FreshLeftSqueezeReclaimsCursorAndReleasesAtTheDraggedPosition()
+    {
+        var f = new Fixture();
+        var screen = new object();
+        var center = (Vector3.Zero, Quaternion.Identity);
+        var right = (new Vector3(.25f, 0, 0), Quaternion.Identity);
+        f.Input.UpdateMenuPointer(screen, center, center, (1600, 900), leftTrigger: 0);
+        f.Input.InjectPhysicalMouseMotion(22, 25, 4, 0);
+        f.Input.UpdateMenuPointer(screen, center, center, (1600, 900), leftTrigger: 1);
+        f.Input.UpdateMenuPointer(screen, right, center, (1600, 900), leftTrigger: 1);
+        Assert.Equal((960, 450), f.Probe.Hover);
+        Assert.Equal(new[] { (true, 800, 450) }, f.Probe.Buttons);
+        f.Input.UpdateMenuPointer(screen, right, center, (1600, 900), leftTrigger: 0);
+        Assert.Equal(new[] { (true, 800, 450), (false, 960, 450) }, f.Probe.Buttons);
+    }
+
+    [Fact]
+    public void OffPanelSqueezeCannotStartADragAndOffPanelReleaseEndsOne()
+    {
+        var f = new Fixture();
+        object screen = new();
+        var center = (Vector3.Zero, Quaternion.Identity);
+        var miss = (new Vector3(0, 3, 0), Quaternion.Identity);
+        void Sample((Vector3, Quaternion) aim, float trigger) =>
+            f.Input.UpdateMenuPointer(screen, aim, center, (1600, 900), trigger);
+
+        Sample(miss, 0);
+        Sample(miss, 1);
+        Sample(center, 1);
+        Sample(center, 0);
+        Assert.Empty(f.Probe.Buttons);
+        Sample(center, 1);
+        Sample(miss, 1);
+        Assert.Single(f.Probe.Buttons);
+        Sample(miss, 0);
+        Assert.Equal(new[] { (true, 800, 450), (false, -1, -1) }, f.Probe.Buttons);
+        Sample(center, 0);
+        Assert.Equal(2, f.Probe.Buttons.Count);
+    }
+
+    [Theory]
+    [InlineData("aim")]
+    [InlineData("trigger")]
+    [InlineData("screen")]
+    [InlineData("panel")]
+    [InlineData("mouse")]
+    [InlineData("gamepad")]
+    public void InterruptedTriggerCannotClickUntilReleasedAndSqueezedAgain(string interruption)
+    {
+        var f = new Fixture();
+        object screen = new();
+        var center = (Vector3.Zero, Quaternion.Identity);
+        void Sample(float trigger) => f.Input.UpdateMenuPointer(screen, center, center, (1600, 900), trigger);
+        Sample(0);
+        Sample(1);
+        switch (interruption)
+        {
+            case "aim": f.Input.UpdateMenuPointer(screen, null, center, (1600, 900), 1); break;
+            case "trigger": f.Input.UpdateMenuPointer(screen, center, center, (1600, 900)); break;
+            case "screen": screen = new(); Sample(1); break;
+            case "panel": f.Input.EndMenuPointer(); break;
+            case "mouse": f.Input.InjectPhysicalMouseMotion(22, 25, 4, 0); break;
+            case "gamepad": f.Input.InjectControllerMouseMotion(22, 25, 4, 0); break;
+        }
+        Sample(1);
+        if (interruption is "mouse" or "gamepad") Assert.Equal((22, 25), f.Probe.Hover);
+        Sample(0);
+        Assert.Equal(new[] { (true, 800, 450), (false, -1, -1) }, f.Probe.Buttons);
+        Sample(1);
+        Sample(0);
+        Assert.Equal(new[] { (true, 800, 450), (false, -1, -1), (true, 800, 450), (false, 800, 450) },
+            f.Probe.Buttons);
+    }
+
+    [Theory]
+    [InlineData(1600, 900)]
+    [InlineData(800, 1000)]
+    public void MenuAimHoversDrawableCenterAndClearsOnMiss(int width, int height)
+    {
+        var f = new Fixture();
+        var screen = new object();
+        var aim = (Position: new Vector3(0, 0, -.5f), Orientation: Quaternion.Identity);
+        Assert.NotNull(f.Input.UpdateMenuPointer(screen, aim, (Vector3.Zero, Quaternion.Identity), (width, height)));
+        Assert.Equal((width / 2, height / 2), f.Probe.Hover);
+        Assert.Null(f.Input.UpdateMenuPointer(screen, (new Vector3(0, 3, -.5f), aim.Orientation),
+            (Vector3.Zero, Quaternion.Identity), (width, height))?.Hit);
+        Assert.Equal((-1, -1), f.Probe.Hover);
+        Assert.Empty(f.Probe.Events);
+    }
+
+    [Theory]
+    [InlineData(false, 1600, 900, 1520, 90)]
+    [InlineData(true, 800, 1000, 760, 100)]
+    public void DeliberateTraditionalInputKeepsCursorUntilReaimNearPanelEdge(
+        bool gamepad, int width, int height, int edgeX, int edgeY)
+    {
+        var f = new Fixture();
+        object screen = new();
+        var anchor = (new Vector3(4, 1, 2), Quaternion.CreateFromAxisAngle(Vector3.UnitY, MathF.PI / 2));
+        var extent = (width, height);
+        var center = (anchor.Item1, anchor.Item2);
+        Assert.NotNull(f.Input.UpdateMenuPointer(screen, center, anchor, extent)?.Hit);
+        if (gamepad) f.Input.InjectControllerMouseMotion(22, 25, 4, 0);
+        else f.Input.InjectPhysicalMouseMotion(22, 25, 4, 0);
+        Assert.Null(f.Input.UpdateMenuPointer(screen, (center.Item1 + new Vector3(0, .002f, 0), center.Item2),
+            anchor, extent));
+        Assert.Equal((22, 25), f.Probe.Hover);
+        // Parallel ray, at 0.5625 radians to the right and 40% of the height above center.
+        var edge = (new Vector3(4, 1 + (width > height ? .56251f : 1.25001f), .93338f),
+            anchor.Item2);
+        Assert.NotNull(f.Input.UpdateMenuPointer(screen, edge, anchor, extent)?.Hit);
+        Assert.InRange(f.Probe.Hover!.Value.X, edgeX - 1, edgeX + 1);
+        Assert.InRange(f.Probe.Hover!.Value.Y, edgeY - 1, edgeY + 1);
+        Assert.Null(f.Input.UpdateMenuPointer(screen, null, anchor, extent));
+        Assert.Equal((-1, -1), f.Probe.Hover);
+        Assert.Empty(f.Probe.Events);
     }
 
     /// <summary>CPU input state initialized without the original platform constructor's native screen discovery.</summary>

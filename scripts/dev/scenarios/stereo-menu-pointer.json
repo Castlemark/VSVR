@@ -1,0 +1,10 @@
+{
+  "schema": 1,
+  "id": "stereo-menu-pointer",
+  "context": "main",
+  "actions": [
+    { "id": "hover-at-full-size", "tick": 45, "kind": "capture", "name": "hover-at-full-size", "attachments": false },
+    { "id": "resize-menu", "tick": 48, "kind": "resize", "width": 960, "height": 720 },
+    { "id": "hover-after-resize", "tick": 55, "kind": "capture", "name": "hover-after-resize", "attachments": false }
+  ]
+}

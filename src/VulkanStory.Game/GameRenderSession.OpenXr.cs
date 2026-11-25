@@ -26,6 +26,9 @@ internal sealed partial class GameRenderSession
     private int openXrMirrorTexture;
     private (int Width, int Height)? openXrMirrorExtent;
     private (int Width, int Height) openXrMenuLayoutExtent;
+    private bool frontEndPanelRetained;
+    private bool frontEndSubmittedThisFrame;
+    private bool worldPairCopiedThisFrame;
     private readonly double[] centreCamera = new double[16], centreOrigin = new double[16], centreProjection = new double[16];
     private double centreEyeX, centreEyeY, centreEyeZ;
     private bool referenceReady;
@@ -40,48 +43,115 @@ internal sealed partial class GameRenderSession
         bool worldGuiReady, bool renderEyes)
     {
         GuiScreen screen = ActiveScreen(manager);
-        bool renderPanel = screen is not GuiScreenRunningGame || !worldGuiReady;
-        if (!renderPanel && !renderEyes) return false;
+        if (LoadingFixture && Device.OpenXr is SimulatedXrRuntime) loadingFixtureScreen = screen.GetType().Name;
+        var xr = Device.OpenXr!;
+        if (screen is GuiScreenRunningGame)
+        {
+            Input.Input.EndMenuPointer(restoreCursor: true, enteringGameplay: true);
+            menuRay = null;
+            if (!renderEyes) return false;
+            if (!worldGuiReady)
+            {
+                // Allow the stock desktop frame to advance without drawing a
+                // premature world image into the retained loading panel.
+                render(manager, delta);
+                PresentRetainedFrontEnd();
+                return true;
+            }
+            worldPairCopiedThisFrame = RenderOpenXrWorld(manager, screen, delta, render);
+            if (!worldPairCopiedThisFrame && frontEndPanelRetained)
+            {
+                xr.DiscardProjection();
+                PresentRetainedFrontEnd();
+            }
+            return true;
+        }
 
+        RenderOpenXrFrontEnd(manager, screen, delta, render);
+        if (stockBackdropSubmittedThisFrame) TryStartStockHandoff(manager);
+        return true;
+    }
+
+    private void PresentRetainedFrontEnd()
+    {
+        if (!frontEndPanelRetained) return;
+        Device.SelectOpenXrMenuFramebuffer(Device.OpenXrMenuExtent);
+        int panelTexture;
+        try
+        {
+            panelTexture = Device.DefaultColorTextureId;
+            frontEndSubmittedThisFrame = Device.CopyOpenXrScreenPanel();
+        }
+        finally { Device.SelectOpenXrMenuFramebuffer(null); }
+        if (!frontEndSubmittedThisFrame || !Device.OpenXr!.SupportsMenuProjection) return;
+        // The interactive screen is no longer current. Keep its last panel
+        // image, but retire its hands, pointer and button state immediately.
+        menuHandCount = 0;
+        RenderMenuBackdrop(panelTexture, retainDesktopRaster: true);
+    }
+
+    private void RenderOpenXrFrontEnd(ScreenManager manager, GuiScreen screen, float delta,
+        Action<ScreenManager, float> render)
+    {
+        bool panelCopied;
+        var (oldWidth, oldHeight) = (platform.WindowSize.Width, platform.WindowSize.Height);
+        var extent = Window.PixelSize;
+        if (extent.Width <= 0 || extent.Height <= 0)
+            extent = openXrMenuLayoutExtent != default ? openXrMenuLayoutExtent : Window.DisplaySize;
+        Device.SelectOpenXrMenuFramebuffer(extent);
+        OpenXrScreenReplay = true;
+        try
+        {
+            var (width, height) = RenderExtent;
+            platform.WindowSize.Width = width;
+            platform.WindowSize.Height = height;
+            Graphics.LoadFramebuffer(EnumFrameBuffer.Default);
+            ClearOpenXrScreen();
+            if (openXrMenuLayoutExtent != (width, height))
+            {
+                ScreenManager.GuiComposers?.MarkAllDialogsForRecompose();
+                screen.OnWindowResized(width, height);
+                openXrMenuLayoutExtent = (width, height);
+            }
+            PrepareMenuPointer(screen, (width, height));
+            render(manager, delta);
+            panelCopied = SubmitOpenXrScreen(ReferenceEquals(screen, ActiveScreen(manager)) ? menuRay?.PanelUv : null);
+            frontEndPanelRetained = Device.OpenXr!.SupportsScreenPanel;
+            frontEndSubmittedThisFrame = panelCopied;
+        }
+        finally
+        {
+            OpenXrScreenReplay = false;
+            Device.SelectOpenXrMenuFramebuffer(null);
+            platform.WindowSize.Width = oldWidth;
+            platform.WindowSize.Height = oldHeight;
+            Graphics.LoadFramebuffer(EnumFrameBuffer.Default);
+        }
+        GuiScreen current = ActiveScreen(manager);
+        bool changed = !ReferenceEquals(screen, current);
+        if (changed || !panelCopied)
+        {
+            bool enteringGameplay = current is GuiScreenRunningGame;
+            Input.Input.EndMenuPointer(restoreCursor: !changed || enteringGameplay, enteringGameplay: enteringGameplay);
+            menuRay = null;
+        }
+        if (panelCopied && Device.OpenXr is { SupportsMenuProjection: true })
+        {
+            if (changed) menuHandCount = 0;
+            else PrepareMenuHands(screen);
+            bool composed = RenderMenuBackdrop(openXrMirrorTexture);
+            RenderMenuHandLayer(captureOnly: composed);
+        }
+    }
+
+    private bool RenderOpenXrWorld(ScreenManager manager, GuiScreen screen, float delta,
+        Action<ScreenManager, float> render)
+    {
         eyeClient = null;
         if (SharedOpenXrShadowsEnabled)
         {
             farOpenXrShadow = default;
             nearOpenXrShadow = default;
-        }
-        if (renderPanel)
-        {
-            var (oldWidth, oldHeight) = (platform.WindowSize.Width, platform.WindowSize.Height);
-            var extent = Window.PixelSize;
-            if (extent.Width <= 0 || extent.Height <= 0)
-                extent = openXrMenuLayoutExtent != default ? openXrMenuLayoutExtent : Window.DisplaySize;
-            Device.SelectOpenXrMenuFramebuffer(extent);
-            OpenXrScreenReplay = true;
-            try
-            {
-                var (width, height) = RenderExtent;
-                platform.WindowSize.Width = width;
-                platform.WindowSize.Height = height;
-                Graphics.LoadFramebuffer(EnumFrameBuffer.Default);
-                ClearOpenXrScreen();
-                if (openXrMenuLayoutExtent != (width, height))
-                {
-                    ScreenManager.GuiComposers?.MarkAllDialogsForRecompose();
-                    screen.OnWindowResized(width, height);
-                    openXrMenuLayoutExtent = (width, height);
-                }
-                render(manager, delta);
-                SubmitOpenXrScreen();
-            }
-            finally
-            {
-                OpenXrScreenReplay = false;
-                Device.SelectOpenXrMenuFramebuffer(null);
-                platform.WindowSize.Width = oldWidth;
-                platform.WindowSize.Height = oldHeight;
-                Graphics.LoadFramebuffer(EnumFrameBuffer.Default);
-            }
-            return true;
         }
         var sharedBounds = openXrTerrainBounds ??= new();
         var previousBounds = Performance.TerrainOcclusionCull.SetStereoBounds(sharedBounds);
@@ -113,15 +183,16 @@ internal sealed partial class GameRenderSession
                 Graphics.ComposeUiTarget();
                 if (!ReferenceEquals(screen, ActiveScreen(manager)))
                 {
-                    Device.OpenXr!.SuppressFrame();
-                    break;
+                    if (!frontEndPanelRetained) Device.OpenXr!.SuppressFrame();
+                    return false;
                 }
                 if (!eyeSceneBlitted)
                 {
+                    if (frontEndPanelRetained) return false;
                     if (eye == 0 && !Window.RelativeMouseMode)
                     {
                         SubmitOpenXrScreen();
-                        break;
+                        return false;
                     }
                     Device.OpenXr!.SuppressFrame(!platform.DoPostProcessingEffects ||
                         !GameFramebufferBindings.OffscreenEnabled(platform)
@@ -129,9 +200,10 @@ internal sealed partial class GameRenderSession
                         : eyeCameraApplied
                             ? "OpenXR world has no completed pre-UI output. No scene layer submitted."
                             : null);
-                    break;
+                    return false;
                 }
-                Device.CopyOpenXrEye(eye);
+                if (eye == 1 && frontEndPanelRetained && SkipFixtureGameplayRightEye()) return false;
+                if (composition?.Holding != true) Device.CopyOpenXrEye(eye);
             }
         }
         finally
@@ -148,7 +220,7 @@ internal sealed partial class GameRenderSession
         }
         // TODO(VR-01): replace the per-eye draw replay with multiview after terrain,
         // entities, post effects and mod passes all expose eye-indexed inputs.
-        return true;
+        return composition?.Holding != true;
     }
 
     private void ClearOpenXrScreen()
@@ -157,14 +229,20 @@ internal sealed partial class GameRenderSession
         Device.ClearNativeDepth(PassDeclaration.DefaultFramebuffer, 1f);
     }
 
-    private void SubmitOpenXrScreen()
+    private bool SubmitOpenXrScreen(Vector2? marker = null)
     {
         Graphics.ComposeUiTarget();
+        if (PresentationCaptureName is { } name && OpenXrScreenReplay)
+        {
+            var (width, height, pixels) = ReadCaptureTarget();
+            WriteHeadlessPng(Path.Combine(HeadlessHarnessOptions.FrameDirectory!, $"{name}-desktop-before-xr.png"),
+                width, height, pixels);
+        }
         keepOpenXrDesktopMirror = true;
         letterboxOpenXrDesktopMirror = !OpenXrScreenReplay;
         openXrMirrorTexture = Device.DefaultColorTextureId;
         openXrMirrorExtent = RenderExtent;
-        Device.CopyOpenXrScreenPanel();
+        return Device.CopyOpenXrScreenPanel(marker);
     }
 
     private void SelectEyeRasterTargets(int eye)
