@@ -2,6 +2,7 @@ using VulkanStory.Render.Vulkan;
 using VulkanStory.Contracts;
 using VulkanStory.Render.Vulkan.Core;
 using VulkanStory.Render.Vulkan.Graph;
+using VulkanStory.Render.Vulkan.Vr;
 using Vintagestory.API.Client;
 using Vintagestory.API.Common;
 using Vintagestory.Client.NoObf;
@@ -45,7 +46,7 @@ internal sealed partial class GameGraphicsAdapter
 
     internal (int Texture, (int Width, int Height) Extent) WorldDialogImage()
     {
-        var target = worldDialogTarget ?? throw new InvalidOperationException("No VR dialog image was captured.");
+        var target = worldDialogTarget ?? throw new XrCompositionException("No VR dialog image was captured");
         return (target.ColorTextureIds[0], (target.Width, target.Height));
     }
 

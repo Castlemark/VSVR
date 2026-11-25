@@ -4,8 +4,7 @@ using Vintagestory.API.Client;
 using Vintagestory.API.Common;
 using Vintagestory.Client;
 using VulkanStory.Game.Input;
-using VulkanStory.Render.Vulkan;
-using VulkanStory.Render.Vulkan.Graph;
+using VulkanStory.Render.Vulkan.Vr;
 
 namespace VulkanStory.Game;
 
@@ -15,8 +14,7 @@ internal sealed partial class VrMenuPanels
     private OpenAnchor? screenAnchor, dialogAnchor;
     private VrMenuPanelGeometry frontEndGeometry;
     private bool frontEndUsesRuntimeAnchor;
-    private bool frontEndMatchesNativeCylinder;
-    private bool frontEndProjectionFailed;
+    private string frontEndName = "front end";
     private GuiDialog? worldDialog, capturedDialog;
     private VrWorldDialogPanel? worldDefinition;
     private GuiComposer? worldComposer;
@@ -31,21 +29,18 @@ internal sealed partial class VrMenuPanels
     private static readonly AccessTools.FieldRef<GuiElementTextButton, ActionConsumable> StockButtonAction =
         AccessTools.FieldRefAccess<GuiElementTextButton, ActionConsumable>("onClick");
 
-    internal bool CanProjectFrontEnd => Xr.SupportsMenuProjection && !frontEndProjectionFailed;
-    internal Vector2? NativeCylinderPointerUv => frontEndMatchesNativeCylinder ? menuRay?.PanelUv : null;
-
     internal void PrepareFrontEnd(GuiScreen screen, (int Width, int Height) extent)
     {
         if (!ReferenceEquals(frontEndScreen, screen))
         {
             frontEndScreen = screen;
+            frontEndName = screen.GetType().Name;
             screenAnchor = null;
         }
-        var layout = CanProjectFrontEnd ? catalog.ForScreen(screen.GetType()) : VrMenuPanelCatalog.NativeFallback;
-        frontEndMatchesNativeCylinder = layout == VrMenuPanelCatalog.NativeFallback;
+        var layout = catalog.ForScreen(screen.GetType());
         frontEndUsesRuntimeAnchor = layout.Anchor == VrMenuPanelAnchor.RuntimeMenu;
         frontEndGeometry = layout.Place(ResolveAnchor(layout, ref screenAnchor), extent);
-        if (!GameInputBridge.AllowsMenuPointer(screen) || !Xr.ShouldRender || !Xr.SupportsScreenPanel)
+        if (!GameInputBridge.AllowsMenuPointer(screen) || !Xr.ShouldRender)
         {
             EndPointer(enteringGameplay: false);
             return;
@@ -55,8 +50,11 @@ internal sealed partial class VrMenuPanels
             screen.ElementComposer, PrimaryPress: navigation == null ? null : navigation.OnMouseDown), frontEndGeometry, Xr);
     }
 
-    internal void DrawFrontEnd(int texture, bool retained = false, bool interactive = false)
+    internal bool DrawFrontEnd(int texture, bool retained = false, bool interactive = false)
     {
+        if (!Xr.ShouldRender) return false;
+        string panel = retained ? "retained loading" : frontEndName;
+        int? preparingEye = null;
         try
         {
             var geometry = retained && frontEndUsesRuntimeAnchor
@@ -64,26 +62,28 @@ internal sealed partial class VrMenuPanels
             var visuals = PrepareVisuals(geometry, texture, overlay: false, interactive: !retained && interactive);
             for (int eye = 0; eye < 2; eye++)
             {
+                preparingEye = eye;
                 if (retained) Device.SelectOpenXrCompositionScratch(eye);
                 else Device.SelectOpenXrDefaultFramebuffer(eye);
                 try
                 {
-                    DrawEye(eye, visuals, retained ? new Vector4(0, 0, 0, 1) : MenuSkyBlue);
-                    Device.CopyOpenXrEye(eye);
+                    if (!composer.TryEye(Xr, panel, eye, visuals, retained ? new Vector4(0, 0, 0, 1) : MenuSkyBlue))
+                    {
+                        EndPointer(enteringGameplay: retained);
+                        return false;
+                    }
                 }
                 finally
                 {
                     if (retained) Device.SelectOpenXrCompositionScratch(null);
                 }
             }
-            Xr.MarkComposedMenu();
+            return true;
         }
-        catch (InvalidOperationException error)
+        catch (XrCompositionException error)
         {
-            frontEndProjectionFailed = true;
-            Xr.DiscardProjection();
-            EndPointer(enteringGameplay: false);
-            logger.Warning("VR stereo menu unavailable; retaining the native cylinder panel: {0}", error.Message);
+            EndPointer(enteringGameplay: retained);
+            return composer.Drop(Xr, panel, preparingEye, "prepare menu image", error);
         }
         finally { Device.SelectOpenXrDefaultFramebuffer(0); }
     }
@@ -183,39 +183,36 @@ internal sealed partial class VrMenuPanels
         worldComposer = null;
     }
 
-    internal bool PrepareWorldVisuals(out Visuals visuals, bool mirror, out int mirrorTexture)
+    internal bool HasWorldPanel => capturedDialog != null;
+
+    internal bool TryPrepareWorldVisuals(out Visuals visuals, out int texture)
     {
         visuals = default;
-        mirrorTexture = 0;
-        if (capturedDialog == null || worldDefinition is not { } definition) return false;
-        var (texture, extent) = graphics.WorldDialogImage();
-        if (mirror) mirrorTexture = DrawWorldMirror(texture);
-        visuals = PrepareVisuals(definition.Layout.Place(ResolveAnchor(definition.Layout, ref dialogAnchor), extent),
-            texture, overlay: true, interactive: true);
-        return true;
-    }
-
-    internal void DrawWorldEye(int eye, Visuals visuals)
-    {
-        if (capturedDialog != null) DrawEye(eye, visuals);
-    }
-
-    private int DrawWorldMirror(int texture)
-    {
-        var (width, height) = Xr.EyeExtent(0);
-        int source = Device.DefaultColorTextureId;
-        Device.SelectOpenXrCompositionScratch(0);
+        texture = 0;
+        var definition = worldDefinition!;
         try
         {
-            int mirror = Device.DefaultColorTextureId;
-            TextureBlitRectangle bounds = new(0, 0, width, height);
-            Device.BlitTextureRectangle(source, 0, 0, mirror, 0, 0, bounds, bounds,
-                width, height, width, height, null, linear: false);
-            graphics.ComposeUiImage(texture, width, height);
-            return mirror;
+            var (capturedTexture, extent) = graphics.WorldDialogImage();
+            texture = capturedTexture;
+            visuals = PrepareVisuals(definition.Layout.Place(ResolveAnchor(definition.Layout, ref dialogAnchor), extent),
+                texture, overlay: true, interactive: true);
+            return true;
         }
-        finally { Device.SelectOpenXrCompositionScratch(null); }
+        catch (XrCompositionException error)
+        {
+            EndPointer(enteringGameplay: true);
+            return composer.Drop(Xr, definition.ComposerName, null, "prepare dialog image", error);
+        }
     }
+
+    internal bool TryComposeWorldEye(int eye, Visuals visuals, string panel)
+    {
+        if (composer.TryEye(Xr, panel, eye, visuals)) return true;
+        EndPointer(enteringGameplay: true);
+        return false;
+    }
+
+    internal string WorldPanelName => worldDefinition!.ComposerName;
 
     internal readonly record struct DialogCapture(VrMenuPanels Owner, GuiDialog Dialog,
         VrWorldDialogPanel Definition, int PreviousFramebuffer);

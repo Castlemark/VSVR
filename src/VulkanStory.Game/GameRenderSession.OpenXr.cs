@@ -69,7 +69,7 @@ internal sealed partial class GameRenderSession
                 return false;
             }
             worldPairCopiedThisFrame = RenderOpenXrWorld(manager, screen, delta, render);
-            if (!worldPairCopiedThisFrame && frontEndPanelRetained)
+            if (!worldPairCopiedThisFrame && frontEndPanelRetained && xr.ShouldRender)
             {
                 xr.DiscardProjection();
                 PresentRetainedFrontEnd();
@@ -84,25 +84,19 @@ internal sealed partial class GameRenderSession
 
     private void PresentRetainedFrontEnd()
     {
-        if (!frontEndPanelRetained) return;
+        if (!frontEndPanelRetained || Device.OpenXr is not { ShouldRender: true }) return;
         Device.SelectOpenXrMenuFramebuffer(Device.OpenXrMenuExtent);
         int panelTexture;
-        try
-        {
-            panelTexture = Device.DefaultColorTextureId;
-            frontEndSubmittedThisFrame = Device.CopyOpenXrScreenPanel();
-        }
+        try { panelTexture = Device.DefaultColorTextureId; }
         finally { Device.SelectOpenXrMenuFramebuffer(null); }
-        if (!frontEndSubmittedThisFrame || !MenuPanels.CanProjectFrontEnd) return;
         // The interactive screen is no longer current. Keep its last panel
         // image, but retire its pointer and button state immediately.
-        MenuPanels.DrawFrontEnd(panelTexture, retained: true);
+        frontEndSubmittedThisFrame = MenuPanels.DrawFrontEnd(panelTexture, retained: true);
     }
 
     private void RenderOpenXrFrontEnd(ScreenManager manager, GuiScreen screen, float delta,
         Action<ScreenManager, float> render)
     {
-        bool panelCopied;
         var (oldWidth, oldHeight) = (platform.WindowSize.Width, platform.WindowSize.Height);
         var extent = Window.PixelSize;
         if (extent.Width <= 0 || extent.Height <= 0)
@@ -124,9 +118,8 @@ internal sealed partial class GameRenderSession
             }
             MenuPanels.PrepareFrontEnd(screen, (width, height));
             render(manager, delta);
-            panelCopied = SubmitOpenXrScreen(ReferenceEquals(screen, ActiveScreen(manager)) ? MenuPanels.NativeCylinderPointerUv : null);
-            frontEndPanelRetained = Device.OpenXr!.SupportsScreenPanel;
-            frontEndSubmittedThisFrame = panelCopied;
+            CaptureOpenXrDesktopMirror();
+            frontEndPanelRetained = true;
         }
         finally
         {
@@ -138,13 +131,13 @@ internal sealed partial class GameRenderSession
         }
         GuiScreen current = ActiveScreen(manager);
         bool changed = !ReferenceEquals(screen, current);
-        if (changed || !panelCopied)
+        if (changed)
         {
             bool enteringGameplay = current is GuiScreenRunningGame;
             MenuPanels.EndPointer(enteringGameplay);
         }
-        if (panelCopied && MenuPanels.CanProjectFrontEnd)
-            MenuPanels.DrawFrontEnd(openXrMirrorTexture, interactive: !changed && GameInputBridge.AllowsMenuPointer(screen));
+        frontEndSubmittedThisFrame = MenuPanels.DrawFrontEnd(openXrMirrorTexture,
+            interactive: !changed && GameInputBridge.AllowsMenuPointer(screen));
     }
 
     private bool RenderOpenXrWorld(ScreenManager manager, GuiScreen screen, float delta,
@@ -154,7 +147,7 @@ internal sealed partial class GameRenderSession
         MenuPanels.BeginWorldCaptureFrame();
         int dialogMirror = 0;
         VrMenuPanels.Visuals dialogVisuals = default;
-        bool hasDialogVisuals = false;
+        string? dialogPanel = null;
         if (SharedOpenXrShadowsEnabled)
         {
             farOpenXrShadow = default;
@@ -198,7 +191,8 @@ internal sealed partial class GameRenderSession
                     if (frontEndPanelRetained) return false;
                     if (eye == 0 && !Window.RelativeMouseMode)
                     {
-                        SubmitOpenXrScreen();
+                        CaptureOpenXrDesktopMirror();
+                        Device.OpenXr!.SuppressFrame();
                         return false;
                     }
                     Device.OpenXr!.SuppressFrame(!platform.DoPostProcessingEffects ||
@@ -211,10 +205,18 @@ internal sealed partial class GameRenderSession
                 }
                 if (composition?.Holding != true)
                 {
-                    if (eye == 0)
-                        hasDialogVisuals = MenuPanels.PrepareWorldVisuals(out dialogVisuals, !Window.RelativeMouseMode, out dialogMirror);
-                    if (hasDialogVisuals) MenuPanels.DrawWorldEye(eye, dialogVisuals);
-                    Device.CopyOpenXrEye(eye);
+                    if (eye == 0 && MenuPanels.HasWorldPanel)
+                    {
+                        dialogPanel = MenuPanels.WorldPanelName;
+                        if (!MenuPanels.TryPrepareWorldVisuals(out dialogVisuals, out int dialogTexture)) return false;
+                        if (!Window.RelativeMouseMode) dialogMirror = DrawWorldDialogMirror(dialogTexture);
+                    }
+                    if (dialogPanel == null) Device.CopyOpenXrEye(eye);
+                    else if (!MenuPanels.TryComposeWorldEye(eye, dialogVisuals, dialogPanel))
+                    {
+                        if (dialogMirror != 0) openXrMirrorTexture = dialogMirror;
+                        return false;
+                    }
                 }
             }
         }
@@ -244,14 +246,30 @@ internal sealed partial class GameRenderSession
         Device.ClearNativeDepth(PassDeclaration.DefaultFramebuffer, 1f);
     }
 
-    private bool SubmitOpenXrScreen(Vector2? marker = null)
+    private void CaptureOpenXrDesktopMirror()
     {
         Graphics.ComposeUiTarget();
         keepOpenXrDesktopMirror = true;
         letterboxOpenXrDesktopMirror = !OpenXrScreenReplay;
         openXrMirrorTexture = Device.DefaultColorTextureId;
         openXrMirrorExtent = RenderExtent;
-        return Device.CopyOpenXrScreenPanel(marker);
+    }
+
+    private int DrawWorldDialogMirror(int texture)
+    {
+        var (width, height) = Device.OpenXr!.EyeExtent(0);
+        int source = Device.DefaultColorTextureId;
+        Device.SelectOpenXrCompositionScratch(0);
+        try
+        {
+            int mirror = Device.DefaultColorTextureId;
+            TextureBlitRectangle bounds = new(0, 0, width, height);
+            Device.BlitTextureRectangle(source, 0, 0, mirror, 0, 0, bounds, bounds,
+                width, height, width, height, null, linear: false);
+            Graphics.ComposeUiImage(texture, width, height);
+            return mirror;
+        }
+        finally { Device.SelectOpenXrCompositionScratch(null); }
     }
 
     private void SelectEyeRasterTargets(int eye)

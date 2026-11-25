@@ -3,7 +3,6 @@ using Vintagestory.API.Common;
 using VulkanStory.Contracts;
 using VulkanStory.Game.Input;
 using VulkanStory.Render.Vulkan;
-using VulkanStory.Render.Vulkan.Graph;
 using VulkanStory.Render.Vulkan.Vr;
 
 namespace VulkanStory.Game;
@@ -16,6 +15,7 @@ internal sealed partial class VrMenuPanels : IDisposable
     private readonly GameInputBridge input;
     private readonly ILogger logger;
     private readonly VrMenuPanelCatalog catalog;
+    private readonly VrPanelComposer composer;
     private readonly VulkanDevice.MenuSurface[] pointerSurfaces = new VulkanDevice.MenuSurface[2];
     private MeshCache frontEndMesh, worldMesh;
     private XrRuntime Xr => Device.OpenXr!;
@@ -28,6 +28,7 @@ internal sealed partial class VrMenuPanels : IDisposable
         this.input = input;
         this.logger = logger;
         this.catalog = catalog;
+        composer = new(message => logger.Error(message), device);
         worldButtonFilter = CanPressWorldButton;
     }
 
@@ -42,22 +43,11 @@ internal sealed partial class VrMenuPanels : IDisposable
         ref var mesh = ref (overlay ? ref worldMesh : ref frontEndMesh);
         VulkanDevice.MenuSurface panel = new(GetMesh(ref mesh, geometry), texture, geometry.PanelTransform,
             Opaque: !overlay, Premultiplied: overlay);
-        if (!interactive) return new(geometry.Anchor, panel, [], 0);
+        if (!interactive) return new(geometry.Anchor, panel, [], []);
         var controllers = BuildMenuControllerSurfaces(geometry.Anchor);
         var head = (Xr.MenuEye(0).Position + Xr.MenuEye(1).Position) * .5f;
         int pointers = BuildMenuPointerSurfaces(pointerSurfaces, geometry, geometry.ToLocal(head));
-        return new(geometry.Anchor, panel, controllers, pointers);
-    }
-
-    private void DrawEye(int eye, Visuals visuals, Vector4? background = null)
-    {
-        if (background != null) Device.DrawMenuProjection(eye, [], background);
-        Device.DrawMenuProjection(eye, [visuals.Panel], null, visuals.Anchor);
-        // World depth must not occlude the tracked controllers or the ray.
-        if (background == null && (!visuals.Controllers.IsEmpty || visuals.PointerCount != 0))
-            Device.ClearNativeDepth(PassDeclaration.DefaultFramebuffer, 1f);
-        Device.DrawMenuProjection(eye, visuals.Controllers, null, visuals.Anchor);
-        Device.DrawMenuProjection(eye, pointerSurfaces.AsSpan(0, visuals.PointerCount), null, visuals.Anchor);
+        return new(geometry.Anchor, panel, controllers, pointerSurfaces.AsSpan(0, pointers));
     }
 
     private int GetMesh(ref MeshCache cache, VrMenuPanelGeometry geometry)
@@ -128,11 +118,11 @@ internal sealed partial class VrMenuPanels : IDisposable
     private readonly record struct MeshCache(int Mesh, (VrMenuPanelShape Shape, float Width, float Height, float Radius) Key);
     private readonly record struct OpenAnchor(Quaternion LocalRotation, (Vector3 Position, Quaternion Heading) Pose);
     internal readonly ref struct Visuals((Vector3 Position, Quaternion Heading) anchor,
-        VulkanDevice.MenuSurface panel, ReadOnlySpan<VulkanDevice.MenuSurface> controllers, int pointerCount)
+        VulkanDevice.MenuSurface panel, ReadOnlySpan<VulkanDevice.MenuSurface> controllers, ReadOnlySpan<VulkanDevice.MenuSurface> pointer)
     {
         internal (Vector3 Position, Quaternion Heading) Anchor { get; } = anchor;
         internal VulkanDevice.MenuSurface Panel { get; } = panel;
         internal ReadOnlySpan<VulkanDevice.MenuSurface> Controllers { get; } = controllers;
-        internal int PointerCount { get; } = pointerCount;
+        internal ReadOnlySpan<VulkanDevice.MenuSurface> Pointer { get; } = pointer;
     }
 }

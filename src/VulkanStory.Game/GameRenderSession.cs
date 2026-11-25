@@ -249,7 +249,8 @@ internal sealed partial class GameRenderSession : IDisposable
                 }
                 else frontEndPanelRetained = false;
             }
-            if (hold && !frontEndSubmittedThisFrame) Device.OpenXr?.SuppressFrame();
+            if (hold && !frontEndSubmittedThisFrame && Device.OpenXr is { ShouldRender: true } xr)
+                xr.SuppressFrame();
             if (!services.RendererSettings.StereoRendering)
                 frameGeneration!.Generate(Graphics, platform.FrameBuffers, Temporal.Snapshot(), hold);
             ObserveCompositionReadiness(pipelineSkipsAtStart);
@@ -285,7 +286,7 @@ internal sealed partial class GameRenderSession : IDisposable
         // A failed/unavailable FG provider no longer forces low latency On.
         Device.LatencySelection = services.RendererSettings.EffectiveLatencySelection(frameGeneration!.Unavailable);
         Device.OpenXr?.PollEvents(); // Handle session transitions only between XR frames.
-        if (Device.OpenXr is OpenXrRuntime { SupportsScreenPanel: true } xr)
+        if (Device.OpenXr is OpenXrRuntime xr)
             Input.Input.ObserveMenuXrFocus(xr.MenuInputFocused);
         GameFrameSettings settings = CaptureFrameSettings();
         int frameCap = !OpenXrRunning && float.IsFinite(settings.MaxFps) && settings.MaxFps > 0 ? (int)settings.MaxFps : 0;

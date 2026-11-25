@@ -27,11 +27,11 @@ internal sealed class VrMenuPanelCatalog(
     VrMenuPanelLayout frontEnd, IReadOnlyList<VrWorldDialogPanel> dialogs,
     IReadOnlyDictionary<Type, VrMenuPanelLayout>? screens = null)
 {
-    internal static readonly VrMenuPanelLayout NativeFallback = new(
+    internal static readonly VrMenuPanelLayout DefaultFrontEnd = new(
         VrMenuPanelShape.Cylinder, XrRuntime.MenuPanelArcWidth, XrRuntime.MenuPanelRadius, VrMenuPanelAnchor.RuntimeMenu);
     internal static readonly Type EscapeDialog = AccessTools.TypeByName("Vintagestory.Client.NoObf.GuiDialogEscapeMenu");
-    internal static VrMenuPanelCatalog Stock { get; } = new(NativeFallback,
-        [new(EscapeDialog, "escapemenu", NativeFallback with { Distance = 1, Anchor = VrMenuPanelAnchor.OnOpen },
+    internal static VrMenuPanelCatalog Stock { get; } = new(DefaultFrontEnd,
+        [new(EscapeDialog, "escapemenu", DefaultFrontEnd with { Distance = 1, Anchor = VrMenuPanelAnchor.OnOpen },
             ["OnBackToGame", "OnLeaveWorld"])]);
 
     internal VrMenuPanelLayout ForScreen(Type type) =>

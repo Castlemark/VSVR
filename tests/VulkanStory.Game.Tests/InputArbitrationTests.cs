@@ -128,7 +128,7 @@ public sealed class InputArbitrationTests
         var layout = new VrMenuPanelLayout(VrMenuPanelShape.Flat, 1.5f, 1.25f, VrMenuPanelAnchor.OnOpen,
             Height: .8f, X: .25f, Y: -.15f);
         VrWorldDialogPanel extra = new(typeof(GuiDialog), "test-dialog", layout);
-        var catalog = new VrMenuPanelCatalog(VrMenuPanelCatalog.NativeFallback,
+        var catalog = new VrMenuPanelCatalog(VrMenuPanelCatalog.DefaultFrontEnd,
             [VrMenuPanelCatalog.Stock.ForDialog(VrMenuPanelCatalog.EscapeDialog)!, extra]);
         var definition = Assert.IsType<VrWorldDialogPanel>(catalog.ForDialog(typeof(GuiDialog)));
         var hooks = catalog.DialogHooks().ToArray();

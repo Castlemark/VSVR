@@ -135,9 +135,9 @@ connected runtime. World rendering replays for each eye while shared world updat
 advance once per frame. TAA, temporal upscaling, frame generation and vendor latency
 pacing stay off in stereo; saved desktop settings are retained. The stock HUD
 appears in the headset. Main menus, world selection, and loading screens use a
-curved headset panel when the runtime supports cylinder layers; otherwise they
-stay on the desktop. Use the usual keyboard, mouse, or gamepad controls. Tracked
-motion-controller input remains planned.
+curved stereo headset panel. The tracked left controller can point and click in
+supported menus, including Back to Game and Save & Leave in Pause. Use the
+usual keyboard, mouse, or gamepad for gameplay.
 
 ## Controllers and multiplayer
 

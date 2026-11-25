@@ -17,6 +17,7 @@
     <PackageReference Include="Silk.NET.OpenXR.Extensions.KHR" Version="2.23.0" />
     <InternalsVisibleTo Include="VulkanStory.Render.Vulkan.Tests" />
     <InternalsVisibleTo Include="VulkanStory.Game" />
+    <InternalsVisibleTo Include="VulkanStory.Game.Tests" />
   </ItemGroup>
   <!-- Retained backend and facade. Game types stay in the integration project. -->
   <ItemGroup>
@@ -30,6 +31,7 @@
     <Compile Include="Core\VulkanContext.XrFoveation.cs" />
     <Compile Include="VulkanDevice.GodRayMask.cs" />
     <Compile Include="Vr/XrRuntime.cs" />
+    <Compile Include="Vr/XrCompositionException.cs" />
     <Compile Include="Vr/XrFramePacing.cs" />
     <Compile Include="Vr/OpenXrRuntime.cs" />
     <Compile Include="Vr/OpenXrRuntime.MenuPointer.cs" />

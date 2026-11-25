@@ -21,7 +21,7 @@ internal sealed unsafe partial class OpenXrRuntime
     private void AttachInputActions()
     {
         bool gaze = gazeExtensionEnabled && TryCreateGazeActions();
-        bool menu = SupportsScreenPanel && !terminal && !lossPending && TryCreateMenuActions();
+        bool menu = !terminal && !lossPending && TryCreateMenuActions();
         var sets = stackalloc ActionSet[2];
         uint count = 0;
         if (gaze) sets[count++] = gazeActionSet;
@@ -151,7 +151,7 @@ internal sealed unsafe partial class OpenXrRuntime
                     trigger.IsActive != 0 && float.IsFinite(trigger.CurrentState))
                     menuLeftTrigger = trigger.CurrentState;
             }
-            if (SupportsMenuProjection && menuModelAction.Handle != 0 && menuModelsDirty && !terminal && !lossPending)
+            if (menuModelAction.Handle != 0 && menuModelsDirty && !terminal && !lossPending)
                 RefreshMenuModels();
         }
         return terminal || lossPending ? null : menuAim;

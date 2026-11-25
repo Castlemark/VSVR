@@ -16,15 +16,12 @@ internal sealed class SimulatedXrRuntime : XrRuntime
     private readonly OpenXrEyeView[] eyes = [
         new(new Vector3(-0.032f, 0, 0), Quaternion.Identity, -0.907f, 0.785f, 0.8f, -0.85f),
         new(new Vector3(0.032f, 0, 0), Quaternion.Identity, -0.785f, 0.907f, 0.8f, -0.85f) ];
-    private readonly VulkanImage?[] images = new VulkanImage?[PanelImageSlot + 1];
+    private readonly VulkanImage?[] images = new VulkanImage?[2];
     private readonly (int Width, int Height)[] eyeExtents;
     private readonly bool[] copied = new bool[2];
     private long? previousBegin;
     private bool frameOpen, disposed;
     private uint gazeFrame;
-    internal override bool SupportsScreenPanel => true;
-    internal override bool SupportsMenuProjection => true;
-    internal override int AcquireScreenPanelImage() => PanelImageSlot;
     internal override (Vector3 Position, Quaternion Heading) MenuAnchor => (Vector3.Zero, Quaternion.Identity);
     internal override OpenXrEyeView MenuEye(int eye) => eyes[eye];
     internal override bool HasEyeTracking { get; } =
@@ -60,7 +57,7 @@ internal sealed class SimulatedXrRuntime : XrRuntime
         {
             for (int eye = 0; eye < images.Length; eye++)
             {
-                var (width, height) = EyeExtent(eye == PanelImageSlot ? 0 : eye);
+                var (width, height) = EyeExtent(eye);
                 ValidateEyeExtent(device, eye, (uint)width, (uint)height);
                 images[eye] = new VulkanImage(device, (uint)width, (uint)height, ColorFormat, usage, V.ImageAspectFlags.ColorBit);
             }
@@ -115,13 +112,10 @@ internal sealed class SimulatedXrRuntime : XrRuntime
         if (ShouldRender)
             FrameStatus = composedMenu
                 ? "Simulated composed stereo menu copied."
-                : ScreenPanelExtent.HasValue
-                ? stereo ? "Simulated stereo menu projection and panel copied." : "Simulated menu panel copied."
                 : stereo
                 ? "Simulated stereo scene copied."
                 : "Simulated frame ended without complete eye copies.";
         frameOpen = ShouldRender = false;
-        ScreenPanelExtent = null;
         ClearComposedMenu();
         Array.Clear(copied);
     }

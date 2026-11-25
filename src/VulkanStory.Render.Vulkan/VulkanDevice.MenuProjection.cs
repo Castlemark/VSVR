@@ -4,6 +4,7 @@ using Silk.NET.Vulkan;
 using VulkanStory.Contracts;
 using VulkanStory.Render.Vulkan.Core;
 using VulkanStory.Render.Vulkan.Graph;
+using VulkanStory.Render.Vulkan.Vr;
 
 namespace VulkanStory.Render.Vulkan;
 
@@ -47,7 +48,7 @@ public sealed unsafe partial class VulkanDevice
         Matrix4x4 matrix = MenuViewProjection(eye, anchor);
         if (menuProjectionProgram == 0) menuProjectionProgram = LinkMenuProjection();
         int program = menuProjectionProgram;
-        var formats = NativeTargetFormats(target, 1) ?? throw new InvalidOperationException("Menu targets unavailable.");
+        var formats = NativeTargetFormats(target, 1) ?? throw new XrCompositionException("Menu targets unavailable");
         int[] reads = new int[surfaces.Length];
         for (int i = 0; i < surfaces.Length; i++) reads[i] = surfaces[i].Texture;
         int opaqueLocation = GetUniformLocation(program, "opaqueTexture");
@@ -61,7 +62,7 @@ public sealed unsafe partial class VulkanDevice
                     Name = "XR/MenuProjection", FramebufferId = target, ColorSlots = 1,
                     Reads = reads, ViewportWidth = width, ViewportHeight = height,
                 }))
-                throw new InvalidOperationException("Menu pass: " + NativeDrawRefusal);
+                throw new XrCompositionException("Menu pass: " + NativeDrawRefusal);
             Span<NativeTexture> texture = stackalloc NativeTexture[1];
             foreach (var surface in surfaces)
             {
@@ -85,10 +86,10 @@ public sealed unsafe partial class VulkanDevice
                     Blend = [blend], DepthTest = !surface.Premultiplied,
                     DepthWrite = !surface.BlendVertexAlpha && !surface.Premultiplied,
                     Cull = surface.BlendVertexAlpha ? CullModeFlags.BackBit : CullModeFlags.None,
-                }, out string reason) ?? throw new InvalidOperationException("Menu pipeline: " + reason);
+                }, out string reason) ?? throw new XrCompositionException($"Menu pipeline ({formats}): {reason}");
                 texture[0] = new(pipeline.Sampler("albedo"), surface.Texture);
                 if (!DrawNativeMesh(pipeline, surface.Mesh, texture, requirePipeline: true))
-                    throw new InvalidOperationException("Menu draw: " + NativeDrawRefusal);
+                    throw new XrCompositionException("Menu draw: " + NativeDrawRefusal);
             }
         }
         finally { EndNativePass(); }
@@ -134,6 +135,6 @@ public sealed unsafe partial class VulkanDevice
             int id = LinkProgram(new ShaderProgramDefinition("xr-menu-projection", vertex, fragment, null, null));
             if (id != 0) return id;
         }
-        throw new InvalidOperationException($"Menu projection shader link failed: {GetError()}");
+        throw new XrCompositionException($"Menu projection shader link failed: {GetError()}");
     }
 }

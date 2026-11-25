@@ -57,11 +57,10 @@ multiview remains planned.
 Eye resolution comes from the runtime's recommendations and is independent of
 desktop resizing or minimization. The stock HUD and in-world dialogs appear in
 the headset. The main menu, world selection, and loading screens use a curved
-panel if the runtime supports `XR_KHR_composition_layer_cylinder`; otherwise
-they stay on the desktop. The desktop mirror remains active for menus and when
+stereo panel. The desktop mirror remains active for menus and when
 the cursor is free.
-Keyboard, mouse and ordinary controllers remain the input devices. Tracked
-motion-controller input is later work. Both RGBA and
+Keyboard, mouse and ordinary controllers remain the gameplay input devices.
+Supported VR menus also accept pointing and clicking with the tracked left controller. Both RGBA and
 BGRA sRGB runtimes are supported.
 
 FXAA remains available in VR. TAA, temporal upscaling, frame generation and

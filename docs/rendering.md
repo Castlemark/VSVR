@@ -114,15 +114,17 @@ effects need an explicit view-aware contract.
 Each stereo eye is copied after the stock HUD and in-world dialogs have been
 drawn and composited. The main menu, world selection, and loading screens render
 once at the game window's drawable resolution and fill the desktop window without
-added bars, even while the headset is in standby. The headset uses that same
-image and aspect ratio, scaling down only if needed to fit the OpenXR swapchain.
+added bars, even while the headset is in standby. The headset projects that same
+image and aspect ratio into both eye views.
 The OpenXR panel starts upright at eye height, 2 m in front of the player, and
 stays fixed in the room as the player turns. The panel is 2.5 m wide along
-the arc and requires `XR_KHR_composition_layer_cylinder`. Without that extension,
-the menu stays on the desktop.
+the arc.
 The VR main menu draws the unlit curved panel and left-controller pointer against a solid light sky blue.
-It does not initialize a world or open a save for scenery. The native cylinder
-remains the fallback when the shared stereo projection cannot be presented.
+It does not initialize a world or open a save for scenery. The shared panel composer
+draws the menu and tracked pointer over each eye's view, then copies the finished eye.
+A recoverable failure discards both eyes, cancels any held VR menu gesture, and logs
+the panel, operation and renderer reason before retrying on the next frame.
+There is no substitute XR layer; normal desktop mirroring is unchanged.
 When the OpenXR runtime supplies supported controller models, the interactive
 menu also draws them at their tracked poses and uses the runtime's visibility
 and animation for model parts, such as buttons, triggers, and thumbsticks.
@@ -143,11 +145,10 @@ Depth testing keeps the blue ray visible where it is in front of the panel.
 The beam keeps a constant width and fades toward its tip, fading over a
 shorter distance for nearby hits. A round blue dot with a dark rim marks the
 intersection. It faces the viewer and scales with headset-to-hit distance to keep its apparent size
-roughly constant. The cylinder fallback scales the marker in the XR panel copy.
-Neither marker is drawn into the desktop image.
+roughly constant. The ray and marker are not drawn into the desktop image.
 
-An active world without completed output normally submits no layer; if the
-cursor is free and only UI was drawn, that screen can instead use the binocular panel.
+An active world without completed output submits no layer unless the loading
+transition still has a retained front-end image, which is projected into both eyes.
 In gameplay the game anchors the first valid
 heading and ignores head-center translation. Valid OpenXR LOCAL-space rotations
 are applied from the first frame whose predicted display time reaches the
