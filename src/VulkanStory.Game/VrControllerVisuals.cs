@@ -9,20 +9,20 @@ using VulkanStory.Render.Vulkan.Vr;
 
 namespace VulkanStory.Game;
 
-internal sealed partial class VrMenuPanels
+internal sealed class VrControllerVisuals(VrControllerVisuals.Resources resources, Action<string> warn) : IDisposable
 {
     private readonly MenuControllerCache[] menuControllerModels = [new(), new()];
     private readonly ConditionalWeakTable<byte[], object> failedMenuControllerAssets = new();
     private VulkanDevice.MenuSurface[] menuControllerSurfaces = [];
     private readonly int[] menuBatteryTextures = new int[5];
-    private bool menuBatteryTextureFailed;
+    internal VrControllerVisuals(VulkanDevice device, Action<string> warn) : this(new VulkanResources(device), warn) { }
 
-    private ReadOnlySpan<VulkanDevice.MenuSurface> BuildMenuControllerSurfaces(
-        (Vector3 Position, Quaternion Heading)? anchor = null)
+    internal ReadOnlySpan<VulkanDevice.MenuSurface> Build(
+        (XrRuntime.XrMenuControllerModel? Left, XrRuntime.XrMenuControllerModel? Right) samples,
+        (Vector3 Position, Quaternion Heading) anchor)
     {
-        if (Device.OpenXr is not { } xr) return [];
-        var (left, right) = xr.SampleMenuControllers();
-        var (origin, heading) = anchor ?? xr.MenuAnchor;
+        var (left, right) = samples;
+        var (origin, heading) = anchor;
         var localToMenu = Quaternion.Inverse(heading);
         int count = 0;
         for (int hand = 0; hand < menuControllerModels.Length; hand++)
@@ -37,13 +37,12 @@ internal sealed partial class VrMenuPanels
                 cache.Asset = glb;
                 if (!failedMenuControllerAssets.TryGetValue(glb, out _))
                 {
-                    try { MenuControllerGlb.Upload(Device, cache, glb, sample.Value.NodeNames); }
-                    catch (Exception error)
+                    try { LoadModel(cache, glb, sample.Value.NodeNames); }
+                    catch (InvalidControllerAssetException error)
                     {
-                        ReleaseMenuControllerModel(cache);
                         cache.Asset = glb;
                         failedMenuControllerAssets.Add(glb, new());
-                        logger.Warning("OpenXR menu controller model rejected (hand {0}): {1}", hand, error.Message);
+                        warn($"OpenXR menu controller model rejected ({(hand == 0 ? "left" : "right")} hand, {glb.Length} bytes): {error.Message}");
                     }
                 }
             }
@@ -84,19 +83,32 @@ internal sealed partial class VrMenuPanels
         return menuControllerSurfaces.AsSpan(0, count);
     }
 
-    private void ReleaseMenuControllerModels()
+    private void LoadModel(MenuControllerCache cache, byte[] asset, string[] nodeNames)
+    {
+        bool complete = false;
+        try
+        {
+            MenuControllerGlb.Upload(resources, cache, asset, nodeNames);
+            complete = true;
+        }
+        finally
+        {
+            if (!complete) ReleaseMenuControllerModel(cache);
+        }
+    }
+
+    public void Dispose()
     {
         foreach (var cache in menuControllerModels) ReleaseMenuControllerModel(cache);
         foreach (int texture in menuBatteryTextures)
-            if (texture != 0) Device.DeleteTexture(texture);
+            if (texture != 0) resources.DeleteTexture(texture);
         Array.Clear(menuBatteryTextures);
         menuControllerSurfaces = [];
     }
 
-    private unsafe int GetMenuBatteryTexture(int lit)
+    private int GetMenuBatteryTexture(int lit)
     {
         if (menuBatteryTextures[lit] != 0) return menuBatteryTextures[lit];
-        if (menuBatteryTextureFailed) return 0;
         // Keep the same UV centers and radius, with finer sampling around each edge.
         const int scale = 4;
         const int size = 128 * scale, spacing = 12 * scale, radius = 15;
@@ -115,28 +127,22 @@ internal sealed partial class VrMenuPanels
                         (rgba[i], rgba[i + 1], rgba[i + 2], rgba[i + 3]) = ((byte)red, (byte)green, (byte)blue, 255);
                     }
         }
-        int texture = 0;
+        int texture = resources.CreateTexture(size, size);
         try
         {
-            texture = Device.CreateTexture2D(size, size, TextureInternalFormat.Rgba8, TexturePixelFormat.Rgba,
-                nint.Zero, generateMipmaps: false);
-            fixed (byte* pixels = rgba)
-                Device.UploadTexture2D(texture, 0, 0, 0, size, size, TexturePixelFormat.Rgba, (nint)pixels);
+            resources.UploadTexture(texture, size, size, rgba);
             return menuBatteryTextures[lit] = texture;
         }
-        catch (Exception error)
+        finally
         {
-            if (texture != 0) Device.DeleteTexture(texture);
-            menuBatteryTextureFailed = true;
-            logger.Warning("OpenXR menu controller battery graphic unavailable: {0}", error.Message);
-            return 0;
+            if (menuBatteryTextures[lit] == 0) resources.DeleteTexture(texture);
         }
     }
 
     private void ReleaseMenuControllerModel(MenuControllerCache cache)
     {
-        foreach (var part in cache.Parts) Device.DeleteMesh(part.Surface.Mesh);
-        foreach (int texture in cache.Textures) Device.DeleteTexture(texture);
+        foreach (var part in cache.Parts) resources.DeleteMesh(part.Surface.Mesh);
+        foreach (int texture in cache.Textures) resources.DeleteTexture(texture);
         cache.Parts.Clear();
         cache.Nodes.Clear();
         cache.NodeTransforms = [];
@@ -171,9 +177,38 @@ internal sealed partial class VrMenuPanels
     private static bool IsFiniteMenuControllerPosition(Vector3 v) =>
         float.IsFinite(v.X) && float.IsFinite(v.Y) && float.IsFinite(v.Z);
 
+    internal interface Resources
+    {
+        int CreateMesh(MeshUploadData data);
+        void UploadMesh(int mesh, MeshUploadData data);
+        void DeleteMesh(int mesh);
+        int CreateTexture(int width, int height);
+        void UploadTexture(int texture, int width, int height, byte[] rgba);
+        void DeleteTexture(int texture);
+    }
+
+    private sealed class VulkanResources(VulkanDevice device) : Resources
+    {
+        public int CreateMesh(MeshUploadData data) => device.CreateEmptyMesh(
+            data.VerticesCount * 3 * sizeof(float), 0, data.VerticesCount * 2 * sizeof(float), data.VerticesCount * 4,
+            0, data.IndicesCount * sizeof(int), null, null, null, null, data.mode, staticDraw: true, ssbo: false);
+        public void UploadMesh(int mesh, MeshUploadData data) => device.UpdateMesh(mesh, data);
+        public void DeleteMesh(int mesh) => device.DeleteMesh(mesh);
+        public int CreateTexture(int width, int height) => device.CreateTexture2D(width, height,
+            TextureInternalFormat.Rgba8, TexturePixelFormat.Rgba, nint.Zero, generateMipmaps: false);
+        public unsafe void UploadTexture(int texture, int width, int height, byte[] rgba)
+        {
+            fixed (byte* source = rgba)
+                device.UploadTexture2D(texture, 0, 0, 0, width, height, TexturePixelFormat.Rgba, (nint)source);
+        }
+        public void DeleteTexture(int texture) => device.DeleteTexture(texture);
+    }
+
+    private sealed class InvalidControllerAssetException(string reason) : Exception(reason);
+
     // Narrow glTF 2.0 subset for runtime assets: one embedded buffer, rigid triangle lists,
     // and unlit base color. All traversal/expansion limits apply per hand.
-    private sealed class MenuControllerGlb(VulkanDevice device, MenuControllerCache cache, JsonElement root,
+    private sealed class MenuControllerGlb(Resources resources, MenuControllerCache cache, MenuControllerGlb.GlbJson root,
         ReadOnlyMemory<byte> binary, string[] runtimeNodeNames)
     {
         private const int MaxGlbBytes = 16 * 1024 * 1024, MaxJsonBytes = 2 * 1024 * 1024;
@@ -182,7 +217,7 @@ internal sealed partial class VrMenuPanels
         private readonly Dictionary<(int Image, int MinAlpha), int> textures = [];
         private int vertices, indices, textureBytes, encodedTextureBytes;
 
-        public static void Upload(VulkanDevice device, MenuControllerCache cache, byte[] glb, string[] runtimeNodeNames)
+        public static void Upload(Resources resources, MenuControllerCache cache, byte[] glb, string[] runtimeNodeNames)
         {
             if (glb.Length is < 28 or > MaxGlbBytes || U32(glb, 0) != 0x46546C67 ||
                 U32(glb, 4) != 2 || U32(glb, 8) != glb.Length)
@@ -199,8 +234,8 @@ internal sealed partial class VrMenuPanels
                 if (kind is 0x4E4F534A or 0x004E4942) throw Invalid("Duplicate GLB chunk.");
             }
 
-            using var document = JsonDocument.Parse(json);
-            var root = document.RootElement;
+            using var document = ParseJson(json);
+            var root = new GlbJson(document.RootElement);
             if (root.GetProperty("asset").GetProperty("version").GetString() != "2.0" ||
                 (root.TryGetProperty("extensionsRequired", out var extensions) && extensions.GetArrayLength() > 0))
                 throw Invalid("Unsupported glTF version or required extension.");
@@ -210,7 +245,7 @@ internal sealed partial class VrMenuPanels
             int byteLength = buffers[0].GetProperty("byteLength").GetInt32();
             if (byteLength <= 0 || byteLength > bin.Length || bin.Length - byteLength > 3)
                 throw Invalid("Invalid GLB buffer length.");
-            new MenuControllerGlb(device, cache, root, bin[..byteLength], runtimeNodeNames).UploadScene();
+            new MenuControllerGlb(resources, cache, root, bin[..byteLength], runtimeNodeNames).UploadScene();
         }
 
         private void UploadScene()
@@ -268,7 +303,7 @@ internal sealed partial class VrMenuPanels
             }
         }
 
-        private void UploadPrimitive(JsonElement primitive, Matrix4x4 rest, int nodeIndex, int visibilityNode)
+        private void UploadPrimitive(GlbJson primitive, Matrix4x4 rest, int nodeIndex, int visibilityNode)
         {
             if (cache.Parts.Count >= MaxParts || Int(primitive, "mode", 4) != 4 ||
                 primitive.TryGetProperty("targets", out _))
@@ -331,14 +366,12 @@ internal sealed partial class VrMenuPanels
                 VerticesCount = pos.Count, IndicesCount = indexCount, xyz = xyz, Uv = uv, Rgba = rgba, Indices = triangles,
             };
             // Record ownership before uploading so the caller can roll back a partial model.
-            int mesh = device.CreateEmptyMesh(xyz.Length * sizeof(float), 0, uv.Length * sizeof(float), rgba.Length,
-                0, triangles.Length * sizeof(int),
-                null, null, null, null, upload.mode, staticDraw: true, ssbo: false);
+            int mesh = resources.CreateMesh(upload);
             cache.Parts.Add((new(mesh, texture, Opaque: minAlpha == 0), nodeIndex, visibilityNode));
-            device.UpdateMesh(mesh, upload);
+            resources.UploadMesh(mesh, upload);
         }
 
-        private ((byte R, byte G, byte B, byte A) Color, int Image, int TexCoord, int MinAlpha) Material(JsonElement primitive)
+        private ((byte R, byte G, byte B, byte A) Color, int Image, int TexCoord, int MinAlpha) Material(GlbJson primitive)
         {
             Span<float> factor = stackalloc float[4];
             factor.Fill(1);
@@ -417,11 +450,9 @@ internal sealed partial class VrMenuPanels
             if (minAlpha != 0)
                 for (int i = 3; i < pixels.Length; i += 4)
                     pixels[i] = pixels[i] >= minAlpha ? (byte)255 : (byte)0;
-            texture = device.CreateTexture2D(width, height, TextureInternalFormat.Rgba8, TexturePixelFormat.Rgba,
-                nint.Zero, generateMipmaps: false);
+            texture = resources.CreateTexture(width, height);
             cache.Textures.Add(texture);
-            fixed (byte* source = pixels)
-                device.UploadTexture2D(texture, 0, 0, 0, width, height, TexturePixelFormat.Rgba, (nint)source);
+            resources.UploadTexture(texture, width, height, pixels);
             textures.Add((image, minAlpha), texture);
             return texture;
         }
@@ -477,7 +508,7 @@ internal sealed partial class VrMenuPanels
             };
         }
 
-        private static Matrix4x4 NodeTransform(JsonElement node)
+        private static Matrix4x4 NodeTransform(GlbJson node)
         {
             Span<float> m = stackalloc float[16];
             if (node.TryGetProperty("matrix", out var matrix))
@@ -514,13 +545,13 @@ internal sealed partial class VrMenuPanels
                 Matrix4x4.CreateTranslation(translation);
         }
 
-        private JsonElement Get(string table, int index) => At(root.GetProperty(table), index);
-        private static JsonElement At(JsonElement array, int index) => (uint)index < array.GetArrayLength()
+        private GlbJson Get(string table, int index) => At(root.GetProperty(table), index);
+        private static GlbJson At(GlbJson array, int index) => (uint)index < array.GetArrayLength()
             ? array[index] : throw Invalid("Controller glTF index outside array.");
-        private static int Int(JsonElement item, string property, int fallback) =>
+        private static int Int(GlbJson item, string property, int fallback) =>
             item.TryGetProperty(property, out var value) ? value.GetInt32() : fallback;
 
-        private static void Floats(JsonElement array, Span<float> values)
+        private static void Floats(GlbJson array, Span<float> values)
         {
             if (array.GetArrayLength() != values.Length) throw Invalid("Invalid controller glTF vector length.");
             int i = 0;
@@ -548,6 +579,65 @@ internal sealed partial class VrMenuPanels
         private static uint U32(ReadOnlySpan<byte> value, int offset) => BinaryPrimitives.ReadUInt32LittleEndian(value[offset..]);
         private static float F32(ReadOnlySpan<byte> value) => BinaryPrimitives.ReadSingleLittleEndian(value);
         private static byte ColorByte(float value) => (byte)MathF.Round(value * 255);
-        private static InvalidDataException Invalid(string message) => new(message);
+        private static InvalidControllerAssetException Invalid(string message) => new(message);
+
+        private static JsonDocument ParseJson(ReadOnlyMemory<byte> bytes)
+        {
+            try { return JsonDocument.Parse(bytes); }
+            catch (JsonException error)
+            {
+                throw Invalid($"Malformed GLB JSON at line {error.LineNumber}, byte {error.BytePositionInLine}.");
+            }
+        }
+
+        public readonly record struct GlbJson(JsonElement Element)
+        {
+            public bool TryGetProperty(string name, out GlbJson value)
+            {
+                Require(JsonValueKind.Object);
+                bool found = Element.TryGetProperty(name, out var property);
+                value = new(property);
+                return found;
+            }
+            public GlbJson GetProperty(string name) => TryGetProperty(name, out var value)
+                ? value : throw Invalid($"Missing controller glTF property '{name}'.");
+            public int GetArrayLength()
+            {
+                Require(JsonValueKind.Array);
+                return Element.GetArrayLength();
+            }
+            public GlbJson this[int index] => new(Element[index]);
+            public IEnumerable<GlbJson> EnumerateArray()
+            {
+                Require(JsonValueKind.Array);
+                foreach (var value in Element.EnumerateArray()) yield return new(value);
+            }
+            public string? GetString()
+            {
+                if (Element.ValueKind == JsonValueKind.Null) return null;
+                Require(JsonValueKind.String);
+                return Element.GetString();
+            }
+            public bool GetBoolean() => Element.ValueKind switch
+            {
+                JsonValueKind.True => true,
+                JsonValueKind.False => false,
+                _ => throw Invalid("Expected a controller glTF boolean."),
+            };
+            public int GetInt32()
+            {
+                Require(JsonValueKind.Number);
+                return Element.TryGetInt32(out int value) ? value : throw Invalid("Invalid controller glTF integer.");
+            }
+            public float GetSingle()
+            {
+                Require(JsonValueKind.Number);
+                return Element.TryGetSingle(out float value) ? value : throw Invalid("Invalid controller glTF number.");
+            }
+            private void Require(JsonValueKind kind)
+            {
+                if (Element.ValueKind != kind) throw Invalid($"Expected controller glTF {kind}; found {Element.ValueKind}.");
+            }
+        }
     }
 }

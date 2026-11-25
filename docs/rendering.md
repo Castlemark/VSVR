@@ -131,6 +131,10 @@ and animation for model parts, such as buttons, triggers, and thumbsticks.
 The motion is visual only and does not change menu input. Missing assets or
 tracking leave the panel and pointer usable.
 Models are loaded from the runtime, not shipped.
+Main Menu and Pause share the controller asset cache and GPU resource lifetime.
+An invalid or unsupported asset is logged once and hides only that model; a
+replacement can still load. Partial uploads are released, and renderer faults
+surface separately from asset rejection.
 Pointer input and controller visuals request separate samples. A menu can show
 tracked controllers without enabling the pointer. The requests share one menu
 action sync per frame; gaze sampling for foveation keeps its existing timing.

@@ -13,7 +13,7 @@ internal sealed partial class VrMenuPanels : IDisposable
     private readonly VulkanDevice Device;
     private readonly GameGraphicsAdapter graphics;
     private readonly GameInputBridge input;
-    private readonly ILogger logger;
+    private readonly VrControllerVisuals controllerVisuals;
     private readonly VrMenuPanelCatalog catalog;
     private readonly VrPanelComposer composer;
     private readonly VulkanDevice.MenuSurface[] pointerSurfaces = new VulkanDevice.MenuSurface[2];
@@ -26,7 +26,7 @@ internal sealed partial class VrMenuPanels : IDisposable
         Device = device;
         this.graphics = graphics;
         this.input = input;
-        this.logger = logger;
+        controllerVisuals = new(device, message => logger.Warning(message));
         this.catalog = catalog;
         composer = new(message => logger.Error(message), device);
         worldButtonFilter = CanPressWorldButton;
@@ -44,7 +44,7 @@ internal sealed partial class VrMenuPanels : IDisposable
         VulkanDevice.MenuSurface panel = new(GetMesh(ref mesh, geometry), texture, geometry.PanelTransform,
             Opaque: !overlay, Premultiplied: overlay);
         if (!interactive) return new(geometry.Anchor, panel, [], []);
-        var controllers = BuildMenuControllerSurfaces(geometry.Anchor);
+        var controllers = controllerVisuals.Build(Xr.SampleMenuControllers(), geometry.Anchor);
         var head = (Xr.MenuEye(0).Position + Xr.MenuEye(1).Position) * .5f;
         int pointers = BuildMenuPointerSurfaces(pointerSurfaces, geometry, geometry.ToLocal(head));
         return new(geometry.Anchor, panel, controllers, pointerSurfaces.AsSpan(0, pointers));
@@ -106,7 +106,7 @@ internal sealed partial class VrMenuPanels : IDisposable
 
     public void Dispose()
     {
-        ReleaseMenuControllerModels();
+        controllerVisuals.Dispose();
         if (frontEndMesh.Mesh != 0) Device.DeleteMesh(frontEndMesh.Mesh);
         if (worldMesh.Mesh != 0) Device.DeleteMesh(worldMesh.Mesh);
         if (menuPointerMesh != 0) Device.DeleteMesh(menuPointerMesh);
