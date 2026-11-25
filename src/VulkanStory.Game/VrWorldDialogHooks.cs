@@ -9,25 +9,37 @@ namespace VulkanStory.Game;
 
 internal static class VrWorldDialogHooks
 {
-    private static readonly MethodInfo Render = AccessTools.Method(typeof(GuiManager), nameof(GuiManager.OnRenderFrameGUI));
-    private static readonly MethodInfo FinalizeFrame = AccessTools.Method(typeof(GuiManager), nameof(GuiManager.OnFinalizeFrame));
-    private static readonly MethodInfo Closed = AccessTools.Method(typeof(GuiManager), "OnGuiClosed");
-    private static readonly MethodInfo ComposerWheel = AccessTools.Method(typeof(GuiComposer), nameof(GuiComposer.OnMouseWheel));
-    private static readonly (MethodInfo Target, string StockCall, string Replacement)[] Dispatches =
+    private static readonly MethodInfo Render = Declared<GuiManager>(nameof(GuiManager.OnRenderFrameGUI), typeof(void), typeof(float));
+    private static readonly MethodInfo FinalizeFrame = Declared<GuiManager>(nameof(GuiManager.OnFinalizeFrame), typeof(void), typeof(float));
+    private static readonly MethodInfo Closed = Declared<GuiManager>("OnGuiClosed", typeof(void), typeof(GuiDialog));
+    private static readonly MethodInfo ComposerWheel = Declared<GuiComposer>(nameof(GuiComposer.OnMouseWheel), typeof(void), typeof(MouseWheelEventArgs));
+    private static readonly MethodInfo ElementWheel = Declared<GuiElement>(nameof(GuiElement.OnMouseWheel),
+        typeof(void), typeof(ICoreClientAPI), typeof(MouseWheelEventArgs));
+    private static readonly MethodInfo ElementHit = Declared<GuiElement>(nameof(GuiElement.IsPositionInside),
+        typeof(bool), typeof(int), typeof(int));
+    private static readonly MethodInfo Receives = Declared<GuiDialog>(nameof(GuiDialog.ShouldReceiveMouseEvents), typeof(bool));
+    private static readonly (MethodInfo Target, MethodInfo StockCall, string Replacement)[] Dispatches =
     [
-        (Render, nameof(GuiDialog.OnRenderGUI), nameof(RenderDialog)),
-        (FinalizeFrame, nameof(GuiDialog.OnFinalizeFrame), nameof(FinalizeDialog)),
-        (AccessTools.Method(typeof(GuiManager), nameof(GuiManager.OnMouseMove)), nameof(GuiDialog.ShouldReceiveMouseEvents), nameof(ReceivesMouse)),
-        (AccessTools.Method(typeof(GuiManager), nameof(GuiManager.OnMouseDown)), nameof(GuiDialog.ShouldReceiveMouseEvents), nameof(ReceivesMouse)),
-        (AccessTools.Method(typeof(GuiManager), nameof(GuiManager.OnMouseUp)), nameof(GuiDialog.ShouldReceiveMouseEvents), nameof(ReceivesMouse))
+        (Render, Declared<GuiDialog>(nameof(GuiDialog.OnRenderGUI), typeof(void), typeof(float)), nameof(RenderDialog)),
+        (FinalizeFrame, Declared<GuiDialog>(nameof(GuiDialog.OnFinalizeFrame), typeof(void), typeof(float)), nameof(FinalizeDialog)),
+        (Declared<GuiManager>(nameof(GuiManager.OnMouseMove), typeof(void), typeof(MouseEvent)), Receives, nameof(ReceivesMouse)),
+        (Declared<GuiManager>(nameof(GuiManager.OnMouseDown), typeof(void), typeof(MouseEvent)), Receives, nameof(ReceivesMouse)),
+        (Declared<GuiManager>(nameof(GuiManager.OnMouseUp), typeof(void), typeof(MouseEvent)), Receives, nameof(ReceivesMouse))
     ];
+
+    internal static IEnumerable<MethodInfo> ProfileTargets =>
+        Dispatches.Select(binding => binding.Target).Append(Closed).Append(ComposerWheel);
+
+    private static MethodInfo Declared<T>(string name, Type returns, params Type[] parameters) =>
+        AccessTools.DeclaredMethod(typeof(T), name, parameters) is { IsStatic: false, ContainsGenericParameters: false } method &&
+        method.ReturnType == returns && method.GetMethodBody() != null ? method :
+        throw new MissingMethodException(typeof(T).FullName, name);
 
     internal static void Validate()
     {
         foreach (var (target, _, _) in Dispatches)
             _ = ReplaceDispatch(PatchProcessor.GetOriginalInstructions(target), target);
         _ = ScopeComposerWheel(PatchProcessor.GetOriginalInstructions(ComposerWheel));
-        if (Closed?.GetMethodBody() == null) throw new InvalidOperationException("Stock GUI close dispatch changed.");
     }
 
     internal static void Install(Harmony harmony)
@@ -44,11 +56,10 @@ internal static class VrWorldDialogHooks
     private static IEnumerable<CodeInstruction> ReplaceDispatch(IEnumerable<CodeInstruction> instructions, MethodBase original)
     {
         var binding = Dispatches.Single(entry => entry.Target == original);
-        var call = AccessTools.Method(typeof(GuiDialog), binding.StockCall);
         var replacement = AccessTools.Method(typeof(VrWorldDialogHooks), binding.Replacement);
         var body = instructions.ToList();
-        var dispatch = body.SingleOrDefault(instruction => instruction.Calls(call)) ??
-            throw new InvalidOperationException($"Missing stock GUI dispatch: {original.Name} → {binding.StockCall}.");
+        var dispatch = body.SingleOrDefault(instruction => instruction.Calls(binding.StockCall)) ??
+            throw new InvalidOperationException($"Missing stock GUI dispatch: {original.Name} → {binding.StockCall.Name}.");
         dispatch.opcode = OpCodes.Call;
         dispatch.operand = replacement;
         return body;
@@ -58,12 +69,18 @@ internal static class VrWorldDialogHooks
 
     private static IEnumerable<CodeInstruction> ScopeComposerWheel(IEnumerable<CodeInstruction> instructions)
     {
-        var call = AccessTools.Method(typeof(GuiElement), nameof(GuiElement.OnMouseWheel));
         var body = instructions.ToList();
-        var dispatches = body.Where(instruction => instruction.Calls(call)).ToArray();
-        if (dispatches.Length != 2) throw new InvalidOperationException("Stock composer wheel dispatch changed.");
-        dispatches[1].opcode = OpCodes.Call;
-        dispatches[1].operand = AccessTools.Method(typeof(MenuGuiPointer), nameof(MenuGuiPointer.WheelFallback));
+        int[] calls = Enumerable.Range(0, body.Count).Where(i => body[i].Calls(ElementWheel)).ToArray();
+        if (calls.Length != 2 || calls[0] < 6 || !body[calls[0] - 6].Calls(ElementHit) ||
+            body[calls[0] - 5].opcode != OpCodes.Brfalse_S ||
+            calls[1] < 5 || body[calls[1] - 5].opcode != OpCodes.Ldloca_S ||
+            body[calls[1] - 4].operand is not MethodInfo { Name: "get_Current" } current ||
+            current.ReturnType != typeof(GuiElement) ||
+            !calls.All(i => body[i].opcode == OpCodes.Callvirt))
+            throw new InvalidOperationException("Stock composer wheel hit and fallback dispatch changed.");
+        var fallback = body[calls[1]];
+        fallback.opcode = OpCodes.Call;
+        fallback.operand = AccessTools.Method(typeof(MenuGuiPointer), nameof(MenuGuiPointer.WheelFallback));
         return body;
     }
 
@@ -85,8 +102,8 @@ internal static class VrWorldDialogHooks
 
     private static void FinalizeDialog(GuiDialog dialog, float delta)
     {
-        if (Session is { OpenXrEye: >= 0, WorldGuiClient: { } client } session && session.MenuPanels.IsWorldDialog(dialog))
-            VrDialogWorkspace.WithCanvas(client, () => dialog.OnFinalizeFrame(delta));
+        if (Session is { OpenXrEye: >= 0, WorldGuiClient: { } client } session)
+            session.MenuPanels.FinalizeWorldDialog(client, dialog, delta);
         else dialog.OnFinalizeFrame(delta);
     }
 

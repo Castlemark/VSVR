@@ -48,10 +48,18 @@ internal sealed partial class GameInputBridge
         }
         // A newly opened dialog can block the old targets before its logical layout
         // has been captured. Wait for that layout rather than clicking through it.
-        if (target.World is { } pending && (pending.Workspace.Geometry == null || pending.HasUncapturedDialog()))
+        if (target.World is { } pending)
         {
-            EndMenuPointer();
-            return null;
+            if (pending.Workspace.RemoveIneligibleDialogs())
+            {
+                CancelMenuPress();
+                MoveMenuHover(null);
+            }
+            if (pending.Workspace.Geometry == null || pending.HasUncapturedDialog())
+            {
+                EndMenuPointer();
+                return null;
+            }
         }
         if (aim is not { } pose || menuXrFocused == false)
         {
@@ -104,7 +112,7 @@ internal sealed partial class GameInputBridge
             var (x, y) = MenuGuiPointer.RasterPoint(canvasUv, panel.Extent);
             worldPoint = (x, y);
             // Section bounds place the visual marker; stock dispatch owns input hits.
-            if (!world.Workspace.HitSections(x, y)) hit = null;
+            if (!world.Workspace.HitSections(x, y, world.ModalDialog)) hit = null;
         }
         lastPanelHit = hit?.Position;
         int scrollStep = target.World != null ? SampleScroll(scroll, hit.HasValue, delta) : 0;
@@ -135,7 +143,10 @@ internal sealed partial class GameInputBridge
 
         if (target.World is { } worldTarget)
         {
-            MoveMenuHover(worldPoint);
+            // Stock drags can derive movement from absolute coordinates. Keep
+            // their last position on a canvas miss; only button events use the
+            // outside point, so a deliberate outside press still reaches stock.
+            if (worldPoint.HasValue || !PointerPressed) MoveMenuHover(worldPoint);
             var (x, y) = worldPoint ?? (-1, -1);
             if (release && menuTarget == target) Release(x, y, cancel: worldTarget.HasUncapturedDialog());
             // Some stock controls (e.g. Map drag) end their gesture on any
@@ -183,6 +194,8 @@ internal sealed partial class GameInputBridge
     {
         if (menuTarget == null) return;
         if (PointerPressed) CancelMenuPress();
+        scrollArmed = false;
+        scrollDirection = 0;
         MoveMenuHover(null);
         traditionalCursor = true;
         takeoverHit = lastPanelHit ?? takeoverHit;
@@ -198,7 +211,7 @@ internal sealed partial class GameInputBridge
         if (point == pointerHover || menuTarget is not { } target) return;
         var previous = pointerHover;
         pointerHover = point;
-        int x = point?.X ?? (PointerPressed ? previous?.X ?? -1 : -1);
+        int x = point?.X ?? -1;
         int y = point?.Y ?? -1;
         int dx = point.HasValue && previous.HasValue ? x - previous.Value.X : 0;
         int dy = point.HasValue && previous.HasValue ? y - previous.Value.Y : 0;

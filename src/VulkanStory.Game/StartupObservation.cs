@@ -32,9 +32,11 @@ public static class StartupObservation
                 OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal))
                 throw new InvalidOperationException("Game assembly was loaded from an unexpected location.");
 
+            string gameHash;
             using (FileStream file = File.OpenRead(game.Location))
-                StartupIlProfile.VerifyProfile1227(StartupIlInventory.CaptureProfile1227(game),
-                    Convert.ToHexString(SHA256.HashData(file)));
+                gameHash = Convert.ToHexString(SHA256.HashData(file));
+            StartupIlProfile.VerifyProfile1227(StartupIlInventory.CaptureProfile1227(game), gameHash);
+            StartupIlProfile.VerifyWorldGui1227(StartupIlInventory.CaptureWorldGui1227(), gameHash);
 
             // Bind everything before modifying any method. Never accept a parameter-count-only match.
             foreach (StartupTarget target in StartupTargets.Profile1227)

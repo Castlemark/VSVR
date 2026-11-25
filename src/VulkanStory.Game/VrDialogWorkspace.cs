@@ -28,10 +28,10 @@ internal sealed class VrDialogWorkspace
 
     internal bool Contains(GuiDialog dialog) => dialogs.Contains(dialog) && Includes(dialog);
 
-    internal bool HitSections(int x, int y)
+    internal bool HitSections(int x, int y, GuiDialog? modal = null)
     {
         foreach (GuiDialog dialog in dialogs)
-            if (Includes(dialog))
+            if ((modal == null || ReferenceEquals(dialog, modal)) && Includes(dialog))
                 foreach (GuiComposer section in dialog.Composers.Values)
                     if (section is { Composed: true, Enabled: true } && section.Bounds.PointInside(x, y))
                         return true;
@@ -86,6 +86,13 @@ internal sealed class VrDialogWorkspace
     }
 
     internal bool InReferenceSpace(Quaternion rotation) => Geometry != null && referenceRotation == rotation;
+
+    internal bool RemoveIneligibleDialogs()
+    {
+        if (dialogs.RemoveWhere(dialog => !Includes(dialog)) == 0) return false;
+        if (dialogs.Count == 0) Geometry = null;
+        return true;
+    }
 
     internal bool Close(GuiDialog dialog)
     {

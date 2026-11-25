@@ -59,6 +59,18 @@ public static class StartupIlInventory
         return result;
     }
 
+    /// <summary>Reads the exact original stock Dialog Workspace hook targets.</summary>
+    public static IReadOnlyList<StartupMethodInventory> CaptureWorldGui1227() =>
+        VrWorldDialogHooks.ProfileTargets.Select(method =>
+        {
+            Type type = method.DeclaringType!;
+            byte[] il = method.GetMethodBody()!.GetILAsByteArray()!;
+            return new StartupMethodInventory("gui." + type.Name + "." + method.Name,
+                type.FullName + "." + method.Name + "(" +
+                string.Join(",", method.GetParameters().Select(parameter => parameter.ParameterType.FullName)) + ")",
+                il.Length, Scan(method, il));
+        }).ToArray();
+
     internal static IReadOnlyList<StartupIlUse> Scan(MethodBase method)
     {
         byte[] il = method.GetMethodBody()?.GetILAsByteArray() ??

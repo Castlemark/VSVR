@@ -66,7 +66,7 @@ Other source trees:
 | `sdk/rescaleframe/runtime/vulkan` | ReScaleFrame-owned C/C++ provider bridges and guarded SDK corrections; existing native ABI names are retained during migration |
 | `shaders/native` | Maintained GLSL corpus for native (non-translated) pipelines |
 | `tools/VulkanStory.Shaders.Compiler` | Compiles `shaders/native` to SPIR-V plus `shaders.manifest.json`, packed into `shaders-vk.pak` |
-| `tools/VulkanStory.GameProfile` | Verifies an installation against the startup IL profile and writes an operand inventory |
+| `tools/VulkanStory.GameProfile` | Verifies an installation against the startup and Dialog Workspace IL profiles and writes an operand inventory |
 | `tools/VulkanStory.Preflight` | Standalone Vulkan/SDL device, surface and swapchain preflights |
 | `tools/VulkanStory.PerformanceHarness` | External EventPipe collector and offline per-thread flame graph, allocation and frame/system timing reports |
 | `profiles/` | Supported game profiles: file hashes per platform and the startup IL profile |

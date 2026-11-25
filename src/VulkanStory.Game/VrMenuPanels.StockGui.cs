@@ -113,8 +113,7 @@ internal sealed partial class VrMenuPanels
             else graphics.BeginWorldDialogCapture();
             try
             {
-                MenuGuiPointer.RenderWithPointer(menuRay, VrDialogWorkspace.Extent,
-                    () => VrDialogWorkspace.RenderOnCanvas(client, item, dt));
+                WithWorldPointer(client, item, () => VrDialogWorkspace.RenderOnCanvas(client, item, dt));
                 workspace.Capture(item, Xr.MenuEye(0), Xr.MenuEye(1), Xr.LocalToAnchorRotation);
                 capturedWorkspace = true;
             }
@@ -127,7 +126,17 @@ internal sealed partial class VrMenuPanels
             }
         });
 
-    internal bool IsWorldDialog(GuiDialog dialog) => workspace.Contains(dialog);
+    internal void FinalizeWorldDialog(ClientMain client, GuiDialog dialog, float delta)
+    {
+        if (workspace.Contains(dialog))
+            WithWorldPointer(client, dialog,
+                () => VrDialogWorkspace.WithCanvas(client, () => dialog.OnFinalizeFrame(delta)));
+        else dialog.OnFinalizeFrame(delta);
+    }
+
+    private void WithWorldPointer(ClientMain client, GuiDialog dialog, Action render) =>
+        MenuGuiPointer.RenderWithPointer(menuRay, VrDialogWorkspace.Extent, render, client,
+            blocked: MenuGuiPointer.WorldTarget.Modal(client) is { } modal && !ReferenceEquals(dialog, modal));
 
     internal void CloseDialog(GuiDialog dialog)
     {

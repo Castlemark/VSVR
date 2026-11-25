@@ -11,6 +11,7 @@
     <EmbeddedResource Include="../../shaders/native/include/quad.glsl" LogicalName="VulkanStory.Game.Shaders.vulkanstory-quad.ash" />
     <EmbeddedResource Include="../../profiles/vs-1.22.7-startup-il.json" LogicalName="VulkanStory.Game.Profiles.Startup1227.json" />
     <EmbeddedResource Include="../../profiles/vs-1.22.7-startup-il-serpih.json" LogicalName="VulkanStory.Game.Profiles.Startup1227Serpih.json" />
+    <EmbeddedResource Include="../../profiles/vs-1.22.7-world-gui-il.json" LogicalName="VulkanStory.Game.Profiles.WorldGui1227.json" />
     <EmbeddedResource Include="Shaders/*.vsh;Shaders/*.fsh;Shaders/*.ash" LogicalName="VulkanStory.Game.Shaders.%(Filename)%(Extension)" />
     <EmbeddedResource Include="Assets/PromptFont/promptfont.ttf;Assets/PromptFont/glyphs.json" LogicalName="VulkanStory.Game.PromptFont.%(Filename)%(Extension)" />
     <EmbeddedResource Include="../VulkanStory.Mod/modinfo.json" LogicalName="VulkanStory.Game.ModInfo.json" />

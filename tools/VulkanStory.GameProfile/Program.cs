@@ -44,6 +44,8 @@ try
     Assembly game = AssemblyLoadContext.Default.LoadFromAssemblyPath(gameAssemblyPath);
     IReadOnlyList<StartupMethodInventory> methods = StartupIlInventory.CaptureProfile1227(game);
     StartupIlProfile.VerifyProfile1227(methods, gameAssemblySha256);
+    IReadOnlyList<StartupMethodInventory> worldGui = StartupIlInventory.CaptureWorldGui1227();
+    StartupIlProfile.VerifyWorldGui1227(worldGui, gameAssemblySha256);
     GamePlatformBindingProfile.Validate1227();
 
     var performance = new List<object>();
@@ -62,10 +64,11 @@ try
         profileId,
         gameAssemblySha256,
         methods,
+        worldGui,
         performance,
     }, new JsonSerializerOptions { WriteIndented = true }));
 
-    foreach (StartupMethodInventory method in methods)
+    foreach (StartupMethodInventory method in methods.Concat(worldGui))
     {
         int windowUses = method.Uses.Count(use =>
             use.Member.Contains("Window", StringComparison.Ordinal) ||

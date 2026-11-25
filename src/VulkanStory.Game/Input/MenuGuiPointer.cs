@@ -14,6 +14,7 @@ internal static class MenuGuiPointer
 {
     [ThreadStatic] private static (int X, int Y, bool Cancel)? sample;
     [ThreadStatic] private static VrDialogWorkspace? activeWorkspace;
+    [ThreadStatic] private static GuiDialog? activeModal;
     [ThreadStatic] private static WorldGesture? worldGesture;
     [ThreadStatic] private static bool worldDown;
     [ThreadStatic] private static MouseWheelEventArgs? worldWheel;
@@ -31,6 +32,7 @@ internal static class MenuGuiPointer
     internal static bool ReceivesWorldMouse(GuiDialog dialog)
     {
         if (activeWorkspace is not { } workspace) return dialog.ShouldReceiveMouseEvents();
+        if (activeModal != null && !ReferenceEquals(activeModal, dialog)) return false;
         if (worldDown && worldGesture is { Cancelled: true }) return false;
         if (!workspace.Contains(dialog))
             return worldDown && dialog is HudDropItem && dialog.ShouldReceiveMouseEvents();
@@ -41,12 +43,12 @@ internal static class MenuGuiPointer
 
     internal sealed class WorldGesture(WorldTarget target, EnumMouseButton button)
     {
-        private readonly List<GuiDialog> pendingRelease = [];
+        private readonly Dictionary<GuiDialog, GuiComposer[]> pendingRelease = new(ReferenceEqualityComparer.Instance);
         private bool dispatchingDown;
         internal bool Cancelled { get; private set; }
         internal EnumMouseButton Button => button;
 
-        internal void ReceivedDown(GuiDialog dialog) => pendingRelease.Add(dialog);
+        internal void ReceivedDown(GuiDialog dialog) => pendingRelease.TryAdd(dialog, dialog.Composers.Values.ToArray());
         internal void ReceivedUp(GuiDialog dialog) => pendingRelease.Remove(dialog);
 
         internal void Press(int x, int y)
@@ -75,7 +77,7 @@ internal static class MenuGuiPointer
         {
             // A higher dialog can consume the real release before it reaches
             // the press recipient. Clear only recipients still owed a release.
-            foreach (GuiDialog dialog in pendingRelease) target.CancelRelease(dialog, button);
+            foreach (var (dialog, composers) in pendingRelease) target.CancelRelease(dialog, composers, button);
             pendingRelease.Clear();
         }
     }
@@ -86,6 +88,10 @@ internal static class MenuGuiPointer
             AccessTools.FieldRefAccess<ClientMain, List<GuiDialog>>("OpenedGuis");
         private static readonly AccessTools.FieldRef<ClientMain, List<GuiDialog>> LoadedDialogs =
             AccessTools.FieldRefAccess<ClientMain, List<GuiDialog>>("LoadedGuis");
+
+        internal static GuiDialog? Modal(ClientMain client) =>
+            OpenedDialogs(client).FirstOrDefault(dialog => dialog.CaptureAllInputs());
+        internal GuiDialog? ModalDialog => Modal((ClientMain)Manager.World);
 
         internal bool HasUncapturedDialog()
         {
@@ -102,8 +108,17 @@ internal static class MenuGuiPointer
             Dispatch(new MouseEvent(x, y, gesture.Button, 0), false,
                 down ? Manager.OnMouseDown : Manager.OnMouseUp, gesture, down);
 
-        internal void CancelRelease(GuiDialog dialog, EnumMouseButton button) =>
-            Dispatch(new MouseEvent(-1, -1, button, 0), true, dialog.OnMouseUp);
+        internal void CancelRelease(GuiDialog dialog, GuiComposer[] pressedComposers, EnumMouseButton button) =>
+            Dispatch(-1, -1, true, () =>
+            {
+                var current = dialog.Composers.Values.ToArray();
+                if (pressedComposers.Length == 0 || current.Any(pressedComposers.Contains))
+                    dialog.OnMouseUp(new MouseEvent(-1, -1, button, 0));
+                // A dialog can replace its composer without closing (full map
+                // to minimap). Release the detached controls as well.
+                foreach (var composer in pressedComposers)
+                    if (!current.Contains(composer)) composer.OnMouseUp(new MouseEvent(-1, -1, button, 0));
+            });
 
         internal void Scroll(int x, int y, int step)
         {
@@ -118,10 +133,10 @@ internal static class MenuGuiPointer
                 {
                     // Keep the stock modal priority and loaded GUI order, but
                     // never run the desktop wheel's off-target fallback pass.
-                    var modal = OpenedDialogs(client).FirstOrDefault(d => workspace.Contains(d) && d.CaptureAllInputs());
+                    var modal = activeModal;
                     if (modal != null)
                     {
-                        if (Hits(modal)) modal.OnMouseWheel(args);
+                        if (workspace.Contains(modal) && Hits(modal)) modal.OnMouseWheel(args);
                         return;
                     }
                     foreach (var dialog in LoadedDialogs(client).ToArray())
@@ -145,37 +160,47 @@ internal static class MenuGuiPointer
         private void Dispatch(int x, int y, bool cancel, Action dispatch,
             WorldGesture? gesture = null, bool down = false)
         {
-            var previous = sample;
             var previousWorkspace = activeWorkspace;
+            var previousModal = activeModal;
             var previousGesture = worldGesture;
             bool previousDown = worldDown;
             var client = (ClientMain)Manager.World;
-            var mouse = (client.MouseCurrentX, client.MouseCurrentY);
-            sample = (x, y, cancel);
+            var modal = Modal(client);
             activeWorkspace = Workspace;
+            activeModal = modal;
             worldGesture = gesture;
             worldDown = down;
-            (client.MouseCurrentX, client.MouseCurrentY) = (x, y);
-            try { VrDialogWorkspace.WithCanvas(client, dispatch); }
+            try { WithPointer(x, y, cancel, () => VrDialogWorkspace.WithCanvas(client, dispatch), client); }
             finally
             {
-                (client.MouseCurrentX, client.MouseCurrentY) = mouse;
                 activeWorkspace = previousWorkspace;
+                activeModal = previousModal;
                 worldGesture = previousGesture;
                 worldDown = previousDown;
-                sample = previous;
             }
         }
     }
 
-    internal static void RenderWithPointer(GameInputBridge.MenuRay? ray, (int Width, int Height) extent, Action render)
+    internal static void RenderWithPointer(GameInputBridge.MenuRay? ray, (int Width, int Height) extent, Action render,
+        ClientMain? client = null, bool blocked = false)
     {
-        if (ray is not { } pointer) { render(); return; }
+        if (ray == null && !blocked) { render(); return; }
+        var (x, y) = !blocked && ray?.PanelUv is { } point ? RasterPoint(point, extent) : (-1, -1);
+        WithPointer(x, y, false, render, client);
+    }
+
+    private static void WithPointer(int x, int y, bool cancel, Action action, ClientMain? client)
+    {
         var previous = sample;
-        var (x, y) = pointer.PanelUv is { } point ? RasterPoint(point, extent) : (-1, -1);
-        sample = (x, y, false);
-        try { render(); }
-        finally { sample = previous; }
+        var mouse = (client?.MouseCurrentX ?? 0, client?.MouseCurrentY ?? 0);
+        sample = (x, y, cancel);
+        if (client != null) (client.MouseCurrentX, client.MouseCurrentY) = (x, y);
+        try { action(); }
+        finally
+        {
+            if (client != null) (client.MouseCurrentX, client.MouseCurrentY) = mouse;
+            sample = previous;
+        }
     }
 
     internal static (int X, int Y) RasterPoint(Vector2 uv, (int Width, int Height) extent) =>
