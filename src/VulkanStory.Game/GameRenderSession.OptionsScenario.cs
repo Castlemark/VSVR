@@ -3,7 +3,6 @@ using Vintagestory.API.Client;
 using Vintagestory.Client;
 using Vintagestory.Client.NoObf;
 using VulkanStory.Game.Input;
-using VulkanStory.Render.Vulkan.Vr;
 using VulkanStory.Settings;
 
 namespace VulkanStory.Game;
@@ -48,14 +47,6 @@ internal sealed partial class GameRenderSession
             throw new InvalidOperationException("Scenario original host was not captured.");
         if (HeadlessHarnessOptions.Scenario!.Context == "main")
         {
-            // The trigger fixture opens the official host via the stock Settings button,
-            // not the scenario's Options operation.
-            if (!scenarioMainOptionsOpen && Device.OpenXr is SimulatedXrRuntime { InjectMenuTrigger: true } &&
-                scenarioGui.CurrentScreen is GuiScreenSettings settings)
-            {
-                scenarioMainOptions = settings;
-                scenarioMainOptionsOpen = true;
-            }
             if (Temporal.CurrentClient != null || HeadlessGameBindings.CurrentRunningClient() != null ||
                 !ReferenceEquals(scenarioGui.CurrentScreen,
                     scenarioMainOptionsOpen ? scenarioMainOptions : scenarioOriginalScreen))
@@ -90,7 +81,7 @@ internal sealed partial class GameRenderSession
     {
         RequireScenarioContext();
         bool main = HeadlessHarnessOptions.Scenario!.Context == "main";
-        if (action.Operation is "open" or "open-stock-graphics")
+        if (action.Operation == "open")
         {
             if (main)
             {
@@ -116,13 +107,6 @@ internal sealed partial class GameRenderSession
                 }
             }
             GuiComposer shown = ScenarioOptionsComposer ?? throw new InvalidOperationException("Original Options host is closed.");
-            if (action.Operation == "open-stock-graphics")
-            {
-                if (!main || !shown.DialogName.StartsWith("gamesettings-graphics", StringComparison.Ordinal))
-                    throw new InvalidOperationException("Stock Graphics did not open.");
-                RequireScenarioContext();
-                return;
-            }
             if (OptionsSettingsOwner.DiagnosticPage(shown) == null)
             {
                 var entry = shown.GetToggleButton("vulkanstory")
@@ -141,10 +125,6 @@ internal sealed partial class GameRenderSession
             GuiComposer shown = ScenarioOptionsComposer ?? throw new InvalidOperationException("Scheduled Options operation requires an open original host.");
             switch (action.Operation)
             {
-                case "clouds-volumetric":
-                case "clouds-off":
-                    SelectScenarioCloudMode(shown, action.Operation == "clouds-volumetric");
-                    break;
                 case "toggle-taa":
                     if (OptionsSettingsOwner.DiagnosticPage(shown) != "Image")
                         throw new InvalidOperationException("TAA toggle requires the Image page.");
@@ -192,28 +172,6 @@ internal sealed partial class GameRenderSession
             }
         }
         RequireScenarioContext();
-    }
-
-    private void SelectScenarioCloudMode(GuiComposer shown, bool volumetric)
-    {
-        if (Device.OpenXr is not SimulatedXrRuntime || !HeadlessHarnessOptions.KeepWindowHidden ||
-            !shown.DialogName.StartsWith("gamesettings-graphics", StringComparison.Ordinal))
-            throw new InvalidOperationException("Cloud scenario requires hidden simulated stereo and stock Graphics.");
-        var clouds = shown.GetDropDown("clouds") ??
-            throw new InvalidOperationException("Stock Clouds dropdown is absent. Prepare the fixture with More Options enabled.");
-        string before = volumetric ? "0" : "1";
-        string expected = volumetric ? "1" : "0";
-        if (clouds.SelectedValue != before)
-            throw new InvalidOperationException($"Expected stock Clouds selection {before}, found {clouds.SelectedValue}.");
-
-        ClickOptionsControl(shown, clouds.Bounds, "stock Clouds dropdown");
-        if (!clouds.listMenu.IsOpened)
-            throw new InvalidOperationException("Stock Clouds dropdown did not open.");
-        shown.OnKeyDown(new KeyEvent { KeyCode = (int)(volumetric ? GlKeys.Down : GlKeys.Up) }, haveFocus: true);
-        shown.OnKeyDown(new KeyEvent { KeyCode = (int)GlKeys.Enter }, haveFocus: true);
-        if (clouds.listMenu.IsOpened || clouds.SelectedValue != expected ||
-            ClientSettings.CloudRenderMode != (volumetric ? 1 : 0))
-            throw new InvalidOperationException($"Stock Clouds dropdown did not select {expected}.");
     }
 
     /// <summary>Reads the unchanged host's settings composite for official entry and Back controls.</summary>

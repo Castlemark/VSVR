@@ -1,9 +1,8 @@
 using System.Numerics;
 using Vintagestory.Client;
-using Vintagestory.Client.NoObf;
-using Vintagestory.API.Client;
 using VulkanStory.Contracts;
 using VulkanStory.Game.Input;
+using VulkanStory.Render.Vulkan;
 using VulkanStory.Render.Vulkan.Vr;
 
 namespace VulkanStory.Game;
@@ -11,7 +10,7 @@ namespace VulkanStory.Game;
 internal sealed partial class GameRenderSession
 {
     private GameInputBridge.MenuRay? menuRay;
-    private int menuPointerMesh, menuPointerTexture;
+    private int menuPointerMesh, menuPointerMarkerMesh, menuPointerTexture;
 
     private void PrepareMenuPointer(GuiScreen screen, (int Width, int Height) extent)
     {
@@ -22,112 +21,117 @@ internal sealed partial class GameRenderSession
             Input.Input.EndMenuPointer(restoreCursor: true, enteringGameplay: screen is GuiScreenRunningGame);
             return;
         }
-        if (xr is SimulatedXrRuntime { InjectMenuTrigger: true } simulated)
-        {
-            simulated.MenuTriggerFixtureTick = scenarioTick;
-            if (scenarioTick == 35)
-                Input.Input.InjectPhysicalMouseMotion(500, 250, 10, 0);
-        }
         var aim = xr.MenuAim();
-        var trigger = xr.MenuLeftTrigger();
-        if (xr is SimulatedXrRuntime { InjectMenuTrigger: true } && aim != null &&
-            scenarioTick is >= 0 and < 53 && screen is not GuiScreenSettings)
-        {
-            var bounds = GameInputBridge.HeadlessSettingsBounds(screen);
-            aim = AimAtMenuPixel(extent, bounds.absX + bounds.InnerWidth / 2, bounds.absY + bounds.InnerHeight / 2);
-        }
-        bool sliderFixture = xr is SimulatedXrRuntime { InjectMenuTrigger: true } &&
-            scenarioTick is >= 55 and <= 72;
-        if (sliderFixture)
-            (aim, trigger) = SampleStockSlider(screen, extent);
         menuRay = Input.Input.UpdateMenuPointer(screen,
             aim is { } pose ? (pose.Position, pose.Orientation) : null, xr.MenuAnchor, extent,
-            trigger);
-        if (sliderFixture) CheckStockSlider();
+            xr.MenuLeftTrigger());
     }
 
-    private float stockSliderPressedValue, stockSliderDraggedValue;
-
-    private (XrRuntime.XrGripPose Aim, float Trigger) SampleStockSlider(GuiScreen screen, (int Width, int Height) extent)
+    private int BuildMenuPointerSurfaces(Span<VulkanDevice.MenuSurface> surfaces)
     {
-        if (screen is not GuiScreenSettings || screen.ElementComposer?.GetSlider("gammaSlider") is not { } slider)
-            throw new InvalidOperationException("Menu trigger fixture did not reach the stock graphics slider.");
-        var bounds = slider.Bounds;
-        double fraction = scenarioTick < 62 ? .22 : scenarioTick < 65 ? .77 : .42;
-        double x = bounds.absX + bounds.InnerWidth * fraction;
-        double y = scenarioTick is >= 65 and < 70 ? -.25 * extent.Height : bounds.absY + bounds.InnerHeight / 2;
-        return (AimAtMenuPixel(extent, x, y), scenarioTick is >= 58 and < 68 ? 1f : 0f);
-    }
-
-    private static XrRuntime.XrGripPose AimAtMenuPixel((int Width, int Height) extent, double x, double y)
-    {
-        double u = x / extent.Width, v = y / extent.Height;
-        float angle = (float)((u - .5) * XrRuntime.MenuPanelArcWidth / XrRuntime.MenuPanelRadius);
-        return new XrRuntime.XrGripPose(
-            new(XrRuntime.MenuPanelRadius * MathF.Sin(angle),
-                (float)((.5 - v) * XrRuntime.MenuPanelArcWidth * extent.Height / extent.Width), 0),
-            Quaternion.Identity);
-    }
-
-    private void CheckStockSlider()
-    {
-        float gamma = ClientSettings.GammaLevel;
-        switch (scenarioTick)
-        {
-            case 60: stockSliderPressedValue = gamma; break;
-            case 64 when gamma > stockSliderPressedValue + .5f: stockSliderDraggedValue = gamma; break;
-            case 64: throw new InvalidOperationException("Held OpenXR trigger did not drag the stock gamma slider.");
-            case 66 or 69 or 72 when gamma != stockSliderDraggedValue:
-                throw new InvalidOperationException("Stock gamma changed on off-panel hold/release or hover after release.");
-            case 72:
-                Console.WriteLine($"[VulkanStory] Stock gamma slider dragged {stockSliderPressedValue} -> {gamma}; off-panel release ended the drag.");
-                break;
-        }
-    }
-
-    private void AppendMenuPointerSurfaces()
-    {
-        if (menuRay is not { } ray) return;
-        if (menuPointerMesh == 0) UploadMenuPointerMesh();
+        if (menuRay is not { } ray) return 0;
+        int count = 0;
+        if (menuPointerMesh == 0) UploadMenuPointerMeshes();
         var forward = ray.Direction;
         var up = MathF.Abs(forward.Y) < .98f ? Vector3.UnitY : Vector3.UnitX;
         float length = ray.Hit is { } hit ? Vector3.Distance(hit, ray.Origin) : 2.5f;
         if (length > 0)
         {
-            var model = Matrix4x4.CreateScale(.006f, .006f, length) *
-                Matrix4x4.CreateWorld(ray.Origin + forward * (length / 2), -forward, up);
-            menuHandSurfaces[menuHandCount++] = new(menuPointerMesh, menuPointerTexture, model);
+            // Scaling only the axis spreads the opacity fade over the entire hit distance.
+            var model = Matrix4x4.CreateScale(1, 1, length) *
+                Matrix4x4.CreateWorld(ray.Origin, -forward, up);
+            surfaces[count++] = new(menuPointerMesh, menuPointerTexture, model, BlendVertexAlpha: true);
         }
         if (ray.Hit is { } marker)
         {
-            var model = Matrix4x4.CreateScale(.016f) *
-                Matrix4x4.CreateTranslation(marker - forward * .015f);
-            menuHandSurfaces[menuHandCount++] = new(menuPointerMesh, menuPointerTexture, model);
+            var normal = Vector3.Normalize(new Vector3(-marker.X, 0, -marker.Z));
+            var toHead = Device.OpenXr!.MenuHeadPosition() - marker;
+            float distance = toHead.Length();
+            if (distance <= .001f) return count;
+            var facing = toHead / distance;
+            float radius = distance * XrRuntime.MenuMarkerAngularRadiusTangent;
+            var markerUp = MathF.Abs(facing.Y) < .98f ? Vector3.UnitY : Vector3.UnitX;
+            float facingNormal = Vector3.Dot(facing, normal);
+            float depthBias = .003f + radius * MathF.Sqrt(MathF.Max(0, 1 - facingNormal * facingNormal));
+            var model = Matrix4x4.CreateScale(radius) *
+                Matrix4x4.CreateWorld(marker + normal * depthBias, -facing, markerUp);
+            surfaces[count++] = new(menuPointerMarkerMesh, menuPointerTexture, model);
         }
+        return count;
     }
 
-    private unsafe void UploadMenuPointerMesh()
+    private unsafe void UploadMenuPointerMeshes()
     {
         uint white = uint.MaxValue;
         menuPointerTexture = Device.CreateTexture2DRaw(1, 1, 0x1908, (nint)(&white), 4, false);
         try
         {
-            byte[] rgba = new byte[32];
-            for (int i = 0; i < rgba.Length; i += 4)
-                (rgba[i], rgba[i + 1], rgba[i + 2], rgba[i + 3]) = (36, 255, 227, 255);
-            menuPointerMesh = Device.CreateMesh(new MeshUploadData
-            {
-                VerticesCount = 8, IndicesCount = 36, Uv = new float[16], Rgba = rgba,
-                xyz = [-.5f,-.5f,-.5f, .5f,-.5f,-.5f, .5f,.5f,-.5f, -.5f,.5f,-.5f,
-                       -.5f,-.5f,.5f, .5f,-.5f,.5f, .5f,.5f,.5f, -.5f,.5f,.5f],
-                Indices = [0,2,1, 0,3,2, 4,5,6, 4,6,7, 0,4,7, 0,7,3,
-                           1,2,6, 1,6,5, 0,1,5, 0,5,4, 3,7,6, 3,6,2],
-            }, staticDraw: true);
+            menuPointerMesh = Device.CreateMesh(BuildMenuPointerMesh(marker: false), staticDraw: true);
+            menuPointerMarkerMesh = Device.CreateMesh(BuildMenuPointerMesh(marker: true), staticDraw: true);
         }
         catch
         {
+            if (menuPointerMesh != 0) Device.DeleteMesh(menuPointerMesh);
             Device.DeleteTexture(menuPointerTexture);
+            menuPointerMesh = menuPointerTexture = 0;
             throw;
         }
+    }
+
+    private static MeshUploadData BuildMenuPointerMesh(bool marker)
+    {
+        const int sides = 24;
+        int vertices = sides * (marker ? 3 : 2) + (marker ? 1 : 0);
+        var xyz = new float[vertices * 3];
+        var rgba = new byte[vertices * 4];
+        var indices = new int[sides * (marker ? 9 : 6)];
+        (byte R, byte G, byte B) beam = (83, 151, 181);
+        int index = 0;
+        for (int i = 0; i < sides; i++)
+        {
+            float angle = i * (2 * MathF.PI / sides);
+            float x = MathF.Cos(angle), y = MathF.Sin(angle);
+            int next = (i + 1) % sides;
+            if (marker)
+            {
+                var rim = VulkanDevice.OpenXrMarkerRim;
+                var core = VulkanDevice.OpenXrMarkerCore;
+                Vertex(i, 1f, 0, rim);
+                Vertex(i + sides, .7f, 0, rim);
+                Vertex(i + sides * 2, .7f, 0, core);
+                Vertex(vertices - 1, 0, 0, core);
+                Triangle(i, next, next + sides);
+                Triangle(i, next + sides, i + sides);
+                Triangle(vertices - 1, i + sides * 2, next + sides * 2);
+            }
+            else
+            {
+                const float beamRadius = .0014f;
+                Vertex(i, beamRadius, 0, beam);
+                Vertex(i + sides, beamRadius, 1, beam, alpha: 0);
+                Triangle(i, next, next + sides);
+                Triangle(i, next + sides, i + sides);
+            }
+
+            void Vertex(int id, float radius, float z, (byte R, byte G, byte B) color, byte alpha = 255)
+            {
+                (xyz[id * 3], xyz[id * 3 + 1], xyz[id * 3 + 2]) = (x * radius, y * radius, z);
+                (rgba[id * 4], rgba[id * 4 + 1], rgba[id * 4 + 2], rgba[id * 4 + 3]) =
+                    (color.R, color.G, color.B, alpha);
+            }
+        }
+
+        void Triangle(int a, int b, int c)
+        {
+            indices[index++] = a;
+            indices[index++] = b;
+            indices[index++] = c;
+        }
+
+        return new MeshUploadData
+        {
+            VerticesCount = vertices, IndicesCount = indices.Length, xyz = xyz, Uv = new float[vertices * 2],
+            Rgba = rgba, Indices = indices,
+        };
     }
 }

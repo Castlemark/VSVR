@@ -4,6 +4,7 @@ using Vintagestory.API.Client;
 using Vintagestory.Client;
 using Vintagestory.Client.NoObf;
 using Vintagestory.API.MathTools;
+using VulkanStory.Game.Input;
 using VulkanStory.Render.Vulkan.Graph;
 using VulkanStory.Render.Vulkan.Vr;
 
@@ -28,6 +29,7 @@ internal sealed partial class GameRenderSession
     private (int Width, int Height) openXrMenuLayoutExtent;
     private bool frontEndPanelRetained;
     private bool frontEndSubmittedThisFrame;
+    private bool menuControllerModelsVisible;
     private bool worldPairCopiedThisFrame;
     private readonly double[] centreCamera = new double[16], centreOrigin = new double[16], centreProjection = new double[16];
     private double centreEyeX, centreEyeY, centreEyeZ;
@@ -43,7 +45,6 @@ internal sealed partial class GameRenderSession
         bool worldGuiReady, bool renderEyes)
     {
         GuiScreen screen = ActiveScreen(manager);
-        if (LoadingFixture && Device.OpenXr is SimulatedXrRuntime) loadingFixtureScreen = screen.GetType().Name;
         var xr = Device.OpenXr!;
         if (screen is GuiScreenRunningGame)
         {
@@ -68,7 +69,6 @@ internal sealed partial class GameRenderSession
         }
 
         RenderOpenXrFrontEnd(manager, screen, delta, render);
-        if (stockBackdropSubmittedThisFrame) TryStartStockHandoff(manager);
         return true;
     }
 
@@ -85,9 +85,8 @@ internal sealed partial class GameRenderSession
         finally { Device.SelectOpenXrMenuFramebuffer(null); }
         if (!frontEndSubmittedThisFrame || !Device.OpenXr!.SupportsMenuProjection) return;
         // The interactive screen is no longer current. Keep its last panel
-        // image, but retire its hands, pointer and button state immediately.
-        menuHandCount = 0;
-        RenderMenuBackdrop(panelTexture, retainDesktopRaster: true);
+        // image, but retire its pointer and button state immediately.
+        RenderMenuPanel(panelTexture, retainDesktopRaster: true);
     }
 
     private void RenderOpenXrFrontEnd(ScreenManager manager, GuiScreen screen, float delta,
@@ -135,13 +134,9 @@ internal sealed partial class GameRenderSession
             Input.Input.EndMenuPointer(restoreCursor: !changed || enteringGameplay, enteringGameplay: enteringGameplay);
             menuRay = null;
         }
+        menuControllerModelsVisible = !changed && GameInputBridge.AllowsMenuPointer(screen);
         if (panelCopied && Device.OpenXr is { SupportsMenuProjection: true })
-        {
-            if (changed) menuHandCount = 0;
-            else PrepareMenuHands(screen);
-            bool composed = RenderMenuBackdrop(openXrMirrorTexture);
-            RenderMenuHandLayer(captureOnly: composed);
-        }
+            RenderMenuPanel(openXrMirrorTexture);
     }
 
     private bool RenderOpenXrWorld(ScreenManager manager, GuiScreen screen, float delta,
@@ -202,7 +197,6 @@ internal sealed partial class GameRenderSession
                             : null);
                     return false;
                 }
-                if (eye == 1 && frontEndPanelRetained && SkipFixtureGameplayRightEye()) return false;
                 if (composition?.Holding != true) Device.CopyOpenXrEye(eye);
             }
         }
@@ -232,12 +226,6 @@ internal sealed partial class GameRenderSession
     private bool SubmitOpenXrScreen(Vector2? marker = null)
     {
         Graphics.ComposeUiTarget();
-        if (PresentationCaptureName is { } name && OpenXrScreenReplay)
-        {
-            var (width, height, pixels) = ReadCaptureTarget();
-            WriteHeadlessPng(Path.Combine(HeadlessHarnessOptions.FrameDirectory!, $"{name}-desktop-before-xr.png"),
-                width, height, pixels);
-        }
         keepOpenXrDesktopMirror = true;
         letterboxOpenXrDesktopMirror = !OpenXrScreenReplay;
         openXrMirrorTexture = Device.DefaultColorTextureId;

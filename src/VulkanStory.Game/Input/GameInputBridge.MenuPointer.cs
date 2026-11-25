@@ -15,16 +15,26 @@ internal sealed partial class GameInputBridge
     private bool traditionalCursor, pointerMovedCursor;
     private bool triggerArmed, pointerPressed;
     private Vector3? lastPanelHit, takeoverHit;
+    private bool menuXrFocused;
+    private object? resumeMenuPointerScreen;
     private static readonly AccessTools.FieldRef<ScreenManager, GuiComposer> MainMenuComposer =
         AccessTools.FieldRefAccess<ScreenManager, GuiComposer>("mainMenuComposer");
     private static readonly AccessTools.FieldRef<ScreenManager, GuiScreen> CurrentScreen =
         AccessTools.FieldRefAccess<ScreenManager, GuiScreen>("CurrentScreen");
 
-    internal static ElementBounds HeadlessSettingsBounds(GuiScreen screen) =>
-        MainMenuComposer(screen.ScreenManager).GetButton("settings").Bounds;
-
     internal static bool AllowsMenuPointer(object screen) =>
         screen is not (GuiScreenLoadingGame or GuiScreenRunningGame);
+
+    internal void ObserveMenuXrFocus(bool focused)
+    {
+        // Snapshot ownership before polling desktop events from the dashboard.
+        if (menuXrFocused && !focused && menuPointerScreen != null)
+        {
+            if (!traditionalCursor) resumeMenuPointerScreen = menuPointerScreen;
+            CancelMenuPress();
+        }
+        menuXrFocused = focused;
+    }
 
     internal MenuRay? UpdateMenuPointer(object screen, (Vector3 Position, Quaternion Orientation)? aim,
         (Vector3 Position, Quaternion Heading) anchor, (int Width, int Height) drawable, float? leftTrigger = null)
@@ -74,6 +84,15 @@ internal sealed partial class GameInputBridge
             takeoverHit = hit ?? takeoverHit;
             return null;
         }
+        if (resumeMenuPointerScreen != null)
+        {
+            if (ReferenceEquals(screen, resumeMenuPointerScreen))
+            {
+                traditionalCursor = false;
+                takeoverHit = null;
+            }
+            resumeMenuPointerScreen = null;
+        }
         if (traditionalCursor)
         {
             if (hit is not { } target) return null;
@@ -105,6 +124,7 @@ internal sealed partial class GameInputBridge
 
     internal void EndMenuPointer(bool restoreCursor = false, bool enteringGameplay = false)
     {
+        if (enteringGameplay) resumeMenuPointerScreen = null;
         if (menuPointerScreen == null) return;
         CancelMenuPress();
         if (pointerMovedCursor && restoreCursor)

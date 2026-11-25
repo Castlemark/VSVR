@@ -242,12 +242,8 @@ internal sealed class HeadlessScenario
                     RequireOnly(properties, ["id", "tick", "kind", "operation", "page"], "ActionField");
                     RequireAll(properties, ["operation"], "ActionField");
                     string operation = RequiredString(properties["operation"], "OptionsOperation");
-                    if (operation is not ("open" or "toggle-taa" or "save" or "cancel" or "back" or "resume" or "close" or
-                        "open-stock-graphics" or "clouds-volumetric" or "clouds-off"))
+                    if (operation is not ("open" or "toggle-taa" or "save" or "cancel" or "back" or "resume" or "close"))
                         throw Error("OptionsOperation", "Unknown Options operation: " + operation);
-                    if ((operation is "open-stock-graphics" or "clouds-volumetric" or "clouds-off") &&
-                        (id != "stereo-menu-clouds" || context != "main"))
-                        throw Error("OptionsOperation", "Stock cloud operations require the main stereo-menu-clouds scenario.");
                     if (context == "main" && operation == "resume")
                         throw Error("OptionsOperation", "Resume requires a world scenario.");
                     string? page = null;

@@ -1,8 +1,0 @@
-{
-  "schema": 1,
-  "id": "stereo-menu-stock",
-  "context": "main",
-  "actions": [
-    { "id": "stock-menu-ready", "tick": 45, "kind": "capture", "name": "stock-menu", "attachments": false }
-  ]
-}

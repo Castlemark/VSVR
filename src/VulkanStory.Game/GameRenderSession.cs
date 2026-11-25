@@ -4,6 +4,7 @@ using Vintagestory.Client.NoObf;
 using VulkanStory.Platform.Sdl;
 using VulkanStory.Render.Vulkan;
 using VulkanStory.Render.Vulkan.Core;
+using VulkanStory.Render.Vulkan.Vr;
 
 namespace VulkanStory.Game;
 
@@ -229,7 +230,6 @@ internal sealed partial class GameRenderSession : IDisposable
             openXrMirrorExtent = null;
             frontEndSubmittedThisFrame = false;
             worldPairCopiedThisFrame = false;
-            stockBackdropSubmittedThisFrame = false;
             GameFrameBindings.Dispatch(platform, delta);
             long dispatchTicks = Stopwatch.GetTimestamp() - dispatchStarted;
             RecordFrameWork(dispatchTicks);
@@ -255,9 +255,6 @@ internal sealed partial class GameRenderSession : IDisposable
             ObserveCompositionReadiness(pipelineSkipsAtStart);
             Device.Present(keepOpenXrDesktopMirror || (OpenXrRunning && !Window.RelativeMouseMode),
                 preserveMirrorAspect: letterboxOpenXrDesktopMirror, mirrorTexture: openXrMirrorTexture);
-            TraceLoadingFixture();
-            WriteMenuEyeCaptures();
-            WriteMenuHandCaptures();
             if (timedOpenXrValidation) AdvanceTimedOpenXrValidation(dispatchTicks);
             SampleFps();
             PublishPresentation();
@@ -288,6 +285,8 @@ internal sealed partial class GameRenderSession : IDisposable
         // A failed/unavailable FG provider no longer forces low latency On.
         Device.LatencySelection = services.RendererSettings.EffectiveLatencySelection(frameGeneration!.Unavailable);
         Device.OpenXr?.PollEvents(); // Handle session transitions only between XR frames.
+        if (Device.OpenXr is OpenXrRuntime { SupportsScreenPanel: true } xr)
+            Input.Input.ObserveMenuXrFocus(xr.MenuInputFocused);
         GameFrameSettings settings = CaptureFrameSettings();
         int frameCap = !OpenXrRunning && float.IsFinite(settings.MaxFps) && settings.MaxFps > 0 ? (int)settings.MaxFps : 0;
         if (appliedFrameCap != frameCap || appliedLatency != Device.LatencySelection)
@@ -482,9 +481,9 @@ internal sealed partial class GameRenderSession : IDisposable
             graphics?.ReleasePreviousAnimations();
             graphics?.ReleaseLiquidMotionProgram();
             graphics?.ReleaseQuadMotionProgram();
-            graphics?.ReleaseStockMenuBackdrop();
             graphics?.ReloadSceneGodRaysProgram();
             upscalers?.Dispose(); upscalers = null;
+            if (device != null) ReleaseMenuControllerModels();
             // Device disposal waits owned GPU work/presentation while SDL lives.
             device?.Dispose(); device = null;
             VulkanStats.ConfigurePresentationObserver(null, null);

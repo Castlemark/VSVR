@@ -1,9 +1,0 @@
-{
-  "schema": 1,
-  "id": "stereo-menu-motion",
-  "context": "main",
-  "actions": [
-    { "id": "motion-start", "tick": 45, "kind": "capture", "name": "motion-start", "attachments": false },
-    { "id": "motion-later", "tick": 75, "kind": "capture", "name": "motion-later", "attachments": false }
-  ]
-}

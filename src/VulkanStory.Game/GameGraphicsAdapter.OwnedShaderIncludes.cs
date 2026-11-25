@@ -23,8 +23,7 @@ internal sealed partial class GameGraphicsAdapter
     /// <param name="code">The selected stage source.</param>
     /// <param name="programIncludes">Include ownership metadata accumulated across the program's stages.</param>
     /// <returns>Source with game-style and quoted includes expanded from selected assets or permitted owned sources.</returns>
-    private string ExpandOwnedShaderIncludes(string code, ISet<string> programIncludes,
-        System.Func<AssetLocation, string>? isolatedSource = null)
+    private string ExpandOwnedShaderIncludes(string code, ISet<string> programIncludes)
     {
         // Each stage needs its own declarations, even when another stage already
         // included the same file. Only the linking metadata is shared.
@@ -41,15 +40,12 @@ internal sealed partial class GameGraphicsAdapter
                 throw new InvalidOperationException("Owned shader include cycle at '" + name + "'.");
             if (!included.Add(key)) return "";
 
-            string? includeCode = isolatedSource?.Invoke(name);
-            if (isolatedSource == null)
-            {
-                IAsset? selected = OwnedShaderAsset(location);
-                if (name.Domain == "game" && OwnedShaderIncludes.Contains(name.Path) &&
-                    (name.Path != "vertexwarp.vsh" || selected == null || !ShaderOverridePolicy.External(selected)))
-                    includeCode = EmbeddedShaderSource(name.Path);
-                includeCode ??= selected?.ToText();
-            }
+            IAsset? selected = OwnedShaderAsset(location);
+            string? includeCode = null;
+            if (name.Domain == "game" && OwnedShaderIncludes.Contains(name.Path) &&
+                (name.Path != "vertexwarp.vsh" || selected == null || !ShaderOverridePolicy.External(selected)))
+                includeCode = EmbeddedShaderSource(name.Path);
+            includeCode ??= selected?.ToText();
             if (includeCode == null)
                 throw new InvalidOperationException("Owned shader include is missing: '" + name + "'.");
 

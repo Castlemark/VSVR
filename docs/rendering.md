@@ -120,37 +120,30 @@ The OpenXR panel starts upright at eye height, 2 m in front of the player, and
 stays fixed in the room as the player turns. The panel is 2.5 m wide along
 the arc and requires `XR_KHR_composition_layer_cylinder`. Without that extension,
 the menu stays on the desktop.
-The VR front end draws stock scenery and the unlit curved panel in the same
-stereo projection. The meadow uses a homestead, unstaffed trader stall, trees,
-and grass tessellated from installed game assets, plus the stock sky dome, sun and volumetric
-cloud shaders with fixed calendar and cloud-map inputs. It does not initialize a
-world or load a save. Geometry responds to head rotation and translation, while
-the sky follows rotation only. If the stock scene fails, the panel, hands and
-pointer still draw against black. The native cylinder remains the fallback when
-the shared stereo projection itself cannot be presented.
+The VR main menu draws the unlit curved panel and left-controller pointer against a solid light sky blue.
+It does not initialize a world or open a save for scenery. The native cylinder
+remains the fallback when the shared stereo projection cannot be presented.
+When the OpenXR runtime supplies supported controller models, the interactive
+menu also draws them at their tracked poses and uses the runtime's visibility
+and animation for model parts, such as buttons, triggers, and thumbsticks.
+The motion is visual only and does not change menu input. Missing assets or
+tracking leave the panel and pointer usable.
+Models are loaded from the runtime, not shipped.
+On Steam Frame, the menu shows four small, closely spaced round battery
+indicators near the tip of each grip when OpenXR provides a valid reading
+for that hand. A high-resolution mask preserves the round edges at that size.
+Unlit dots are nearly black; a single lit dot is muted red, and two or more
+lit dots are muted green. Missing readings leave the grip unmarked.
+The SteamVR dashboard's gamepad badge is not shown.
 
-The meadow geometry uses the current texture mip level, effective terrain sampler
-mip bias, extra gamma, brightness, contrast and sepia. Atmosphere does not yet
-receive those display adjustments. Cloud selection is read from the active game
-settings: Off does not load the volumetric shader or its inputs. Volumetric
-loads them on first use; if that path fails, it logs once and the headset menu
-stays against black while Volumetric is selected. Switching Off restores the meadow.
-Classic is not implemented and logs a warning rather than substituting another mode.
-When effective VR shadows are enabled, both eyes sample the same cached sun
-shadow map for the meadow. The panel does not sample that map.
-Volumetric clouds drift through a fixed cloud field. The cloud pass uses a
-fixed ray distance so its reach does not change as the player turns. Foliage sways when
-Waving Foliage is enabled. Time of day and weather stay fixed. World post-processing,
-dynamic lighting and terrain/chunk LOD are not implemented for the meadow. The Menu Panel
-is not processed by scenery effects.
-
-In interactive front-end screens, two original, faceted Menu Hands follow
-independent OpenXR controller grip poses. An inactive or untracked grip hides its
-own hand. Hands do not draw on passive loading screens or on the desktop.
-In the shared projection, depth testing keeps the hands and ray visible where
-they are physically in front of the panel. The hit marker is drawn just in front
-of the ray's intersection with the panel. On the cylinder fallback, the marker
-is included in the XR panel copy so aim and trigger interaction remain usable.
+The pointer is hidden when its aim is untracked and on passive loading screens.
+If the VR pointer owned the menu before the SteamVR dashboard opened, it returns
+when tracked aim resumes without requiring controller movement.
+Depth testing keeps the blue ray visible where it is in front of the panel.
+The beam keeps a constant width and fades toward its tip, fading over a
+shorter distance for nearby hits. A round blue dot with a dark rim marks the
+intersection. It faces the viewer and scales with headset-to-hit distance to keep its apparent size
+roughly constant. The cylinder fallback scales the marker in the XR panel copy.
 Neither marker is drawn into the desktop image.
 
 An active world without completed output normally submits no layer; if the
@@ -166,7 +159,7 @@ temporal upscaling, frame generation and vendor latency pacing remain inactive.
 
 ### VR V1 Medium Quality Profile
 
-Use these pins only in the isolated Windows x64 Vintage Story 1.22.7
+Use these pins only for the Windows x64 Vintage Story 1.22.7
 acceptance profile. This is a per-control profile, not the game's global
 **Medium** preset. `clientsettings.json` keys and quality-label mappings were
 checked against the official library identified by
@@ -183,7 +176,7 @@ without a Medium choice are explicit acceptance pins.
 | Clouds / waving foliage / liquid effects | `cloudRenderMode=1` (volumetric); `wavingStuff=true`; `liquidFoamAndShinyEffect=true` |
 | Particles | `particleLevel=100`; `renderParticles=true`; `ambientParticles=true` |
 
-For the isolated VulkanStory profile, enable `OpenXr`, use `RenderScale=1.0`,
+For the VulkanStory acceptance profile, enable `OpenXr`, use `RenderScale=1.0`,
 `AmbientOcclusion=vanilla`, and disable `Taa`, upscaling, frame generation,
 and diagnostic views. Do not use dynamic resolution or application-side
 foveation. Set `HandheldShadowTier=false`, `GodRaysSampleCap=false`,

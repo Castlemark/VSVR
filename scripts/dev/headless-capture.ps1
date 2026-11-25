@@ -11,12 +11,6 @@ Fresh run directory; existing runs are rejected and never merged or deleted.
 Official client installation used for runtimeconfig/deps/game assemblies; defaults to APPDATA/Vintagestory.
 .PARAMETER SourceDataDirectory
 User data root supplying clientsettings.json and the named save; defaults to APPDATA/VintagestoryData.
-.PARAMETER UseNormalProfileForStockMenuProof
-Opt in to a hidden stock-menu stereo probe using the normal profile in place. Requires an explicit main-context scenario. The harness does not inspect audio settings or copy, edit or clean up the profile; the game can still write to it during normal operation.
-.PARAMETER StockMenuHandoffFixture
-Offline disposable .vcdbs fixture. The harness copies it into the run directory and loads that copy only after the hidden normal-profile menu scenario passes.
-.PARAMETER StockMenuCloudFixture
-Prepared offline clientsettings.json for the hidden stereo-menu-clouds scenario. Copied into the new run's profile without audio processing.
 .PARAMETER World
 Existing save basename without .vcdbs or directory components; defaults to foggy village story.
 .PARAMETER Commands
@@ -94,9 +88,6 @@ param(
     [Parameter(Mandatory)][string]$OutputDirectory,
     [string]$GameDirectory = "$env:APPDATA/Vintagestory",
     [string]$SourceDataDirectory = "$env:APPDATA/VintagestoryData",
-    [switch]$UseNormalProfileForStockMenuProof,
-    [string]$StockMenuHandoffFixture,
-    [string]$StockMenuCloudFixture,
     [string]$World = 'foggy village story',
     [string]$Commands,
     [string]$Frames,
@@ -421,12 +412,8 @@ function Test-ScenarioDocument($Root) {
             'options' {
                 Require-ScenarioProperties $properties @('id','tick','kind','operation','page') @('operation') 'ActionField'
                 $operation = Get-ScenarioString $properties['operation'] 'OptionsOperation'
-                if ($operation -cnotin @('open','toggle-taa','save','cancel','back','resume','close','open-stock-graphics','clouds-volumetric','clouds-off')) {
+                if ($operation -cnotin @('open','toggle-taa','save','cancel','back','resume','close')) {
                     Throw-ScenarioError 'OptionsOperation' "Unknown Options operation: $operation"
-                }
-                if ($operation -cin @('open-stock-graphics','clouds-volumetric','clouds-off') -and
-                    ($scenarioId -cne 'stereo-menu-clouds' -or $context -cne 'main')) {
-                    Throw-ScenarioError 'OptionsOperation' 'Stock cloud operations require the main stereo-menu-clouds scenario.'
                 }
                 if ($context -ceq 'main' -and $operation -ceq 'resume') {
                     Throw-ScenarioError 'OptionsOperation' 'Main-context scenarios cannot resume a world.'
@@ -592,48 +579,6 @@ try {
         try { $scenarioInputHash = [Convert]::ToHexString($sha.ComputeHash($scenarioSourceBytes)).ToLowerInvariant() }
         finally { $sha.Dispose() }
     }
-    if ($scenarioId -ceq 'stereo-menu-presentation') {
-        $presentationScenario = Join-Path $PSScriptRoot 'scenarios/stereo-menu-presentation.json'
-        if (-not $UseNormalProfileForStockMenuProof -or -not $Stereo -or $StereoEyeSize -ine '960x960' -or
-            $Visible -or $StockMenuHandoffFixture -or $env:VULKANSTORY_HEADLESS_MENU_TRIGGER -eq '1' -or
-            $env:VULKANSTORY_HEADLESS_MENU_POINTER -ne '1' -or
-            $scenarioInputHash -ine (Get-FileHash -LiteralPath $presentationScenario).Hash) {
-            Throw-ScenarioError 'MenuPresentation' 'Use the checked-in capture-only scenario with normal-profile hidden 960x960 stereo and simulated pointer, without a trigger or handoff fixture.'
-        }
-    }
-    if ($StockMenuCloudFixture -or $scenarioId -ceq 'stereo-menu-clouds') {
-        if (-not $StockMenuCloudFixture -or $scenarioId -cne 'stereo-menu-clouds' -or $scenarioContext -cne 'main' -or
-            -not $Stereo -or $StereoEyeSize -ine '960x960' -or $Visible -or $UseNormalProfileForStockMenuProof -or
-            $StockMenuHandoffFixture -or $MainMenuOptions) {
-            Throw-ScenarioError 'StockMenuCloudFixture' 'The cloud scenario requires a prepared fixture and hidden 960x960 main-context simulated stereo.'
-        }
-        foreach ($parameter in 'SourceDataDirectory','World','AdditionalModDirectory','SettingsOverrides','MaxWorldgenThreads','CompanionMode') {
-            if ($PSBoundParameters.ContainsKey($parameter)) {
-                Throw-ScenarioError 'StockMenuCloudFixture' "The cloud scenario does not accept -$parameter."
-            }
-        }
-        if (-not (Test-Path -LiteralPath $StockMenuCloudFixture -PathType Leaf)) {
-            Throw-ScenarioError 'StockMenuCloudFixture' 'The prepared clientsettings file is missing.'
-        }
-    }
-    if ($UseNormalProfileForStockMenuProof) {
-        if (-not $Scenario -or $scenarioContext -cne 'main' -or -not $Stereo -or $Visible) {
-            Throw-ScenarioError 'NormalProfile' 'Normal-profile proof requires an explicit main scenario and hidden simulated stereo.'
-        }
-        foreach ($parameter in 'SourceDataDirectory','World','AdditionalModDirectory','SettingsOverrides','MaxWorldgenThreads','CompanionMode') {
-            if ($PSBoundParameters.ContainsKey($parameter)) {
-                Throw-ScenarioError 'NormalProfile' "Normal-profile proof does not accept -$parameter."
-            }
-        }
-        if ($StockMenuHandoffFixture -and -not $UseNormalProfileForStockMenuProof) {
-            Throw-ScenarioError 'NormalProfile' 'StockMenuHandoffFixture requires the explicit normal-profile proof mode.'
-        }
-        $profilePrefix = [IO.Path]::GetFullPath($SourceDataDirectory).TrimEnd('\','/') + [IO.Path]::DirectorySeparatorChar
-        $outputPrefix = $runRoot.TrimEnd('\','/') + [IO.Path]::DirectorySeparatorChar
-        if ($outputPrefix.StartsWith($profilePrefix,[StringComparison]::OrdinalIgnoreCase)) {
-            Throw-ScenarioError 'NormalProfile' 'The output directory must be outside the normal profile.'
-        }
-    }
     if ($ControllerEnabled) { Throw-ScenarioError 'InputProfileRequired' '-ControllerEnabled requires the deferred child-owned input profile.' }
     if ($TouchEnabled) { Throw-ScenarioError 'InputProfileRequired' '-TouchEnabled requires the deferred child-owned input profile.' }
     if ($NativeCrashMonitorPath -and -not $NativeCrashCapture) {
@@ -668,7 +613,7 @@ catch {
 
 $gameRoot = (Resolve-Path -LiteralPath $GameDirectory).Path
 $packageRoot = (Resolve-Path -LiteralPath $PackageDirectory).Path
-$sourceRoot = if (-not $StockMenuCloudFixture) { (Resolve-Path -LiteralPath $SourceDataDirectory).Path }
+$sourceRoot = (Resolve-Path -LiteralPath $SourceDataDirectory).Path
 $additionalMods = if ($AdditionalModDirectory) { (Resolve-Path -LiteralPath $AdditionalModDirectory).Path } else { $null }
 if ([IO.Path]::GetFileName($World) -ne $World -or $World.EndsWith('.vcdbs')) { throw 'World must be a save basename, without extension.' }
 if (-not $menuOnly) {
@@ -678,33 +623,13 @@ if (-not $menuOnly) {
 $hook = Join-Path $packageRoot 'VulkanStory/managed/VulkanStory.Bootstrap.dll'
 if (-not (Test-Path -LiteralPath $hook)) { throw 'Supply a complete staged runtime package.' }
 $dotnet = (Get-Command dotnet.exe -ErrorAction Stop).Source
-if (-not $UseNormalProfileForStockMenuProof -and -not $StockMenuCloudFixture) { Get-Command $Python -ErrorAction Stop | Out-Null }
-if ($UseNormalProfileForStockMenuProof -or $StockMenuCloudFixture) {
-    $runningClient = Get-CimInstance Win32_Process -Filter "Name='Vintagestory.exe' OR Name='dotnet.exe'" |
-        Where-Object { $_.Name -ieq 'Vintagestory.exe' -or $_.CommandLine -match '(?i)[\\/]Vintagestory\.dll(?:["\s]|$)' }
-    if ($runningClient) { throw 'Vintage Story is already running; refusing to launch a stock-menu probe.' }
-}
+Get-Command $Python -ErrorAction Stop | Out-Null
 New-Item -ItemType Directory -Path $runRoot | Out-Null
-$dataRoot = if ($UseNormalProfileForStockMenuProof) { $sourceRoot } else { Join-Path $runRoot 'data' }
+$dataRoot = Join-Path $runRoot 'data'
 $process = $null
 $ownedClientStopped = $false
 # Save cleanup must also cover preparation failures and the post-exit result checks.
 try {
-$handoffCopy = $null
-if ($StockMenuHandoffFixture) {
-    $fixture = Get-Item -LiteralPath $StockMenuHandoffFixture
-    $profilePrefix = $dataRoot.TrimEnd('\','/') + [IO.Path]::DirectorySeparatorChar
-    if ($fixture.PSIsContainer -or $fixture.Extension -ne '.vcdbs' -or
-        $fixture.FullName.StartsWith($profilePrefix,[StringComparison]::OrdinalIgnoreCase) -or
-        ($fixture.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
-        throw 'Use an offline disposable .vcdbs outside the normal profile.'
-    }
-    foreach ($suffix in '-wal','-shm','-journal') {
-        if (Test-Path -LiteralPath ($fixture.FullName + $suffix)) { throw 'The handoff fixture has SQLite sidecars; use a closed snapshot.' }
-    }
-    $handoffCopy = Join-Path $runRoot 'handoff-disposable.vcdbs'
-    [IO.File]::Copy($fixture.FullName, $handoffCopy, $false)
-}
 if ($scenarioSourcePath) {
     $inputRoot = Join-Path $runRoot 'input'
     New-Item -ItemType Directory -Path $inputRoot | Out-Null
@@ -715,11 +640,6 @@ if ($scenarioSourcePath) {
     [ordered]@{ id=$scenarioId; path='input/scenario.json'; sha256=$scenarioInputHash } |
         ConvertTo-Json -Compress | Set-Content -LiteralPath (Join-Path $inputRoot 'scenario-input.json')
 }
-if ($StockMenuCloudFixture) {
-    New-Item -ItemType Directory -Path $dataRoot | Out-Null
-    Copy-Item -LiteralPath $StockMenuCloudFixture -Destination (Join-Path $dataRoot 'clientsettings.json')
-}
-elseif (-not $UseNormalProfileForStockMenuProof) {
 New-Item -ItemType Directory -Path (Join-Path $dataRoot 'ModConfig') -Force | Out-Null
 if (-not $menuOnly) {
     & $Python (Join-Path $PSScriptRoot 'snapshot-world.py') $database (Join-Path $dataRoot "Saves/$World.vcdbs")
@@ -825,18 +745,14 @@ if ($SettingsOverrides) {
     }
 }
 $rendererSettings | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $dataRoot 'ModConfig/vulkanstory.json')
-}
-$modDirectory = if ($UseNormalProfileForStockMenuProof -or $StockMenuCloudFixture) { Join-Path $packageRoot 'Mods\vulkanstory' }
-    else { Join-Path $dataRoot 'Mods\vulkanstory' }
+$modDirectory = Join-Path $dataRoot 'Mods\vulkanstory'
 $info = [Diagnostics.ProcessStartInfo]::new($dotnet)
 $info.UseShellExecute = $false; $info.CreateNoWindow = $true
 $info.WorkingDirectory = $gameRoot
 $info.RedirectStandardOutput = $true; $info.RedirectStandardError = $true
 $launchArguments = @('exec','--runtimeconfig',(Join-Path $gameRoot 'Vintagestory.runtimeconfig.json'),
     '--depsfile',(Join-Path $gameRoot 'Vintagestory.deps.json'),(Join-Path $gameRoot 'Vintagestory.dll'),
-    '--dataPath',$dataRoot)
-if ($UseNormalProfileForStockMenuProof -or $StockMenuCloudFixture) { $launchArguments += @('--logPath',(Join-Path $runRoot 'game-logs')) }
-else { $launchArguments += @('--addModPath',(Join-Path $dataRoot 'Mods')) }
+    '--dataPath',$dataRoot,'--addModPath',(Join-Path $dataRoot 'Mods'))
 if (-not $menuOnly) { $launchArguments += @('--openWorld',$World) }
 foreach ($argument in $launchArguments) { $info.ArgumentList.Add($argument) }
 $info.Environment['DOTNET_STARTUP_HOOKS'] = $hook
@@ -855,12 +771,7 @@ $info.Environment['VULKANSTORY_HEADLESS_MAIN_ACTION'] = $MainOptionsAction
 $info.Environment['VULKANSTORY_HEADLESS_OPTIONS_PAGE'] = $OptionsPage
 $info.Environment['VULKANSTORY_HEADLESS_MOD_DIRECTORY'] = $modDirectory
 $info.Environment['VULKANSTORY_HEADLESS_FRAMES'] = Join-Path $runRoot 'frames'
-$info.Environment['VULKANSTORY_HEADLESS_EXIT_WHEN_DONE'] = if ($KeepOpen -or $handoffCopy) { '0' } else { '1' }
-[void]$info.Environment.Remove('VULKANSTORY_HEADLESS_STOCK_MENU_HANDOFF_SAVE')
-if ($handoffCopy) {
-    $info.Environment['VULKANSTORY_HEADLESS_STOCK_MENU_HANDOFF_SAVE'] = $handoffCopy
-    $info.Environment['VULKANSTORY_HEADLESS_LOADING_HANDOFF'] = '1'
-}
+$info.Environment['VULKANSTORY_HEADLESS_EXIT_WHEN_DONE'] = if ($KeepOpen) { '0' } else { '1' }
 $info.Environment['VULKANSTORY_HEADLESS_FRAME_COUNT'] = "$Count"
 $info.Environment['VULKANSTORY_HEADLESS_FRAME_STRIDE'] = "$Stride"
 $info.Environment['VULKANSTORY_HEADLESS_FIRST_FRAME'] = "$First"
@@ -901,8 +812,7 @@ try {
     $process = [Diagnostics.Process]::Start($info)
     try { $process.PriorityClass = [Diagnostics.ProcessPriorityClass]::BelowNormal } catch { Write-Warning 'Could not lower harness process priority.' }
     $stdout = $process.StandardOutput.ReadToEndAsync(); $stderr = $process.StandardError.ReadToEndAsync()
-    $profileMode = if ($UseNormalProfileForStockMenuProof) { 'normal profile' } else { 'isolated data' }
-    Write-Host "Headless capture PID $($process.Id), ${profileMode}: $dataRoot"
+    Write-Host "Headless capture PID $($process.Id), isolated data: $dataRoot"
     $deadline = [Diagnostics.Stopwatch]::StartNew()
     if ($NativeCrashCapture) {
         $readyName = 'Local\VulkanStory.HarnessCrashReady.' + $process.Id + '.' + [Guid]::NewGuid().ToString('N')
@@ -1021,10 +931,6 @@ $verifyArguments = @{
 if ($Scenario) { $verifyArguments.RequireScenario = $true }
 & (Join-Path $PSScriptRoot 'verify-headless-result.ps1') @verifyArguments
 if ($LASTEXITCODE -ne 0) { throw 'Headless result verification failed; inspect run artifacts.' }
-if ($handoffCopy -and -not (Select-String -Quiet -SimpleMatch -LiteralPath (Join-Path $runRoot 'stdout.log') `
-        -Pattern '[VulkanStory stock menu handoff] PASS: stock backdrop restored after returning to the main menu.')) {
-    throw 'The stock menu handoff did not produce its verified menu-to-world-to-menu receipt.'
-}
 if ($GodRayCoverageFrame -gt 0) {
     $coveragePath = Join-Path $runRoot 'frames/god-ray-coverage.json'
     if (-not (Test-Path -LiteralPath $coveragePath -PathType Leaf)) {
@@ -1036,28 +942,11 @@ if ($GodRayCoverageFrame -gt 0) {
         throw 'God-ray coverage receipt has the wrong frame or eyes.'
     }
 }
-if ($scenarioId -ceq 'stereo-menu-presentation') {
-    @{
-        profile = 'normal'
-        handoff = $false
-        blackControl = $env:VULKANSTORY_HEADLESS_NO_MEADOW -eq '1'
-        inputSha256 = $scenarioInputHash
-    } | ConvertTo-Json -Compress | Set-Content -LiteralPath (Join-Path $runRoot 'menu-presentation-run.json') -Encoding utf8
-}
 Write-Host "Captured $expectedFrameCount frames in $runRoot."
-if (-not $UseNormalProfileForStockMenuProof) { Write-Host 'No installed files or user settings changed.' }
+Write-Host 'No installed files or user settings changed.'
 }
 finally {
-    if ($StockMenuCloudFixture -and (-not $process -or $ownedClientStopped)) {
-        # The disposable copy can contain account data; keep captures, not the credentials.
-        foreach ($name in 'clientsettings.json', 'clientsettings.bkp', 'clientsettings.tmp') {
-            $settingsCopy = Join-Path $dataRoot $name
-            if (Test-Path -LiteralPath $settingsCopy) {
-                Remove-Item -LiteralPath $settingsCopy -Force -ErrorAction Stop
-            }
-        }
-    }
-    if (-not $UseNormalProfileForStockMenuProof -and -not $KeepSave -and (-not $process -or $ownedClientStopped)) {
+    if (-not $KeepSave -and (-not $process -or $ownedClientStopped)) {
         try {
             $cleanupRunRoot = [IO.Path]::GetFullPath($runRoot).TrimEnd('\','/')
             $cleanupDataRoot = [IO.Path]::GetFullPath($dataRoot).TrimEnd('\','/')
