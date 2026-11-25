@@ -23,7 +23,7 @@ the `rewrite` branch. A release ZIP may predate changes documented here; the
 | [Rendering](rendering.md) | Frame order, shaders, Vulkan resources, TAA, GTAO, providers and presentation |
 | [Mod integration](mod-integration.md) | Game RenderAPI, declared passes, attachments and motion writers |
 | [Development](development.md) | Source builds, packages, source navigation and diagnostics |
-| [Headless harness](headless-harness.md) | Isolated world captures and scripted runtime scenarios |
+| [Headless harness](headless-harness.md) | Reference for existing captures and scripted runtime scenarios |
 
 ```mermaid
 flowchart LR

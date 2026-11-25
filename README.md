@@ -125,9 +125,8 @@ pwsh scripts/package-runtime.ps1 -StagingDirectory <stage> -OutputDirectory <fre
 ```
 
 Every script documents its parameters (`Get-Help scripts/<name>.ps1 -Full`). The
-build and package scripts above never launch the game. Renderer checks normally run in the isolated
-[headless harness](docs/headless-harness.md) against a world snapshot rather than in
-your own installation.
+build and package scripts above never launch the game. For game validation, follow
+the normal-installation workflow in [AGENTS.md](AGENTS.md#workflow).
 
 ## Repository layout
 
@@ -163,7 +162,7 @@ your own installation.
 - [Roadmap](docs/ROADMAP.md): current status, known defects and remaining work
 - [Architecture](docs/architecture.md): components, ownership, rendering contracts, mod compatibility
 - [Bootstrap and installation](docs/bootstrap-and-installation.md): native activation, install/update/removal, Linux
-- [Headless harness](docs/headless-harness.md): isolated captures, scheduled commands, scenarios and profiling limits
+- [Headless harness](docs/headless-harness.md): reference for existing captures, scenarios and profiling limits
 
 ## Background
 

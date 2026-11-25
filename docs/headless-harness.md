@@ -1,22 +1,10 @@
 # Headless renderer harness
 
-`scripts/dev/headless-capture.ps1` runs the official client with the VulkanStory
-runtime from a staged package. It uses an isolated data directory and a snapshot of
-an existing world, captures frames and attachments, and verifies the result.
-Rendering uses a real SDL window, Vulkan swapchain and provider presentation. The
-user's installation, settings and any running game are not touched.
+This is a reference for existing captures and harness maintenance, not a game
+validation procedure. The current launcher cannot use the normal game profile.
+Follow [AGENTS.md](../AGENTS.md#workflow) for game validation.
 
-Requirements: Windows x64, the official 1.22.7 installation (default
-`%APPDATA%\Vintagestory`), `dotnet.exe` (.NET 10) on `PATH`, Python with `sqlite3`,
-and a staged package from `scripts/stage-runtime.ps1`
-([building a package](bootstrap-and-installation.md#building-a-package)).
-
-## Running
-
-```powershell
-./scripts/dev/headless-capture.ps1 -PackageDirectory artifacts\headless-stage `
-  -OutputDirectory artifacts\headless-run-001 -Upscaler dlss -First 180 -Count 3 -Stride 30 -ParityDump
-```
+## Capture options
 
 | Parameter | Default | Meaning |
 | --- | --- | --- |
@@ -35,9 +23,9 @@ and a staged package from `scripts/stage-runtime.ps1`
 | `-Visible`, `-KeepOpen` | off | Show a focused window; `-KeepOpen` keeps the client running after capture |
 | `-Stereo` | off | Run per-eye world rendering with a simulated XR runtime; no headset required |
 | `-StereoEyeSize` | empty | Optional per-eye `WxH`, each axis 128..8192; empty uses the renderer default |
-| `-KeepSave` | off | Retain isolated saves and backups after the child stops; otherwise remove only those data folders |
+| `-KeepSave` | off | Retain the run's save snapshots and backups after the child stops |
 | `-MainMenuOptions` | off | Open the Options dialog from the main menu without loading a world (`-OptionsPage`, `-MainOptionsAction open\|save\|cancel`) |
-| `-SettingsOverrides` | — | JSON file of renderer settings merged into the isolated `vulkanstory.json` before launch, for settings read at world load (for example `WorldgenWorkers`). Renderer, upscaler, frame-generation and input switches stay under their own parameters |
+| `-SettingsOverrides` | — | JSON renderer settings for the run, including settings read at world load (for example `WorldgenWorkers`). Renderer, upscaler, frame-generation and input switches stay under their own parameters |
 | `-MaxWorldgenThreads` | 0 | Above 0, copies the source `servermagicnumbers.json` with the game's own `MaxWorldgenThreads` set, as the vanilla multi-threaded worldgen reference |
 | `-TimeoutSeconds` | 300 | After this, the launcher kills its own child process |
 | `-PreflightOnly` | off | Validate inputs and print JSON without starting a run |
@@ -72,31 +60,29 @@ Options actions use `operation` (`open`, `toggle-taa`, `save`, `cancel`, `back`,
 `world-cycle` accepts only `id`, `tick` and `kind`, requires world context, and
 must be the sole action at its tick. It exits through the official menu path,
 waits for server shutdown and detached world state, then reconnects the same
-isolated save in the existing process. Scheduled ticks/captures pause during the
+save snapshot in the existing process. Scheduled ticks/captures pause during the
 transition; the global timeout stays active. Completion requires a fresh client
 on the same platform before the remaining actions resume.
 The launcher validates inputs before starting a child. Controller/touch enable
 flags require the deferred child-owned input profile and are refused when it is absent.
 
-## Isolation
+## Capture inputs
 
 - **World:** `snapshot-world.py` copies the save with SQLite's backup API, opening
   the source read-only. The copy includes committed WAL content but not unsaved
-  in-memory changes. The world can stay open in the game. Use the foggy village
-  story save for world loading and representative rendering.
+  in-memory changes.
 - **Settings:** a copy of `clientsettings.json` with all six audio levels at 0
   (recorded in `audio-mute.json`), VSync, fullscreen and pause-on-focus-loss off,
   and only `vulkanstory`/`vulkanstoryinput` removed from `disabledMods`. Renderer
-  settings go to the isolated `ModConfig/vulkanstory.json`. Controller and touch
+  settings go to the run's `ModConfig/vulkanstory.json`. Controller and touch
   input are off.
 - **Mods:** the source user `Mods` and `ModConfig` contents are copied into the
-  isolated data directory, then the staged `vulkanstory` and `vulkanstoryinput`
-  replace their corresponding folders. Copied user mod paths point at the isolated
-  folder; disabled choices are preserved. The game's installed VulkanStory folders
+  run's data directory, then the staged `vulkanstory` and `vulkanstoryinput`
+  replace their corresponding folders. Disabled choices are preserved. The game's installed VulkanStory folders
   are removed from discovery. Base game modules still load from the installation.
 - **Process:** `dotnet exec` runs the official `Vintagestory.dll` with its own
-  runtimeconfig and deps files, `--dataPath <run>/data`, and `DOTNET_STARTUP_HOOKS`
-  set to the staged bootstrap. The installed `hostfxr.dll` proxy is not used. The
+  runtimeconfig and deps files. `DOTNET_STARTUP_HOOKS` loads the staged bootstrap
+  instead of the installed `hostfxr.dll` proxy. The
   child runs at BelowNormal priority but shares the GPU with everything else.
 - **No fallback:** with `VULKANSTORY_HEADLESS=1`, a bootstrap failure, a disabled
   renderer or a window failure ends the run with an error. The client never falls
@@ -108,8 +94,7 @@ flags require the deferred child-owned input profile and are refused when it is 
   minimize/restore, mouse capture and warp, cursor changes and IME are suppressed.
   Frames are throttled to about 30 fps.
 - **`-Visible`:** the window is shown and focused, with no throttling. DLSS frame
-  generation presents generated frames only to a visible, focused window, so run
-  `-FrameGeneration dlss` checks in this mode.
+  generation presents generated frames only to a visible, focused window.
 
 ## Simulated stereo
 
@@ -151,43 +136,11 @@ support. `<n>` is the renderer's device frame ID (including startup), **not**
 the world frame selected by `-First`. The launcher disables GPU timestamps and
 requires one `frames/god-ray-coverage.json` with both eyes at that device frame.
 
-For a separate validation turn, build the Release game project against the
-official game (`$game`). Use fresh destinations for the copied shader tree
-(`$native`) and compiler output (`$compiled`) under ignored `artifacts\`:
-
-```powershell
-dotnet build src\VulkanStory.Game -c Release "-p:VintageStoryPath=$game"
-Copy-Item -Recurse shaders\native $native
-$stock = Get-Content -LiteralPath "$native\godrays.glsl" -Raw
-$probe = $stock -replace '\A#version 450\r?\n', "#version 450`n#define GODRAY_COVERAGE_PROBE 1`n"
-[IO.File]::WriteAllText("$native\godrays-coverage-probe.glsl", $probe)
-dotnet run -c Release --project tools\VulkanStory.Shaders.Compiler -- --build $native $compiled
-```
-
-Validate `$compiled\shaders-vk\godrays{,-coverage-probe}.{vert,frag}.spv`
-(all four files) with `spirv-val --target-env vulkan1.3 --scalar-block-layout`.
-In a fresh isolated staging directory (`$stage`), use the matching
-Game/Render.Vulkan Release DLLs and `$compiled\shaders-vk.pak`, and refresh and
-verify the package inventory hashes.
-With no other renderer experiment flags inherited, run:
-
-```powershell
-.\scripts\dev\headless-capture.ps1 -PackageDirectory $stage -OutputDirectory $run `
-  -GameDirectory $game -SourceDataDirectory $source -World 'foggy village story' -Stereo `
-  -StereoEyeSize '3504x3504' -GodRayCoverageFrame 600 -First 660 -Count 1 -TimeoutSeconds 150
-```
-
-Here `$source` is an isolated source-save directory; use the approved pinned
-midday snapshot if the foggy village fixture is unavailable. Check the usual
-hidden, six-channel mute, clean exit and unchanged source-save receipts. A
-missing selected frame, disabled effect, unsupported subgroup or mismatched
-pack is not a zero result. A control with the same staged binaries but no
-`-GodRayCoverageFrame` must produce no coverage receipt. If those runs pass,
-repeat the probe in a fresh directory at an odd eye extent (for example
-`3505x3499`) to check grid placement. For the coverage comparison, use the
-recommended eye size in two fixed views with distinct sun placement (one can
-use a camera yaw action at scenario tick 0). Confirm the views differ in the
-captured images; changing eye size alone is not a second view.
+The coverage shader is built with `GODRAY_COVERAGE_PROBE` and the package
+inventory must match the shader pack. A missing selected frame, disabled effect,
+unsupported subgroup or mismatched pack is not a zero result. An odd eye extent
+tests grid placement; distinct sun placement, not eye size alone, distinguishes
+the two views for a coverage comparison.
 
 Per eye, the probe replays the native raster shader with the same inputs,
 samplers, full-size viewport scale, uniform values, mask test, and seed and loop
@@ -220,7 +173,7 @@ same-input, both-eye attachment parity checks before timing a candidate.
 | `attachments/` | `<slot>-<name>-<color<i>\|depth>-<format>.{ppm,pgm,pfm}`. Names come from `EnumFrameBuffer`, `SlotN` for extra targets, slots 40–43 for AO |
 | `status/runtime-<pid>.jsonl` | Provider counters (SR frames, prepared FG frames, SDK-reported presents), game frame work-time percentiles (`frameWorkMs`) and performance-port counters (`performance`) |
 | `bootstrap.jsonl`, `stdout.log`, `stderr.log` | Bootstrap events and child output |
-| `data/` | Isolated data path |
+| `data/` | Run data and logs |
 
 After the child stops and result checks finish (including failures), cleanup removes only `data/Saves`, `data/Backups` and `data/BackupSaves`; use `-KeepSave` to retain them for save-related diagnostics.
 
@@ -267,7 +220,7 @@ Command scripts can use the packaged collector without adding a separate game la
 
 Keep the session alive beyond the requested capture duration (for example, capture
 world frame 900). Reports go to `%LOCALAPPDATA%\VulkanStory\Performance`, not the
-isolated run directory. The collector writes `capture.nettrace`, `report.json`,
+run directory. The collector writes `capture.nettrace`, `report.json`,
 `report.html`, `capture.speedscope.json`, process metrics and target identity.
 
 Hidden frames deliberately wait up to a 33ms cadence. Screenshots, injected chat

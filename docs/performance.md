@@ -229,9 +229,8 @@ flowchart LR
 
 For comparison, keep the world, camera route, output dimensions, settings and
 capture duration consistent. Separate first-use shader/provider initialization
-from steady play, and change one relevant policy at a time. The isolated headless
-harness includes capture/script work and a hidden-window throttle, so its frame
+from steady play, and change one relevant policy at a time. Existing headless
+captures include script work and a hidden-window throttle, so their frame
 intervals are not an unrestricted desktop FPS benchmark.
 
-See [headless harness](headless-harness.md) for isolated captures and
-[development](development.md) for invoking the collector on an explicit process.
+See [development](development.md) for invoking the collector on an explicit process.

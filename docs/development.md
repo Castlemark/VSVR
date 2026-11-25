@@ -175,7 +175,7 @@ dotnet VulkanStory.PerformanceHarness.dll report <capture.nettrace> <output-dire
 
 Use the packaged `VulkanStory/tools/performance` directory so its dependencies
 remain available. The [performance guide](performance.md) explains sample and
-timing limits; [headless harness](headless-harness.md) documents world snapshot
-isolation, scenarios and captures. A successful compilation establishes source
+timing limits. Follow [AGENTS.md](../AGENTS.md#workflow) for game validation.
+A successful compilation establishes source
 compatibility; SDK execution, rendered quality and physical presentation require
 their corresponding runtime observations.

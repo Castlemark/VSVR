@@ -312,8 +312,8 @@ repository.
 ## 12. Deployment and human-test boundaries
 
 - Reuse VulkanStory's supported package/bootstrap/profile approach.
-- Use an isolated, explicitly authorized game installation/test target; do not
-  casually replace the accepted VSVR installation.
+- Follow [AGENTS.md](../AGENTS.md#workflow) for game validation. Get approval
+  before replacing the accepted VSVR build.
 - The experiment must not load the unchanged VSVR GL mod.
 - Verify all required profile files, not only the five checked during research.
 - Keep the accepted package and exact settings rollback independently verified.
