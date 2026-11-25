@@ -21,21 +21,14 @@ internal sealed partial class VrMenuPanels
         (Vector3 Position, Quaternion Heading)? anchor = null)
     {
         if (Device.OpenXr is not { } xr) return [];
+        var (left, right) = xr.SampleMenuControllers();
         var (origin, heading) = anchor ?? xr.MenuAnchor;
         var localToMenu = Quaternion.Inverse(heading);
         int count = 0;
         for (int hand = 0; hand < menuControllerModels.Length; hand++)
         {
             var cache = menuControllerModels[hand];
-            XrRuntime.XrMenuControllerModel? sample;
-            try { sample = xr.MenuControllerModel(hand); }
-            catch (Exception error)
-            {
-                if (!cache.QueryFailed)
-                    logger.Warning("OpenXR menu controller query failed (hand {0}): {1}", hand, error.Message);
-                cache.QueryFailed = true;
-                continue;
-            }
+            var sample = hand == 0 ? left : right;
             // Untracked or disconnected controllers are hidden, but may return with the same asset.
             if (sample is not { Glb: { } glb, Pose: var pose }) continue;
             if (!ReferenceEquals(cache.Asset, glb))
@@ -154,7 +147,6 @@ internal sealed partial class VrMenuPanels
     private sealed class MenuControllerCache
     {
         public byte[]? Asset;
-        public bool QueryFailed;
         public readonly List<(VulkanDevice.MenuSurface Surface, int Node, int VisibilityNode)> Parts = [];
         public readonly List<MenuControllerNode> Nodes = [];
         public Matrix4x4[] NodeTransforms = [];

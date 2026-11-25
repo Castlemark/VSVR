@@ -131,6 +131,10 @@ and animation for model parts, such as buttons, triggers, and thumbsticks.
 The motion is visual only and does not change menu input. Missing assets or
 tracking leave the panel and pointer usable.
 Models are loaded from the runtime, not shipped.
+Pointer input and controller visuals request separate samples. A menu can show
+tracked controllers without enabling the pointer. The requests share one menu
+action sync per frame; gaze sampling for foveation keeps its existing timing.
+Passive loading and world frames without a menu do not request either sample.
 On Steam Frame, the menu shows four small, closely spaced round battery
 indicators near the tip of each grip when OpenXR provides a valid reading
 for that hand. A high-resolution mask preserves the round edges at that size.

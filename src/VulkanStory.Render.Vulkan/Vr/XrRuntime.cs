@@ -112,9 +112,8 @@ internal abstract unsafe class XrRuntime : IDisposable
     internal abstract V.Image Image(int eye);
     internal abstract void MarkCopied(int eye);
     internal abstract void DiscardProjection();
-    internal virtual XrGripPose? MenuAim() => null;
-    internal virtual XrMenuControllerModel? MenuControllerModel(int hand) => null;
-    internal virtual float? MenuLeftTrigger() => null;
+    internal virtual (XrGripPose? Aim, float? Trigger) SampleMenuPointer() => default;
+    internal virtual (XrMenuControllerModel? Left, XrMenuControllerModel? Right) SampleMenuControllers() => default;
     internal const float MenuPanelRadius = 2f;
     internal const float MenuPanelArcWidth = 2.5f;
     internal const float MenuMarkerAngularRadiusTangent = .007f;

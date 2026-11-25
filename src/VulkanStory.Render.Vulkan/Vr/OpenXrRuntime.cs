@@ -59,6 +59,8 @@ internal sealed unsafe partial class OpenXrRuntime : XrRuntime
     {
         this.api = api;
         this.gazeRequested = gazeRequested;
+        menuTracking = new(() => SyncInputActions(includeMenu: true),
+            ReadMenuPointer, RefreshMenuModels, ReadMenuController);
     }
 
     internal static OpenXrRuntime Create(bool gazeRequested)
@@ -384,9 +386,10 @@ internal sealed unsafe partial class OpenXrRuntime : XrRuntime
                     localChanges.Enqueue(new Quaternion(orientation.X, orientation.Y, orientation.Z, orientation.W),
                         (referenceChange->ChangeTime, localChangeOrder++));
                 }
-                if (buffer.Type == StructureType.EventDataInteractionRenderModelsChangedExt)
-                    menuModelsDirty = true;
             }
+            if (buffer.Type != StructureType.EventDataInteractionProfileChanged ||
+                ((EventDataInteractionProfileChanged*)&buffer)->Session.Handle == session.Handle)
+                menuTracking.ObserveEvent(buffer.Type);
             if (buffer.Type != StructureType.EventDataSessionStateChanged) continue;
             var change = (EventDataSessionStateChanged*)&buffer;
             if (change->Session.Handle != session.Handle) continue;
@@ -429,7 +432,7 @@ internal sealed unsafe partial class OpenXrRuntime : XrRuntime
     {
         if (frameOpen) throw new InvalidOperationException("The previous OpenXR frame has not ended.");
         leftGaze = rightGaze = null;
-        menuPointerSampled = false;
+        menuTracking.ClearFrame();
         var pacing = Pacing;
         if (pacing is not null) pacing.Sample = default;
         WorldSubmittedThisFrame = false;

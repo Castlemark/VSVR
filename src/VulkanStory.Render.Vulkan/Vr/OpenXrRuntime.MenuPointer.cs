@@ -8,13 +8,12 @@ internal sealed unsafe partial class OpenXrRuntime
 {
     private const string FrameControllerExtension = "XR_VALVE_frame_controller_interaction";
     private const string FrameControllerProfile = "/interaction_profiles/valve/frame_controller_valve";
-    private bool frameControllerEnabled, menuActionsAttached, menuPointerSampled;
+    private bool frameControllerEnabled, menuActionsAttached;
     private ActionSet menuActionSet;
     private XrAction aimAction;
     private XrAction leftTriggerAction;
     private Space aimSpace;
-    private XrGripPose? menuAim;
-    private float? menuLeftTrigger;
+    private readonly MenuTracking menuTracking;
     private ulong leftHandPath;
     internal bool MenuInputFocused => Running && !terminal && !lossPending && state == SessionState.Focused;
 
@@ -132,32 +131,76 @@ internal sealed unsafe partial class OpenXrRuntime
         return count != 0 && GazeCallSucceeded(api.SyncAction(session, &sync));
     }
 
-    internal override XrGripPose? MenuAim()
+    internal override (XrGripPose? Aim, float? Trigger) SampleMenuPointer() =>
+        ShouldRender && menuActionsAttached && MenuInputFocused ? menuTracking.Pointer() : default;
+
+    internal override (XrMenuControllerModel? Left, XrMenuControllerModel? Right) SampleMenuControllers() =>
+        ShouldRender && menuActionsAttached && MenuInputFocused && menuModelAction.Handle != 0
+            ? menuTracking.Controllers() : default;
+
+    private (XrGripPose? Aim, float? Trigger) ReadMenuPointer()
     {
-        if (!ShouldRender || !menuActionsAttached || !MenuInputFocused) return null;
-        if (menuPointerSampled) return menuAim;
-        menuPointerSampled = true;
-        menuAim = null;
-        menuLeftTrigger = null;
-        if (SyncInputActions(includeMenu: true))
-        {
-            menuAim = LocateMenuAim();
-            if (menuAim.HasValue && !terminal && !lossPending && leftTriggerAction.Handle != 0)
-            {
-                var get = new ActionStateGetInfo { Type = StructureType.ActionStateGetInfo,
-                    Action = leftTriggerAction, SubactionPath = leftHandPath };
-                var trigger = new ActionStateFloat { Type = StructureType.ActionStateFloat };
-                if (GazeCallSucceeded(api.GetActionStateFloat(session, &get, &trigger)) &&
-                    trigger.IsActive != 0 && float.IsFinite(trigger.CurrentState))
-                    menuLeftTrigger = trigger.CurrentState;
-            }
-            if (menuModelAction.Handle != 0 && menuModelsDirty && !terminal && !lossPending)
-                RefreshMenuModels();
-        }
-        return terminal || lossPending ? null : menuAim;
+        var aim = LocateMenuAim();
+        if (!MenuInputFocused || aim == null) return default;
+        if (leftTriggerAction.Handle == 0) return (aim, null);
+        var get = new ActionStateGetInfo { Type = StructureType.ActionStateGetInfo,
+            Action = leftTriggerAction, SubactionPath = leftHandPath };
+        var trigger = new ActionStateFloat { Type = StructureType.ActionStateFloat };
+        bool valid = GazeCallSucceeded(api.GetActionStateFloat(session, &get, &trigger)) &&
+            trigger.IsActive != 0 && float.IsFinite(trigger.CurrentState);
+        return MenuInputFocused ? (aim, valid ? trigger.CurrentState : null) : default;
     }
 
-    internal override float? MenuLeftTrigger() => MenuAim().HasValue ? menuLeftTrigger : null;
+    internal sealed class MenuTracking(
+        Func<bool> sync,
+        Func<(XrGripPose? Aim, float? Trigger)> readPointer,
+        System.Action refreshModels,
+        Func<int, XrMenuControllerModel?> readModel)
+    {
+        private bool? synced;
+        private bool pointerSampled, modelsSampled, modelsDirty = true;
+        private (XrGripPose? Aim, float? Trigger) pointer;
+        private (XrMenuControllerModel? Left, XrMenuControllerModel? Right) controllers;
+
+        internal (XrGripPose? Aim, float? Trigger) Pointer()
+        {
+            if (!pointerSampled && (synced ??= sync()))
+            {
+                pointer = readPointer();
+                pointerSampled = true;
+            }
+            return pointer;
+        }
+
+        internal (XrMenuControllerModel? Left, XrMenuControllerModel? Right) Controllers()
+        {
+            if (!modelsSampled && (synced ??= sync()))
+            {
+                if (modelsDirty)
+                {
+                    modelsDirty = false;
+                    refreshModels();
+                }
+                controllers = (readModel(0), readModel(1));
+                modelsSampled = true;
+            }
+            return controllers;
+        }
+
+        internal void ObserveEvent(StructureType type)
+        {
+            if (type is StructureType.EventDataInteractionRenderModelsChangedExt or StructureType.EventDataInteractionProfileChanged)
+                modelsDirty = true;
+        }
+
+        internal void ClearFrame()
+        {
+            synced = null;
+            pointerSampled = modelsSampled = false;
+            pointer = default;
+            controllers = default;
+        }
+    }
 
     private XrGripPose? LocateMenuAim()
     {

@@ -16,7 +16,7 @@ internal sealed unsafe partial class OpenXrRuntime
     private const string MenuBatteryExtension = "XR_EXT_interaction_profile_battery_state_display";
     private bool menuBatteryEnabled;
     private ulong frameControllerProfilePath;
-    private bool menuModelExtensionsEnabled, menuModelsDirty = true;
+    private bool menuModelExtensionsEnabled;
     private XrAction menuModelAction;
     private ulong rightHandPath;
     private readonly MenuModel?[] menuModels = new MenuModel?[2];
@@ -100,7 +100,7 @@ internal sealed unsafe partial class OpenXrRuntime
             Console.WriteLine("[VulkanStory] OpenXR controller model action could not be created.");
     }
 
-    internal override XrMenuControllerModel? MenuControllerModel(int hand)
+    private XrMenuControllerModel? ReadMenuController(int hand)
     {
         if (!ShouldRender || terminal || lossPending || state != SessionState.Focused ||
             menuModels[hand] is not { } model || LocateMenuSpace(model.Space) is not { } pose)
@@ -168,7 +168,6 @@ internal sealed unsafe partial class OpenXrRuntime
 
     private void RefreshMenuModels()
     {
-        menuModelsDirty = false;
         const uint capacity = 16;
         ulong* ids = stackalloc ulong[(int)capacity];
         uint count = 0;
