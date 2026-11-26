@@ -24,7 +24,6 @@ internal sealed partial class GameRenderSession
     private bool eyeCameraApplied;
     private bool eyeSceneBlitted;
     private bool eyeSceneComposed;
-    private bool keepOpenXrDesktopMirror;
     private bool letterboxOpenXrDesktopMirror;
     private int openXrMirrorTexture;
     private (int Width, int Height)? openXrMirrorExtent;
@@ -125,7 +124,7 @@ internal sealed partial class GameRenderSession
             }
             MenuPanels.PrepareFrontEnd(screen, (width, height));
             render(manager, delta);
-            CaptureOpenXrDesktopMirror();
+            CaptureOpenXrUiImage();
             frontEndPanelRetained = true;
         }
         finally
@@ -152,6 +151,7 @@ internal sealed partial class GameRenderSession
     {
         eyeClient = null;
         MenuPanels.BeginWorldCaptureFrame();
+        bool drawDesktopMirror = !Device.SuppressOpenXrDesktopMirror && !Window.RelativeMouseMode;
         int dialogMirror = 0;
         VrMenuPanels.Visuals dialogVisuals = default;
         string? dialogPanel = null;
@@ -196,9 +196,9 @@ internal sealed partial class GameRenderSession
                 if (!eyeSceneBlitted)
                 {
                     if (frontEndPanelRetained) return false;
-                    if (eye == 0 && !Window.RelativeMouseMode)
+                    if (eye == 0 && drawDesktopMirror)
                     {
-                        CaptureOpenXrDesktopMirror();
+                        CaptureOpenXrUiImage();
                         Device.OpenXr!.SuppressFrame();
                         return false;
                     }
@@ -216,7 +216,7 @@ internal sealed partial class GameRenderSession
                     {
                         dialogPanel = VrMenuPanels.WorldPanelName;
                         if (!MenuPanels.TryPrepareWorldVisuals(out dialogVisuals, out var dialogTextures)) return false;
-                        if (!Window.RelativeMouseMode) dialogMirror = DrawWorldDialogMirror(dialogTextures);
+                        if (drawDesktopMirror) dialogMirror = DrawWorldDialogMirror(dialogTextures);
                     }
                     if (dialogPanel == null) Device.CopyOpenXrEye(eye);
                     else
@@ -258,10 +258,9 @@ internal sealed partial class GameRenderSession
         Device.ClearNativeDepth(PassDeclaration.DefaultFramebuffer, 1f);
     }
 
-    private void CaptureOpenXrDesktopMirror()
+    private void CaptureOpenXrUiImage()
     {
         Graphics.ComposeUiTarget();
-        keepOpenXrDesktopMirror = true;
         letterboxOpenXrDesktopMirror = !OpenXrScreenReplay;
         openXrMirrorTexture = Device.DefaultColorTextureId;
         openXrMirrorExtent = RenderExtent;

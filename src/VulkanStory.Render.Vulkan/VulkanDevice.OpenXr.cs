@@ -12,6 +12,7 @@ public sealed unsafe partial class VulkanDevice
     internal (int Width, int Height) OpenXrSimulatedEyeSize { get; set; }
     internal (int Width, int Height) OpenXrSimulatedRightEyeSize { get; set; }
     internal XrRuntime? OpenXr { get; private set; }
+    internal bool SuppressOpenXrDesktopMirror => OpenXr is OpenXrRuntime { Running: true };
     internal bool OpenXrDesktopMirrorBypassedThisFrame { get; private set; }
     internal string OpenXrStatus => OpenXr is { } xr ? xr.Status + " " + xr.FrameStatus : openXrRefusal ?? "OpenXR disabled.";
     private string? openXrRefusal;

@@ -153,8 +153,8 @@ internal sealed partial class GameRenderSession
         long windowEnd = windowStart + OpenXrMeasurementSeconds * Stopwatch.Frequency;
         platform.Logger.Notification("[DEBUG-a4f2] XR profile: clock ticks [{0}, {1}); gaps at 90 Hz (<16.67 ms / <27.78 ms / longer): {2} / {3} / {4}.",
             windowStart, windowEnd, profileSingleRefreshGaps, profileDoubleRefreshGaps, profileLongGaps);
-        platform.Logger.Notification("VulkanStory XR profile: desktop mirror bypass; {0} bypasses / {1} successful stereo submissions in the measurement window.",
-            timedOpenXrMirrorBypasses, timedOpenXrSubmissions);
+        platform.Logger.Notification("VulkanStory XR profile: {0} desktop mirror bypasses in the measurement window.",
+            timedOpenXrMirrorBypasses);
         if (profileDispatchCount > 0)
             platform.Logger.Notification("[DEBUG-a4f2] XR profile: game frame dispatch mean {0:F3} ms ({1} frames; render-thread elapsed, not CPU execution).",
                 Stopwatch.GetElapsedTime(0, profileDispatchTicks).TotalMilliseconds / profileDispatchCount, profileDispatchCount);

@@ -1368,9 +1368,9 @@ public sealed unsafe partial class VulkanDevice : IDisposable, ILatencyStageList
     /// TRANSFER and on the acquire semaphore at the image's first
     /// use, and signals the image's present semaphore; then the image is presented.
     /// </summary>
-    public void Present() => Present(keepOpenXrDesktopMirror: false);
+    public void Present() => Present(preserveMirrorAspect: false);
 
-    internal void Present(bool keepOpenXrDesktopMirror, bool preserveMirrorAspect = false, int mirrorTexture = 0)
+    internal void Present(bool preserveMirrorAspect, int mirrorTexture = 0)
     {
         RequireFrameLifetime();
         OpenXrDesktopMirrorBypassedThisFrame = false;
@@ -1408,6 +1408,13 @@ public sealed unsafe partial class VulkanDevice : IDisposable, ILatencyStageList
 
         PresentAuxiliaryTargets(renderValue);
 
+        if (SuppressOpenXrDesktopMirror)
+        {
+            OpenXrDesktopMirrorBypassedThisFrame = true;
+            _vendorLatency?.SkipPresent();
+            return;
+        }
+
         if (PresentXessFrame(renderValue, presentEntry, frameSubmitted)) return;
         RetrySwapchainRestoreIfNeeded();
 
@@ -1420,16 +1427,6 @@ public sealed unsafe partial class VulkanDevice : IDisposable, ILatencyStageList
         }
 
         bool generatedPresented = PresentGeneratedFrame(renderValue);
-
-        // No ordinary mirror image or present timeline value has been acquired/reserved.
-        // Submit A and any auxiliary presents already own the slot's completion.
-        if (!keepOpenXrDesktopMirror &&
-            OpenXr is Vr.OpenXrRuntime { Running: true, WorldSubmittedThisFrame: true })
-        {
-            OpenXrDesktopMirrorBypassedThisFrame = true;
-            _vendorLatency?.SkipPresent();
-            return;
-        }
 
         bool acquired = _swapchain.TryAcquire(out PresentTarget target, nonBlocking: OpenXr?.Running == true);
         long acquireReturned = System.Diagnostics.Stopwatch.GetTimestamp();

@@ -113,9 +113,8 @@ effects need an explicit view-aware contract.
 
 Each stereo eye is copied after the stock HUD and in-world dialogs have been
 drawn and composited. The main menu, world selection, and loading screens render
-once at the game window's drawable resolution and fill the desktop window without
-added bars, even while the headset is in standby. The headset projects that same
-image and aspect ratio into both eye views.
+once into an offscreen texture at the game window's drawable resolution.
+The headset projects that image and aspect ratio into both eye views.
 The OpenXR panel starts upright at eye height, 2 m in front of the player, and
 stays fixed in the room as the player turns. The panel is 2.5 m wide along
 the arc.
@@ -124,7 +123,7 @@ It does not initialize a world or open a save for scenery. The shared panel comp
 draws the menu and tracked pointer over each eye's view, then copies the finished eye.
 A recoverable failure discards both eyes, cancels any held VR menu gesture, and logs
 the panel, operation and renderer reason before retrying on the next frame.
-There is no substitute XR layer; normal desktop mirroring is unchanged.
+There is no substitute XR layer.
 When the OpenXR runtime supplies supported controller models, the interactive
 menu also draws them at their tracked poses and uses the runtime's visibility
 and animation for model parts, such as buttons, triggers, and thumbsticks.
@@ -202,12 +201,12 @@ profile, post-processing path, headset mode, or frame delivery.
 
 ### Desktop presentation during OpenXR
 
-During mouse-grabbed gameplay, a successful real OpenXR submission skips
-the primary desktop swapchain acquire, mirror blit, and present. The mirror
-remains active for menus and when the cursor is free. Loading holds, frames
-without a successful stereo submission, non-XR, and simulated XR also retain
-ordinary desktop presentation. The desktop composition hold captures the stock
-menu or loading raster when that is the mirror source, not a headset eye.
+While a real OpenXR session is running, the primary desktop window stays open
+but stops refreshing. VulkanStory skips desktop-only dialog composition,
+held-frame copies, and primary swapchain acquire, blit, and present. This also
+applies to menus, loading, and frames without a headset submission. The headset
+still uses its stock UI textures and retained loading panel. Desktop presentation
+resumes when the session stops; non-XR and simulated XR are unchanged.
 
 Timed OpenXR profiling reports the number of skipped desktop presents.
 `StereoEndFrameToNextWait` measures app-thread elapsed time from completion of

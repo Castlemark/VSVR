@@ -57,17 +57,16 @@ multiview remains planned.
 Eye resolution comes from the runtime's recommendations and is independent of
 desktop resizing or minimization. The stock HUD and in-world dialogs appear in
 the headset. The main menu, world selection, and loading screens use a curved
-stereo panel. The desktop mirror remains active for menus and when
-the cursor is free.
+stereo panel. The desktop window stays open but does not refresh while a real
+OpenXR session is running.
 Keyboard, mouse and ordinary controllers remain the gameplay input devices.
 Supported VR menus also accept pointing and clicking with the tracked left controller. Both RGBA and
 BGRA sRGB runtimes are supported.
 
 FXAA remains available in VR. TAA, temporal upscaling, frame generation and
 vendor latency pacing are inactive in VR; their saved desktop requests are
-retained. The OpenXR
-runtime owns headset frame pacing; headset layers are submitted before desktop
-acquisition, and a busy mirror can skip acquisition without delaying that layer.
+retained. The OpenXR runtime owns headset frame pacing; no primary desktop
+swapchain image is acquired while the real session runs.
 While the OpenXR session is running, the Graphics page's Max FPS slider shows
 Unlimited and does not change the saved desktop limit. In 2D the slider and
 frame limiter use the player's saved setting.

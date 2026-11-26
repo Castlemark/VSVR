@@ -60,6 +60,8 @@ internal sealed partial class GameRenderSession
         // A new client's first scene arms the gate in the very frame it rendered hidden.
         if (Temporal.CurrentClient is { } client && readiness.Arm(client))
             Graphics.PrepareTemporalPipelines(platform.FrameBuffers, worldLoaded: true);
+        // XR uses its retained front-end panel, not the desktop held-frame texture.
+        if (Device.SuppressOpenXrDesktopMirror) return readiness.Holding;
         if (Temporal.State.RenderedFrameId != Device.LatencyFrameId)
         {
             // Use the same source as desktop Present: during the XR front end the active

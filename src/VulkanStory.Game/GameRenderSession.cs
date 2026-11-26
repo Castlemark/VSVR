@@ -224,7 +224,6 @@ internal sealed partial class GameRenderSession : IDisposable
             // Background pipeline results publish at BeginFrame; skips counted after it are this frame's.
             long pipelineSkipsAtStart = Device.PipelineDrawsSkipped;
             long dispatchStarted = Stopwatch.GetTimestamp();
-            keepOpenXrDesktopMirror = false;
             letterboxOpenXrDesktopMirror = false;
             openXrMirrorTexture = 0;
             openXrMirrorExtent = null;
@@ -254,8 +253,7 @@ internal sealed partial class GameRenderSession : IDisposable
             if (!services.RendererSettings.StereoRendering)
                 frameGeneration!.Generate(Graphics, platform.FrameBuffers, Temporal.Snapshot(), hold);
             ObserveCompositionReadiness(pipelineSkipsAtStart);
-            Device.Present(keepOpenXrDesktopMirror || (OpenXrRunning && !Window.RelativeMouseMode),
-                preserveMirrorAspect: letterboxOpenXrDesktopMirror, mirrorTexture: openXrMirrorTexture);
+            Device.Present(preserveMirrorAspect: letterboxOpenXrDesktopMirror, mirrorTexture: openXrMirrorTexture);
             if (timedOpenXrValidation) AdvanceTimedOpenXrValidation(dispatchTicks);
             SampleFps();
             PublishPresentation();
