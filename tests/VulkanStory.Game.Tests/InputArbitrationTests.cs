@@ -647,6 +647,8 @@ public sealed class InputArbitrationTests
             var eye = new VulkanStory.Render.Vulkan.Vr.OpenXrEyeView { Orientation = Quaternion.Identity };
             if (dialog.CaptureAllInputs()) workspace.SetModal(target.World!.Value.ModalDialog);
             workspace.Capture(dialog, eye, eye, Quaternion.Identity);
+            // These cases exercise stock dispatch against the settled row.
+            workspace.Arrange(eye, eye, Quaternion.Identity, .15f);
             lastGeometry = workspace.Geometry!.Value;
         }
 
@@ -664,7 +666,7 @@ public sealed class InputArbitrationTests
         internal GameInputBridge.MenuRay? Sample(int x, int y, float trigger, bool? bumper = null, float? scroll = null,
             GuiDialog? dialog = null) =>
             fixture.Input.UpdateMenuPointer(target, (RayOrigin(x, y, dialog), Quaternion.Identity),
-                workspace.Geometry ?? lastGeometry, trigger, bumper, scroll, 1f / 90);
+                workspace.ViewGeometry ?? lastGeometry, trigger, bumper, scroll, 1f / 90);
 
         private Vector3 RayOrigin(int x, int y, GuiDialog? dialog = null)
         {

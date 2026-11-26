@@ -30,6 +30,12 @@ internal sealed class VrDialogWorkspace
 
     private readonly List<GuiDialog> dialogs = [];
     private readonly List<Panel> panels = [];
+    private List<Panel> destinations = [];
+    private List<Panel> nextDestinations = [];
+    private readonly Dictionary<GuiDialog, (Vector3 Center, Quaternion Heading)> starts =
+        new(ReferenceEqualityComparer.Instance);
+    private const float SlideSeconds = .15f;
+    private float slideElapsed;
     private bool opened;
     internal bool HasPendingOpen => opened;
     internal readonly record struct Panel(GuiDialog Dialog, VrMenuPanelGeometry Geometry, RasterBounds Bounds);
@@ -50,6 +56,7 @@ internal sealed class VrDialogWorkspace
     private VrMenuPanelGeometry? modalCanvas, modalGeometry;
     internal VrMenuPanelGeometry? Geometry => Modal != null
         ? modalGeometry : panels.Count == 1 ? panels[0].Geometry : canvasGeometry;
+    internal VrMenuPanelGeometry? ViewGeometry => Modal != null ? modalGeometry : canvasGeometry;
 
     internal bool OwnsPlacement(GuiComposer composer) =>
         (Modal != null && Contains(Modal) && Modal.Composers.Values.Contains(composer)) ||
@@ -70,24 +77,46 @@ internal sealed class VrDialogWorkspace
 
     internal (GuiDialog Dialog, Vector3 Position, Vector2 Uv)? Hit(Vector3 origin, Vector3 direction, GuiDialog? modal)
     {
+        if (ViewGeometry is not { } basis) return null;
         if (Modal != null)
-            return ReferenceEquals(Modal, modal) && modalGeometry is { } geometry ? HitPanel(Modal, geometry) : null;
+            return ReferenceEquals(Modal, modal) && HitSection(Modal, basis) is { } modalHit
+                ? (Modal, modalHit.Position, modalHit.Uv) : null;
+        (GuiDialog, Vector3, Vector2)? nearest = null;
+        float distance = float.PositiveInfinity;
         foreach (var panel in panels)
         {
-            if (modal != null && !ReferenceEquals(panel.Dialog, modal)) continue;
-            if (HitPanel(panel.Dialog, panel.Geometry) is { } hit) return hit;
+            if ((modal != null && !ReferenceEquals(panel.Dialog, modal)) ||
+                HitSection(panel.Dialog, panel.Geometry) is not { } hit) continue;
+            float candidate = Vector3.DistanceSquared(origin, hit.Position);
+            if (candidate >= distance) continue;
+            nearest = (panel.Dialog, hit.Position, hit.Uv);
+            distance = candidate;
         }
-        return null;
+        return nearest;
 
-        (GuiDialog, Vector3, Vector2)? HitPanel(GuiDialog dialog, VrMenuPanelGeometry geometry)
+        (Vector3 Position, Vector2 Uv)? HitSection(GuiDialog dialog, VrMenuPanelGeometry geometry)
         {
-            if (!Includes(dialog) || geometry.Hit(origin, direction) is not { } hit) return null;
+            if (!Includes(dialog) || HitPanel(basis, geometry, origin, direction) is not { } hit) return null;
             var (x, y) = Input.MenuGuiPointer.RasterPoint(hit.Uv, Extent);
             foreach (var section in dialog.Composers.Values)
                 if (section is { Composed: true, Enabled: true } && section.Bounds.PointInside(x, y))
-                    return (dialog, hit.Position, hit.Uv);
+                    return hit;
             return null;
         }
+    }
+
+    internal (Vector3 Position, Vector2 Uv)? HitPanel(GuiDialog dialog, Vector3 origin, Vector3 direction) =>
+        ViewGeometry is { } basis && GeometryFor(dialog) is { } geometry
+            ? HitPanel(basis, geometry, origin, direction) : null;
+
+    private static (Vector3 Position, Vector2 Uv)? HitPanel(VrMenuPanelGeometry basis, VrMenuPanelGeometry panel,
+        Vector3 origin, Vector3 direction)
+    {
+        if (basis.Anchor == panel.Anchor) return panel.Hit(origin, direction);
+        var toPanel = panel.TransformFrom(basis);
+        var hit = panel.Hit(Vector3.Transform(origin, toPanel), Vector3.TransformNormal(direction, toPanel));
+        if (hit is not { } point) return null;
+        return (Vector3.Transform(point.Position, basis.TransformFrom(panel)), point.Uv);
     }
 
     internal VrMenuPanelGeometry? GeometryFor(GuiDialog dialog)
@@ -189,8 +218,9 @@ internal sealed class VrDialogWorkspace
         return changed;
     }
 
-    internal bool Arrange(OpenXrEyeView left, OpenXrEyeView right, Quaternion rotation)
+    internal bool Arrange(OpenXrEyeView left, OpenXrEyeView right, Quaternion rotation, float delta = 0)
     {
+        // The obscured row keeps its last visible pose and does not advance under a modal.
         if (Modal is { } modal) return ArrangeModal(modal, left, right, rotation);
         if (dialogs.Count == 0) return false;
         var oldCanvas = canvasGeometry;
@@ -216,24 +246,45 @@ internal sealed class VrDialogWorkspace
         if (count % 2 != 0) halfWidth += bounds[mid].Width * metresPerPixel / 2;
         else if (count > 0) halfWidth -= gap / 2;
 
-        bool changed = oldCanvas != canvasGeometry || panels.Count != count;
+        nextDestinations.Clear();
         double edge = -halfWidth;
-        int index = 0;
         foreach (var dialog in dialogs)
         {
             if (PanelBounds(dialog) is not { } b) continue;
             double width = b.Width * metresPerPixel;
-            var panel = new Panel(dialog, CenterAt(canvas, b, (float)(edge + width / 2)), b);
-            if (index == panels.Count) panels.Add(panel);
-            else if (panels[index] != panel)
-            {
-                panels[index] = panel;
-                changed = true;
-            }
+            nextDestinations.Add(new Panel(dialog, CenterAt(canvas, b, (float)(edge + width / 2)), b));
             edge += width + gap;
-            index++;
         }
-        if (index < panels.Count) panels.RemoveRange(index, panels.Count - index);
+        bool changed = oldCanvas != canvasGeometry || !destinations.SequenceEqual(nextDestinations);
+        if (changed)
+        {
+            starts.Clear();
+            foreach (var panel in panels)
+                starts.Add(panel.Dialog, Pose(panel));
+            (destinations, nextDestinations) = (nextDestinations, destinations);
+            slideElapsed = 0;
+        }
+        else if (starts.Count == 0 || delta <= 0) return false;
+        else slideElapsed += delta;
+
+        float progress = Math.Min(1, slideElapsed / SlideSeconds);
+        if (progress >= 1) starts.Clear();
+        panels.Clear();
+        foreach (var destination in destinations)
+        {
+            var panel = destination;
+            if (starts.TryGetValue(panel.Dialog, out var from))
+            {
+                var to = Pose(panel);
+                var heading = Quaternion.Slerp(from.Heading, to.Heading, progress);
+                var center = Vector3.Lerp(from.Center, to.Center, progress);
+                var geometry = panel.Geometry;
+                var offset = Vector3.Transform(center - geometry.Anchor.Position, Quaternion.Inverse(heading))
+                    - RasterCenter(geometry, panel.Bounds);
+                panel = panel with { Geometry = geometry with { Anchor = (geometry.Anchor.Position, heading), Offset = offset } };
+            }
+            panels.Add(panel);
+        }
         return changed;
     }
 
@@ -248,10 +299,18 @@ internal sealed class VrDialogWorkspace
 
     private static VrMenuPanelGeometry CenterAt(VrMenuPanelGeometry canvas, RasterBounds bounds, float x)
     {
-        var center = canvas.SurfacePoint((float)((bounds.Left + bounds.Right) / (2 * canvas.Extent.Width)),
-            (float)((bounds.Top + bounds.Bottom) / (2 * canvas.Extent.Height)));
+        var center = RasterCenter(canvas, bounds);
         return canvas with { Offset = canvas.Offset + new Vector3(x - center.X, -center.Y, 0) };
     }
+
+    private static Vector3 RasterCenter(VrMenuPanelGeometry geometry, RasterBounds bounds) => geometry.SurfacePoint(
+        (float)((bounds.Left + bounds.Right) / (2 * geometry.Extent.Width)),
+        (float)((bounds.Top + bounds.Bottom) / (2 * geometry.Extent.Height)));
+
+    private static (Vector3 Center, Quaternion Heading) Pose(Panel panel) =>
+        (panel.Geometry.Anchor.Position +
+            Vector3.Transform(RasterCenter(panel.Geometry, panel.Bounds) + panel.Geometry.Offset, panel.Geometry.Anchor.Heading),
+            panel.Geometry.Anchor.Heading);
 
     private static RasterBounds? PanelBounds(GuiDialog dialog)
     {
@@ -306,6 +365,9 @@ internal sealed class VrDialogWorkspace
     {
         canvasGeometry = null;
         panels.Clear();
+        destinations.Clear();
+        nextDestinations.Clear();
+        starts.Clear();
         opened = false;
     }
 }

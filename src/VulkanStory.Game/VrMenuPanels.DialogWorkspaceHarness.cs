@@ -13,6 +13,7 @@ internal sealed partial class VrMenuPanels
     private int workspaceHarnessClickStep;
     private (GuiDialog Dialog, GuiElement Control, float Trigger)? workspaceHarnessControlSample;
     private (GuiDialog Dialog, Vector2 Point, float Trigger)? workspaceHarnessSlotSample;
+    private (Vector3 Direction, float[] Triggers)? workspaceHarnessRaySamples;
 
     internal bool IsWorldDialog(GuiDialog dialog) => capturedDialogs.ContainsKey(dialog);
     internal int WorkspaceCaptureCountForHarness => capturedDialogs.Count;
@@ -44,12 +45,21 @@ internal sealed partial class VrMenuPanels
             Sample(manager, workspace.GeometryFor(slot.Dialog)!.Value, slot.Point, slot.Trigger, 0);
             return true;
         }
+        if (workspaceHarnessRaySamples is { } aim)
+        {
+            workspaceHarnessRaySamples = null;
+            var rotation = Quaternion.CreateFromRotationMatrix(Matrix4x4.CreateWorld(Vector3.Zero, aim.Direction, Vector3.UnitY));
+            foreach (float value in aim.Triggers)
+                menuRay = UpdateSample(manager, panel, (Vector3.Zero, rotation), value, 0);
+            return true;
+        }
         if (workspaceHarnessControlSample is { } held)
         {
             workspaceHarnessControlSample = null;
             Sample(manager, workspace.GeometryFor(held.Dialog)!.Value, ControlCenter(held.Control), held.Trigger, 0);
             return true;
         }
+
         if (workspaceHarnessClick is not { } point) return false;
         int step = workspaceHarnessClickStep++;
         float trigger = step == 1 ? 1 : 0;
@@ -72,6 +82,13 @@ internal sealed partial class VrMenuPanels
         if (!DialogWorkspaceHarness.Enabled || workspaceHarnessControlSample != null)
             throw new InvalidOperationException("The Dialog Workspace is not ready for a simulated control sample.");
         workspaceHarnessControlSample = (dialog, control, trigger);
+    }
+
+    internal void QueueWorkspaceRaySamplesForHarness(Vector3 direction, params float[] triggers)
+    {
+        if (!DialogWorkspaceHarness.Enabled || workspaceHarnessRaySamples.HasValue)
+            throw new InvalidOperationException("The Dialog Workspace is not ready for simulated ray samples.");
+        workspaceHarnessRaySamples = (direction, triggers);
     }
 
     internal void SampleWorkspaceControlForHarness(ClientMain world, GuiDialog dialog, GuiElement control, params float[] triggers)
@@ -165,7 +182,7 @@ internal sealed partial class VrMenuPanels
     {
         var target = new GameInputBridge.MenuTarget(workspace, null, World: new(manager, workspace));
         input.ObserveMenuXrFocus(true);
-        return input.UpdateMenuPointer(target, pose, panel, trigger, false, scroll, 1f / 90)
+        return input.UpdateMenuPointer(target, pose, workspace.ViewGeometry ?? panel, trigger, false, scroll, 1f / 90)
             ?? throw new InvalidOperationException("Simulated Dialog Workspace ray was not accepted.");
     }
 }

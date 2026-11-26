@@ -79,6 +79,66 @@ public sealed class VrDialogWorkspaceTests
     }
 
     [Fact]
+    public void ReflowStartsAtTheVisiblePoseAndPlacesTheNewPanelImmediately()
+    {
+        var workspace = new VrDialogWorkspace();
+        var a = PanelDialog();
+        var b = PanelDialog();
+        OpenXrEyeView eye = new() { Orientation = Quaternion.Identity };
+        workspace.Capture(a, eye, eye, Quaternion.Identity);
+        workspace.Capture(b, eye, eye, Quaternion.Identity);
+        Assert.Equal(0, Center(a), 5);
+        Assert.Equal(-.15f, Center(b), 5);
+        workspace.Arrange(eye, eye, Quaternion.Identity, .075f);
+        Assert.InRange(Center(a), .04f, .11f);
+        float interrupted = Center(a);
+        var third = PanelDialog();
+        workspace.Capture(third, eye, eye, Quaternion.Identity);
+        Assert.Equal(interrupted, Center(a), 5);
+        Assert.Equal(0, Center(third), 5);
+        workspace.Arrange(eye, eye, Quaternion.Identity, .15f);
+        Assert.Equal(.30f, Center(a), 5);
+
+        float Center(GuiDialog dialog)
+        {
+            var geometry = workspace.GeometryFor(dialog)!.Value;
+            return (geometry.SurfacePoint(100f / geometry.Extent.Width, 100f / geometry.Extent.Height) +
+                geometry.Offset).X;
+        }
+    }
+
+    private static FixtureDialog PanelDialog()
+    {
+        var dialog = new FixtureDialog(EnumDialogType.Dialog);
+        var composer = (GuiComposer)RuntimeHelpers.GetUninitializedObject(typeof(GuiComposer));
+        composer.Composed = composer.Enabled = true;
+        AccessTools.Field(typeof(GuiComposer), "bounds").SetValue(composer, new ElementBounds
+        {
+            ParentBounds = ElementBounds.Empty, absInnerWidth = new VrDialogWorkspace().Extent.Width / 2.4 * .25,
+            absInnerHeight = 200
+        });
+        dialog.Composers["panel"] = composer;
+        return dialog;
+    }
+
+    [Fact]
+    public void OverlappingReflowHitsTheNearerPanelUnlessStockModalOwnsInput()
+    {
+        var workspace = new VrDialogWorkspace();
+        var survivor = PanelDialog();
+        var opened = PanelDialog();
+        OpenXrEyeView eye = new() { Orientation = Quaternion.Identity };
+        workspace.Capture(survivor, eye, eye, Quaternion.Identity);
+        eye = eye with { Orientation = Quaternion.CreateFromAxisAngle(Vector3.UnitY, -.12f) };
+        workspace.Capture(opened, eye, eye, Quaternion.Identity);
+
+        var basis = workspace.ViewGeometry!.Value;
+        Vector3 direction = basis.ToLocal(new(-.1f, 0, -1)) - basis.ToLocal(Vector3.Zero);
+        Assert.Same(survivor, workspace.Hit(Vector3.Zero, direction, null)?.Dialog);
+        Assert.Same(opened, workspace.Hit(Vector3.Zero, direction, opened)?.Dialog);
+    }
+
+    [Fact]
     public void WorkspaceReanchorsOnOpenButNotOnCloseOrHeadTurn()
     {
         var workspace = new VrDialogWorkspace();

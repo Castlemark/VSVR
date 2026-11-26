@@ -18,7 +18,8 @@ internal sealed partial class GameRenderSession
     private enum WorkspaceScenario
     {
         World, Character, CharacterClose, RowPair, RowLookAside, RowTriple, RowFour, WideRowLeft, WideRowRight,
-        RowClose, RowResize, ClearRow, Map, MapZoom, CloseMap, PrepareInventory, Inventory,
+        RowClose, RowResize, ClearRow, SlideSingle, SlideOpen, SlideMoving, SlideInterrupt, SlideSettled, SlideClear,
+        Map, MapZoom, CloseMap, PrepareInventory, Inventory,
         Chest, BeforeModal, Pause, Settings, DismissModal, RestoredRow, Take,
         GesturePanel, HoldDuringReflow, InterruptedRelease, FreshPress, ClearGesturePanels,
         MoveToInventory, Retake, Return, Restore, Closed, LeavePause, SaveAndLeave, Done
@@ -32,6 +33,7 @@ internal sealed partial class GameRenderSession
     private VrMenuPanelGeometry preModalChest;
     private WorldMapManager? workspaceMap;
     private bool workspaceStageStarted;
+    private int workspaceStageFrames;
     private int workspaceChestWait;
     private int workspaceTransferWait;
     private DialogWorkspaceChestFixture? fixture;
@@ -100,8 +102,25 @@ internal sealed partial class GameRenderSession
                     rowFixtures[2].ComposeArtwork(275, 300);
                     break;
                 case WorkspaceScenario.ClearRow:
+                case WorkspaceScenario.SlideClear:
                     SetRowHeadYaw(0);
                     ClearRowFixtures(world);
+                    break;
+                case WorkspaceScenario.SlideSingle:
+                    OpenRowFixture(world, 0, withButton: true);
+                    break;
+                case WorkspaceScenario.SlideOpen:
+                    SetRowHeadYaw(-RowYaw);
+                    OpenRowFixture(world, 1, withButton: true);
+                    // This is the rear button's world position. Red artwork
+                    // in front of it must block even though it has no control here.
+                    MenuPanels.QueueWorkspaceRaySamplesForHarness(new(-.029f, .069f, -1.037f), 0, 1, 0);
+                    break;
+                case WorkspaceScenario.SlideMoving:
+                    MenuPanels.QueueWorkspaceRaySamplesForHarness(new(.128f, .006f, -.978f), 0, 1, 0);
+                    break;
+                case WorkspaceScenario.SlideInterrupt:
+                    OpenRowFixture(world, 2);
                     break;
                 case WorkspaceScenario.Pause:
                 case WorkspaceScenario.LeavePause:
@@ -224,6 +243,7 @@ internal sealed partial class GameRenderSession
             Require(Device.OpenXr is SimulatedXrRuntime xr && xr.EyeExtent(0) == (3504, 3504) &&
                 xr.EyeExtent(1) == (3504, 3504), "Expected two simulated 3504x3504 eye copies.");
             object? detail = null;
+            workspaceStageFrames++;
             switch (workspaceStage)
             {
                 case WorkspaceScenario.World:
@@ -249,20 +269,36 @@ internal sealed partial class GameRenderSession
                 case WorkspaceScenario.RowTriple:
                 case WorkspaceScenario.RowClose:
                 case WorkspaceScenario.RowResize:
+                    if (workspaceStageFrames < 4) return;
                     detail = VerifyRowEyes([1, 2, 0], RowYaw,
                         resized: workspaceStage == WorkspaceScenario.RowResize);
                     break;
                 case WorkspaceScenario.RowFour:
+                    if (workspaceStageFrames < 4) return;
                     detail = VerifyRowEyes([1, 3, 2, 0], RowYaw);
                     break;
                 case WorkspaceScenario.WideRowLeft:
+                    if (workspaceStageFrames < 4) return;
                     detail = VerifyRowEyes([1], RowYaw, wideEnd: true);
                     break;
                 case WorkspaceScenario.WideRowRight:
                     detail = VerifyRowEyes([0], RowYaw, wideEnd: true);
                     break;
                 case WorkspaceScenario.ClearRow:
+                case WorkspaceScenario.SlideClear:
                     Require(!MenuPanels.HasWorldPanel, "Fixture row remained after close.");
+                    break;
+                case WorkspaceScenario.SlideSingle:
+                    detail = VerifyRowEyes([0]);
+                    break;
+                case WorkspaceScenario.SlideOpen:
+                case WorkspaceScenario.SlideMoving:
+                case WorkspaceScenario.SlideInterrupt:
+                    detail = VerifySlideEyes(workspaceStage);
+                    break;
+                case WorkspaceScenario.SlideSettled:
+                    if (workspaceStageFrames < 3) return;
+                    detail = VerifyRowEyes([1, 2, 0], -RowYaw);
                     break;
                 case WorkspaceScenario.Pause:
                 case WorkspaceScenario.Settings:
@@ -326,6 +362,7 @@ internal sealed partial class GameRenderSession
                         if (++workspaceChestWait < 120) return;
                         throw new InvalidOperationException("Stock chest interaction did not surface a captured container dialog.");
                     }
+                    if (workspaceStageFrames < 4) return;
                     RequireCaptured(workspaceInventory!);
                     chestSlot = Targets(workspaceChest).Single(slot => fixture!.IsFixture(Slot(slot)));
                     var destinations = Targets(workspaceInventory!);
@@ -378,6 +415,9 @@ internal sealed partial class GameRenderSession
                         $"The carried item was lost during {workspaceStage}.");
                     detail = new { clicks = rowFixtures[0].Clicks, itemRetained = true };
                     break;
+                case WorkspaceScenario.ClearGesturePanels:
+                    if (workspaceStageFrames < 4) return;
+                    break;
                 case WorkspaceScenario.Restore:
                     if (HeadlessGameBindings.CurrentRunningClient()!.player.WorldData.CurrentGameMode != originalGameMode)
                         return;
@@ -412,6 +452,7 @@ internal sealed partial class GameRenderSession
                 status = "pass", detail
             });
             workspaceStageStarted = false;
+            workspaceStageFrames = 0;
             if (++workspaceStage == WorkspaceScenario.Done) FinishDialogWorkspaceScenario(null);
         }
         catch (Exception error) { FinishDialogWorkspaceScenario(error); }

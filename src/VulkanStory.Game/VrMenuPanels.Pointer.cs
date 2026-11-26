@@ -35,7 +35,9 @@ internal sealed partial class VrMenuPanels
         }
         if (ray.Hit is { } marker)
         {
-            var normal = geometry.InwardNormal(marker);
+            var normal = ray.Dialog is { } dialog && workspace.GeometryFor(dialog) is { } animated
+                ? Vector3.TransformNormal(Vector3.UnitZ, geometry.TransformFrom(animated))
+                : geometry.InwardNormal(marker);
             var toHead = localHead - marker;
             float distance = toHead.Length();
             if (distance <= .001f) return count;

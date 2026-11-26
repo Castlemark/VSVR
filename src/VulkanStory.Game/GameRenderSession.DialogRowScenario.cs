@@ -13,8 +13,11 @@ internal sealed partial class GameRenderSession
         [(200, 125, 1), (300, 225, 2), (175, 300, 4), (350, 175, 3)];
     private readonly List<RowFixture> rowFixtures = [];
     private readonly (int Left, int Top, int Right, int Bottom)[,] rowPixels = new (int, int, int, int)[2, 4];
+    private readonly int[] previousSlideLeft = new int[2];
+    private readonly int[] slideOverlapColor = new int[2];
     private const float RowYaw = .24f;
-    private bool IsRowCapture => workspaceStage is >= WorkspaceScenario.RowPair and <= WorkspaceScenario.RowResize;
+    private bool IsRowCapture => workspaceStage is >= WorkspaceScenario.RowPair and <= WorkspaceScenario.RowResize
+        or >= WorkspaceScenario.SlideSingle and <= WorkspaceScenario.SlideSettled;
 
     private void SetRowHeadYaw(float yaw) => ((SimulatedXrRuntime)Device.OpenXr!).SetHeadYaw(yaw);
 
@@ -41,7 +44,14 @@ internal sealed partial class GameRenderSession
     {
         public override string ToggleKeyCombinationCode => null!;
         internal int Clicks { get; private set; }
+        internal bool HoveredButton { get; private set; }
         internal GuiElement Button => SingleComposer.GetElement("gesture");
+
+        public override void OnMouseMove(MouseEvent args)
+        {
+            base.OnMouseMove(args);
+            if (withButton && Button.IsPositionInside(args.X, args.Y)) HoveredButton = true;
+        }
 
         public override void OnGuiOpened()
         {
@@ -73,6 +83,14 @@ internal sealed partial class GameRenderSession
         for (int panel = 0; panel < rowArtwork.Length; panel++)
             rowPixels[eye, panel] = (after.Width, after.Height, -1, -1);
         byte[] source = before.Bytes!, result = after.Bytes!;
+        if (workspaceStage == WorkspaceScenario.SlideOpen)
+        {
+            // Read the overlap just below the pointer marker along the rear
+            // button's ray, using each eye's own calibration.
+            Vector2 point = SlideEyePixel(eye, new Vector3(-.029f, .053f, -1.037f) / 1.037f);
+            int i = 4 * ((int)point.Y * after.Width + (int)point.X);
+            slideOverlapColor[eye] = result[i] > 225 && result[i + 1] < 30 && result[i + 2] < 30 ? 1 : 0;
+        }
         for (int y = 0; y < after.Height; y += 2)
         for (int x = 0; x < after.Width; x += 2)
         {
@@ -89,6 +107,59 @@ internal sealed partial class GameRenderSession
                 break;
             }
         }
+    }
+
+    private Vector2 SlideEyePixel(int eye, Vector3 world)
+    {
+        var view = Device.OpenXr!.MenuEye(eye);
+        var (w, h) = Device.OpenXr.EyeExtent(eye);
+        var local = Vector3.Transform(world - view.Position, Quaternion.Inverse(view.Orientation));
+        float l = MathF.Tan(view.AngleLeft), r = MathF.Tan(view.AngleRight);
+        float b = MathF.Tan(view.AngleDown), t = MathF.Tan(view.AngleUp);
+        return new(w * (-local.X / local.Z - l) / (r - l), h * (-local.Y / local.Z - b) / (t - b));
+    }
+
+    private object VerifySlideEyes(WorkspaceScenario stage)
+    {
+        bool moving = stage == WorkspaceScenario.SlideMoving;
+        bool opened = stage == WorkspaceScenario.SlideOpen;
+        Require(rowFixtures[0].Clicks == (opened ? 0 : 1) && rowFixtures[1].Clicks == 0,
+            $"Overlap routed the stock button click to the wrong panel during {stage}.");
+        if (moving) Require(rowFixtures[0].HoveredButton, "The moving stock button did not receive hover.");
+        var results = new List<object>();
+        for (int eye = 0; eye < 2; eye++)
+        {
+            var red = rowPixels[eye, 0];
+            var green = rowPixels[eye, 1];
+            Require(red.Right > red.Left && green.Right > green.Left, $"Slide artwork missing in eye {eye}.");
+            double x = (red.Right + red.Left) / 2.0;
+            float start = SlideEyePixel(eye, new(0, 0, -1)).X;
+            float destination = SlideEyePixel(eye,
+                Vector3.Transform(new(.15f, 0, -1), Quaternion.CreateFromAxisAngle(Vector3.UnitY, -RowYaw))).X;
+            if (opened)
+                Require(Math.Abs(x - start) < 14 && slideOverlapColor[eye] == 1,
+                    $"Slide moved before its first sample or drew the rear panel on top in eye {eye}.");
+            else if (moving)
+                Require(x > start + 35 && x < destination - 35,
+                    $"Panel did not pass through an intermediate position in eye {eye}: {x} vs {start}..{destination}.");
+            else
+            {
+                var blue = rowPixels[eye, 2];
+                // The new center panel can cover the survivor's right edge.
+                // Compare the unobscured left edge across the interruption instead.
+                float newRight = SlideEyePixel(eye,
+                    Vector3.Transform(new(175 * 2.4f / 1920 / 2, 0, -1),
+                        Quaternion.CreateFromAxisAngle(Vector3.UnitY, -RowYaw))).X;
+                Require(Math.Abs(red.Left - previousSlideLeft[eye]) < 4 && blue.Right > blue.Left &&
+                    Math.Abs(blue.Right - newRight) < 14,
+                    $"Interrupted slide snapped or misplaced the new panel in eye {eye}: " +
+                    $"left edge {previousSlideLeft[eye]} → {red.Left}, new right edge {blue.Right} vs {newRight}.");
+            }
+            previousSlideLeft[eye] = red.Left;
+            results.Add(new { eye, x, start, destination, nearerArtworkOnTop = opened ? slideOverlapColor[eye] == 1 : (bool?)null });
+        }
+        return new { eyes = results, frontClicks = rowFixtures[0].Clicks, rearClicks = rowFixtures[1].Clicks,
+            frontHovered = rowFixtures[0].HoveredButton };
     }
 
     private object VerifyRowEyes(int[] order, float anchorYaw = 0, bool resized = false, bool wideEnd = false)

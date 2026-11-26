@@ -13,6 +13,10 @@ internal readonly record struct VrMenuPanelGeometry(
     internal const float ArcWidth = XrRuntime.MenuPanelArcWidth;
     internal float Height => ExplicitHeight ?? Width * Extent.Height / Extent.Width;
     internal Matrix4x4 PanelTransform => Matrix4x4.CreateTranslation(Offset);
+    internal Matrix4x4 TransformFrom(VrMenuPanelGeometry source) =>
+        Matrix4x4.CreateFromQuaternion(source.Anchor.Heading) *
+        Matrix4x4.CreateTranslation(source.Anchor.Position - Anchor.Position) *
+        Matrix4x4.CreateFromQuaternion(Quaternion.Inverse(Anchor.Heading));
     internal Vector3 SurfacePoint(float u, float v)
     {
         float x = (u - .5f) * Width, y = (.5f - v) * Height;

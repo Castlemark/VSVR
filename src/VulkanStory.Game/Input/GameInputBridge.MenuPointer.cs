@@ -151,7 +151,7 @@ internal sealed partial class GameInputBridge
             if (!PointerPressed || (worldPoint.HasValue && !crossesPanels))
                 MoveMenuHover(worldPoint, hitDialog);
             else if (!release && hitDialog == null && pressedWorld?.Dialog is { } dragging &&
-                worldTarget.Workspace.GeometryFor(dragging)?.Hit(origin, direction) is { } dragHit)
+                worldTarget.Workspace.HitPanel(dragging, origin, direction) is { } dragHit)
                 MoveMenuHover(MenuGuiPointer.RasterPoint(dragHit.Uv, panel.Extent), dragging);
             var (x, y) = worldPoint ?? (-1, -1);
             if (release && menuTarget == target)

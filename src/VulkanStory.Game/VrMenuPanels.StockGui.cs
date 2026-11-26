@@ -98,9 +98,10 @@ internal sealed partial class VrMenuPanels
         }
         var target = new MenuGuiPointer.WorldTarget(manager, workspace);
         bool modalChanged = workspace.SetModal(target.ModalDialog);
-        bool layoutChanged = ArrangeWorldDialogs();
+        // Sample three deterministic steps even on a slow diagnostic readback.
+        bool layoutChanged = ArrangeWorldDialogs(modalChanged ? 0 : DialogWorkspaceHarness.Enabled ? .05f : delta);
         if (extentChanged || modalChanged || layoutChanged) EndPointer(enteringGameplay: false);
-        if (workspace.Geometry is { } geometry)
+        if (workspace.ViewGeometry is { } geometry)
         {
             if (!TrySampleWorkspaceClickForHarness(manager, geometry))
                 SampleMenuPointer(new(workspace, null, World: target), geometry, Xr, delta);
@@ -115,7 +116,8 @@ internal sealed partial class VrMenuPanels
         }
     }
 
-    private bool ArrangeWorldDialogs() => workspace.Arrange(Xr.MenuEye(0), Xr.MenuEye(1), Xr.LocalToAnchorRotation);
+    private bool ArrangeWorldDialogs(float delta = 0) =>
+        workspace.Arrange(Xr.MenuEye(0), Xr.MenuEye(1), Xr.LocalToAnchorRotation, delta);
 
     internal void BeginWorldCaptureFrame() => capturedDialogs.Clear();
 
@@ -190,19 +192,23 @@ internal sealed partial class VrMenuPanels
         dialogSurfaces.Clear();
         try
         {
-            if (ArrangeWorldDialogs()) EndPointer(enteringGameplay: false);
-            // Stock capture order is also the blend order for any GUI overflow.
-            foreach (var (dialog, index) in capturedDialogs)
+            // First-time composer bounds may be available only after capture. Never
+            // replace a layout that the pointer has already sampled this frame.
+            if (menuRay == null && ArrangeWorldDialogs()) EndPointer(enteringGameplay: false);
+            if (workspace.ViewGeometry is not { } basis) return true;
+            if (workspace.Modal is { } modal) AddSurface(modal, basis);
+            else foreach (var panel in workspace.Panels) AddSurface(panel.Dialog, panel.Geometry);
+            visuals = PrepareWorldVisuals(basis, System.Runtime.InteropServices.CollectionsMarshal.AsSpan(dialogSurfaces));
+            return true;
+
+            void AddSurface(GuiDialog dialog, VrMenuPanelGeometry geometry)
             {
+                if (!capturedDialogs.TryGetValue(dialog, out int index)) return;
                 int texture = graphics.WorldDialogImage(index);
                 dialogTextures.Add(texture);
-                if (workspace.GeometryFor(dialog) is not { } geometry) continue;
-                dialogSurfaces.Add(new(GetMesh(ref worldMesh, geometry), texture, geometry.PanelTransform,
-                    Opaque: false, Premultiplied: true));
+                dialogSurfaces.Add(new(GetMesh(ref worldMesh, geometry), texture,
+                    geometry.PanelTransform * basis.TransformFrom(geometry), Premultiplied: true, PanelDepth: true));
             }
-            if (workspace.Geometry is { } panel)
-                visuals = PrepareWorldVisuals(panel, System.Runtime.InteropServices.CollectionsMarshal.AsSpan(dialogSurfaces));
-            return true;
         }
         catch (XrCompositionException error)
         {

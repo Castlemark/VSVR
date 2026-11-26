@@ -15,8 +15,10 @@ stock chest on a dry, empty tile in reach and moves its test stack into the
 Inventory and Crafting dialog and back via the Menu Pointer. It temporarily
 switches the disposable player to Survival if needed, then restores the original
 game mode and empty tile. The Map check requires zoom to persist for at least 15
-rendered stereo frames and 150 ms. Failures are not skipped. The harness does
-not verify physical headset output or controller bindings.
+rendered stereo frames and 150 ms. Dialog Row checks sample an interrupted
+slide in both eyes, verify the nearer panel blocks the rear button, and
+exercise a fresh press on a moving stock button. Failures are not skipped.
+The harness does not verify physical headset output or controller bindings.
 
 ## Capture options
 

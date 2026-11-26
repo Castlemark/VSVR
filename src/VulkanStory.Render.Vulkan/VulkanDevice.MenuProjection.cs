@@ -11,7 +11,7 @@ namespace VulkanStory.Render.Vulkan;
 public sealed unsafe partial class VulkanDevice
 {
     internal readonly record struct MenuSurface(int Mesh, int Texture, Matrix4x4? Model = null, bool Opaque = false,
-        bool BlendVertexAlpha = false, bool Premultiplied = false);
+        bool BlendVertexAlpha = false, bool Premultiplied = false, bool PanelDepth = false);
     private int menuProjectionProgram;
 
     internal static Matrix4x4 MenuViewProjection(OpenXrEyeView view, (Vector3 Position, Quaternion Heading) anchor)
@@ -82,8 +82,8 @@ public sealed unsafe partial class VulkanDevice
                 var pipeline = RequestNativePipeline(new NativePipelineDescription
                 {
                     ProgramId = program, Targets = formats, VertexLayoutId = NativeMeshLayoutId(surface.Mesh),
-                    Blend = [blend], DepthTest = !surface.Premultiplied,
-                    DepthWrite = !surface.BlendVertexAlpha && !surface.Premultiplied,
+                    Blend = [blend], DepthTest = surface.PanelDepth || !surface.Premultiplied,
+                    DepthWrite = surface.PanelDepth || (!surface.BlendVertexAlpha && !surface.Premultiplied),
                     Cull = surface.BlendVertexAlpha ? CullModeFlags.BackBit : CullModeFlags.None,
                 }, out string reason) ?? throw new XrCompositionException($"Menu pipeline ({formats}): {reason}");
                 texture[0] = new(pipeline.Sampler("albedo"), surface.Texture);
@@ -122,6 +122,7 @@ public sealed unsafe partial class VulkanDevice
             void main() {
                 vec4 texel = texture(albedo, texCoord);
                 if (premultiplied > 0.5) {
+                    if (texel.a == 0.0) discard;
                     outColor = texel;
                     return;
                 }
