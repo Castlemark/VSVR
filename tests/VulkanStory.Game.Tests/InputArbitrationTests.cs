@@ -634,16 +634,22 @@ public sealed class InputArbitrationTests
 
         internal void FinalizeDialog(GuiDialog dialog, int x, int y)
         {
-            var hit = lastGeometry.Hit(new Vector3((x + .5f - 960) * .00125f, (540 - y - .5f) * .00125f, 0), -Vector3.UnitZ);
+            var hit = lastGeometry.Hit(RayOrigin(x, y), -Vector3.UnitZ);
             AccessTools.Field(typeof(VrMenuPanels), "menuRay").SetValue(panels,
                 new GameInputBridge.MenuRay(Vector3.Zero, -Vector3.UnitZ, hit?.Position, hit?.Uv));
             panels.FinalizeWorldDialog(Client, dialog, 0.01f);
         }
 
         internal GameInputBridge.MenuRay? Sample(int x, int y, float trigger, bool? bumper = null, float? scroll = null) =>
-            fixture.Input.UpdateMenuPointer(target,
-                (new Vector3((x + .5f - 960) * .00125f, (540 - y - .5f) * .00125f, 0), Quaternion.Identity),
+            fixture.Input.UpdateMenuPointer(target, (RayOrigin(x, y), Quaternion.Identity),
                 lastGeometry, trigger, bumper, scroll, 1f / 90);
+
+        private Vector3 RayOrigin(int x, int y)
+        {
+            var point = lastGeometry.SurfacePoint((x + .5f) / lastGeometry.Extent.Width,
+                (y + .5f) / lastGeometry.Extent.Height) + lastGeometry.Offset;
+            return new(point.X, point.Y, 0);
+        }
 
         internal void Click(int x, int y)
         {
@@ -713,8 +719,8 @@ public sealed class InputArbitrationTests
             workspace.Dispatch(dialog, .25f, (item, dt) => item.OnRenderGUI(dt));
             Assert.Equal(.25f, first.DrawTime);
             Assert.Equal(.25f, second.DrawTime);
-            // 1000.5 canvas pixels is the centre of the first pixel inside section two.
-            var aim = (new Vector3(.050625f, .05f, 0), Quaternion.Identity);
+            // From the union centre (945, 430), aim at the first pixel inside section two.
+            var aim = (new Vector3(.069375f, -.088125f, 0), Quaternion.Identity);
             Assert.NotNull(fixture.Input.UpdateMenuPointer(target, aim, panel, leftTrigger: 0)?.Hit);
             fixture.Input.UpdateMenuPointer(target, aim, panel, leftTrigger: 1);
             fixture.Input.UpdateMenuPointer(target, aim, panel, leftTrigger: 0);

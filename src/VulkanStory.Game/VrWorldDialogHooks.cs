@@ -24,6 +24,14 @@ internal static class VrWorldDialogHooks
     private static readonly MethodInfo ElementHit = Declared<GuiElement>(nameof(GuiElement.IsPositionInside),
         typeof(bool), typeof(int), typeof(int));
     private static readonly MethodInfo Receives = Declared<GuiDialog>(nameof(GuiDialog.ShouldReceiveMouseEvents), typeof(bool));
+    private static readonly MethodInfo TitleDown = Declared<GuiElementDialogTitleBar>(
+        nameof(GuiElementDialogTitleBar.OnMouseDown), typeof(void), typeof(ICoreClientAPI), typeof(MouseEvent));
+    private static readonly MethodInfo TitleMove = Declared<GuiElementDialogTitleBar>(
+        nameof(GuiElementDialogTitleBar.OnMouseMove), typeof(void), typeof(ICoreClientAPI), typeof(MouseEvent));
+    private static readonly AccessTools.FieldRef<GuiElementDialogTitleBar, GuiComposer> TitleComposer =
+        AccessTools.FieldRefAccess<GuiElementDialogTitleBar, GuiComposer>("baseComposer");
+    private static readonly AccessTools.FieldRef<GuiElementDialogTitleBar, bool> TitleMoving =
+        AccessTools.FieldRefAccess<GuiElementDialogTitleBar, bool>("moving");
     private static readonly (MethodInfo Target, MethodInfo StockCall, string Replacement)[] Dispatches =
     [
         (Render, Declared<GuiDialog>(nameof(GuiDialog.OnRenderGUI), typeof(void), typeof(float)), nameof(RenderDialog)),
@@ -34,7 +42,7 @@ internal static class VrWorldDialogHooks
     ];
 
     internal static IEnumerable<MethodInfo> ProfileTargets =>
-        Dispatches.Select(binding => binding.Target).Append(Closed).Append(ComposerWheel);
+        Dispatches.Select(binding => binding.Target).Append(Closed).Append(ComposerWheel).Append(TitleDown).Append(TitleMove);
 
     private static MethodInfo Declared<T>(string name, Type returns, params Type[] parameters) =>
         AccessTools.DeclaredMethod(typeof(T), name, parameters) is { IsStatic: false, ContainsGenericParameters: false } method &&
@@ -46,6 +54,8 @@ internal static class VrWorldDialogHooks
         foreach (var (target, _, _) in Dispatches)
             _ = ReplaceDispatch(PatchProcessor.GetOriginalInstructions(target), target);
         _ = ScopeComposerWheel(PatchProcessor.GetOriginalInstructions(ComposerWheel));
+        _ = ScopeTitleDrag(PatchProcessor.GetOriginalInstructions(TitleDown), TitleDown);
+        _ = ScopeTitleDrag(PatchProcessor.GetOriginalInstructions(TitleMove), TitleMove);
         var onOpened = Declared<GuiDialog>(nameof(GuiDialog.OnGuiOpened), typeof(void));
         if (PatchProcessor.GetOriginalInstructions(Open).Count(instruction => instruction.Calls(onOpened)) != 1)
             throw new InvalidOperationException("Stock dialog opening dispatch changed.");
@@ -60,6 +70,8 @@ internal static class VrWorldDialogHooks
         harmony.Patch(GetPosition, prefix: Hook(nameof(GetCanvasPosition)));
         harmony.Patch(SetPosition, prefix: Hook(nameof(SetCanvasPosition)));
         harmony.Patch(ComposerWheel, prefix: Hook(nameof(AllowComposerWheel)), transpiler: Hook(nameof(ScopeComposerWheel)));
+        harmony.Patch(TitleDown, transpiler: Hook(nameof(ScopeTitleDrag)));
+        harmony.Patch(TitleMove, transpiler: Hook(nameof(ScopeTitleDrag)));
     }
 
     private static HarmonyMethod Hook(string name) => new(typeof(VrWorldDialogHooks), name);
@@ -77,6 +89,31 @@ internal static class VrWorldDialogHooks
     }
 
     private static GameRenderSession? Session => MenuSettingsConsumerPatches.Routed ? RuntimeBootstrap.Current.Session : null;
+
+    private static IEnumerable<CodeInstruction> ScopeTitleDrag(IEnumerable<CodeInstruction> instructions, MethodBase original)
+    {
+        bool down = original == TitleDown;
+        var field = AccessTools.DeclaredField(typeof(GuiElementDialogTitleBar), down ? "movable" : "moving");
+        var body = instructions.ToList();
+        var check = body.Single(instruction => instruction.opcode == OpCodes.Ldfld && Equals(instruction.operand, field));
+        check.opcode = OpCodes.Call;
+        check.operand = AccessTools.DeclaredMethod(typeof(VrWorldDialogHooks), down ? nameof(CanStartTitleDrag) : nameof(IsTitleDragging));
+        return body;
+    }
+
+    private static bool OwnsTitlePlacement(GuiElementDialogTitleBar title) =>
+        Session is { OpenXrRunning: true } session &&
+        session.MenuPanels.DialogWorkspace.OwnsPlacement(TitleComposer(title));
+
+    private static bool CanStartTitleDrag(GuiElementDialogTitleBar title) =>
+        title.Movable && !OwnsTitlePlacement(title);
+
+    private static bool IsTitleDragging(GuiElementDialogTitleBar title)
+    {
+        ref bool moving = ref TitleMoving(title);
+        if (moving && OwnsTitlePlacement(title)) moving = false;
+        return moving;
+    }
 
     private static void BeginOpen(GuiDialog __instance, out (Size2i Size, int Width, int Height, VrDialogWorkspace? Previous)? __state)
     {

@@ -9,6 +9,7 @@ namespace VulkanStory.Game;
 internal sealed partial class VrMenuPanels
 {
     private Vector2? workspaceHarnessClick;
+    private Vector3? workspaceHarnessAim;
     private int workspaceHarnessClickStep;
 
     internal bool IsWorldDialog(GuiDialog dialog) => workspace.Contains(dialog);
@@ -23,12 +24,31 @@ internal sealed partial class VrMenuPanels
         workspaceHarnessClickStep = 0;
     }
 
+    internal void QueueWorkspaceAimClickForHarness(Vector3 direction)
+    {
+        if (!DialogWorkspaceHarness.Enabled || workspace.Geometry == null || workspaceHarnessClick.HasValue)
+            throw new InvalidOperationException("The Dialog Workspace is not ready for a simulated click.");
+        workspaceHarnessClick = Vector2.Zero;
+        workspaceHarnessAim = direction;
+        workspaceHarnessClickStep = 0;
+    }
+
     private bool TrySampleWorkspaceClickForHarness(GuiManager manager, VrMenuPanelGeometry panel)
     {
         if (workspaceHarnessClick is not { } point) return false;
         int step = workspaceHarnessClickStep++;
-        if (step == 2) workspaceHarnessClick = null;
-        Sample(manager, panel, point, step == 1 ? 1 : 0, 0);
+        float trigger = step == 1 ? 1 : 0;
+        if (workspaceHarnessAim is { } direction)
+        {
+            var rotation = Quaternion.CreateFromRotationMatrix(Matrix4x4.CreateWorld(Vector3.Zero, direction, Vector3.UnitY));
+            UpdateSample(manager, panel, (Vector3.Zero, rotation), trigger, 0);
+        }
+        else Sample(manager, panel, point, trigger, 0);
+        if (step == 2)
+        {
+            workspaceHarnessClick = null;
+            workspaceHarnessAim = null;
+        }
         return true;
     }
 
@@ -66,6 +86,12 @@ internal sealed partial class VrMenuPanels
         Vector3 surface = Vector3.Transform(
             panel.SurfacePoint(pixel.X / panel.Extent.Width, pixel.Y / panel.Extent.Height), panel.PanelTransform);
         var pose = (panel.Anchor.Position + Vector3.Transform(surface + Vector3.UnitZ, panel.Anchor.Heading), panel.Anchor.Heading);
+        return UpdateSample(manager, panel, pose, trigger, scroll);
+    }
+
+    private GameInputBridge.MenuRay UpdateSample(GuiManager manager, VrMenuPanelGeometry panel,
+        (Vector3 Position, Quaternion Orientation) pose, float trigger, float scroll)
+    {
         var target = new GameInputBridge.MenuTarget(workspace, null, World: new(manager, workspace));
         input.ObserveMenuXrFocus(true);
         return input.UpdateMenuPointer(target, pose, panel, trigger, false, scroll, 1f / 90)

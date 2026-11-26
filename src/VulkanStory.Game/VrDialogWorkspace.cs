@@ -25,7 +25,8 @@ internal sealed class VrDialogWorkspace
         if (extent == Extent) return false;
         positions.Clear();
         Extent = extent;
-        if (Geometry is { } geometry) Geometry = Layout.Place(geometry.Anchor, extent);
+        if (canvasGeometry is { } geometry) canvasGeometry = Layout.Place(geometry.Anchor, extent);
+        singlePanel = null;
         return true;
     }
 
@@ -36,7 +37,13 @@ internal sealed class VrDialogWorkspace
     [ThreadStatic] private static VrDialogWorkspace? activeCanvas;
     internal static VrDialogWorkspace? ActiveCanvas => activeCanvas;
     private Quaternion referenceRotation;
-    internal VrMenuPanelGeometry? Geometry { get; private set; }
+    private VrMenuPanelGeometry? canvasGeometry;
+    private (GuiDialog Dialog, VrMenuPanelGeometry Geometry)? singlePanel;
+    internal VrMenuPanelGeometry? Geometry => singlePanel?.Geometry ?? canvasGeometry;
+
+    internal bool OwnsPlacement(GuiComposer composer) =>
+        singlePanel is { } panel && Contains(panel.Dialog) &&
+        panel.Dialog.Composers.Values.Contains(composer);
 
     internal static bool Includes(GuiDialog dialog) =>
         dialog.DialogType == EnumDialogType.Dialog && dialog.IsOpened() && dialog.ShouldReceiveMouseEvents();
@@ -119,13 +126,40 @@ internal sealed class VrDialogWorkspace
     internal void Capture(GuiDialog dialog, OpenXrEyeView left, OpenXrEyeView right, Quaternion rotation)
     {
         dialogs.Add(dialog);
-        if (Geometry != null && referenceRotation == rotation) return;
-        var forward = Vector3.Transform(-Vector3.UnitZ, Quaternion.Slerp(left.Orientation, right.Orientation, .5f));
-        float yaw = forward.X * forward.X + forward.Z * forward.Z > 1e-6f
-            ? MathF.Atan2(-forward.X, -forward.Z) : 0;
-        Geometry = Layout.Place(((left.Position + right.Position) * .5f,
-            Quaternion.CreateFromAxisAngle(Vector3.UnitY, yaw)), Extent);
-        referenceRotation = rotation;
+        if (canvasGeometry == null || referenceRotation != rotation)
+        {
+            var forward = Vector3.Transform(-Vector3.UnitZ, Quaternion.Slerp(left.Orientation, right.Orientation, .5f));
+            float yaw = forward.X * forward.X + forward.Z * forward.Z > 1e-6f
+                ? MathF.Atan2(-forward.X, -forward.Z) : 0;
+            canvasGeometry = Layout.Place(((left.Position + right.Position) * .5f,
+                Quaternion.CreateFromAxisAngle(Vector3.UnitY, yaw)), Extent);
+            referenceRotation = rotation;
+        }
+
+        singlePanel = dialogs.Count == 1 && TryCenterPanel(dialog, canvasGeometry.Value) is { } geometry
+            ? (dialog, geometry) : null;
+    }
+
+    private static VrMenuPanelGeometry? TryCenterPanel(GuiDialog dialog, VrMenuPanelGeometry canvas)
+    {
+        double left = double.PositiveInfinity, top = double.PositiveInfinity;
+        double right = double.NegativeInfinity, bottom = double.NegativeInfinity;
+        foreach (GuiComposer section in dialog.Composers.Values)
+        {
+            if (section is not { Composed: true, Enabled: true }) continue;
+            var bounds = section.Bounds;
+            left = Math.Min(left, bounds.absX);
+            top = Math.Min(top, bounds.absY);
+            right = Math.Max(right, bounds.absX + bounds.OuterWidth);
+            bottom = Math.Max(bottom, bounds.absY + bounds.OuterHeight);
+        }
+        if (!(right > left && bottom > top && double.IsFinite(left + top + right + bottom))) return null;
+
+        // Move the entire image, not its GUI bounds. Rendering and ray hits keep
+        // the same raster coordinates, including gaps and draw overflow between sections.
+        var center = canvas.SurfacePoint((float)((left + right) / (2 * canvas.Extent.Width)),
+            (float)((top + bottom) / (2 * canvas.Extent.Height)));
+        return canvas with { Offset = canvas.Offset - new Vector3(center.X, center.Y, 0) };
     }
 
     internal bool InReferenceSpace(Quaternion rotation) => Geometry != null && referenceRotation == rotation;
@@ -133,20 +167,23 @@ internal sealed class VrDialogWorkspace
     internal bool RemoveIneligibleDialogs()
     {
         if (dialogs.RemoveWhere(dialog => !Includes(dialog)) == 0) return false;
-        if (dialogs.Count == 0) Geometry = null;
+        if (singlePanel is { } panel && !Contains(panel.Dialog)) singlePanel = null;
+        if (dialogs.Count == 0) canvasGeometry = null;
         return true;
     }
 
     internal bool Close(GuiDialog dialog)
     {
         if (!dialogs.Remove(dialog)) return false;
-        if (dialogs.Count == 0) Geometry = null;
+        if (singlePanel is { } panel && ReferenceEquals(panel.Dialog, dialog)) singlePanel = null;
+        if (dialogs.Count == 0) canvasGeometry = null;
         return true;
     }
 
     internal void Reset()
     {
         dialogs.Clear();
-        Geometry = null;
+        canvasGeometry = null;
+        singlePanel = null;
     }
 }

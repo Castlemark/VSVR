@@ -219,10 +219,15 @@ internal sealed partial class GameRenderSession
                         if (!Window.RelativeMouseMode) dialogMirror = DrawWorldDialogMirror(dialogTexture);
                     }
                     if (dialogPanel == null) Device.CopyOpenXrEye(eye);
-                    else if (!MenuPanels.TryComposeWorldEye(eye, dialogVisuals, dialogPanel))
+                    else
                     {
-                        if (dialogMirror != 0) openXrMirrorTexture = dialogMirror;
-                        return false;
+                        var beforeDialog = CaptureCharacterEyeBeforePanel();
+                        if (!MenuPanels.TryComposeWorldEye(eye, dialogVisuals, dialogPanel))
+                        {
+                            if (dialogMirror != 0) openXrMirrorTexture = dialogMirror;
+                            return false;
+                        }
+                        if (beforeDialog != null) CaptureCharacterEyeAfterPanel(eye, beforeDialog);
                     }
                 }
             }

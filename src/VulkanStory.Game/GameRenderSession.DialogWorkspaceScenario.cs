@@ -3,9 +3,11 @@ using System.Text.Json;
 using HarmonyLib;
 using Vintagestory.API.Client;
 using Vintagestory.API.Common;
+using Vintagestory.API.Datastructures;
 using Vintagestory.Client;
 using Vintagestory.Client.NoObf;
 using Vintagestory.GameContent;
+using VulkanStory.Contracts;
 using VulkanStory.Game.Input;
 using VulkanStory.Render.Vulkan.Vr;
 
@@ -13,10 +15,12 @@ namespace VulkanStory.Game;
 
 internal sealed partial class GameRenderSession
 {
-    private enum WorkspaceScenario { World, Pause, Settings, Map, MapZoom, CloseMap, PrepareInventory, Inventory, Chest, Take, MoveToInventory, Retake, Return, Restore, Closed, LeavePause, SaveAndLeave, Done }
+    private enum WorkspaceScenario { World, Character, CharacterClose, Pause, Settings, Map, MapZoom, CloseMap, PrepareInventory, Inventory, Chest, Take, MoveToInventory, Retake, Return, Restore, Closed, LeavePause, SaveAndLeave, Done }
     private WorkspaceScenario workspaceStage;
     private readonly List<object> workspaceChecks = [];
     private GuiDialog? workspacePause, workspaceInventory, workspaceChest;
+    private GuiDialogCharacter? workspaceCharacter;
+    private readonly (int Left, int Top, int Right, int Bottom)[] characterEyeBounds = new (int, int, int, int)[2];
     private WorldMapManager? workspaceMap;
     private bool workspaceStageStarted;
     private int workspaceChestWait;
@@ -40,6 +44,22 @@ internal sealed partial class GameRenderSession
             workspaceStageStarted = true;
             switch (workspaceStage)
             {
+                case WorkspaceScenario.Character:
+                    workspaceCharacter = scenarioGui.LoadedGuis(world)!.OfType<GuiDialogCharacter>().Single();
+                    Require(workspaceCharacter.TryOpen(), "Stock Character did not open.");
+                    break;
+                case WorkspaceScenario.CharacterClose:
+                    var character = CharacterComposer();
+                    var title = AccessTools.FieldRefAccess<GuiComposer, Dictionary<string, GuiElement>>("interactiveElements")(character)
+                        .Values.OfType<GuiElementDialogTitleBar>().Single();
+                    var close = AccessTools.FieldRefAccess<GuiElementDialogTitleBar, Rectangled>("closeIconRect")(title);
+                    var bounds = CharacterBounds();
+                    float metresPerPixel = 2.4f / MenuPanels.DialogWorkspace.Extent.Width;
+                    MenuPanels.QueueWorkspaceAimClickForHarness(new(
+                        (float)(title.Bounds.absX + close.X + close.Width / 2 - (bounds.Left + bounds.Right) / 2) * metresPerPixel,
+                        (float)((bounds.Top + bounds.Bottom) / 2 - title.Bounds.absY - close.Y - close.Height / 2) * metresPerPixel,
+                        -1));
+                    break;
                 case WorkspaceScenario.Pause:
                 case WorkspaceScenario.LeavePause:
                     workspacePause = FindScenarioPauseMenu(world);
@@ -136,6 +156,17 @@ internal sealed partial class GameRenderSession
             {
                 case WorkspaceScenario.World:
                     Require(!MenuPanels.HasWorldPanel, "Unexpected interactive workspace before the scenario.");
+                    break;
+                case WorkspaceScenario.Character:
+                    RequireCaptured(workspaceCharacter!);
+                    CaptureWorkspaceDiagnostic(CharacterComposer());
+                    detail = VerifyCenteredCharacterEyes();
+                    break;
+                case WorkspaceScenario.CharacterClose:
+                    if (workspaceCharacter!.IsOpened() && ++workspaceTransferWait < 15) return;
+                    Require(!workspaceCharacter.IsOpened() && !MenuPanels.HasWorldPanel,
+                        "A ray aimed at the centered Character close control did not close the stock dialog.");
+                    workspaceTransferWait = 0;
                     break;
                 case WorkspaceScenario.Pause:
                 case WorkspaceScenario.Settings:
@@ -243,6 +274,72 @@ internal sealed partial class GameRenderSession
             if (++workspaceStage == WorkspaceScenario.Done) FinishDialogWorkspaceScenario(null);
         }
         catch (Exception error) { FinishDialogWorkspaceScenario(error); }
+    }
+
+    private TextureCaptureData? CaptureCharacterEyeBeforePanel() =>
+        DialogWorkspaceHarness.Enabled && !headlessDone && workspaceStageStarted && workspaceStage == WorkspaceScenario.Character
+            ? ReadCharacterEye() : null;
+
+    private TextureCaptureData ReadCharacterEye() =>
+        Device.ReadTextureForParity(Device.DefaultColorTextureId)
+        ?? throw new InvalidOperationException("Could not read the composited Character eye.");
+
+    private void CaptureCharacterEyeAfterPanel(int eye, TextureCaptureData before)
+    {
+        var after = ReadCharacterEye();
+        int left = after.Width, top = after.Height, right = -1, bottom = -1;
+        // Compare the same eye before and after the overlay, avoiding the world
+        // and any HUD pixels. Sample on a two-pixel grid at the native eye size.
+        byte[] source = before.Bytes!, result = after.Bytes!;
+        for (int y = 0; y < after.Height; y += 2)
+        for (int x = 0; x < after.Width; x += 2)
+        {
+            int i = 4 * (y * after.Width + x);
+            if (Math.Abs(source[i] - result[i]) <= 8 && Math.Abs(source[i + 1] - result[i + 1]) <= 8 &&
+                Math.Abs(source[i + 2] - result[i + 2]) <= 8) continue;
+            left = Math.Min(left, x); top = Math.Min(top, y);
+            right = Math.Max(right, x); bottom = Math.Max(bottom, y);
+        }
+        characterEyeBounds[eye] = (left, top, right, bottom);
+    }
+
+    private object VerifyCenteredCharacterEyes()
+    {
+        var stock = CharacterBounds();
+        float metresPerPixel = 2.4f / MenuPanels.DialogWorkspace.Extent.Width;
+        double width = (stock.Right - stock.Left) * metresPerPixel, height = (stock.Bottom - stock.Top) * metresPerPixel;
+        var (canvasWidth, canvasHeight) = MenuPanels.DialogWorkspace.Extent;
+        Require(stock.Left >= 0 && stock.Top >= 0 && stock.Right <= canvasWidth && stock.Bottom <= canvasHeight,
+            $"Stock Character sections exceed the shared canvas: {stock}.");
+        return characterEyeBounds.Select((pixels, eye) =>
+        {
+            var view = Device.OpenXr!.MenuEye(eye);
+            var (w, h) = Device.OpenXr.EyeExtent(eye);
+            Require(pixels.Left > 0 && pixels.Right < w - 2 && pixels.Top > 0 && pixels.Bottom < h - 2 &&
+                pixels.Left < pixels.Right && pixels.Top < pixels.Bottom, $"Character missing or clipped in eye {eye}: {pixels}.");
+            // Convert image pixels back into metres on a plane one metre ahead.
+            double l = Math.Tan(view.AngleLeft), r = Math.Tan(view.AngleRight);
+            double b = Math.Tan(view.AngleDown), t = Math.Tan(view.AngleUp);
+            double cx = view.Position.X + l + (r - l) * (pixels.Left + pixels.Right) / (2 * w);
+            double cy = view.Position.Y + b + (t - b) * (pixels.Top + pixels.Bottom) / (2 * h);
+            double drawnWidth = (r - l) * (pixels.Right - pixels.Left) / w;
+            double drawnHeight = (t - b) * (pixels.Bottom - pixels.Top) / h;
+            // Allow GUI shadows and inset translucent artwork around the authored bounds.
+            Require(Math.Abs(cx) < .04 && Math.Abs(cy) < .04 &&
+                Math.Abs(drawnWidth - width) < .065 && Math.Abs(drawnHeight - height) < .065,
+                $"Character eye {eye} center ({cx:F3}, {cy:F3}), size ({drawnWidth:F3}, {drawnHeight:F3}); expected centered {width:F3} x {height:F3}.");
+            return new { eye, cx, cy, drawnWidth, drawnHeight };
+        }).ToArray();
+    }
+
+    private GuiComposer CharacterComposer() => workspaceCharacter!.Composers["playercharacter"];
+
+    private (double Left, double Top, double Right, double Bottom) CharacterBounds()
+    {
+        var sections = workspaceCharacter!.Composers.Values.Where(section => section is { Composed: true, Enabled: true })
+            .Select(section => section.Bounds).ToArray();
+        return (sections.Min(b => b.absX), sections.Min(b => b.absY),
+            sections.Max(b => b.absX + b.OuterWidth), sections.Max(b => b.absY + b.OuterHeight));
     }
 
     private void CaptureWorkspaceDiagnostic(GuiComposer composer)

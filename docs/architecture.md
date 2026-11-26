@@ -120,6 +120,10 @@ Lifetimes:
   VR Dialog Workspace pointer events use stock GUI dispatch once before the stereo
   draw, so dialog callbacks can close dialogs or leave the world without disposing
   resources from inside an eye's render pass.
+  A lone in-game dialog is centered one metre from its opening pose by
+  translating the shared capture around the union of its stock GUI sections.
+  Rendering and the Menu Pointer share that translation; stock controls retain
+  their canvas coordinates. Multiple dialogs still use the untranslated workspace.
 - **Shutdown:** stop frames, drain GPU work, release providers and resources,
   destroy device and surface, destroy the SDL window, remove patches, clear the
   `AppContext` delegates. Nothing runs from `DLL_PROCESS_DETACH`.

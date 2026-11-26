@@ -208,5 +208,64 @@
       {"Offset":188,"Opcode":"constrained.","Token":452985268,"Member":"System.Collections.Generic.Dictionary`2+ValueCollection+Enumerator[[System.String, System.Private.CoreLib, Version=10.0.0.0, Culture=neutral, PublicKeyToken=7cec85d7bea7798e],[Vintagestory.API.Client.GuiElement, VintagestoryAPI, Version=1.22.7.0, Culture=neutral, PublicKeyToken=null]]"},
       {"Offset":194,"Opcode":"callvirt","Token":167772185,"Member":"System.IDisposable::Dispose()"}
     ]
+  },
+  {
+    "Event": "gui.GuiElementDialogTitleBar.OnMouseDown",
+    "Target": "Vintagestory.API.Client.GuiElementDialogTitleBar.OnMouseDown(Vintagestory.API.Client.ICoreClientAPI,Vintagestory.API.Client.MouseEvent)",
+    "IlLength": 125,
+    "Uses": [
+      {"Offset":1,"Opcode":"ldfld","Token":67111567,"Member":"Vintagestory.API.Client.GuiElementDialogTitleBar::listMenu:Vintagestory.API.Client.GuiElementListMenu"},
+      {"Offset":8,"Opcode":"callvirt","Token":100668587,"Member":"Vintagestory.API.Client.GuiElement::OnMouseDown(Vintagestory.API.Client.ICoreClientAPI,Vintagestory.API.Client.MouseEvent)"},
+      {"Offset":14,"Opcode":"ldfld","Token":67111578,"Member":"Vintagestory.API.Client.GuiElementDialogTitleBar::movable:System.Boolean"},
+      {"Offset":22,"Opcode":"callvirt","Token":100667842,"Member":"Vintagestory.API.Client.MouseEvent::get_Handled()"},
+      {"Offset":31,"Opcode":"callvirt","Token":100667834,"Member":"Vintagestory.API.Client.MouseEvent::get_X()"},
+      {"Offset":37,"Opcode":"callvirt","Token":100667836,"Member":"Vintagestory.API.Client.MouseEvent::get_Y()"},
+      {"Offset":42,"Opcode":"callvirt","Token":100668598,"Member":"Vintagestory.API.Client.GuiElement::IsPositionInside(System.Int32,System.Int32)"},
+      {"Offset":51,"Opcode":"stfld","Token":67111579,"Member":"Vintagestory.API.Client.GuiElementDialogTitleBar::moving:System.Boolean"},
+      {"Offset":57,"Opcode":"ldfld","Token":67111580,"Member":"Vintagestory.API.Client.GuiElementDialogTitleBar::movingStartPos:Vintagestory.API.MathTools.Vec2i"},
+      {"Offset":63,"Opcode":"callvirt","Token":100667834,"Member":"Vintagestory.API.Client.MouseEvent::get_X()"},
+      {"Offset":69,"Opcode":"callvirt","Token":100667836,"Member":"Vintagestory.API.Client.MouseEvent::get_Y()"},
+      {"Offset":74,"Opcode":"callvirt","Token":100665553,"Member":"Vintagestory.API.MathTools.Vec2i::Set(System.Int32,System.Int32)"},
+      {"Offset":81,"Opcode":"callvirt","Token":100667842,"Member":"Vintagestory.API.Client.MouseEvent::get_Handled()"},
+      {"Offset":89,"Opcode":"ldfld","Token":67111567,"Member":"Vintagestory.API.Client.GuiElementDialogTitleBar::listMenu:Vintagestory.API.Client.GuiElementListMenu"},
+      {"Offset":95,"Opcode":"callvirt","Token":100667834,"Member":"Vintagestory.API.Client.MouseEvent::get_X()"},
+      {"Offset":101,"Opcode":"callvirt","Token":100667836,"Member":"Vintagestory.API.Client.MouseEvent::get_Y()"},
+      {"Offset":106,"Opcode":"callvirt","Token":100668598,"Member":"Vintagestory.API.Client.GuiElement::IsPositionInside(System.Int32,System.Int32)"},
+      {"Offset":114,"Opcode":"ldfld","Token":67111567,"Member":"Vintagestory.API.Client.GuiElementDialogTitleBar::listMenu:Vintagestory.API.Client.GuiElementListMenu"},
+      {"Offset":119,"Opcode":"callvirt","Token":100668800,"Member":"Vintagestory.API.Client.GuiElementListMenu::Close()"}
+    ]
+  },
+  {
+    "Event": "gui.GuiElementDialogTitleBar.OnMouseMove",
+    "Target": "Vintagestory.API.Client.GuiElementDialogTitleBar.OnMouseMove(Vintagestory.API.Client.ICoreClientAPI,Vintagestory.API.Client.MouseEvent)",
+    "IlLength": 163,
+    "Uses": [
+      {"Offset":1,"Opcode":"ldfld","Token":67111567,"Member":"Vintagestory.API.Client.GuiElementDialogTitleBar::listMenu:Vintagestory.API.Client.GuiElementListMenu"},
+      {"Offset":8,"Opcode":"callvirt","Token":100668593,"Member":"Vintagestory.API.Client.GuiElement::OnMouseMove(Vintagestory.API.Client.ICoreClientAPI,Vintagestory.API.Client.MouseEvent)"},
+      {"Offset":14,"Opcode":"ldfld","Token":67111579,"Member":"Vintagestory.API.Client.GuiElementDialogTitleBar::moving:System.Boolean"},
+      {"Offset":25,"Opcode":"ldfld","Token":67111326,"Member":"Vintagestory.API.Client.GuiElement::Bounds:Vintagestory.API.Client.ElementBounds"},
+      {"Offset":30,"Opcode":"ldfld","Token":67111207,"Member":"Vintagestory.API.Client.ElementBounds::ParentBounds:Vintagestory.API.Client.ElementBounds"},
+      {"Offset":36,"Opcode":"ldfld","Token":67111225,"Member":"Vintagestory.API.Client.ElementBounds::fixedX:System.Double"},
+      {"Offset":42,"Opcode":"callvirt","Token":100667834,"Member":"Vintagestory.API.Client.MouseEvent::get_X()"},
+      {"Offset":48,"Opcode":"ldfld","Token":67111580,"Member":"Vintagestory.API.Client.GuiElementDialogTitleBar::movingStartPos:Vintagestory.API.MathTools.Vec2i"},
+      {"Offset":53,"Opcode":"ldfld","Token":67109872,"Member":"Vintagestory.API.MathTools.Vec2i::X:System.Int32"},
+      {"Offset":60,"Opcode":"ldsfld","Token":67110202,"Member":"Vintagestory.API.Config.RuntimeEnv::GUIScale:System.Single"},
+      {"Offset":68,"Opcode":"stfld","Token":67111225,"Member":"Vintagestory.API.Client.ElementBounds::fixedX:System.Double"},
+      {"Offset":74,"Opcode":"ldfld","Token":67111326,"Member":"Vintagestory.API.Client.GuiElement::Bounds:Vintagestory.API.Client.ElementBounds"},
+      {"Offset":79,"Opcode":"ldfld","Token":67111207,"Member":"Vintagestory.API.Client.ElementBounds::ParentBounds:Vintagestory.API.Client.ElementBounds"},
+      {"Offset":85,"Opcode":"ldfld","Token":67111226,"Member":"Vintagestory.API.Client.ElementBounds::fixedY:System.Double"},
+      {"Offset":91,"Opcode":"callvirt","Token":100667836,"Member":"Vintagestory.API.Client.MouseEvent::get_Y()"},
+      {"Offset":97,"Opcode":"ldfld","Token":67111580,"Member":"Vintagestory.API.Client.GuiElementDialogTitleBar::movingStartPos:Vintagestory.API.MathTools.Vec2i"},
+      {"Offset":102,"Opcode":"ldfld","Token":67109873,"Member":"Vintagestory.API.MathTools.Vec2i::Y:System.Int32"},
+      {"Offset":109,"Opcode":"ldsfld","Token":67110202,"Member":"Vintagestory.API.Config.RuntimeEnv::GUIScale:System.Single"},
+      {"Offset":117,"Opcode":"stfld","Token":67111226,"Member":"Vintagestory.API.Client.ElementBounds::fixedY:System.Double"},
+      {"Offset":123,"Opcode":"ldfld","Token":67111580,"Member":"Vintagestory.API.Client.GuiElementDialogTitleBar::movingStartPos:Vintagestory.API.MathTools.Vec2i"},
+      {"Offset":129,"Opcode":"callvirt","Token":100667834,"Member":"Vintagestory.API.Client.MouseEvent::get_X()"},
+      {"Offset":135,"Opcode":"callvirt","Token":100667836,"Member":"Vintagestory.API.Client.MouseEvent::get_Y()"},
+      {"Offset":140,"Opcode":"callvirt","Token":100665553,"Member":"Vintagestory.API.MathTools.Vec2i::Set(System.Int32,System.Int32)"},
+      {"Offset":147,"Opcode":"ldfld","Token":67111326,"Member":"Vintagestory.API.Client.GuiElement::Bounds:Vintagestory.API.Client.ElementBounds"},
+      {"Offset":152,"Opcode":"ldfld","Token":67111207,"Member":"Vintagestory.API.Client.ElementBounds::ParentBounds:Vintagestory.API.Client.ElementBounds"},
+      {"Offset":157,"Opcode":"callvirt","Token":100668451,"Member":"Vintagestory.API.Client.ElementBounds::CalcWorldBounds()"}
+    ]
   }
 ]

@@ -17,6 +17,7 @@ internal sealed partial class VrMenuPanels
     private string frontEndName = "front end";
     private readonly VrDialogWorkspace workspace = new();
     private bool capturedWorkspace;
+    private VrMenuPanelGeometry? sampledWorldGeometry;
     private static readonly AccessTools.FieldRef<ScreenManager, GuiComposer> MainMenuComposer =
         AccessTools.FieldRefAccess<ScreenManager, GuiComposer>("mainMenuComposer");
     private static readonly AccessTools.FieldRef<ScreenManager, GuiCompositeMainMenuLeft> MainMenuNavigation =
@@ -86,14 +87,19 @@ internal sealed partial class VrMenuPanels
         frontEndScreen = null;
         screenAnchor = null;
         menuRay = null;
+        sampledWorldGeometry = null;
+        if (workspace.RemoveIneligibleDialogs()) EndPointer(enteringGameplay: workspace.Geometry == null);
         if (workspace.UpdateExtent() || manager == null || !workspace.InReferenceSpace(Xr.LocalToAnchorRotation))
         {
             EndPointer(enteringGameplay: true);
             return;
         }
-        if (workspace.Geometry is { } geometry &&
-            !TrySampleWorkspaceClickForHarness(manager, geometry))
-            SampleMenuPointer(new(workspace, null, World: new(manager, workspace)), geometry, Xr, delta);
+        if (workspace.Geometry is { } geometry)
+        {
+            sampledWorldGeometry = geometry;
+            if (!TrySampleWorkspaceClickForHarness(manager, geometry))
+                SampleMenuPointer(new(workspace, null, World: new(manager, workspace)), geometry, Xr, delta);
+        }
     }
 
     internal void BeginWorldCaptureFrame() => capturedWorkspace = false;
@@ -163,6 +169,8 @@ internal sealed partial class VrMenuPanels
         texture = 0;
         try
         {
+            if (sampledWorldGeometry is { } sampled && sampled != workspace.Geometry)
+                EndPointer(enteringGameplay: false);
             var (capturedTexture, _) = graphics.WorldDialogImage();
             texture = capturedTexture;
             visuals = PrepareVisuals(workspace.Geometry!.Value,
