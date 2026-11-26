@@ -48,33 +48,37 @@ internal static class MenuGuiPointer
     {
         private readonly Dictionary<GuiDialog, GuiComposer[]> pendingRelease = new(ReferenceEqualityComparer.Instance);
         private bool dispatchingDown;
-        private (GuiComposer Composer, GuiElementTextButton Button)? heldButton;
+        private (GuiComposer Composer, GuiElement Element)? heldControl;
         internal bool Cancelled { get; private set; }
         internal EnumMouseButton Button => button;
         internal GuiDialog? Dialog => dialog;
+        internal GuiElementSlider? Slider => HeldControl() as GuiElementSlider;
 
         internal void ReceivedDown(GuiDialog dialog) => pendingRelease.TryAdd(dialog, dialog.Composers.Values.ToArray());
         internal void ReceivedUp(GuiDialog dialog) => pendingRelease.Remove(dialog);
 
-        internal void ObserveButtonPress(GuiElementTextButton element)
+        internal void ObserveControlPress(GuiElement element)
         {
-            if (Cancelled || heldButton != null || dialog == null ||
+            if (Cancelled || heldControl != null || dialog == null ||
                 !pendingRelease.TryGetValue(dialog, out var composers)) return;
             foreach (var composer in composers)
                 if (VrControlCapture.Contains(composer, element))
                 {
-                    heldButton = (composer, element);
+                    heldControl = (composer, element);
                     return;
                 }
         }
 
-        internal GuiElementTextButton? HeldButton(GuiDialog owner)
+        internal GuiElementTextButton? HeldButton(GuiDialog owner) =>
+            ReferenceEquals(dialog, owner) ? HeldControl() as GuiElementTextButton : null;
+
+        private GuiElement? HeldControl()
         {
-            if (!ReferenceEquals(dialog, owner) || heldButton is not { } held) return null;
-            if (!Cancelled && owner.IsOpened() && pendingRelease.ContainsKey(owner) &&
-                owner.Composers.Values.Contains(held.Composer) && VrControlCapture.Contains(held.Composer, held.Button))
-                return held.Button;
-            heldButton = null;
+            if (heldControl is not { } held) return null;
+            if (!Cancelled && dialog is { } owner && owner.IsOpened() && pendingRelease.ContainsKey(owner) &&
+                owner.Composers.Values.Contains(held.Composer) && VrControlCapture.Contains(held.Composer, held.Element))
+                return held.Element;
+            heldControl = null;
             return null;
         }
 
@@ -107,6 +111,13 @@ internal static class MenuGuiPointer
             foreach (var (dialog, composers) in pendingRelease) target.CancelRelease(dialog, composers, button);
             pendingRelease.Clear();
         }
+    }
+
+    internal static void ObserveWorldSliderPress(GuiElementSlider slider, MouseEvent e, bool held)
+    {
+        if (held && e.Button == EnumMouseButton.Left && worldDown && sample is { Cancel: false } &&
+            worldGesture is { Cancelled: false, Dialog: not null } gesture)
+            gesture.ObserveControlPress(slider);
     }
 
     internal readonly record struct WorldTarget(GuiManager Manager, VrDialogWorkspace Workspace)
@@ -260,7 +271,7 @@ internal static class MenuGuiPointer
     {
         if (sample is { Cancel: false } && held && e.Button == EnumMouseButton.Left)
         {
-            if (worldDown) worldGesture?.ObserveButtonPress(button);
+            if (worldDown)             worldGesture?.ObserveControlPress(button);
             else acceptedButton ??= button;
         }
     }

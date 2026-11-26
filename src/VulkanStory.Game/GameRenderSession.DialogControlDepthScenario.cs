@@ -145,8 +145,9 @@ internal sealed partial class VrMenuPanels
     private readonly double[] worldControlEyeShift = new double[2];
 
     internal (GuiDialog? Owner, VrControlDepth Depth, double Left, double Right) WorldControlDepthForHarness =>
-        (worldControl?.Dialog, worldControl?.Depth ?? VrControlDepth.Flat,
-            worldControl != null ? worldControlEyeShift[0] : 0, worldControl != null ? worldControlEyeShift[1] : 0);
+        worldControl is WorldButtonCapture button
+            ? (button.Dialog, button.Depth, worldControlEyeShift[0], worldControlEyeShift[1])
+            : (null, VrControlDepth.Flat, 0, 0);
 
     internal Vector3 WorkspaceControlRayForHarness(GuiDialog dialog, GuiElement button)
     {
@@ -170,7 +171,7 @@ internal sealed partial class VrMenuPanels
 
     internal void RecordWorldControlDepth(Visuals visuals, bool verifyForeground)
     {
-        if (worldControl == null) return;
+        if (worldControl is not WorldButtonCapture) return;
         var anchor = visuals.Anchor;
         for (int i = 1; i < visuals.Panels.Length; i++)
         {

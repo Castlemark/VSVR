@@ -33,10 +33,10 @@ internal static class VrControlCapture
         return top as GuiElementTextButton;
     }
 
-    internal static bool Contains(GuiComposer composer, GuiElementTextButton button) =>
-        composer is { Composed: true, Enabled: true } && DrawOrder(composer).Contains(button);
+    internal static bool Contains(GuiComposer composer, GuiElement element) =>
+        composer is { Composed: true, Enabled: true } && DrawOrder(composer).Contains(element);
 
-    private static GuiElement? TopAt(GuiComposer? composer, (int X, int Y) point)
+    internal static GuiElement? TopAt(GuiComposer? composer, (int X, int Y) point)
     {
         if (composer is not { Enabled: true, Composed: true }) return null;
         var ordered = DrawOrder(composer);

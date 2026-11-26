@@ -10,27 +10,34 @@ namespace VulkanStory.Game.Tests;
 
 public sealed class VrDialogWorkspaceTests
 {
-    [Fact]
-    public void HeldStockButtonBelongsOnlyToTheDialogAndComposerThatReceivedItsPress()
+    [Theory]
+    [InlineData(typeof(GuiElementTextButton))]
+    [InlineData(typeof(GuiElementSlider))]
+    public void HeldStockControlBelongsOnlyToTheDialogAndComposerThatReceivedItsPress(Type type)
     {
         var dialog = new FixtureDialog(EnumDialogType.Dialog);
         var other = new FixtureDialog(EnumDialogType.Dialog);
-        var button = (GuiElementTextButton)RuntimeHelpers.GetUninitializedObject(typeof(GuiElementTextButton));
-        var page = Composer(button);
+        var element = (GuiElement)RuntimeHelpers.GetUninitializedObject(type);
+        var page = Composer(element);
         dialog.Composers["page"] = other.Composers["page"] = page;
         var gesture = new Input.MenuGuiPointer.WorldGesture(default, EnumMouseButton.Left, dialog);
+        gesture.ReceivedDown(other);
+        gesture.ObserveControlPress(element);
+        Assert.Null(Held());
         gesture.ReceivedDown(dialog);
-        gesture.ObserveButtonPress(button);
+        gesture.ObserveControlPress(element);
 
-        Assert.Same(button, gesture.HeldButton(dialog));
+        Assert.Same(element, Held());
         Assert.Null(gesture.HeldButton(other));
         // Even reusing the element on a new composer must not transfer the press.
-        dialog.Composers["page"] = Composer(button);
-        Assert.Null(gesture.HeldButton(dialog));
+        dialog.Composers["page"] = Composer(element);
+        Assert.Null(Held());
         dialog.Composers["page"] = page;
-        Assert.Null(gesture.HeldButton(dialog));
+        Assert.Null(Held());
 
-        static GuiComposer Composer(GuiElementTextButton element)
+        GuiElement? Held() => element is GuiElementSlider ? gesture.Slider : gesture.HeldButton(dialog);
+
+        static GuiComposer Composer(GuiElement element)
         {
             var composer = (GuiComposer)RuntimeHelpers.GetUninitializedObject(typeof(GuiComposer));
             composer.Composed = composer.Enabled = true;

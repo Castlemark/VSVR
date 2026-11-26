@@ -29,7 +29,7 @@ internal sealed partial class GameRenderSession
         PrepareProspectingPair, ProspectingPair, OpenProspectingRight, OpenProspectingLeft, OpenProspectingTriple,
         PrepareProspectingTriple, ProspectingTriple,
         RestoreProspectingTriple, CloseMap, PrepareInventory, Inventory,
-        Chest, BeforeModal, Pause, Settings, DismissModal, RestoredRow, Take,
+        Chest, BeforeModal, Pause, Settings, PauseSlider, DismissModal, RestoredRow, Take,
         GesturePanel, HoldDuringReflow, InterruptedRelease, FreshPress, ClearGesturePanels,
         MoveToInventory, Retake, Return, OpenFourPanelMap, OpenFourPanelCharacter, PrepareFourPanelProspecting,
         FourPanelProspecting, CloseFourPanelProspecting, RestoreFourPanelProspecting, Restore, Closed, LeavePause, SaveAndLeave, Done
@@ -177,6 +177,9 @@ internal sealed partial class GameRenderSession
                     var controls = AccessTools.FieldRefAccess<GuiComposer, Dictionary<string, GuiElement>>("interactiveElements");
                     MenuPanels.QueueWorkspaceClickForHarness(controls(workspacePause!.SingleComposer).Values
                         .OfType<GuiElementTextButton>().Single(item => settings(item)?.Method.Name == "OpenSettingsMenu"));
+                    break;
+                case WorkspaceScenario.PauseSlider:
+                    MenuPanels.StartPauseSliderHarness(workspacePause!);
                     break;
                 case WorkspaceScenario.DismissModal:
                     SetRowHeadYaw(.25f);
@@ -477,6 +480,11 @@ internal sealed partial class GameRenderSession
                             "A held press clicked through to the restored chest.");
                     }
                     break;
+                case WorkspaceScenario.PauseSlider:
+                    if (!MenuPanels.PauseSliderDone) return;
+                    MenuPanels.RestorePauseSliderHarness();
+                    detail = MenuPanels.PauseSliderChecks;
+                    break;
                 case WorkspaceScenario.PrepareInventory:
                     if (HeadlessGameBindings.CurrentRunningClient()!.player.WorldData.CurrentGameMode
                         is not (EnumGameMode.Survival or EnumGameMode.Guest)) return;
@@ -686,7 +694,9 @@ internal sealed partial class GameRenderSession
             });
             workspaceStageStarted = false;
             workspaceStageFrames = 0;
-            if (++workspaceStage == WorkspaceScenario.Done) FinishDialogWorkspaceScenario(null);
+            if (++workspaceStage == WorkspaceScenario.PauseSlider && !VrPauseSliderHarness.Enabled)
+                workspaceStage++;
+            if (workspaceStage == WorkspaceScenario.Done) FinishDialogWorkspaceScenario(null);
         }
         catch (Exception error) { FinishDialogWorkspaceScenario(error); }
     }
@@ -964,6 +974,7 @@ internal sealed partial class GameRenderSession
     private void FinishDialogWorkspaceScenario(Exception? error, bool requestExit = true)
     {
         headlessDone = true;
+        menuPanels?.RestorePauseSliderHarness();
         if (fixture != null)
         {
             try

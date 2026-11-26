@@ -6,13 +6,24 @@ namespace VulkanStory.Game;
 internal sealed partial class VrMenuPanels
 {
     private bool worldControlDepthEnabled;
-    private (GuiDialog Dialog, GuiElementTextButton Button, VrControlDepth Depth)? worldControl;
+    private WorldControlCapture? worldControl;
     private MeshCache worldControlMesh;
+
+    private abstract record WorldControlCapture(GuiDialog Dialog, uint PointerRevision);
+    private sealed record WorldButtonCapture(GuiDialog Dialog, uint PointerRevision,
+        GuiElementTextButton Button, VrControlDepth Depth) : WorldControlCapture(Dialog, PointerRevision);
 
     private void RenderWorldControls(GuiDialog dialog, Action render)
     {
-        if (!worldControlDepthEnabled || worldControl != null || suppressWorldHover || menuRay is not { } ray ||
+        if (worldControl != null || suppressWorldHover || menuRay is not { } ray ||
             workspace.GeometryFor(dialog) == null)
+        {
+            render();
+            return;
+        }
+
+        if (TryRenderPauseSlider(dialog, render)) return;
+        if (!worldControlDepthEnabled)
         {
             render();
             return;
@@ -28,16 +39,19 @@ internal sealed partial class VrMenuPanels
         }
 
         bool split = false;
+        uint revision = worldPointerRevision;
         try
         {
             VrControlCapture.Render(render, button => !split && ReferenceEquals(button, selected) &&
-                (split = graphics.TryBeginControlCapture(workspace.Extent)), graphics.BeginControlForeground);
+                (split = graphics.TryBeginControlCapture(workspace.Extent, world: true)), graphics.BeginControlForeground);
         }
         finally
         {
             if (split) graphics.RestoreControlCapture(workspace.Extent);
         }
-        if (split) worldControl = (dialog, selected, held != null ? VrControlDepth.Pressed : VrControlDepth.Hover);
+        if (split)
+            worldControl = new WorldButtonCapture(dialog, revision, selected,
+                held != null ? VrControlDepth.Pressed : VrControlDepth.Hover);
     }
 
     private void ResolveWorldControlCapture()
@@ -46,15 +60,22 @@ internal sealed partial class VrMenuPanels
         // A layout/owner can change during the stock draw. Also keep a single
         // flat image for coverage probes and noncoincident cylinders that depth
         // test against other panels (their foreground must still cover the button).
-        if (!suppressWorldHover && menuRay is { } ray && workspace.GeometryFor(split.Dialog) != null &&
+        if (split.PointerRevision == worldPointerRevision && !suppressWorldHover && menuRay is { } ray &&
+            workspace.GeometryFor(split.Dialog) != null &&
             workspace.ViewGeometry is { } basis && (workspace.Modal != null || workspace.SharesCylinder(basis)) &&
-            !coverageRequests.ContainsKey(split.Dialog) &&
-            split.Button is { Visible: true, Enabled: true } &&
-            (split.Depth == VrControlDepth.Pressed
-                ? ReferenceEquals(input.HeldWorldButton(split.Dialog), split.Button)
-                : ReferenceEquals(ray.Dialog, split.Dialog) && ray.PanelUv is { } uv &&
-                  ReferenceEquals(VrControlCapture.HoverAt(split.Dialog,
-                      MenuGuiPointer.RasterPoint(uv, workspace.Extent)), split.Button))) return;
+            !coverageRequests.ContainsKey(split.Dialog) && (split switch
+            {
+                WorldButtonCapture button => button.Button is { Visible: true, Enabled: true } &&
+                    (button.Depth == VrControlDepth.Pressed
+                        ? ReferenceEquals(input.HeldWorldButton(button.Dialog), button.Button)
+                        : ReferenceEquals(ray.Dialog, button.Dialog) && ray.PanelUv is { } uv &&
+                          ReferenceEquals(VrControlCapture.HoverAt(button.Dialog,
+                              MenuGuiPointer.RasterPoint(uv, workspace.Extent)), button.Button)),
+                SliderCapture slider => ReferenceEquals(slider.Dialog, workspace.Modal) &&
+                    ReferenceEquals(slider.Composer, slider.Dialog.SingleComposer) &&
+                    ReferenceEquals(SelectedPauseSlider(slider.Dialog, slider.Composer, ray), slider.Slider),
+                _ => false
+            })) return;
         if (capturedDialogs.TryGetValue(split.Dialog, out int index))
             graphics.FlattenWorldControlCapture(index, workspace.Extent);
         worldControl = null;
@@ -67,7 +88,13 @@ internal sealed partial class VrMenuPanels
         var (control, foreground) = graphics.ControlImages;
         dialogTextures.Add(control);
         dialogTextures.Add(foreground);
-        dialogSurfaces.Add(panel with { Mesh = GetMesh(ref worldControlMesh, geometry, split.Depth), Texture = control });
+        var (depth, model) = split switch
+        {
+            WorldButtonCapture button => (button.Depth, panel.Model),
+            SliderCapture slider => (VrControlDepth.Hover, geometry.SliderTransform(slider.Pivot, slider.Tilt) * panel.Model),
+            _ => throw new InvalidOperationException("Unknown world control capture.")
+        };
+        dialogSurfaces.Add(panel with { Mesh = GetMesh(ref worldControlMesh, geometry, depth), Texture = control, Model = model });
         dialogSurfaces.Add(panel with { Texture = foreground });
     }
 }

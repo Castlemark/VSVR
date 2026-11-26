@@ -40,6 +40,13 @@ It drives the stock Settings button with simulated Menu Pointer samples,
 measures projected button disparity against its owning panel, and requires one
 stock action after the successful release and none on tracking loss.
 
+Pass `-PauseSlider` to `scripts/dev/dialog-workspace.ps1` to
+also exercise the stock Graphics gamma slider inside Pause Settings. The
+`PauseSlider` entry in `dialog-workspace-result.json` records both-eye depth
+and tilt checks, fixed pointer targeting, and stock values and callback counts
+through reversal, stationary hold, outside release, and tracking loss. The
+scenario restores the in-process gamma value and uses the existing save guard.
+
 ## Capture options
 
 | Parameter | Default | Meaning |
