@@ -37,6 +37,7 @@ internal sealed partial class VrMenuPanels : IDisposable
     {
         input.EndMenuPointer(enteringGameplay);
         menuRay = null;
+        openDropdown = null;
     }
 
     private Visuals PrepareVisuals(VrMenuPanelGeometry geometry, int texture, bool overlay, bool interactive)
@@ -49,7 +50,7 @@ internal sealed partial class VrMenuPanels : IDisposable
         {
             var (control, foreground) = graphics.ControlImages;
             controlSurfaces[0] = panel;
-            controlSurfaces[1] = new(interactive ? GetMesh(ref controlMesh, geometry, controlDepth) : panel.Mesh,
+            controlSurfaces[1] = new(interactive ? GetMesh(ref controlMesh, geometry, controlDepth, dropdownHinge) : panel.Mesh,
                 control, geometry.PanelTransform, Premultiplied: true);
             controlSurfaces[2] = new(panel.Mesh, foreground, geometry.PanelTransform, Premultiplied: true);
             layers = controlSurfaces;
@@ -69,10 +70,11 @@ internal sealed partial class VrMenuPanels : IDisposable
         return new(geometry.Anchor, default, controllers, pointerSurfaces.AsSpan(0, pointers), panels);
     }
 
-    private int GetMesh(ref MeshCache cache, VrMenuPanelGeometry geometry, VrControlDepth depth = VrControlDepth.Flat)
+    private int GetMesh(ref MeshCache cache, VrMenuPanelGeometry geometry, VrControlDepth depth = VrControlDepth.Flat,
+        float? dropdownHinge = null)
     {
         var key = (geometry.Shape, geometry.Width, geometry.Height,
-            geometry.Shape == VrMenuPanelShape.Cylinder ? geometry.CurveRadius : 0, depth);
+            geometry.Shape == VrMenuPanelShape.Cylinder ? geometry.CurveRadius : 0, depth, dropdownHinge);
         if (cache.Mesh != 0 && cache.Key == key) return cache.Mesh;
         int strips = geometry.Shape == VrMenuPanelShape.Cylinder ? 96 : 1;
         int vertices = (strips + 1) * 2;
@@ -85,8 +87,8 @@ internal sealed partial class VrMenuPanels : IDisposable
         {
             float u = strip / (float)strips;
             int bottom = strip * 2, top = bottom + 1;
-            var low = geometry.ControlPoint(u, 1, depth);
-            var high = geometry.ControlPoint(u, 0, depth);
+            var low = geometry.ControlPoint(u, 1, depth, dropdownHinge);
+            var high = geometry.ControlPoint(u, 0, depth, dropdownHinge);
             (xyz[bottom * 3], xyz[bottom * 3 + 1], xyz[bottom * 3 + 2]) = (low.X, low.Y, low.Z);
             (xyz[top * 3], xyz[top * 3 + 1], xyz[top * 3 + 2]) = (high.X, high.Y, high.Z);
             uv[bottom * 2] = uv[top * 2] = u;
@@ -135,10 +137,11 @@ internal sealed partial class VrMenuPanels : IDisposable
         if (menuPointerTexture != 0) Device.DeleteTexture(menuPointerTexture);
         graphics.ReleaseWorldDialogCapture();
         graphics.ReleaseControlCapture();
+        dropdownCapture.Dispose();
     }
 
     private readonly record struct MeshCache(int Mesh,
-        (VrMenuPanelShape Shape, float Width, float Height, float Radius, VrControlDepth Depth) Key);
+        (VrMenuPanelShape Shape, float Width, float Height, float Radius, VrControlDepth Depth, float? DropdownHinge) Key);
     private readonly record struct OpenAnchor(Quaternion LocalRotation, (Vector3 Position, Quaternion Heading) Pose);
     internal readonly ref struct Visuals((Vector3 Position, Quaternion Heading) anchor,
         VulkanDevice.MenuSurface panel, ReadOnlySpan<VulkanDevice.MenuSurface> controllers,

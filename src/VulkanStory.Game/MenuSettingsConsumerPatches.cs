@@ -67,6 +67,7 @@ internal static class MenuSettingsConsumerPatches
             VrWorldDialogHooks.Install(harmony);
             VrControlCapture.Install(harmony);
             VrSliderArtwork.Install(harmony);
+            VrDropdownCapture.Install(harmony);
             foreach (var (target, prefix) in MenuGuiPointer.Bindings())
                 harmony.Patch(target, prefix: new HarmonyMethod(typeof(MenuGuiPointer), prefix));
             foreach (MethodInfo target in new[] { Graphics, GraphicsValues })

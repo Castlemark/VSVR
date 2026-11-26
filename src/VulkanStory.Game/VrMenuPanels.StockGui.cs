@@ -31,12 +31,17 @@ internal sealed partial class VrMenuPanels
     private readonly GameGuiBindings depthGui = new();
     private bool controlSeparated;
     private VrControlDepth controlDepth;
+    private readonly VrDropdownCapture dropdownCapture = new();
+    private GuiElementDropDown? openDropdown;
+    private float? dropdownHinge;
 
     internal void PrepareFrontEnd(GuiScreen screen, (int Width, int Height) extent)
     {
         (depthPrimary, depthSecondary) = (null, null);
         if (!ReferenceEquals(frontEndScreen, screen))
         {
+            openDropdown = null;
+            dropdownCapture.Dispose();
             frontEndScreen = screen;
             frontEndName = screen.GetType().Name;
             screenAnchor = null;
@@ -54,18 +59,36 @@ internal sealed partial class VrMenuPanels
         depthSecondary = screen.ElementComposer;
         var target = new GameInputBridge.MenuTarget(screen, depthPrimary, depthSecondary,
             PrimaryPress: navigation == null ? null : navigation.OnMouseDown);
-        if (!TrySampleControlDepthScenario(screen, target, frontEndGeometry))
-            SampleMenuPointer(target, frontEndGeometry, Xr);
+        VrDropdownCapture.OpenedByPointer = null;
+        try
+        {
+            if (!TrySampleControlDepthScenario(screen, target, frontEndGeometry))
+                SampleMenuPointer(target, frontEndGeometry, Xr);
+            if (VrDropdownCapture.OpenedByPointer is { } opened) openDropdown = opened;
+        }
+        finally { VrDropdownCapture.OpenedByPointer = null; }
         // Stock callbacks can replace the screen during pointer dispatch.
         if (!ReferenceEquals(screen, depthGui.CurrentScreenOf(screen.ScreenManager)))
             (depthPrimary, depthSecondary) = (null, null);
+        else
+            depthSecondary = screen.ElementComposer;
+        if (menuRay == null || openDropdown is not { Enabled: true, listMenu.IsOpened: true } ||
+            !(VrControlCapture.Contains(depthPrimary, openDropdown) || VrControlCapture.Contains(depthSecondary, openDropdown)))
+            openDropdown = null;
     }
 
     internal void RenderFrontEndControls(Action render, bool enabled)
     {
         controlSeparated = false;
+        dropdownHinge = null;
+        if (!enabled)
+        {
+            openDropdown = null;
+            dropdownCapture.Dispose();
+        }
         if (!enabled || menuRay == null || (depthPrimary == null && depthSecondary == null)) { render(); return; }
         var held = input.PressedMenuButton;
+        if (held == null && TryRenderDropdown(render)) return;
         var hovered = menuRay.Value.PanelUv is { } uv
             ? VrControlCapture.HoverAt(depthPrimary, depthSecondary, MenuGuiPointer.RasterPoint(uv, frontEndGeometry.Extent))
             : null;
@@ -81,6 +104,41 @@ internal sealed partial class VrMenuPanels
         {
             if (controlSeparated) graphics.RestoreControlCapture(frontEndGeometry.Extent);
         }
+    }
+
+    private bool TryRenderDropdown(Action render)
+    {
+        GuiElementDropDown? selected = openDropdown;
+        if (selected == null && menuRay?.PanelUv is { } uv)
+        {
+            var point = MenuGuiPointer.RasterPoint(uv, frontEndGeometry.Extent);
+            var primary = VrControlCapture.TopAt(depthPrimary, point);
+            var secondary = VrControlCapture.TopAt(depthSecondary, point);
+            if (primary != null && secondary != null) return false;
+            selected = (primary ?? secondary) as GuiElementDropDown;
+            // Mouse/keyboard-opened popups retain the stock flat presentation.
+            if (selected?.listMenu.IsOpened == true) return false;
+        }
+        if (selected == null || !VrDropdownCapture.Eligible(selected) ||
+            !VrDropdownCapture.FitsCanvas(selected, frontEndGeometry.Extent)) return false;
+        var owner = VrControlCapture.Contains(depthSecondary, selected) ? depthSecondary : depthPrimary;
+        if (owner == null) return false;
+
+        controlDepth = VrControlDepth.Hover;
+        dropdownHinge = selected.listMenu.IsOpened
+            ? (float)selected.Bounds.renderY / frontEndGeometry.Extent.Height : null;
+        try
+        {
+            dropdownCapture.Render(render, owner, selected,
+                () => graphics.CanBeginControlCapture(frontEndGeometry.Extent),
+                () => controlSeparated = graphics.TryBeginControlCapture(frontEndGeometry.Extent),
+                graphics.BeginControlForeground);
+        }
+        finally
+        {
+            if (controlSeparated) graphics.RestoreControlCapture(frontEndGeometry.Extent);
+        }
+        return true;
     }
 
     internal void FlattenFrontEndControls()

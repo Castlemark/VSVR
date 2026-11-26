@@ -276,6 +276,9 @@ internal static class MenuGuiPointer
         }
     }
 
+    internal static bool IsPrimaryDispatch(MouseEvent e) =>
+        sample is { Cancel: false } && e.Button == EnumMouseButton.Left;
+
     private static void Dispatch(GuiComposer composer, MouseEvent e, bool? down, bool cancel,
         Action<MouseEvent>? press = null)
     {
