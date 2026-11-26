@@ -55,12 +55,14 @@ workspace layout and inventory scenarios. Combine it with `-PauseSlider` to
 include the gamma slider checks in the focused run.
 
 The focused run also includes a mod-style fixture with a stock switch,
-vertical scrollbar, and toggle button. It compares the flat and lifted switch
+vertical scrollbar, toggle button, and dropdown. It builds the fixture with
+Control Depth off and compares the flat and lifted switch after live opt-in
 with the same pointer hit, checks opposite switch motion for on and off in
 both eyes, drags the scrollbar down and back up outside its hit area, checks
 that scrolling stops on release, and requires one stock toggle selection that
-persists after release. These checks are the `Stock*` stages in the same JSON
-report.
+persists after release. The dropdown checks require the list to tilt with the
+face in both eyes and the stock selection to happen once before closing.
+These checks are the `Stock*` stages in the same JSON report.
 
 Run `-InventoryShelf` separately from `-ControlDepthOnly` and `-PauseSlider`.
 It runs only the stock chest-to-inventory-and-back transfer with Depth Shelves,

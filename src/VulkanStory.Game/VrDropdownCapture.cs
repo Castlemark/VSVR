@@ -16,7 +16,8 @@ internal sealed class VrDropdownCapture : IDisposable
     private static readonly ConditionalWeakTable<GuiComposer, StaticImage> Images = new();
     [ThreadStatic] private static Build? building;
     [ThreadStatic] private static VrDropdownCapture? rendering;
-    [ThreadStatic] internal static GuiElementDropDown? OpenedByPointer;
+    [ThreadStatic] private static VrDropdownCapture? sampling;
+    private static readonly ConditionalWeakTable<GuiElementListMenu, object> PointerOpenings = new();
     private static readonly AccessTools.FieldRef<GuiComposer, Dictionary<string, GuiElement>> StaticElements =
         AccessTools.FieldRefAccess<GuiComposer, Dictionary<string, GuiElement>>("staticElements");
     private static readonly AccessTools.FieldRef<GuiElementListMenu, ElementBounds> VisibleListBounds =
@@ -32,6 +33,56 @@ internal sealed class VrDropdownCapture : IDisposable
     private Func<bool>? begin;
     private Action? end;
     private bool used;
+    private GuiComposer? popupOwner;
+    internal GuiElementDropDown? OpenedByPointer { get; private set; }
+
+    internal readonly struct PointerScope(VrDropdownCapture? owner) : IDisposable
+    {
+        private readonly VrDropdownCapture? previous = Set(owner);
+        private static VrDropdownCapture? Set(VrDropdownCapture? owner)
+        {
+            var old = sampling;
+            sampling = owner;
+            return old;
+        }
+        public void Dispose() => sampling = previous;
+    }
+
+    internal void ClearPointer() => (OpenedByPointer, popupOwner) = (null, null);
+    internal static bool HasArtwork(GuiComposer composer, GuiElementDropDown element) =>
+        Images.TryGetValue(composer, out var saved) && saved.Wells.ContainsKey(element);
+
+    internal static bool HasOpenPopup(GuiComposer composer) =>
+        VrControlCapture.InteractiveElements(composer).Any(IsOpenPopup);
+
+    internal static bool PopupAllowsCapture(IEnumerable<GuiComposer?> sections, GuiElement selected) =>
+        !sections.Any(section => section is { Enabled: true, Composed: true } &&
+            VrControlCapture.InteractiveElements(section).Any(e => !ReferenceEquals(e, selected) && IsOpenPopup(e)));
+
+    private static bool IsOpenPopup(GuiElement element) =>
+        element is GuiElementDropDown { listMenu.IsOpened: true } or GuiElementListMenu { IsOpened: true };
+
+    private bool OwnsOpenPopup(GuiElementDropDown selected) =>
+        ReferenceEquals(OpenedByPointer, selected) && selected.listMenu.IsOpened &&
+        PointerOpenings.TryGetValue(selected.listMenu, out _);
+
+    internal void PrunePointer(Func<GuiElementDropDown, GuiComposer?> findOwner)
+    {
+        if (OpenedByPointer is not { } opened) return;
+        if (!Eligible(opened) || !OwnsOpenPopup(opened) || findOwner(opened) is not { } owner ||
+            popupOwner != null && !ReferenceEquals(popupOwner, owner)) ClearPointer();
+        else popupOwner = owner;
+    }
+
+    internal bool CanSelect(GuiElementDropDown selected, IEnumerable<GuiComposer?> sections,
+        (int Width, int Height) extent) =>
+        Eligible(selected) && FitsCanvas(selected, extent) &&
+        (!selected.listMenu.IsOpened || OwnsOpenPopup(selected) &&
+            ReferenceEquals(popupOwner, VrControlCapture.FindOwner(sections, selected))) &&
+        PopupAllowsCapture(sections, selected);
+
+    internal static float? Hinge(GuiElementDropDown selected, int canvasHeight) =>
+        selected.listMenu.IsOpened ? (float)selected.Bounds.renderY / canvasHeight : null;
 
     internal static bool Eligible(GuiElementDropDown dropdown) =>
         dropdown.GetType() == typeof(GuiElementDropDown) &&
@@ -58,6 +109,7 @@ internal sealed class VrDropdownCapture : IDisposable
             nameof(BeforeDraw), nameof(AfterDraw));
         Patch(typeof(GuiElementDropDown), nameof(GuiElementDropDown.OnMouseDown), [typeof(ICoreClientAPI), typeof(MouseEvent)],
             nameof(BeforePress), postfix: nameof(AfterPress));
+        Patch(typeof(GuiElementListMenu), nameof(GuiElementListMenu.Open), [], nameof(BeforeOpen));
 
         void Patch(Type type, string name, Type[] args, string prefix, string? finalizer = null,
             string? postfix = null)
@@ -106,7 +158,7 @@ internal sealed class VrDropdownCapture : IDisposable
         building = null;
         if (__instance.Composed) return;
         Images.Remove(__instance);
-        if (___premultipliedAlpha && !___onlyDynamicRender &&
+        if (VrControlArtwork.Record && ___premultipliedAlpha && !___onlyDynamicRender &&
             StaticElements(__instance).Values.Any(e => e.GetType() == typeof(GuiElementDropDown)))
             building = new(__instance);
     }
@@ -242,12 +294,19 @@ internal sealed class VrDropdownCapture : IDisposable
     private static void AfterDraw(Action? __state) => __state?.Invoke();
 
     private static void BeforePress(GuiElementDropDown __instance, MouseEvent __1, out bool __state) =>
-        __state = MenuGuiPointer.IsPrimaryDispatch(__1) && Eligible(__instance) && !__instance.listMenu.IsOpened;
+        __state = sampling != null && MenuGuiPointer.IsPrimaryDispatch(__1) && Eligible(__instance) &&
+            !__instance.listMenu.IsOpened;
 
     private static void AfterPress(GuiElementDropDown __instance, MouseEvent __1, bool __state)
     {
-        if (__state && __1.Handled && __instance.listMenu.IsOpened) OpenedByPointer = __instance;
+        if (!__state || !__1.Handled || !__instance.listMenu.IsOpened || sampling is not { } owner) return;
+        PointerOpenings.GetOrCreateValue(__instance.listMenu);
+        owner.OpenedByPointer = __instance;
+        owner.popupOwner = null;
     }
+
+    // A close and non-VR reopen can occur between samples.
+    private static void BeforeOpen(GuiElementListMenu __instance) => PointerOpenings.Remove(__instance);
 
     private sealed record Build(GuiComposer Owner)
     {

@@ -38,7 +38,7 @@ internal sealed partial class VrMenuPanels : IDisposable
         input.EndMenuPointer(enteringGameplay);
         ResetStockControlMotion();
         menuRay = null;
-        openDropdown = null;
+        dropdownCapture.ClearPointer();
     }
 
     private Visuals PrepareVisuals(VrMenuPanelGeometry geometry, int texture, bool overlay, bool interactive)
@@ -133,6 +133,7 @@ internal sealed partial class VrMenuPanels : IDisposable
         if (worldMesh.Mesh != 0) Device.DeleteMesh(worldMesh.Mesh);
         if (controlMesh.Mesh != 0) Device.DeleteMesh(controlMesh.Mesh);
         if (worldControlMesh.Mesh != 0) Device.DeleteMesh(worldControlMesh.Mesh);
+        if (worldDropdownNeutralMesh.Mesh != 0) Device.DeleteMesh(worldDropdownNeutralMesh.Mesh);
         if (menuPointerMesh != 0) Device.DeleteMesh(menuPointerMesh);
         if (menuPointerMarkerMesh != 0) Device.DeleteMesh(menuPointerMarkerMesh);
         if (menuPointerTexture != 0) Device.DeleteTexture(menuPointerTexture);

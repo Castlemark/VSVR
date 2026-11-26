@@ -23,6 +23,7 @@ internal sealed partial class GameInputBridge
     internal object? WorldPressToken => pressedWorld;
     internal int? MenuDragY => pointerHover?.Y;
     internal bool WorldPointerPressed => pressedWorld != null;
+    internal bool MenuGestureActive => PointerPressed;
     internal MenuGuiPointer.WorldGesture? HeldWorldSlider =>
         pressedWorld is { Cancelled: false, Slider: not null } ? pressedWorld : null;
     internal int? WorldDragX => pointerHover?.X;

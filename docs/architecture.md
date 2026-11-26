@@ -145,13 +145,16 @@ Lifetimes:
     together. Raising the batch would also raise untargeted neighbors.
   - Color/icon pickers and independently embedded list menus: their draw can
     include tooltips or popup/selection artwork outside the widget's surface.
-    The certified front-end dropdown capture handles its attached list separately.
+    Stock dropdowns on the Menu Panel, Pause and Dialog Workspace lift their
+    face and attached list together when the Menu Pointer opens them.
   - Legacy sliders, rich-text links and composite text controls such as chat:
     their baked frame, text, or nested content has no verified isolated
     artwork path. Static labels, decorations, and passive HUD aren't controls.
-  - A widget with a baked frame or trough stays flat if its composer was
-    built before opt-in and hasn't recomposed, recomposes inside the draw,
-    uses straight alpha, or later static drawing overlaps the tracked region.
+  - Baked artwork is recorded only with Control Depth enabled. When a composer
+    built before opt-in first needs it, the panel uses stock recomposition
+    before capture, without refocusing or interrupting a gesture or open popup.
+    Artwork stays flat when composition is due inside the draw, uses straight
+    alpha, or later static drawing overlaps the tracked region.
 - **Shutdown:** stop frames, drain GPU work, release providers and resources,
   destroy device and surface, destroy the SDL window, remove patches, clear the
   `AppContext` delegates. Nothing runs from `DLL_PROCESS_DETACH`.

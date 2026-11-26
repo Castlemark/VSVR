@@ -132,7 +132,7 @@ internal sealed partial class VrMenuPanels
         foreach (float trigger in triggers) Sample(world, panel, ControlCenter(control), trigger, 0);
     }
 
-    private static Vector2 ControlCenter(GuiElement control)
+    internal static Vector2 ControlCenter(GuiElement control)
     {
         var bounds = control.Bounds;
         return new((float)(bounds.absX + bounds.InnerWidth / 2), (float)(bounds.absY + bounds.InnerHeight / 2));

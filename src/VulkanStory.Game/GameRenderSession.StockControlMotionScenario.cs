@@ -1,4 +1,5 @@
 using System.Numerics;
+using HarmonyLib;
 using Vintagestory.API.Client;
 using Vintagestory.Client.NoObf;
 using VulkanStory.Game.Input;
@@ -12,6 +13,9 @@ internal sealed partial class GameRenderSession
     private Vector3? stockSwitchFlatHit;
     private bool WorkspaceStockMotionScenario =>
         workspaceStage is >= WorkspaceScenario.StockOpen and <= WorkspaceScenario.StockClear;
+    private bool WorkspaceBakedArtworkEnabled => WorkspaceControlDepthScenario ||
+        WorkspaceStockMotionScenario && workspaceStage is not (WorkspaceScenario.StockOpen or WorkspaceScenario.StockFlat) ||
+        workspaceStage == WorkspaceScenario.PauseSlider;
 
     private void PrepareWorkspaceStockMotion(ClientMain world)
     {
@@ -54,6 +58,21 @@ internal sealed partial class GameRenderSession
             case WorkspaceScenario.StockTogglePress:
                 Sample("toggle", 1);
                 break;
+            case WorkspaceScenario.StockDropdownHover:
+                Sample("dropdown", 0);
+                break;
+            case WorkspaceScenario.StockDropdownOpen:
+                Sample("dropdown", 1);
+                break;
+            case WorkspaceScenario.StockDropdownAim:
+            case WorkspaceScenario.StockDropdownSelect:
+            case WorkspaceScenario.StockDropdownRelease:
+                var dialog = rowFixtures[0];
+                var dropdown = (GuiElementDropDown)dialog.SingleComposer.GetElement("dropdown");
+                var row = VrMenuPanels.DropdownRowCenter(dropdown.listMenu, 1);
+                var ray = MenuPanels.WorkspaceControlRayForHarness(dialog, dropdown, row - VrMenuPanels.ControlCenter(dropdown));
+                MenuPanels.QueueWorkspaceRaySamplesForHarness(ray, workspaceStage == WorkspaceScenario.StockDropdownSelect ? 1 : 0);
+                break;
             case WorkspaceScenario.StockClear:
                 ClearRowFixtures(world);
                 break;
@@ -83,6 +102,7 @@ internal sealed partial class GameRenderSession
         var toggleSwitch = (GuiElementSwitch)composer.GetElement("switch");
         var scroll = (GuiElementScrollbar)composer.GetElement("scroll");
         var toggle = (GuiElementToggleButton)composer.GetElement("toggle");
+        var dropdown = (GuiElementDropDown)composer.GetElement("dropdown");
         var (_, depth, leftShift, rightShift) = MenuPanels.WorldControlDepthForHarness;
         double disparity = leftShift - rightShift;
         if (workspaceStage is >= WorkspaceScenario.StockSwitchHover and <= WorkspaceScenario.StockSwitchOff)
@@ -93,6 +113,8 @@ internal sealed partial class GameRenderSession
             case WorkspaceScenario.StockFlat:
                 Require(widget == null && hit != null && raster is { } flat && toggleSwitch.IsPositionInside(flat.X, flat.Y),
                     "Flat opt-out moved the switch or changed pointer targeting.");
+                Require(!VrControlArtwork.CanSeparate(composer, toggleSwitch) && !VrDropdownCapture.HasArtwork(composer, dropdown),
+                    "The opt-out fixture cached baked artwork.");
                 stockSwitchFlatHit = hit;
                 break;
             case WorkspaceScenario.StockSwitchHover:
@@ -135,6 +157,20 @@ internal sealed partial class GameRenderSession
             case WorkspaceScenario.StockTogglePress:
                 Motion(toggle, yaw > 0 && pitch == 0);
                 break;
+            case WorkspaceScenario.StockDropdownHover:
+                Hover(dropdown);
+                break;
+            case WorkspaceScenario.StockDropdownOpen:
+            case WorkspaceScenario.StockDropdownAim:
+                Require(ReferenceEquals(widget, dropdown) && dropdown.listMenu.IsOpened && depth == VrControlDepth.Hover &&
+                    leftMotion > 0 && rightMotion > 0 && MenuPanels.WorldDropdownRowAlphaForHarness(dropdown) > 32,
+                    $"The dropdown row did not tilt with the face in both eyes: pixels={leftMotion}/{rightMotion}.");
+                break;
+            case WorkspaceScenario.StockDropdownSelect:
+            case WorkspaceScenario.StockDropdownRelease:
+                Require(widget == null && !dropdown.listMenu.IsOpened && dropdown.SelectedValue == "second" &&
+                    fixture.DropdownChanges.SequenceEqual(["second"]), "The stock list did not select once and close.");
+                break;
         }
         int switchChanges = workspaceStage >= WorkspaceScenario.StockSwitchOff ? 2 :
             workspaceStage >= WorkspaceScenario.StockSwitchOn ? 1 : 0;
@@ -145,7 +181,8 @@ internal sealed partial class GameRenderSession
             "The stock toggle did not select once and stay selected after release.");
         return new { depth = depth.ToString(), disparity, leftShift, rightShift, yaw, pitch, held, leftMotion, rightMotion,
             switchChanges = fixture.SwitchChanges.ToArray(), scroll = scroll.CurrentYPosition,
-            scrollCallbacks = fixture.ScrollChanges.Count, toggleChanges = fixture.ToggleChanges.ToArray() };
+            scrollCallbacks = fixture.ScrollChanges.Count, toggleChanges = fixture.ToggleChanges.ToArray(),
+            dropdownOpen = dropdown.listMenu.IsOpened, dropdownChanges = fixture.DropdownChanges.ToArray() };
 
         void Hover(GuiElement control) => Require(ReferenceEquals(widget, control) && !held &&
             depth == VrControlDepth.Hover && yaw == 0 && pitch == 0 && disparity > .00005,
@@ -158,6 +195,22 @@ internal sealed partial class GameRenderSession
 
 internal sealed partial class VrMenuPanels
 {
+    internal static Vector2 DropdownRowCenter(GuiElementListMenu list, int row)
+    {
+        double line = AccessTools.FieldRefAccess<GuiElementListMenu, double>("unscaledLineHeight")(list) *
+            list.Scale * Vintagestory.API.Config.RuntimeEnv.GUIScale;
+        return new((float)(list.Bounds.renderX + list.Bounds.InnerWidth * .5),
+            (float)(list.Bounds.renderY + list.Bounds.InnerHeight + (row + .5) * line));
+    }
+
+    internal int WorldDropdownRowAlphaForHarness(GuiElementDropDown dropdown)
+    {
+        var image = Device.ReadTextureForParity(graphics.ControlImages.Control)
+            ?? throw new InvalidOperationException("Could not read the separated world dropdown.");
+        var point = DropdownRowCenter(dropdown.listMenu, 1);
+        return image.Bytes![4 * ((image.Height - 1 - (int)point.Y) * image.Width + (int)point.X) + 3];
+    }
+
     internal (GuiElement? Widget, float Yaw, float Pitch, bool Held, int LeftMotion, int RightMotion,
         (int X, int Y)? Raster, Vector3? Hit)
         StockMotionForHarness

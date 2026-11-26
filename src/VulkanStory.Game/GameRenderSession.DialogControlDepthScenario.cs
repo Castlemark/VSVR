@@ -186,6 +186,7 @@ internal sealed partial class VrMenuPanels
     }
 
     private readonly int[] stockMotionEyePixels = new int[2];
+    private MeshCache worldDropdownNeutralMesh;
 
     internal void RecordWorldControlDepth(Visuals visuals, bool verifyForeground, bool verifyMotion = false)
     {
@@ -202,10 +203,13 @@ internal sealed partial class VrMenuPanels
                 if (verifyMotion)
                 {
                     stockMotionEyePixels[eye] = 0;
-                    if (widget.Pose is { Pitch: not 0 } or { Yaw: not 0 })
+                    if (widget.DropdownHinge != null || widget.Pose is { Pitch: not 0 } or { Yaw: not 0 })
                     {
                         var animated = Project(eye, [control]).Bytes!;
-                        var neutral = Project(eye, [control with { Model = visuals.Panels[i - 1].Model }]).Bytes!;
+                        int neutralMesh = widget.DropdownHinge != null
+                            ? GetMesh(ref worldDropdownNeutralMesh, workspace.GeometryFor(widget.Dialog)!.Value, widget.Pose.Depth)
+                            : control.Mesh;
+                        var neutral = Project(eye, [control with { Mesh = neutralMesh, Model = visuals.Panels[i - 1].Model }]).Bytes!;
                         for (int p = 3; p < animated.Length; p += 4)
                             if (Math.Abs(animated[p] - neutral[p]) > 4) stockMotionEyePixels[eye]++;
                     }

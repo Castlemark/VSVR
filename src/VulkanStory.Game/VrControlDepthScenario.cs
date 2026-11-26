@@ -1,4 +1,5 @@
 using System.Numerics;
+using System.Reflection;
 using System.Text.Json;
 using HarmonyLib;
 using Vintagestory.API.Client;
@@ -16,7 +17,7 @@ internal static class VrControlDepthScenario
     internal static readonly bool Enabled =
         Environment.GetEnvironmentVariable("VULKANSTORY_MENU_CONTROL_DEPTH_HARNESS") == "1";
 
-    internal static void Install(string gameDirectory)
+    internal static void ValidateLaunch(string gameDirectory)
     {
         var normalGame = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "Vintagestory");
         if (!OperatingSystem.IsWindows() || !HeadlessHarnessOptions.KeepWindowHidden || !HeadlessHarnessOptions.Stereo ||
@@ -25,14 +26,17 @@ internal static class VrControlDepthScenario
             !string.Equals(Path.TrimEndingDirectorySeparator(Path.GetFullPath(gameDirectory)), normalGame, StringComparison.OrdinalIgnoreCase) ||
             Environment.GetCommandLineArgs() is not [_, "--logPath", _])
             throw new InvalidOperationException("Menu control depth requires hidden simulated stereo in the normal client, with only --logPath.");
-
-        new Harmony("vulkanstory.harness.menu-control-depth").Patch(
-            AccessTools.DeclaredMethod(typeof(SettingsBase), nameof(SettingsBase.Save), [typeof(bool)]),
-            prefix: new HarmonyMethod(typeof(VrControlDepthScenario), nameof(SuppressSave)));
     }
+
+    internal static MethodInfo SaveMethod =>
+        AccessTools.DeclaredMethod(typeof(SettingsBase), nameof(SettingsBase.Save), [typeof(bool)]);
+
+    internal static void InstallSaveGuard(Harmony harmony) =>
+        harmony.Patch(SaveMethod, prefix: new HarmonyMethod(typeof(VrControlDepthScenario), nameof(SuppressSave)));
 
     private static bool SuppressSave(ref bool __result)
     {
+        if (!Enabled || !RuntimeBootstrap.IsActive) return true;
         __result = true;
         return false;
     }

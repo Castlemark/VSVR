@@ -199,7 +199,7 @@ internal sealed partial class GameRenderSession : IDisposable
             float delta = (float)frameClock.Elapsed.TotalSeconds;
             frameClock.Restart();
             using var controlRecording = new VrControlArtwork.RecordingScope(Device.OpenXr?.Running == true &&
-                (DialogWorkspaceHarness.Enabled ? WorkspaceControlDepthScenario || WorkspaceStockMotionScenario :
+                (DialogWorkspaceHarness.Enabled ? WorkspaceBakedArtworkEnabled :
                     services.RendererSettings.Settings.VrControlDepth));
             PrepareHeadlessFrame(ref delta);
             // The session is the only swap-interval owner; SetVSync ignores an unchanged value.

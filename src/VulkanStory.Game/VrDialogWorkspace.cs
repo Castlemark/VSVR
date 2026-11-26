@@ -215,7 +215,7 @@ internal sealed class VrDialogWorkspace
         else positions[key] = new Vec2i(position.X, position.Y);
     }
 
-    internal void RenderOnCanvas(ClientMain client, GuiDialog dialog, float delta)
+    internal void RenderOnCanvas(ClientMain client, GuiDialog dialog, float delta, Action<Action> draw)
     {
         WithCanvas(client, () =>
         {
@@ -231,7 +231,7 @@ internal sealed class VrDialogWorkspace
             client.GlPushMatrix();
             client.GlOrtho(0, Extent.Width, Extent.Height, 0, .4, 20001);
             client.GlMatrixModeModelView();
-            try { dialog.OnRenderGUI(delta); }
+            try { draw(() => dialog.OnRenderGUI(delta)); }
             finally
             {
                 client.GlMatrixModeProjection();

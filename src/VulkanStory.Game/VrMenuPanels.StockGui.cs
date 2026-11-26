@@ -32,15 +32,14 @@ internal sealed partial class VrMenuPanels
     private bool controlSeparated;
     private VrControlDepth controlDepth;
     private readonly VrDropdownCapture dropdownCapture = new();
-    private GuiElementDropDown? openDropdown;
     private float? dropdownHinge;
 
-    internal void PrepareFrontEnd(GuiScreen screen, (int Width, int Height) extent)
+    internal void PrepareFrontEnd(GuiScreen screen, (int Width, int Height) extent, bool depthEnabled)
     {
         (depthPrimary, depthSecondary) = (null, null);
         if (!ReferenceEquals(frontEndScreen, screen))
         {
-            openDropdown = null;
+            dropdownCapture.ClearPointer();
             dropdownCapture.Dispose();
             frontEndScreen = screen;
             frontEndName = screen.GetType().Name;
@@ -59,22 +58,19 @@ internal sealed partial class VrMenuPanels
         depthSecondary = screen.ElementComposer;
         var target = new GameInputBridge.MenuTarget(screen, depthPrimary, depthSecondary,
             PrimaryPress: navigation == null ? null : navigation.OnMouseDown);
-        VrDropdownCapture.OpenedByPointer = null;
-        try
+        if (!depthEnabled) dropdownCapture.ClearPointer();
+        using (new VrDropdownCapture.PointerScope(depthEnabled ? dropdownCapture : null))
         {
             if (!TrySampleControlDepthScenario(screen, target, frontEndGeometry))
                 SampleMenuPointer(target, frontEndGeometry, Xr);
-            if (VrDropdownCapture.OpenedByPointer is { } opened) openDropdown = opened;
         }
-        finally { VrDropdownCapture.OpenedByPointer = null; }
         // Stock callbacks can replace the screen during pointer dispatch.
         if (!ReferenceEquals(screen, depthGui.CurrentScreenOf(screen.ScreenManager)))
             (depthPrimary, depthSecondary) = (null, null);
         else
             depthSecondary = screen.ElementComposer;
-        if (menuRay == null || openDropdown is not { Enabled: true, listMenu.IsOpened: true } ||
-            !(VrControlCapture.Contains(depthPrimary, openDropdown) || VrControlCapture.Contains(depthSecondary, openDropdown)))
-            openDropdown = null;
+        if (menuRay == null) dropdownCapture.ClearPointer();
+        else dropdownCapture.PrunePointer(opened => VrControlCapture.FindOwner([depthPrimary, depthSecondary], opened));
     }
 
     internal void RenderFrontEndControls(Action render, bool enabled, float delta)
@@ -84,7 +80,7 @@ internal sealed partial class VrMenuPanels
         frontEndControlPose = default;
         if (!enabled)
         {
-            openDropdown = null;
+            dropdownCapture.ClearPointer();
             dropdownCapture.Dispose();
         }
         if (!enabled || menuRay == null || (depthPrimary == null && depthSecondary == null))
@@ -94,24 +90,22 @@ internal sealed partial class VrMenuPanels
             return;
         }
         var held = input.PressedMenuControl;
-        if (held == null && TryRenderDropdown(render))
-        {
-            StockControlPose(null, null, frontEndGeometry, world: false, delta);
-            return;
-        }
+        GuiComposer?[] sections = [depthPrimary, depthSecondary];
         var hovered = menuRay.Value.PanelUv is { } uv
             ? VrControlCapture.HoverAt(depthPrimary, depthSecondary, MenuGuiPointer.RasterPoint(uv, frontEndGeometry.Extent))
             : null;
-        var selected = held ?? hovered;
-        if (selected != null && !VrControlCapture.Eligible(selected)) selected = null;
-        frontEndControlPose = StockControlPose(selected, held != null ? input.MenuPressToken : null,
+        var selected = SelectPanelControl(sections, dropdownCapture.OpenedByPointer ?? held ?? hovered, frontEndGeometry.Extent);
+        frontEndControlPose = StockControlPose(selected is GuiElementDropDown ? null : selected, held != null ? input.MenuPressToken : null,
             frontEndGeometry, world: false, delta);
         if (selected == null) { render(); return; }
-        controlDepth = frontEndControlPose.Depth;
+        controlDepth = selected is GuiElementDropDown ? VrControlDepth.Hover : frontEndControlPose.Depth;
+        dropdownHinge = selected is GuiElementDropDown dropdown ? VrDropdownCapture.Hinge(dropdown, frontEndGeometry.Extent.Height) : null;
         try
         {
-            VrControlCapture.Render(render, selected, new[] { depthPrimary, depthSecondary }, _ => !controlSeparated &&
-                (controlSeparated = graphics.TryBeginControlCapture(frontEndGeometry.Extent)), graphics.BeginControlForeground);
+            RenderPanelControl(render, selected, sections, frontEndGeometry.Extent,
+                () => graphics.CanBeginControlCapture(frontEndGeometry.Extent),
+                _ => !controlSeparated && (controlSeparated = graphics.TryBeginControlCapture(frontEndGeometry.Extent)),
+                graphics.BeginControlForeground);
         }
         finally
         {
@@ -119,39 +113,27 @@ internal sealed partial class VrMenuPanels
         }
     }
 
-    private bool TryRenderDropdown(Action render)
+    private GuiElement? SelectPanelControl(IEnumerable<GuiComposer?> sections, GuiElement? selected, (int Width, int Height) extent)
     {
-        GuiElementDropDown? selected = openDropdown;
-        if (selected == null && menuRay?.PanelUv is { } uv)
+        return selected switch
         {
-            var point = MenuGuiPointer.RasterPoint(uv, frontEndGeometry.Extent);
-            var primary = VrControlCapture.TopAt(depthPrimary, point);
-            var secondary = VrControlCapture.TopAt(depthSecondary, point);
-            if (primary != null && secondary != null) return false;
-            selected = (primary ?? secondary) as GuiElementDropDown;
-            // Mouse/keyboard-opened popups retain the stock flat presentation.
-            if (selected?.listMenu.IsOpened == true) return false;
-        }
-        if (selected == null || !VrDropdownCapture.Eligible(selected) ||
-            !VrDropdownCapture.FitsCanvas(selected, frontEndGeometry.Extent)) return false;
-        var owner = VrControlCapture.Contains(depthSecondary, selected) ? depthSecondary : depthPrimary;
-        if (owner == null) return false;
+            GuiElementDropDown dropdown when dropdownCapture.CanSelect(dropdown, sections, extent) => dropdown,
+            not null when VrControlCapture.Eligible(selected) && VrDropdownCapture.PopupAllowsCapture(sections, selected) => selected,
+            _ => null
+        };
+    }
 
-        controlDepth = VrControlDepth.Hover;
-        dropdownHinge = selected.listMenu.IsOpened
-            ? (float)selected.Bounds.renderY / frontEndGeometry.Extent.Height : null;
-        try
-        {
-            dropdownCapture.Render(render, owner, selected,
-                () => graphics.CanBeginControlCapture(frontEndGeometry.Extent),
-                () => controlSeparated = graphics.TryBeginControlCapture(frontEndGeometry.Extent),
-                graphics.BeginControlForeground);
-        }
-        finally
-        {
-            if (controlSeparated) graphics.RestoreControlCapture(frontEndGeometry.Extent);
-        }
-        return true;
+    private void RenderPanelControl(Action render, GuiElement selected, IEnumerable<GuiComposer?> sections,
+        (int Width, int Height) extent, Func<bool> allowed, Func<GuiElement, bool> begin, Action end)
+    {
+        var owner = VrControlCapture.FindOwner(sections, selected);
+        if (owner == null) { render(); return; }
+        if (allowed()) VrControlArtwork.RefreshForOptIn(owner, selected, input.MenuGestureActive);
+        if (selected is GuiElementDropDown dropdown)
+            dropdownCapture.Render(render, owner, dropdown,
+                () => allowed() && dropdownCapture.CanSelect(dropdown, sections, extent), () => begin(dropdown), end);
+        else
+            VrControlCapture.Render(render, selected, sections, begin, end);
     }
 
     internal void FlattenFrontEndControls()
@@ -212,6 +194,11 @@ internal sealed partial class VrMenuPanels
     internal void StartWorldFrame(GuiManager? manager, float delta, bool controlDepthEnabled)
     {
         worldControlDepthEnabled = manager != null && controlDepthEnabled;
+        if (frontEndScreen != null || !worldControlDepthEnabled)
+        {
+            dropdownCapture.ClearPointer();
+            dropdownCapture.Dispose();
+        }
         frontEndScreen = null;
         screenAnchor = null;
         menuRay = null;
@@ -237,6 +224,7 @@ internal sealed partial class VrMenuPanels
             samplingWorldPointer = true;
             try
             {
+                using var popups = new VrDropdownCapture.PointerScope(worldControlDepthEnabled ? dropdownCapture : null);
                 if (!TrySamplePauseSliderHarness(manager, geometry) && !TrySampleWorkspaceClickForHarness(manager, geometry))
                     SampleMenuPointer(new(workspace, null, World: target), geometry, Xr, delta);
             }
@@ -255,6 +243,10 @@ internal sealed partial class VrMenuPanels
                 !ReferenceEquals(sampledModal, workspace.Modal)) InvalidateWorldPointer();
             else if (menuRay != null) suppressWorldHover = false;
         }
+        if (menuRay == null) dropdownCapture.ClearPointer();
+        else dropdownCapture.PrunePointer(opened => VrControlCapture.FindOwner(workspace.Modal is { } modal
+            ? modal.Composers.Values
+            : workspace.Panels.SelectMany(panel => panel.Dialog.Composers.Values), opened));
         if (!worldControlDepthEnabled || menuRay == null || menuRay.Value.Dialog == null && !input.WorldPointerPressed)
             StockControlPose(null, null, default, world: true, 0);
     }
@@ -292,8 +284,8 @@ internal sealed partial class VrMenuPanels
                 graphics.BeginWorldDialogCapture(index, workspace.Extent);
                 // Also covers dialogs promoted from HUD without a stock open event.
                 if (workspace.Open(item)) InvalidateWorldPointer();
-                WithWorldPointer(client, item, () => RenderWorldControls(item,
-                    () => workspace.RenderOnCanvas(client, item, dt)));
+                WithWorldPointer(client, item, () => workspace.RenderOnCanvas(client, item, dt,
+                    render => RenderWorldControls(item, render)));
                 capturedDialogs.Add(item, index);
             }
             finally

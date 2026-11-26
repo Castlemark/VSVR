@@ -52,6 +52,7 @@ internal sealed partial class GameRenderSession
         internal List<bool> SwitchChanges { get; } = [];
         internal List<float> ScrollChanges { get; } = [];
         internal List<bool> ToggleChanges { get; } = [];
+        internal List<string> DropdownChanges { get; } = [];
 
         public override void OnMouseMove(MouseEvent args)
         {
@@ -63,7 +64,7 @@ internal sealed partial class GameRenderSession
         {
             base.OnGuiOpened();
             var (width, height, _) = rowArtwork[index];
-            if (withStockMotion) (width, height) = (320, 228);
+            if (withStockMotion) (width, height) = (320, 280);
             ComposeArtwork(width, height);
         }
 
@@ -102,7 +103,10 @@ internal sealed partial class GameRenderSession
                 composer.AddSwitch(SwitchChanges.Add, ElementBounds.Fixed(32, 24, 54, 43), "switch", 43)
                     .AddInteractiveElement(scroll, "scroll")
                     .AddInteractiveElement(new GuiElementToggleButton(capi, null, "Select", CairoFont.WhiteSmallText(),
-                        ToggleChanges.Add, ElementBounds.Fixed(32, 122, 102, 36), toggleable: true), "toggle");
+                        ToggleChanges.Add, ElementBounds.Fixed(32, 122, 102, 36), toggleable: true), "toggle")
+                    .AddDropDown(["first", "second"], ["First option", "Second option"], 0,
+                        (value, selected) => { if (selected) DropdownChanges.Add(value); },
+                        ElementBounds.Fixed(32, 175, 172, 28), "dropdown");
                 SingleComposer = composer.Compose();
                 scroll.SetHeights(60, 300);
                 ScrollChanges.Clear();
