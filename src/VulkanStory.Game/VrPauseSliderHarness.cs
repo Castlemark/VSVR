@@ -64,10 +64,12 @@ internal sealed partial class VrMenuPanels
         var b = slider.Bounds;
         int stage = pauseSliderStage;
         float fraction = stage switch { 3 or 14 => .75f, >= 4 and <= 8 => .25f, 9 or 10 => 1.02f, _ => .5f };
-        Vector2 pixel = new((float)(b.renderX + b.InnerWidth * fraction), (float)(b.renderY + b.InnerHeight / 2));
+        Vector2 pixel = ControlCenter(slider) + new Vector2((float)(b.InnerWidth * (fraction - .5f)), 0);
         if (stage is 9 or 10 && slider.IsPositionInside((int)pixel.X, (int)pixel.Y))
             throw new InvalidOperationException("Outside slider stage still targets the slider.");
-        var pose = stage == 13 ? ((Vector3, Quaternion)?)null : PixelAim(panel, pixel);
+        var target = workspace.GeometryFor(pauseSliderOwner!)
+            ?? throw new InvalidOperationException("Pause slider host has no captured geometry.");
+        var pose = stage == 13 ? ((Vector3, Quaternion)?)null : PixelAim(target, pixel);
         pauseSliderBeforeValue = slider.GetValue();
         pauseSliderBeforeCallbacks = pauseSliderCallbacks;
         input.ObserveMenuXrFocus(true);
@@ -90,7 +92,16 @@ internal sealed partial class VrMenuPanels
         bool held = stage is >= 2 and <= 9 or 12;
         if ((sliderCapture != null) != expected || (input.HeldWorldSlider != null) != held ||
             stage == 13 && menuRay != null)
-            throw new InvalidOperationException($"Unexpected Pause capture or stock slider gesture at {name}.");
+        {
+            var section = pauseSliderOwner!.SingleComposer;
+            var top = menuRay?.PanelUv is { } uv
+                ? VrControlCapture.TopAt(section, MenuGuiPointer.RasterPoint(uv, workspace.Extent)) : null;
+            throw new InvalidOperationException($"Unexpected Pause capture or stock slider gesture at {name}: " +
+                $"capture={sliderCapture != null}, held={input.HeldWorldSlider != null}, " +
+                $"hitsPause={ReferenceEquals(menuRay?.Dialog, pauseSliderOwner)}, " +
+                $"trackRecorded={VrSliderArtwork.CanSeparate(section, slider)}, " +
+                $"top={top?.GetType().Name ?? "none"}, hitsSlider={ReferenceEquals(top, slider)}.");
+        }
 
         pauseSliderShift[eye] = 0;
         pauseSliderTiltPixels[eye] = 0;
@@ -171,12 +182,14 @@ internal sealed partial class VrMenuPanels
         var bounds = slider.Bounds;
         // After the left drag, the right side is unfilled. Its visible alpha
         // must be the stock trough, not the fill, thumb, or tooltip.
-        int right = (int)(bounds.renderX + bounds.InnerWidth * .85);
-        int thumb = (int)(bounds.renderX + bounds.InnerWidth * .25);
-        int mid = (int)(bounds.renderY + bounds.InnerHeight / 2);
-        int above = (int)bounds.renderY - 2;
-        if (Alpha(right, mid) < 15 || Alpha(thumb, above) < 100)
-            throw new InvalidOperationException("The isolated slider is missing its stock trough or thumb.");
+        int right = (int)(bounds.absX + bounds.InnerWidth * .85);
+        int thumb = (int)(bounds.absX + bounds.InnerWidth * .25);
+        int mid = (int)(bounds.absY + bounds.InnerHeight / 2);
+        int above = (int)bounds.absY - 2;
+        int troughAlpha = Alpha(right, mid), thumbAlpha = Alpha(thumb, above);
+        if (troughAlpha < 15 || thumbAlpha < 100)
+            throw new InvalidOperationException($"The isolated slider is missing its stock trough or thumb: " +
+                $"alpha={troughAlpha} at ({right},{mid}), {thumbAlpha} at ({thumb},{above}).");
 
         int Alpha(int x, int y) => image.Bytes![4 * (y * image.Width + x) + 3];
     }

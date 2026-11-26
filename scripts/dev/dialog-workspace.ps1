@@ -6,6 +6,7 @@ Uses a staged startup hook, the normal profile and installed mods, and the expli
 designated disposable save. Both simulated eyes are 3504x3504. The child is hidden.
 Pass -PreflightOnly to validate inputs without creating a run or starting the game.
 Pass -PauseSlider to include the stock Graphics gamma slider drag scenario.
+Pass -ControlDepthOnly to skip unrelated workspace geometry and inventory checks.
 #>
 [CmdletBinding()]
 param(
@@ -13,7 +14,8 @@ param(
     [Parameter(Mandatory)][string]$OutputDirectory,
     [ValidateRange(60,900)][int]$TimeoutSeconds = 300,
     [switch]$PreflightOnly,
-    [switch]$PauseSlider
+    [switch]$PauseSlider,
+    [switch]$ControlDepthOnly
 )
 $ErrorActionPreference = 'Stop'
 $save = 'PCVR_Disposable_Test_2026-11-06'
@@ -105,6 +107,7 @@ try {
     $info.EnvironmentVariables['DOTNET_STARTUP_HOOKS'] = $hook
     $info.EnvironmentVariables[$mode] = '1'
     if ($PauseSlider) { $info.EnvironmentVariables['VULKANSTORY_PAUSE_SLIDER_HARNESS'] = '1' }
+    if ($ControlDepthOnly) { $info.EnvironmentVariables['VULKANSTORY_DIALOG_CONTROL_DEPTH_ONLY'] = '1' }
     $info.EnvironmentVariables['VULKANSTORY_HEADLESS'] = '1'
     $info.EnvironmentVariables['VULKANSTORY_HEADLESS_STEREO'] = '1'
     $info.EnvironmentVariables['VULKANSTORY_HEADLESS_STEREO_SIZE'] = '3504x3504'

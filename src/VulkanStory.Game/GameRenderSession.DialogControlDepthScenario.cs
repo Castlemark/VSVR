@@ -13,6 +13,7 @@ internal sealed partial class GameRenderSession
     private GuiElementTextButton? workspaceDepthSettings;
     private Vector3 coveredButtonRay;
     private double workspaceHoverDisparity;
+    private (int Count, int Left, int Top, int Right, int Bottom) workspaceCustomMarker;
 
     private bool WorkspaceControlDepthScenario =>
         workspaceStage is >= WorkspaceScenario.DepthFixture and <= WorkspaceScenario.DepthClear;
@@ -88,6 +89,10 @@ internal sealed partial class GameRenderSession
         double disparity = leftShift - rightShift;
         switch (workspaceStage)
         {
+            case WorkspaceScenario.DepthFixture:
+                workspaceCustomMarker = MenuPanels.WorkspaceCustomArtworkMarkerForHarness(rowFixtures[0]);
+                Require(workspaceCustomMarker.Count > 0, "The flat fixture did not render its custom artwork marker.");
+                break;
             case WorkspaceScenario.DepthFixtureHover:
             case WorkspaceScenario.DepthPauseHover:
                 Require(depth == VrControlDepth.Hover && disparity > .00005,
@@ -108,8 +113,11 @@ internal sealed partial class GameRenderSession
             case WorkspaceScenario.DepthReplace:
                 Require(depth == VrControlDepth.Flat, $"{workspaceStage} unexpectedly separated a control.");
                 if (workspaceStage == WorkspaceScenario.DepthCustom)
-                    Require(MenuPanels.WorkspaceCustomArtworkVisibleForHarness(rowFixtures[0]),
-                        "The mod's inseparable artwork was missing or duplicated in the flat capture.");
+                {
+                    var marker = MenuPanels.WorkspaceCustomArtworkMarkerForHarness(rowFixtures[0]);
+                    Require(marker == workspaceCustomMarker,
+                        $"Custom artwork changed on activation: flat={workspaceCustomMarker}, activated={marker}.");
+                }
                 break;
             case WorkspaceScenario.DepthReplaceRelease:
                 Require(depth != VrControlDepth.Pressed, "The replacement inherited the detached button's press.");
@@ -158,15 +166,23 @@ internal sealed partial class VrMenuPanels
         return Vector3.Normalize(Vector3.Transform(aim, panel.Anchor.Heading) + panel.Anchor.Position);
     }
 
-    internal bool WorkspaceCustomArtworkVisibleForHarness(GuiDialog dialog)
+    internal (int Count, int Left, int Top, int Right, int Bottom) WorkspaceCustomArtworkMarkerForHarness(GuiDialog dialog)
     {
         var image = Device.ReadTextureForParity(CapturedDialogTexture(dialog))
             ?? throw new InvalidOperationException("Could not read the flat dialog capture.");
         var bytes = image.Bytes!;
-        int pixels = 0;
+        int pixels = 0, left = image.Width, top = image.Height, right = -1, bottom = -1;
         for (int i = 0; i < bytes.Length; i += 4)
-            if (bytes[i] > 245 && bytes[i + 1] < 10 && bytes[i + 2] > 245 && bytes[i + 3] > 245) pixels++;
-        return pixels is >= 180 and <= 200;
+        {
+            if (bytes[i] <= 245 || bytes[i + 1] >= 10 || bytes[i + 2] <= 245 || bytes[i + 3] <= 245) continue;
+            int x = i / 4 % image.Width, y = i / 4 / image.Width;
+            pixels++;
+            left = Math.Min(left, x);
+            right = Math.Max(right, x);
+            top = Math.Min(top, y);
+            bottom = Math.Max(bottom, y);
+        }
+        return (pixels, left, top, right, bottom);
     }
 
     internal void RecordWorldControlDepth(Visuals visuals, bool verifyForeground)

@@ -149,6 +149,8 @@ internal static class VrSliderArtwork
                 artwork.Height = surface.Height;
             }
         }
+        // Both readers see the finished composer surface before the single stock upload.
+        VrDropdownCapture.RecordStaticArtwork(surface);
         api.LoadOrUpdateCairoTexture(surface, linearMag, ref texture);
     }
 

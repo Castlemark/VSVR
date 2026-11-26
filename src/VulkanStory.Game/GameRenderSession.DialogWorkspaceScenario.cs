@@ -35,6 +35,8 @@ internal sealed partial class GameRenderSession
         FourPanelProspecting, CloseFourPanelProspecting, RestoreFourPanelProspecting, Restore, Closed, LeavePause, SaveAndLeave, Done
     }
     private WorkspaceScenario workspaceStage;
+    private static readonly bool workspaceDepthOnly =
+        Environment.GetEnvironmentVariable("VULKANSTORY_DIALOG_CONTROL_DEPTH_ONLY") == "1";
     private readonly List<object> workspaceChecks = [];
     private GuiDialog? workspacePause, workspaceInventory, workspaceChest;
     private GuiDialogCharacter? workspaceCharacter;
@@ -694,7 +696,15 @@ internal sealed partial class GameRenderSession
             });
             workspaceStageStarted = false;
             workspaceStageFrames = 0;
-            if (++workspaceStage == WorkspaceScenario.PauseSlider && !VrPauseSliderHarness.Enabled)
+            workspaceStage = (workspaceDepthOnly, workspaceStage) switch
+            {
+                (true, WorkspaceScenario.World) => WorkspaceScenario.DepthFixture,
+                (true, WorkspaceScenario.DepthPauseRelease) when VrPauseSliderHarness.Enabled => WorkspaceScenario.PauseSlider,
+                (true, WorkspaceScenario.PauseSlider) => WorkspaceScenario.DepthClear,
+                (true, WorkspaceScenario.DepthClear) => WorkspaceScenario.LeavePause,
+                _ => workspaceStage + 1
+            };
+            if (workspaceStage == WorkspaceScenario.PauseSlider && !VrPauseSliderHarness.Enabled)
                 workspaceStage++;
             if (workspaceStage == WorkspaceScenario.Done) FinishDialogWorkspaceScenario(null);
         }

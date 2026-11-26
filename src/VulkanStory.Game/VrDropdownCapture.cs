@@ -49,7 +49,7 @@ internal sealed class VrDropdownCapture : IDisposable
     internal static void Install(Harmony harmony)
     {
         Patch(typeof(GuiComposer), nameof(GuiComposer.Compose), [typeof(bool)],
-            nameof(BeforeCompose), nameof(AfterCompose), nameof(ReplaceUpload));
+            nameof(BeforeCompose), nameof(AfterCompose));
         Patch(typeof(GuiComposer), nameof(GuiComposer.Render), [typeof(float)],
             nameof(BeforeComposerDraw), nameof(AfterComposerDraw));
         Patch(typeof(GuiElementDropDown), nameof(GuiElementDropDown.ComposeElements), [typeof(Context), typeof(ImageSurface)],
@@ -60,11 +60,11 @@ internal sealed class VrDropdownCapture : IDisposable
             nameof(BeforePress), postfix: nameof(AfterPress));
 
         void Patch(Type type, string name, Type[] args, string prefix, string? finalizer = null,
-            string? transpiler = null, string? postfix = null)
+            string? postfix = null)
         {
             HarmonyMethod? Method(string? method) => method == null ? null : new(typeof(VrDropdownCapture), method);
             harmony.Patch(AccessTools.DeclaredMethod(type, name, args), prefix: Method(prefix), finalizer: Method(finalizer),
-                transpiler: Method(transpiler), postfix: Method(postfix));
+                postfix: Method(postfix));
         }
     }
 
@@ -152,17 +152,7 @@ internal sealed class VrDropdownCapture : IDisposable
         building!.Wells.Add(__state);
     }
 
-    private static IEnumerable<CodeInstruction> ReplaceUpload(IEnumerable<CodeInstruction> instructions)
-    {
-        var upload = AccessTools.Method(typeof(IGuiAPI), nameof(IGuiAPI.LoadOrUpdateCairoTexture));
-        var code = instructions.ToList();
-        var call = code.Single(instruction => instruction.Calls(upload));
-        call.opcode = System.Reflection.Emit.OpCodes.Call;
-        call.operand = AccessTools.DeclaredMethod(typeof(VrDropdownCapture), nameof(Upload));
-        return code;
-    }
-
-    private static void Upload(IGuiAPI gui, ImageSurface surface, bool linearMag, ref LoadedTexture stock)
+    internal static void RecordStaticArtwork(ImageSurface surface)
     {
         if (building is { } build)
         {
@@ -177,7 +167,6 @@ internal sealed class VrDropdownCapture : IDisposable
                     safe.ToDictionary(w => w.Dropdown)));
             }
         }
-        gui.LoadOrUpdateCairoTexture(surface, linearMag, ref stock);
     }
 
     private static void BeforeComposerDraw(GuiComposer __instance, bool ___recomposeOnRender, bool ___renderFocusHighlight,

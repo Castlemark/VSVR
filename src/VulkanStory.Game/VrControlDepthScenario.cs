@@ -170,6 +170,7 @@ internal sealed partial class GameRenderSession
     private void FinishControlDepthScenario(string? error, bool requestExit = true)
     {
         headlessDone = true;
+        menuPanels?.RestoreDropdownScenario();
         var directory = HeadlessHarnessOptions.FrameDirectory!;
         Directory.CreateDirectory(directory);
         File.WriteAllText(Path.Combine(directory, "menu-control-depth-result.json"), JsonSerializer.Serialize(new

@@ -50,6 +50,9 @@ also exercise the stock Graphics gamma slider inside Pause Settings. The
 and tilt checks, fixed pointer targeting, and stock values and callback counts
 through reversal, stationary hold, outside release, and tracking loss. The
 scenario restores the in-process gamma value and uses the existing save guard.
+Use `-ControlDepthOnly` to run the dialog control checks without the broader
+workspace layout and inventory scenarios. Combine it with `-PauseSlider` to
+include the gamma slider checks in the focused run.
 
 ## Capture options
 

@@ -14,22 +14,25 @@ internal sealed partial class VrMenuPanels
     private static readonly string[] DropdownStages = ["mouse-tab", "dropdown-hover", "dropdown-open",
         "dropdown-aim-option", "dropdown-selected", "dropdown-release", "dropdown-reopen",
         "dropdown-release-open", "dropdown-dismissed"];
-    private int dropdownScenarioStage, dropdownCallbacks, selectedRow;
+    private int dropdownScenarioStage = -1;
+    private int dropdownCallbacks, selectedRow;
     private GuiElementDropDown? scenarioDropdown;
     private string? expectedDropdownValue, initialDropdownValue;
     private int initialCollectMode;
     private Vector2 dropdownOptionPixel;
     private readonly double[] closedCoverage = new double[2], dropdownEyeShifts = new double[2];
+    private readonly double[] dropdownGeometryShifts = new double[2];
 
     private bool SampleDropdownScenario(GameInputBridge.MenuTarget target, VrMenuPanelGeometry panel)
     {
         int stage = dropdownScenarioStage;
         var secondary = target.Secondary;
-        if (stage == 0)
+        if (stage <= 0)
         {
             if (secondary?.GetElement("mouse") is not GuiElementToggleButton tab)
                 throw new InvalidOperationException("The stock Mouse settings tab was not found.");
-            Aim(Center(tab.Bounds), click: true);
+            // Changing screens disarms the trigger until a neutral sample.
+            Aim(Center(tab.Bounds), click: stage == 0);
             return true;
         }
 
@@ -90,6 +93,11 @@ internal sealed partial class VrMenuPanels
     private void RecordDropdownScenarioEye(int eye, Visuals visuals)
     {
         int stage = dropdownScenarioStage;
+        if (stage < 0)
+        {
+            if (eye == 1) dropdownScenarioStage = 0;
+            return;
+        }
         string name = DropdownStages[stage];
         bool open = scenarioDropdown?.listMenu.IsOpened == true;
         bool separated = visuals.Panels.Length == 3;
@@ -108,6 +116,14 @@ internal sealed partial class VrMenuPanels
             var (coverage, center) = ReadLayer(visuals.Panels[1]);
             var (_, flatCenter) = ReadLayer(visuals.Panels[1] with { Mesh = visuals.Panels[0].Mesh });
             dropdownEyeShifts[eye] = center - flatCenter;
+            var geometry = frontEndGeometry;
+            var b = scenarioDropdown!.Bounds;
+            float u = (float)((b.renderX + b.InnerWidth * .5) / geometry.Extent.Width);
+            float v = (float)((b.renderY + b.InnerHeight * .5) / geometry.Extent.Height);
+            var matrix = geometry.PanelTransform * VulkanDevice.MenuViewProjection(Xr.MenuEye(eye), geometry.Anchor);
+            var raised = Vector4.Transform(new Vector4(geometry.ControlPoint(u, v, controlDepth, dropdownHinge), 1), matrix);
+            var flat = Vector4.Transform(new Vector4(geometry.SurfacePoint(u, v), 1), matrix);
+            dropdownGeometryShifts[eye] = .5 * (raised.X / raised.W - flat.X / flat.W);
             if (stage == 1) closedCoverage[eye] = coverage;
             if (open ? coverage < closedCoverage[eye] * 1.5 : coverage > closedCoverage[eye] * 1.2)
                 throw new InvalidOperationException($"Projected list visibility did not follow the stock gesture at {name}, eye {eye}.");
@@ -116,14 +132,15 @@ internal sealed partial class VrMenuPanels
         if (eye != 1) return;
         double disparity = dropdownEyeShifts[0] - dropdownEyeShifts[1];
         if (expectedSeparation && disparity <= .00005)
-            throw new InvalidOperationException($"The dropdown did not lift in stereo at {name}: {disparity:G9}.");
+            throw new InvalidOperationException($"The dropdown did not lift in stereo at {name}: {disparity:G9}; " +
+                $"left={dropdownEyeShifts[0]:G9}, right={dropdownEyeShifts[1]:G9}, " +
+                $"expected={dropdownGeometryShifts[0] - dropdownGeometryShifts[1]:G9}.");
         ControlDepthScenarioChecks.Add(new
         {
             stage = name, open, selectedValue = scenarioDropdown?.SelectedValue, selectionCallbacks = dropdownCallbacks,
             disparity = expectedSeparation ? disparity : 0
         });
         dropdownScenarioStage++;
-        if (ControlDepthScenarioComplete) ClientSettings.ItemCollectMode = initialCollectMode;
 
         (double Coverage, double Center) ReadLayer(VulkanDevice.MenuSurface surface)
         {
@@ -145,5 +162,10 @@ internal sealed partial class VrMenuPanels
             }
             finally { Device.SelectOpenXrCompositionScratch(null); }
         }
+    }
+
+    internal void RestoreDropdownScenario()
+    {
+        if (scenarioDropdown != null) ClientSettings.ItemCollectMode = initialCollectMode;
     }
 }
