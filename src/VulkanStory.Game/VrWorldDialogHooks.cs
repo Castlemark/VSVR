@@ -54,8 +54,7 @@ internal static class VrWorldDialogHooks
     internal static void Install(Harmony harmony)
     {
         foreach (var (target, _, _) in Dispatches)
-            harmony.Patch(target, prefix: target == Render ? Hook(nameof(Begin)) : null,
-                transpiler: Hook(nameof(ReplaceDispatch)));
+            harmony.Patch(target, transpiler: Hook(nameof(ReplaceDispatch)));
         harmony.Patch(Closed, postfix: Hook(nameof(Close)));
         harmony.Patch(Open, prefix: Hook(nameof(BeginOpen)), finalizer: Hook(nameof(EndOpen)));
         harmony.Patch(GetPosition, prefix: Hook(nameof(GetCanvasPosition)));
@@ -128,12 +127,6 @@ internal static class VrWorldDialogHooks
 
     private static bool AllowComposerWheel(GuiComposer __instance, MouseWheelEventArgs __0) =>
         MenuGuiPointer.AllowComposerWheel(__instance, __0);
-
-    private static void Begin(GuiManager __instance, float __0)
-    {
-        if (Session is { OpenXrEye: 0 } session && session.Graphics.UiScopeOpen)
-            session.MenuPanels.UpdateWorldPointer(__instance, __0);
-    }
 
     private static void RenderDialog(GuiDialog dialog, float delta)
     {

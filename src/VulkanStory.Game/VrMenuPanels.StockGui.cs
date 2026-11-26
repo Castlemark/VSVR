@@ -17,7 +17,6 @@ internal sealed partial class VrMenuPanels
     private string frontEndName = "front end";
     private readonly VrDialogWorkspace workspace = new();
     private bool capturedWorkspace;
-    private bool worldInteractive;
     private static readonly AccessTools.FieldRef<ScreenManager, GuiComposer> MainMenuComposer =
         AccessTools.FieldRefAccess<ScreenManager, GuiComposer>("mainMenuComposer");
     private static readonly AccessTools.FieldRef<ScreenManager, GuiCompositeMainMenuLeft> MainMenuNavigation =
@@ -82,19 +81,18 @@ internal sealed partial class VrMenuPanels
         finally { Device.SelectOpenXrDefaultFramebuffer(0); }
     }
 
-    internal void StartWorldFrame(bool interactive)
+    internal void StartWorldFrame(GuiManager? manager, float delta)
     {
         frontEndScreen = null;
         screenAnchor = null;
         menuRay = null;
-        worldInteractive = interactive;
-        if (!interactive || !workspace.InReferenceSpace(Xr.LocalToAnchorRotation)) EndPointer(enteringGameplay: true);
-    }
-
-    internal void UpdateWorldPointer(GuiManager manager, float delta)
-    {
-        if (worldInteractive && Xr.ShouldRender && workspace.InReferenceSpace(Xr.LocalToAnchorRotation) &&
-            workspace.Geometry is { } geometry)
+        if (manager == null || !workspace.InReferenceSpace(Xr.LocalToAnchorRotation))
+        {
+            EndPointer(enteringGameplay: true);
+            return;
+        }
+        if (workspace.Geometry is { } geometry &&
+            !TrySampleWorkspaceClickForHarness(manager, geometry))
             SampleMenuPointer(new(workspace, null, World: new(manager, workspace)), geometry, Xr, delta);
     }
 

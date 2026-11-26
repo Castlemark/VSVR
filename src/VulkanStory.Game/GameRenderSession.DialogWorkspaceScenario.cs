@@ -3,6 +3,7 @@ using System.Text.Json;
 using HarmonyLib;
 using Vintagestory.API.Client;
 using Vintagestory.API.Common;
+using Vintagestory.Client;
 using Vintagestory.Client.NoObf;
 using Vintagestory.GameContent;
 using VulkanStory.Game.Input;
@@ -12,7 +13,7 @@ namespace VulkanStory.Game;
 
 internal sealed partial class GameRenderSession
 {
-    private enum WorkspaceScenario { World, Pause, Settings, Map, MapZoom, CloseMap, PrepareInventory, Inventory, Chest, Take, MoveToInventory, Retake, Return, Restore, Closed, Done }
+    private enum WorkspaceScenario { World, Pause, Settings, Map, MapZoom, CloseMap, PrepareInventory, Inventory, Chest, Take, MoveToInventory, Retake, Return, Restore, Closed, LeavePause, SaveAndLeave, Done }
     private WorkspaceScenario workspaceStage;
     private readonly List<object> workspaceChecks = [];
     private GuiDialog? workspacePause, workspaceInventory, workspaceChest;
@@ -40,8 +41,16 @@ internal sealed partial class GameRenderSession
             switch (workspaceStage)
             {
                 case WorkspaceScenario.Pause:
+                case WorkspaceScenario.LeavePause:
                     workspacePause = FindScenarioPauseMenu(world);
                     Require(workspacePause.TryOpen(), "Stock Pause did not open.");
+                    break;
+                case WorkspaceScenario.SaveAndLeave:
+                    var action = AccessTools.FieldRefAccess<GuiElementTextButton, ActionConsumable>("onClick");
+                    var elements = AccessTools.FieldRefAccess<GuiComposer, Dictionary<string, GuiElement>>("interactiveElements");
+                    var button = elements(workspacePause!.SingleComposer).Values
+                        .OfType<GuiElementTextButton>().Single(item => action(item)?.Method.Name == "OnLeaveWorld");
+                    MenuPanels.QueueWorkspaceClickForHarness(button);
                     break;
                 case WorkspaceScenario.Settings:
                     var method = AccessTools.Method(typeof(GuiCompositeSettings), "OpenSettingsMenu", [])
@@ -106,9 +115,20 @@ internal sealed partial class GameRenderSession
 
     private void ObserveDialogWorkspaceScenario()
     {
-        if (headlessDone || !workspaceStageStarted || !worldPairCopiedThisFrame || !diagnosticWorldReady) return;
+        if (headlessDone || !workspaceStageStarted) return;
         try
         {
+            if (workspaceStage == WorkspaceScenario.SaveAndLeave)
+            {
+                if (!frontEndSubmittedThisFrame || platform.IsServerRunning ||
+                    ClientProgram.screenManager is not { } manager || ActiveScreen(manager) is not { ShowMainMenu: true }) return;
+                Require(!MenuPanels.HasWorldPanel, "The old world still owns the Dialog Workspace.");
+                workspaceChecks.Add(new { scenario = workspaceStage.ToString(), status = "pass", detail = "Returned to the main menu after stock Save & Leave through the simulated pointer." });
+                workspaceStage = WorkspaceScenario.Done;
+                FinishDialogWorkspaceScenario(null);
+                return;
+            }
+            if (!worldPairCopiedThisFrame || !diagnosticWorldReady) return;
             Require(Device.OpenXr is SimulatedXrRuntime xr && xr.EyeExtent(0) == (3504, 3504) &&
                 xr.EyeExtent(1) == (3504, 3504), "Expected two simulated 3504x3504 eye copies.");
             object? detail = null;
@@ -119,9 +139,10 @@ internal sealed partial class GameRenderSession
                     break;
                 case WorkspaceScenario.Pause:
                 case WorkspaceScenario.Settings:
+                case WorkspaceScenario.LeavePause:
                     RequireCaptured(workspacePause!);
                     string composer = workspacePause!.SingleComposer.DialogName;
-                    Require((workspaceStage == WorkspaceScenario.Pause) == (composer == "escapemenu"),
+                    Require((workspaceStage != WorkspaceScenario.Settings) == (composer == "escapemenu"),
                         "Unexpected active composer on the stock Pause host: " + composer);
                     detail = composer;
                     break;

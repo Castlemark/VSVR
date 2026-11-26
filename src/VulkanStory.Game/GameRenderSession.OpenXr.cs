@@ -42,6 +42,8 @@ internal sealed partial class GameRenderSession
     private Quaternion eyeToGameRotation;
     private Performance.TerrainOcclusionCull.StereoBounds? openXrTerrainBounds;
     private static readonly AccessTools.FieldRef<ScreenManager, GuiScreen> ActiveScreen = AccessTools.FieldRefAccess<ScreenManager, GuiScreen>("CurrentScreen");
+    private static readonly AccessTools.FieldRef<GuiScreenRunningGame, ClientMain?> RunningClient =
+        AccessTools.FieldRefAccess<GuiScreenRunningGame, ClientMain?>("runningGame");
     private static readonly AccessTools.FieldRef<ClientMain, FrustumCulling> EyeFrustum =
         AccessTools.FieldRefAccess<ClientMain, FrustumCulling>("frustumCuller");
 
@@ -50,10 +52,20 @@ internal sealed partial class GameRenderSession
     {
         GuiScreen screen = ActiveScreen(manager);
         var xr = Device.OpenXr!;
-        if (screen is GuiScreenRunningGame)
+        if (screen is GuiScreenRunningGame running)
         {
-            MenuPanels.StartWorldFrame(renderEyes && worldGuiReady && composition?.Holding != true);
+            ClientMain? client = RunningClient(running);
+            MenuPanels.StartWorldFrame(client is { disposed: false } && renderEyes && worldGuiReady &&
+                composition?.Holding != true ? (client.api.Gui as GuiAPI)?.guimgr : null, delta);
             if (!renderEyes) return false;
+            if (!ReferenceEquals(screen, ActiveScreen(manager)) ||
+                client is not { disposed: false, exitToMainMenu: false, exitToDisconnectScreen: false })
+            {
+                // Let the stock screen finish the transition once, without stereo replay.
+                MenuPanels.ResetWorldDialog();
+                xr.SuppressFrame();
+                return false;
+            }
             if (!worldGuiReady)
             {
                 MenuPanels.ResetWorldDialog();
@@ -62,12 +74,6 @@ internal sealed partial class GameRenderSession
                 render(manager, delta);
                 PresentRetainedFrontEnd();
                 return true;
-            }
-            if (!ReferenceEquals(screen, ActiveScreen(manager)))
-            {
-                MenuPanels.ResetWorldDialog();
-                xr.SuppressFrame();
-                return false;
             }
             worldPairCopiedThisFrame = RenderOpenXrWorld(manager, screen, delta, render);
             if (!worldPairCopiedThisFrame && frontEndPanelRetained && xr.ShouldRender)

@@ -8,7 +8,29 @@ namespace VulkanStory.Game;
 
 internal sealed partial class VrMenuPanels
 {
+    private Vector2? workspaceHarnessClick;
+    private int workspaceHarnessClickStep;
+
     internal bool IsWorldDialog(GuiDialog dialog) => workspace.Contains(dialog);
+
+    internal void QueueWorkspaceClickForHarness(GuiElement control)
+    {
+        if (!DialogWorkspaceHarness.Enabled || workspace.Geometry == null || workspaceHarnessClick.HasValue)
+            throw new InvalidOperationException("The Dialog Workspace is not ready for a simulated click.");
+        var bounds = control.Bounds;
+        workspaceHarnessClick = new((float)(bounds.absX + bounds.InnerWidth / 2),
+            (float)(bounds.absY + bounds.InnerHeight / 2));
+        workspaceHarnessClickStep = 0;
+    }
+
+    private bool TrySampleWorkspaceClickForHarness(GuiManager manager, VrMenuPanelGeometry panel)
+    {
+        if (workspaceHarnessClick is not { } point) return false;
+        int step = workspaceHarnessClickStep++;
+        if (step == 2) workspaceHarnessClick = null;
+        Sample(manager, panel, point, step == 1 ? 1 : 0, 0);
+        return true;
+    }
 
     internal void ScrollDialogWorkspaceForHarness(ClientMain world, GuiElement control)
     {
@@ -36,9 +58,11 @@ internal sealed partial class VrMenuPanels
         Sample(world, panel, point, 0, 0);
     }
 
-    private GameInputBridge.MenuRay Sample(ClientMain world, VrMenuPanelGeometry panel, Vector2 pixel, float trigger, float scroll)
+    private GameInputBridge.MenuRay Sample(ClientMain world, VrMenuPanelGeometry panel, Vector2 pixel, float trigger, float scroll) =>
+        Sample(world.clientSystems.OfType<GuiManager>().Single(), panel, pixel, trigger, scroll);
+
+    private GameInputBridge.MenuRay Sample(GuiManager manager, VrMenuPanelGeometry panel, Vector2 pixel, float trigger, float scroll)
     {
-        var manager = world.clientSystems.OfType<GuiManager>().Single();
         Vector3 surface = Vector3.Transform(
             panel.SurfacePoint(pixel.X / panel.Extent.Width, pixel.Y / panel.Extent.Height), panel.PanelTransform);
         var pose = (panel.Anchor.Position + Vector3.Transform(surface + Vector3.UnitZ, panel.Anchor.Heading), panel.Anchor.Heading);

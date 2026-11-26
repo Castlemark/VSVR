@@ -117,6 +117,9 @@ Lifetimes:
 - **World:** temporal histories, motion histories, mod pass registrations and
   game-state references. `WorldReady`/`WorldLeft` are queued to the owner thread and
   attach/detach world state without recreating the device.
+  VR Dialog Workspace pointer events use stock GUI dispatch once before the stereo
+  draw, so dialog callbacks can close dialogs or leave the world without disposing
+  resources from inside an eye's render pass.
 - **Shutdown:** stop frames, drain GPU work, release providers and resources,
   destroy device and surface, destroy the SDL window, remove patches, clear the
   `AppContext` delegates. Nothing runs from `DLL_PROCESS_DETACH`.
