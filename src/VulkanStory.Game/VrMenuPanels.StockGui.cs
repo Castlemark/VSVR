@@ -138,8 +138,9 @@ internal sealed partial class VrMenuPanels
         finally { Device.SelectOpenXrDefaultFramebuffer(0); }
     }
 
-    internal void StartWorldFrame(GuiManager? manager, float delta)
+    internal void StartWorldFrame(GuiManager? manager, float delta, bool controlDepthEnabled)
     {
+        worldControlDepthEnabled = manager != null && controlDepthEnabled;
         frontEndScreen = null;
         screenAnchor = null;
         menuRay = null;
@@ -194,7 +195,11 @@ internal sealed partial class VrMenuPanels
         EndPointer(enteringGameplay: workspace.ViewGeometry == null);
     }
 
-    internal void BeginWorldCaptureFrame() => capturedDialogs.Clear();
+    internal void BeginWorldCaptureFrame()
+    {
+        capturedDialogs.Clear();
+        worldControl = null;
+    }
 
     internal void DispatchWorldDialog(int eye, ClientMain client, GuiDialog dialog, float delta) =>
         workspace.Dispatch(dialog, delta, (item, dt) =>
@@ -211,7 +216,8 @@ internal sealed partial class VrMenuPanels
                 graphics.BeginWorldDialogCapture(index, workspace.Extent);
                 // Also covers dialogs promoted from HUD without a stock open event.
                 if (workspace.Open(item)) InvalidateWorldPointer();
-                WithWorldPointer(client, item, () => workspace.RenderOnCanvas(client, item, dt));
+                WithWorldPointer(client, item, () => RenderWorldControls(item,
+                    () => workspace.RenderOnCanvas(client, item, dt)));
                 capturedDialogs.Add(item, index);
             }
             finally
@@ -260,6 +266,7 @@ internal sealed partial class VrMenuPanels
         if (workspace.Geometry != null) EndPointer(enteringGameplay: true);
         workspace.Reset();
         capturedDialogs.Clear();
+        worldControl = null;
         ResetDialogCoverage();
     }
 
@@ -279,6 +286,7 @@ internal sealed partial class VrMenuPanels
             // Capture can make first-time/recomposed bounds available. Compose
             // the final layout, dropping any ray sampled on the superseded one.
             if (ArrangeWorldDialogs()) InvalidateWorldPointer();
+            ResolveWorldControlCapture();
             RecordDialogCoverage();
             if (workspace.ViewGeometry is not { } basis) return true;
             if (workspace.Modal is { } modal && workspace.GeometryFor(modal) is { } modalPanel)
@@ -300,6 +308,7 @@ internal sealed partial class VrMenuPanels
                 dialogTextures.Add(texture);
                 dialogSurfaces.Add(new(GetMesh(ref worldMesh, geometry), texture,
                     geometry.PanelTransform * basis.TransformFrom(geometry), Premultiplied: true, PanelDepth: panelDepth));
+                AddWorldControlSurfaces(dialog, geometry);
             }
         }
         catch (XrCompositionException error)

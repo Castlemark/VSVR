@@ -22,6 +22,10 @@ panels whose horizontal position does not change.
 Dialog Row checks sample an interrupted
 slide in both eyes, verify the nearer panel blocks the rear button, and
 exercise a fresh press on a moving stock button. Failures are not skipped.
+The same run opts into Control Depth during dedicated steps for stock Pause
+and an unregistered mod-style dialog. It checks lifted and pressed disparity
+against the flat panel in both eyes, stock click outcomes, modal coverage,
+disabled and clipped buttons, composer replacement, and flat custom artwork.
 The harness does not verify physical headset output or controller bindings.
 
 For the front-end Menu Panel control-depth scenario, use the normal Windows

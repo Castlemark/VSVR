@@ -2,6 +2,7 @@ using System.Numerics;
 using System.Runtime.CompilerServices;
 using HarmonyLib;
 using Vintagestory.API.Client;
+using Vintagestory.API.Common;
 using VulkanStory.Render.Vulkan.Vr;
 using Xunit;
 
@@ -9,6 +10,36 @@ namespace VulkanStory.Game.Tests;
 
 public sealed class VrDialogWorkspaceTests
 {
+    [Fact]
+    public void HeldStockButtonBelongsOnlyToTheDialogAndComposerThatReceivedItsPress()
+    {
+        var dialog = new FixtureDialog(EnumDialogType.Dialog);
+        var other = new FixtureDialog(EnumDialogType.Dialog);
+        var button = (GuiElementTextButton)RuntimeHelpers.GetUninitializedObject(typeof(GuiElementTextButton));
+        var page = Composer(button);
+        dialog.Composers["page"] = other.Composers["page"] = page;
+        var gesture = new Input.MenuGuiPointer.WorldGesture(default, EnumMouseButton.Left, dialog);
+        gesture.ReceivedDown(dialog);
+        gesture.ObserveButtonPress(button);
+
+        Assert.Same(button, gesture.HeldButton(dialog));
+        Assert.Null(gesture.HeldButton(other));
+        // Even reusing the element on a new composer must not transfer the press.
+        dialog.Composers["page"] = Composer(button);
+        Assert.Null(gesture.HeldButton(dialog));
+        dialog.Composers["page"] = page;
+        Assert.Null(gesture.HeldButton(dialog));
+
+        static GuiComposer Composer(GuiElementTextButton element)
+        {
+            var composer = (GuiComposer)RuntimeHelpers.GetUninitializedObject(typeof(GuiComposer));
+            composer.Composed = composer.Enabled = true;
+            AccessTools.Field(typeof(GuiComposer), "interactiveElementsInDrawOrder")
+                .SetValue(composer, new List<GuiElement> { element });
+            return composer;
+        }
+    }
+
     [Fact]
     public void StockDispatchCapturesUnregisteredInteractiveDialogsButLeavesHudAlone()
     {

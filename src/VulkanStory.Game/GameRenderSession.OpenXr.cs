@@ -55,7 +55,8 @@ internal sealed partial class GameRenderSession
         {
             ClientMain? client = RunningClient(running);
             MenuPanels.StartWorldFrame(client is { disposed: false } && renderEyes && worldGuiReady &&
-                composition?.Holding != true ? (client.api.Gui as GuiAPI)?.guimgr : null, delta);
+                composition?.Holding != true ? (client.api.Gui as GuiAPI)?.guimgr : null, delta,
+                DialogWorkspaceHarness.Enabled ? WorkspaceControlDepthScenario : services.RendererSettings.Settings.VrControlDepth);
             if (!renderEyes) return false;
             if (!ReferenceEquals(screen, ActiveScreen(manager)) ||
                 client is not { disposed: false, exitToMainMenu: false, exitToDisconnectScreen: false })
@@ -221,6 +222,9 @@ internal sealed partial class GameRenderSession
                     {
                         dialogPanel = VrMenuPanels.WorldPanelName;
                         if (!MenuPanels.TryPrepareWorldVisuals(out dialogVisuals, out var dialogTextures)) return false;
+                        if (DialogWorkspaceHarness.Enabled && WorkspaceControlDepthScenario)
+                            MenuPanels.RecordWorldControlDepth(dialogVisuals, workspaceStage is
+                                WorkspaceScenario.DepthFixtureHover or WorkspaceScenario.DepthFixturePress);
                         if (drawDesktopMirror) dialogMirror = DrawWorldDialogMirror(dialogTextures);
                     }
                     if (dialogPanel == null) Device.CopyOpenXrEye(eye);

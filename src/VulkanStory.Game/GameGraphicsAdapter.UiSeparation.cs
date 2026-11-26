@@ -22,12 +22,13 @@ internal sealed partial class GameGraphicsAdapter
     private readonly List<FrameBufferRef> worldDialogTargets = [];
     private FrameBufferRef? separatedControl, controlForeground;
     private bool capturingControl;
+    private int controlParentFramebuffer, controlDepthAttachment;
 
     internal bool TryBeginControlCapture((int Width, int Height) extent)
     {
         // A scissored control must not move past its authored viewport.
         var viewport = Stated.Viewport;
-        if (Stated.ScissorEnabled || Stated.UiImageFramebuffer != 0 || CurrentTargetId != NativeDefaultTarget ||
+        if (Stated.ScissorEnabled || capturingControl || CurrentTargetId != NativeDefaultTarget ||
             viewport.Offset.X != 0 || viewport.Offset.Y != 0 ||
             viewport.Extent.Width != extent.Width || viewport.Extent.Height != extent.Height ||
             UiComposeProgram() <= 0) return false;
@@ -38,18 +39,20 @@ internal sealed partial class GameGraphicsAdapter
             ReleaseControlCapture();
         separatedControl ??= CreateLayer();
         controlForeground ??= CreateLayer();
+        if (controlDepthAttachment != depth)
+        {
+            // These layers borrow the current panel's depth, including when
+            // a different dialog owns the split next frame.
+            renderer.AttachTexture(separatedControl.FboId, FramebufferAttachment.DepthAttachment, depth, 0);
+            renderer.AttachTexture(controlForeground.FboId, FramebufferAttachment.DepthAttachment, depth, 0);
+            controlDepthAttachment = depth;
+        }
+        controlParentFramebuffer = Stated.UiImageFramebuffer;
         BindControlTarget(separatedControl);
         capturingControl = true;
         return true;
 
-        FrameBufferRef CreateLayer()
-        {
-            var layer = CreateOwnedTarget(extent.Width, extent.Height, withDepth: false);
-            // Both layers borrow the panel depth attachment. Retain the stock depth
-            // comparisons/writes across the colour split without owning this texture.
-            renderer.AttachTexture(layer.FboId, FramebufferAttachment.DepthAttachment, depth, 0);
-            return layer;
-        }
+        FrameBufferRef CreateLayer() => CreateOwnedTarget(extent.Width, extent.Height, withDepth: false);
     }
 
     internal void BeginControlForeground() => BindControlTarget(controlForeground!);
@@ -67,7 +70,7 @@ internal sealed partial class GameGraphicsAdapter
 
     internal void RestoreControlCapture((int Width, int Height) extent)
     {
-        SelectWorldDialogFramebuffer(0);
+        SelectWorldDialogFramebuffer(controlParentFramebuffer);
         capturingControl = false;
         Viewport(extent.Width, extent.Height);
     }
@@ -79,6 +82,20 @@ internal sealed partial class GameGraphicsAdapter
         if (controlForeground != null)
             DisposeFramebufferCore(RequireLifecycleDevice(), controlForeground, disposeTextures: true);
         separatedControl = controlForeground = null;
+        controlDepthAttachment = 0;
+    }
+
+    internal void FlattenWorldControlCapture(int index, (int Width, int Height) extent)
+    {
+        int previous = Stated.UiImageFramebuffer;
+        SelectWorldDialogFramebuffer(worldDialogTargets[index].FboId);
+        try
+        {
+            var (control, foreground) = ControlImages;
+            ComposeUiImage(control, extent.Width, extent.Height);
+            ComposeUiImage(foreground, extent.Width, extent.Height);
+        }
+        finally { SelectWorldDialogFramebuffer(previous); }
     }
 
     internal void BeginWorldDialogCapture(int index, (int Width, int Height) extent)

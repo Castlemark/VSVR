@@ -21,9 +21,9 @@ internal sealed partial class GameRenderSession
 
     private void SetRowHeadYaw(float yaw) => ((SimulatedXrRuntime)Device.OpenXr!).SetHeadYaw(yaw);
 
-    private void OpenRowFixture(ClientMain world, int index, bool withButton = false)
+    private void OpenRowFixture(ClientMain world, int index, bool withButton = false, bool withDepthCases = false)
     {
-        var dialog = new RowFixture(world.api, index, withButton);
+        var dialog = new RowFixture(world.api, index, withButton, withDepthCases);
         rowFixtures.Add(dialog);
         world.RegisterDialog(dialog);
         Require(dialog.TryOpen(), $"Row fixture {index} did not open.");
@@ -40,13 +40,14 @@ internal sealed partial class GameRenderSession
         rowFixtures.Clear();
     }
 
-    private sealed class RowFixture(ICoreClientAPI api, int index, bool withButton) : GuiDialog(api)
+    private sealed class RowFixture(ICoreClientAPI api, int index, bool withButton, bool withDepthCases) : GuiDialog(api)
     {
         public override string ToggleKeyCombinationCode => null!;
         internal int Clicks { get; private set; }
         internal Action? ButtonAction { get; set; }
         internal bool HoveredButton { get; private set; }
         internal GuiElement Button => SingleComposer.GetElement("gesture");
+        internal int CustomClicks { get; private set; }
 
         public override void OnMouseMove(MouseEvent args)
         {
@@ -76,7 +77,42 @@ internal sealed partial class GameRenderSession
                 composer.AddSmallButton("Test", () =>
                     { Clicks++; ButtonAction?.Invoke(); return true; }, ElementBounds.Fixed(60, 40, 80, 35),
                     key: "gesture");
+            if (withDepthCases)
+            {
+                composer.AddSmallButton("Disabled", () => { Clicks++; return true; },
+                        ElementBounds.Fixed(10, 4, 80, 28), key: "disabled")
+                    .BeginClip(ElementBounds.Fixed(10, 82, 100, 18))
+                    .AddSmallButton("Partial", () => { Clicks++; return true; },
+                        ElementBounds.Fixed(0, 2, 80, 24), key: "partial")
+                    .AddSmallButton("Clipped", () => { Clicks++; return true; },
+                        ElementBounds.Fixed(0, 21, 80, 19), key: "clipped")
+                    .EndClip()
+                    .AddInteractiveElement(new CustomButton(capi, () => { CustomClicks++; return true; }), "custom")
+                    .AddInteractiveElement(new ButtonCover(capi));
+                ((GuiElementTextButton)composer.GetElement("disabled")).Enabled = false;
+            }
             SingleComposer = composer.Compose();
+        }
+    }
+
+    private sealed class ButtonCover(ICoreClientAPI api) : GuiElement(api, ElementBounds.Fixed(67, 45, 16, 16))
+    {
+        public override void RenderInteractiveElements(float deltaTime) =>
+            api.Render.RenderRectangle((float)Bounds.renderX, (float)Bounds.renderY, 220, 16, 16,
+                unchecked((int)0xff00ff00));
+    }
+
+    // A mod can decorate a stock button with an inseparable draw. Its input
+    // still works, but the stock draw hook must not move only part of its face.
+    private sealed class CustomButton(ICoreClientAPI api, Vintagestory.API.Common.ActionConsumable click)
+        : GuiElementTextButton(api, "Custom", CairoFont.WhiteSmallText(), CairoFont.WhiteSmallText(), click,
+            ElementBounds.Fixed(111, 84, 80, 30), EnumButtonStyle.Small)
+    {
+        public override void RenderInteractiveElements(float deltaTime)
+        {
+            base.RenderInteractiveElements(deltaTime);
+            api.Render.RenderRectangle((float)Bounds.renderX + 6, (float)Bounds.renderY + 6, 200,
+                14, 14, unchecked((int)0xffff00ff));
         }
     }
 
