@@ -124,6 +124,9 @@ Lifetimes:
   height when a dialog opens. Each dialog is captured once with its stock GUI
   coordinates, then translated as a unit for both eyes. The Menu Pointer maps
   each panel hit back to that dialog's canvas and releases held gestures on reflow.
+  The first blocking dialog in stock input order takes a centered slot of its own.
+  The underlying row is hidden from both eyes and the Menu Pointer until the modal
+  closes; it returns to its prior anchor. Stock keyboard dispatch is unchanged.
 - **Shutdown:** stop frames, drain GPU work, release providers and resources,
   destroy device and surface, destroy the SDL window, remove patches, clear the
   `AppContext` delegates. Nothing runs from `DLL_PROCESS_DETACH`.

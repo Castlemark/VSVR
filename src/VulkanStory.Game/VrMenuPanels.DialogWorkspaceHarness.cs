@@ -12,8 +12,10 @@ internal sealed partial class VrMenuPanels
     private Vector3? workspaceHarnessAim;
     private int workspaceHarnessClickStep;
     private (GuiDialog Dialog, GuiElement Control, float Trigger)? workspaceHarnessControlSample;
+    private (GuiDialog Dialog, Vector2 Point, float Trigger)? workspaceHarnessSlotSample;
 
-    internal bool IsWorldDialog(GuiDialog dialog) => workspace.Contains(dialog);
+    internal bool IsWorldDialog(GuiDialog dialog) => capturedDialogs.ContainsKey(dialog);
+    internal int WorkspaceCaptureCountForHarness => capturedDialogs.Count;
 
     internal void QueueWorkspaceClickForHarness(GuiElement control)
     {
@@ -36,6 +38,12 @@ internal sealed partial class VrMenuPanels
 
     private bool TrySampleWorkspaceClickForHarness(GuiManager manager, VrMenuPanelGeometry panel)
     {
+        if (workspaceHarnessSlotSample is { } slot)
+        {
+            workspaceHarnessSlotSample = null;
+            Sample(manager, workspace.GeometryFor(slot.Dialog)!.Value, slot.Point, slot.Trigger, 0);
+            return true;
+        }
         if (workspaceHarnessControlSample is { } held)
         {
             workspaceHarnessControlSample = null;
@@ -105,15 +113,51 @@ internal sealed partial class VrMenuPanels
         Sample(world, panel, point, 0, 0);
     }
 
+    internal void QueueWorkspaceSlotSampleForHarness(GuiDialog dialog, ControllerSlotTarget slot, float trigger)
+    {
+        if (!DialogWorkspaceHarness.Enabled || workspaceHarnessSlotSample != null)
+            throw new InvalidOperationException("The Dialog Workspace is not ready for a simulated slot sample.");
+        workspaceHarnessSlotSample = (dialog, new(slot.Center.X, slot.Center.Y), trigger);
+    }
+
+    internal void TryBlockedWorkspaceSlotForHarness(ClientMain world, VrMenuPanelGeometry previousPanel,
+        ControllerSlotTarget slot, GuiDialog modal)
+    {
+        var current = workspace.Geometry!.Value;
+        var manager = world.clientSystems.OfType<GuiManager>().Single();
+        var oldSlotPose = PixelAim(previousPanel, new(slot.Center.X, slot.Center.Y));
+        var ray = UpdateSample(manager, current, oldSlotPose, 0, 0);
+        if (ray.Dialog != null && !ReferenceEquals(ray.Dialog, modal))
+            throw new InvalidOperationException("A simulated ray reached a panel behind Pause.");
+        if (ray.Hit == null)
+        {
+            // Do not activate a Pause button if it occupies the old chest slot's screen position.
+            UpdateSample(manager, current, oldSlotPose, 1, 0);
+            UpdateSample(manager, current, oldSlotPose, 0, 0);
+        }
+    }
+
+    internal void SampleWorkspaceRayForHarness(ClientMain world, Vector3 direction, params float[] triggers)
+    {
+        var panel = workspace.Geometry!.Value;
+        var rotation = Quaternion.CreateFromRotationMatrix(Matrix4x4.CreateWorld(Vector3.Zero, direction, Vector3.UnitY));
+        var manager = world.clientSystems.OfType<GuiManager>().Single();
+        foreach (float trigger in triggers)
+            if (UpdateSample(manager, panel, (Vector3.Zero, rotation), trigger, 0).Hit != null)
+                throw new InvalidOperationException("Expected a simulated ray outside the Settings panel.");
+    }
+
     private GameInputBridge.MenuRay Sample(ClientMain world, VrMenuPanelGeometry panel, Vector2 pixel, float trigger, float scroll) =>
         Sample(world.clientSystems.OfType<GuiManager>().Single(), panel, pixel, trigger, scroll);
 
-    private GameInputBridge.MenuRay Sample(GuiManager manager, VrMenuPanelGeometry panel, Vector2 pixel, float trigger, float scroll)
+    private GameInputBridge.MenuRay Sample(GuiManager manager, VrMenuPanelGeometry panel, Vector2 pixel, float trigger, float scroll) =>
+        UpdateSample(manager, panel, PixelAim(panel, pixel), trigger, scroll);
+
+    private static (Vector3 Position, Quaternion Orientation) PixelAim(VrMenuPanelGeometry panel, Vector2 pixel)
     {
         Vector3 surface = Vector3.Transform(
             panel.SurfacePoint(pixel.X / panel.Extent.Width, pixel.Y / panel.Extent.Height), panel.PanelTransform);
-        var pose = (panel.Anchor.Position + Vector3.Transform(surface + Vector3.UnitZ, panel.Anchor.Heading), panel.Anchor.Heading);
-        return UpdateSample(manager, panel, pose, trigger, scroll);
+        return (panel.Anchor.Position + Vector3.Transform(surface + Vector3.UnitZ, panel.Anchor.Heading), panel.Anchor.Heading);
     }
 
     private GameInputBridge.MenuRay UpdateSample(GuiManager manager, VrMenuPanelGeometry panel,

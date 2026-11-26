@@ -351,6 +351,16 @@ public sealed class InputArbitrationTests
         Assert.Empty(drops);
         Assert.Equal([(true, 1100, 400), (false, 1100, 400)], pauseControl.Buttons);
         Assert.Equal([1], pauseControl.Wheel);
+
+        gui.Sample(1100, 400, 1, dialog: pause);
+        gui.Close(pause);
+        gui.Capture(inventoryDialog);
+        gui.Sample(700, 400, 1, dialog: inventoryDialog);
+        gui.Sample(700, 400, 0, dialog: inventoryDialog);
+        Assert.Empty(inventory.Buttons);
+        Assert.Empty(drops);
+        gui.Click(700, 400, inventoryDialog);
+        Assert.Equal([(true, 700, 400), (false, 700, 400)], inventory.Buttons);
     }
 
     [Theory]
@@ -635,6 +645,7 @@ public sealed class InputArbitrationTests
         internal void Capture(GuiDialog dialog)
         {
             var eye = new VulkanStory.Render.Vulkan.Vr.OpenXrEyeView { Orientation = Quaternion.Identity };
+            if (dialog.CaptureAllInputs()) workspace.SetModal(target.World!.Value.ModalDialog);
             workspace.Capture(dialog, eye, eye, Quaternion.Identity);
             lastGeometry = workspace.Geometry!.Value;
         }

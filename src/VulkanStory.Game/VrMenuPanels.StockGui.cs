@@ -96,12 +96,22 @@ internal sealed partial class VrMenuPanels
             EndPointer(enteringGameplay: true);
             return;
         }
+        var target = new MenuGuiPointer.WorldTarget(manager, workspace);
+        bool modalChanged = workspace.SetModal(target.ModalDialog);
         bool layoutChanged = ArrangeWorldDialogs();
-        if (extentChanged || layoutChanged) EndPointer(enteringGameplay: false);
+        if (extentChanged || modalChanged || layoutChanged) EndPointer(enteringGameplay: false);
         if (workspace.Geometry is { } geometry)
         {
             if (!TrySampleWorkspaceClickForHarness(manager, geometry))
-                SampleMenuPointer(new(workspace, null, World: new(manager, workspace)), geometry, Xr, delta);
+                SampleMenuPointer(new(workspace, null, World: target), geometry, Xr, delta);
+        }
+        // Stock pointer callbacks run before either eye and can themselves open
+        // or close a modal. Both eyes must use the resulting visibility.
+        if (manager.World is ClientMain { disposed: false, exitToMainMenu: false, exitToDisconnectScreen: false } &&
+            workspace.SetModal(target.ModalDialog))
+        {
+            EndPointer(enteringGameplay: false);
+            ArrangeWorldDialogs();
         }
     }
 
@@ -156,7 +166,7 @@ internal sealed partial class VrMenuPanels
 
     internal void FinishWorldCaptureFrame()
     {
-        if (capturedDialogs.Count == 0) ResetWorldDialog();
+        if (capturedDialogs.Count == 0 && workspace.Modal == null) ResetWorldDialog();
         graphics.ReleaseWorldDialogCapture(capturedDialogs.Count);
     }
 

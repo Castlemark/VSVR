@@ -18,8 +18,9 @@ internal sealed partial class GameRenderSession
     private enum WorkspaceScenario
     {
         World, Character, CharacterClose, RowPair, RowLookAside, RowTriple, RowFour, WideRowLeft, WideRowRight,
-        RowClose, RowResize, ClearRow, Pause, Settings, Map, MapZoom, CloseMap, PrepareInventory, Inventory,
-        Chest, Take, GesturePanel, HoldDuringReflow, InterruptedRelease, FreshPress, ClearGesturePanels,
+        RowClose, RowResize, ClearRow, Map, MapZoom, CloseMap, PrepareInventory, Inventory,
+        Chest, BeforeModal, Pause, Settings, DismissModal, RestoredRow, Take,
+        GesturePanel, HoldDuringReflow, InterruptedRelease, FreshPress, ClearGesturePanels,
         MoveToInventory, Retake, Return, Restore, Closed, LeavePause, SaveAndLeave, Done
     }
     private WorkspaceScenario workspaceStage;
@@ -27,6 +28,8 @@ internal sealed partial class GameRenderSession
     private GuiDialog? workspacePause, workspaceInventory, workspaceChest;
     private GuiDialogCharacter? workspaceCharacter;
     private readonly (int Left, int Top, int Right, int Bottom)[] characterEyeBounds = new (int, int, int, int)[2];
+    private (int Left, int Top, int Right, int Bottom)[]? preModalEyeBounds;
+    private VrMenuPanelGeometry preModalChest;
     private WorldMapManager? workspaceMap;
     private bool workspaceStageStarted;
     private int workspaceChestWait;
@@ -113,13 +116,25 @@ internal sealed partial class GameRenderSession
                     MenuPanels.QueueWorkspaceClickForHarness(button);
                     break;
                 case WorkspaceScenario.Settings:
-                    var method = AccessTools.Method(typeof(GuiCompositeSettings), "OpenSettingsMenu", [])
-                        ?? throw new MissingMethodException("Original Settings entry is absent.");
-                    Require(method.Invoke(ScenarioOptionsComposite(workspacePause!), null) is true,
-                        "Stock nested Settings did not open.");
+                    var settings = AccessTools.FieldRefAccess<GuiElementTextButton, ActionConsumable>("onClick");
+                    var controls = AccessTools.FieldRefAccess<GuiComposer, Dictionary<string, GuiElement>>("interactiveElements");
+                    MenuPanels.QueueWorkspaceClickForHarness(controls(workspacePause!.SingleComposer).Values
+                        .OfType<GuiElementTextButton>().Single(item => settings(item)?.Method.Name == "OpenSettingsMenu"));
+                    break;
+                case WorkspaceScenario.DismissModal:
+                    SetRowHeadYaw(.25f);
+                    // Press away from all Settings controls, then keep the trigger held while
+                    // the stock Pause host closes and the previous row becomes interactive.
+                    MenuPanels.SampleWorkspaceRayForHarness(world, new(2, 0, -1), 0, 1);
+                    Require(workspacePause!.OnEscapePressed() && !workspacePause.IsOpened(),
+                        "The stock Pause host did not close Settings.");
+                    MenuPanels.QueueWorkspaceSlotSampleForHarness(workspaceChest!, chestSlot, 1);
+                    break;
+                case WorkspaceScenario.RestoredRow:
+                    SetRowHeadYaw(0);
+                    MenuPanels.QueueWorkspaceSlotSampleForHarness(workspaceChest!, chestSlot, 0);
                     break;
                 case WorkspaceScenario.Map:
-                    Require(workspacePause!.OnEscapePressed(), "Stock Escape did not close Settings.");
                     workspaceMap = world.api.ModLoader.GetModSystem<WorldMapManager>();
                     workspaceMap.ToggleMap(EnumDialogType.Dialog);
                     break;
@@ -254,15 +269,49 @@ internal sealed partial class GameRenderSession
                 case WorkspaceScenario.LeavePause:
                     RequireCaptured(workspacePause!);
                     string composer = workspacePause!.SingleComposer.DialogName;
+                    if (workspaceStage == WorkspaceScenario.Settings && composer == "escapemenu" &&
+                        ++workspaceTransferWait < 15) return;
                     Require((workspaceStage != WorkspaceScenario.Settings) == (composer == "escapemenu"),
                         "Unexpected active composer on the stock Pause host: " + composer);
+                    workspaceTransferWait = 0;
                     if (workspaceStage is WorkspaceScenario.Pause or WorkspaceScenario.Settings)
+                    {
+                        Require(MenuPanels.WorkspaceCaptureCountForHarness == 1 &&
+                            workspaceInventory!.IsOpened() && workspaceChest!.IsOpened(),
+                            "Pause/Settings did not isolate the still-open stock row.");
                         CaptureWorkspaceDiagnostic(workspacePause!.SingleComposer);
+                        if (workspaceStage == WorkspaceScenario.Pause)
+                        {
+                            var modalWorld = HeadlessGameBindings.CurrentRunningClient()!;
+                            MenuPanels.TryBlockedWorkspaceSlotForHarness(modalWorld, preModalChest, chestSlot, workspacePause!);
+                            Require(fixture!.IsFixture(Slot(chestSlot)) && modalWorld.player.InventoryManager.MouseItemSlot.Empty,
+                                "A Menu Pointer click at the hidden chest reached its stock slot.");
+                        }
+                    }
                     detail = composer;
                     break;
                 case WorkspaceScenario.Inventory:
                     RequireCaptured(workspaceInventory!);
-                    Require(!MenuPanels.IsWorldDialog(workspacePause!), "Closed Pause still owns the workspace.");
+                    break;
+                case WorkspaceScenario.BeforeModal:
+                    RequireCaptured(workspaceInventory!);
+                    RequireCaptured(workspaceChest!);
+                    preModalChest = MenuPanels.DialogWorkspace.GeometryFor(workspaceChest!)!.Value;
+                    preModalEyeBounds = characterEyeBounds.ToArray();
+                    break;
+                case WorkspaceScenario.DismissModal:
+                case WorkspaceScenario.RestoredRow:
+                    RequireCaptured(workspaceInventory!);
+                    RequireCaptured(workspaceChest!);
+                    Require(!workspacePause!.IsOpened() && MenuPanels.WorkspaceCaptureCountForHarness == 2,
+                        "The stock Inventory/chest row did not return after dismissing Settings.");
+                    if (workspaceStage == WorkspaceScenario.RestoredRow)
+                    {
+                        VerifyRestoredRowEyes();
+                        Require(fixture!.IsFixture(Slot(chestSlot)) &&
+                            HeadlessGameBindings.CurrentRunningClient()!.player.InventoryManager.MouseItemSlot.Empty,
+                            "A held press clicked through to the restored chest.");
+                    }
                     break;
                 case WorkspaceScenario.PrepareInventory:
                     if (HeadlessGameBindings.CurrentRunningClient()!.player.WorldData.CurrentGameMode
@@ -370,7 +419,8 @@ internal sealed partial class GameRenderSession
 
     private TextureCaptureData? CaptureCharacterEyeBeforePanel() =>
         DialogWorkspaceHarness.Enabled && !headlessDone && workspaceStageStarted &&
-            (workspaceStage == WorkspaceScenario.Character || IsRowCapture)
+            (workspaceStage is WorkspaceScenario.Character or WorkspaceScenario.BeforeModal or WorkspaceScenario.RestoredRow ||
+                IsRowCapture)
             ? ReadCharacterEye() : null;
 
     private TextureCaptureData ReadCharacterEye() =>
@@ -399,6 +449,19 @@ internal sealed partial class GameRenderSession
             right = Math.Max(right, x); bottom = Math.Max(bottom, y);
         }
         characterEyeBounds[eye] = (left, top, right, bottom);
+    }
+
+    private void VerifyRestoredRowEyes()
+    {
+        for (int eye = 0; eye < 2; eye++)
+        {
+            var before = preModalEyeBounds![eye];
+            var after = characterEyeBounds[eye];
+            Require(before.Left < before.Right && before.Top < before.Bottom &&
+                Math.Abs(before.Left - after.Left) <= 8 && Math.Abs(before.Right - after.Right) <= 8 &&
+                Math.Abs(before.Top - after.Top) <= 8 && Math.Abs(before.Bottom - after.Bottom) <= 8,
+                $"The restored row moved in eye {eye}: {before} → {after}.");
+        }
     }
 
     private object VerifyCenteredCharacterEyes()

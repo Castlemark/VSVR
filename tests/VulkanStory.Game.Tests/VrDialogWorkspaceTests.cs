@@ -104,13 +104,74 @@ public sealed class VrDialogWorkspaceTests
         Assert.Equal(turned.Orientation, workspace.Geometry.Value.Anchor.Heading);
     }
 
-    internal sealed class FixtureDialog(EnumDialogType type, bool open = true) : GuiDialog(null!)
+    [Fact]
+    public void BlockingModalAloneReceivesCaptureAndHitsThenRestoresTheRow()
+    {
+        var workspace = new VrDialogWorkspace();
+        var inventory = new FixtureDialog(EnumDialogType.Dialog);
+        var chest = new FixtureDialog(EnumDialogType.Dialog);
+        var pause = new FixtureDialog(EnumDialogType.Dialog, modal: true);
+        var secondModal = new FixtureDialog(EnumDialogType.Dialog, modal: true);
+        foreach (var dialog in new[] { inventory, chest, pause, secondModal })
+            Compose(dialog, 300, 240);
+        OpenXrEyeView forward = new() { Orientation = Quaternion.Identity };
+        OpenXrEyeView turned = forward with { Orientation = Quaternion.CreateFromAxisAngle(Vector3.UnitY, .5f) };
+        workspace.Open(inventory);
+        workspace.Open(chest);
+        workspace.Arrange(forward, forward, Quaternion.Identity);
+        var inventoryPose = workspace.GeometryFor(inventory);
+        var chestPose = workspace.GeometryFor(chest);
+
+        workspace.SetModal(pause);
+        workspace.Open(pause);
+        workspace.Open(secondModal);
+        workspace.Arrange(turned, turned, Quaternion.Identity);
+        List<GuiDialog> captured = [];
+        foreach (var dialog in new[] { inventory, chest, pause, secondModal })
+            workspace.Dispatch(dialog, .125f, (item, _) => captured.Add(item));
+        Assert.Equal([pause], captured);
+        Assert.Equal(0, inventory.Rendered);
+        Assert.Null(workspace.GeometryFor(chest));
+        Assert.Same(pause, workspace.Hit(Vector3.Zero, -Vector3.UnitZ, pause)!.Value.Dialog);
+        Assert.Null(workspace.Hit(Vector3.Zero, new Vector3(.2f, 0, -1), pause));
+        var modalAnchor = workspace.Geometry!.Value.Anchor;
+        Assert.Equal(turned.Orientation, modalAnchor.Heading);
+
+        Compose(pause, 480, 360);
+        workspace.Arrange(forward, forward, Quaternion.Identity);
+        Assert.Equal(modalAnchor, workspace.Geometry!.Value.Anchor);
+        Assert.Same(pause, workspace.Hit(Vector3.Zero, -Vector3.UnitZ, pause)!.Value.Dialog);
+
+        workspace.Close(pause);
+        workspace.Close(secondModal);
+        workspace.SetModal(null);
+        workspace.Arrange(turned, turned, Quaternion.Identity);
+        Assert.Equal(inventoryPose, workspace.GeometryFor(inventory));
+        Assert.Equal(chestPose, workspace.GeometryFor(chest));
+        Assert.Same(chest, workspace.Hit(Vector3.Zero, new Vector3(-.2f, 0, -1), null)!.Value.Dialog);
+        Assert.Same(inventory, workspace.Hit(Vector3.Zero, new Vector3(.2f, 0, -1), null)!.Value.Dialog);
+
+        static void Compose(GuiDialog dialog, int width, int height)
+        {
+            var composer = (GuiComposer)RuntimeHelpers.GetUninitializedObject(typeof(GuiComposer));
+            composer.Composed = composer.Enabled = true;
+            AccessTools.Field(typeof(GuiComposer), "bounds").SetValue(composer, new ElementBounds
+            {
+                ParentBounds = ElementBounds.Empty, absFixedX = 100, absFixedY = 100,
+                absInnerWidth = width, absInnerHeight = height
+            });
+            dialog.Composers["page"] = composer;
+        }
+    }
+
+    internal sealed class FixtureDialog(EnumDialogType type, bool open = true, bool modal = false) : GuiDialog(null!)
     {
         public override EnumDialogType DialogType => type;
         public override string ToggleKeyCombinationCode => null!;
         public override bool IsOpened() => open;
         public override bool ShouldReceiveMouseEvents() => open;
         public override bool ShouldReceiveRenderEvents() => open;
+        public override bool CaptureAllInputs() => modal;
         internal float Rendered;
         public override void OnRenderGUI(float deltaTime)
         {

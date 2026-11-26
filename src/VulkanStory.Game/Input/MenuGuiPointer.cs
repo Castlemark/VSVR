@@ -95,6 +95,9 @@ internal static class MenuGuiPointer
 
         internal bool HasUncapturedDialog()
         {
+            var modal = ModalDialog;
+            if (!ReferenceEquals(modal, Workspace.Modal)) return true;
+            if (modal != null) return false; // The hidden row is not awaiting capture.
             if (Workspace.HasPendingOpen) return true;
             foreach (GuiDialog dialog in OpenedDialogs((ClientMain)Manager.World))
                 if (VrDialogWorkspace.Includes(dialog) && dialog.ShouldReceiveRenderEvents() && !Workspace.Contains(dialog))
