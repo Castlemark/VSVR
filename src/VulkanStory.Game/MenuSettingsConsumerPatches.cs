@@ -53,6 +53,8 @@ internal static class MenuSettingsConsumerPatches
             VrWorldDialogHooks.Validate();
             VrControlCapture.Validate();
             VrControlArtwork.Validate();
+            if (VrControlDepthScenario.Enabled && VrControlDepthScenario.SaveMethod?.GetMethodBody() == null)
+                throw new InvalidOperationException("Stock settings save profile changed.");
             foreach (MethodInfo target in new[] { Graphics, GraphicsValues })
                 if (target == null || target.ReturnType != typeof(void) || target.GetMethodBody() == null)
                     throw new InvalidOperationException("Original Graphics dropdown composition changed.");
@@ -69,6 +71,7 @@ internal static class MenuSettingsConsumerPatches
             VrControlCapture.Install(harmony);
             VrControlArtwork.Install(harmony);
             VrDropdownCapture.Install(harmony);
+            if (VrControlDepthScenario.Enabled) VrControlDepthScenario.InstallSaveGuard(harmony);
             foreach (var (target, prefix) in MenuGuiPointer.Bindings())
                 harmony.Patch(target, prefix: new HarmonyMethod(typeof(MenuGuiPointer), prefix));
             foreach (MethodInfo target in new[] { Graphics, GraphicsValues })

@@ -55,13 +55,10 @@ internal sealed partial class GameRenderSession
         {
             ClientMain? client = RunningClient(running);
             using var controlRecording = new VrControlArtwork.RecordingScope(renderEyes && worldGuiReady &&
-                (DialogWorkspaceHarness.Enabled ? WorkspaceControlDepthScenario || WorkspaceStockMotionScenario :
-                    services.RendererSettings.Settings.VrControlDepth));
+                (DialogWorkspaceHarness.Enabled ? WorkspaceBakedArtworkEnabled : services.RendererSettings.Settings.VrControlDepth));
             MenuPanels.StartWorldFrame(client is { disposed: false } && renderEyes && worldGuiReady &&
                 composition?.Holding != true ? (client.api.Gui as GuiAPI)?.guimgr : null, delta,
-                DialogWorkspaceHarness.Enabled ? WorkspaceControlDepthScenario || WorkspaceInventoryShelfScenario ||
-                    WorkspaceStockMotionScenario && workspaceStage != WorkspaceScenario.StockFlat ||
-                    workspaceStage == WorkspaceScenario.PauseSlider
+                DialogWorkspaceHarness.Enabled ? WorkspaceBakedArtworkEnabled || WorkspaceInventoryShelfScenario
                     : services.RendererSettings.Settings.VrControlDepth);
             if (!renderEyes) return false;
             if (!ReferenceEquals(screen, ActiveScreen(manager)) ||
@@ -130,7 +127,7 @@ internal sealed partial class GameRenderSession
                 screen.OnWindowResized(width, height);
                 openXrMenuLayoutExtent = (width, height);
             }
-            MenuPanels.PrepareFrontEnd(screen, (width, height));
+            MenuPanels.PrepareFrontEnd(screen, (width, height), FrontEndControlDepth());
             MenuPanels.RenderFrontEndControls(() => render(manager, delta), FrontEndControlDepth(), delta);
             CaptureOpenXrUiImage();
             frontEndPanelRetained = true;

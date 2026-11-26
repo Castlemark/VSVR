@@ -29,17 +29,19 @@ public static class RuntimeBootstrap
         try
         {
             if (DialogWorkspaceHarness.Enabled) DialogWorkspaceHarness.Install(gameDirectory);
-            if (VrControlDepthScenario.Enabled) VrControlDepthScenario.Install(gameDirectory);
+            if (VrControlDepthScenario.Enabled) VrControlDepthScenario.ValidateLaunch(gameDirectory);
             StartupObservation.StageEntering += runtime.NoteStartup;
             StartupObservation.Install(gameDirectory, trace);
             VersionProfile1227.Prepare(runtime, gameDirectory);
             RuntimeControlBridge.Install(runtime);
             runtime.Notify("runtime.installed", "Original 1.22.7 routing prepared before Main; settings resolve at the first window request.");
         }
-        catch
+        catch (Exception failure)
         {
             StartupObservation.StageEntering -= runtime.NoteStartup;
             runtime.Publish("failed");
+            try { runtime.RemoveStartupRouting(); }
+            catch (Exception rollback) { throw new AggregateException("Runtime installation and rollback failed.", failure, rollback); }
             throw;
         }
     }
@@ -62,6 +64,7 @@ internal sealed partial class ProcessRuntime(Action<string, string> trace)
     internal bool CanCreateWindow => routing?.State == StartupRoutingState.Prepared;
     internal GameRenderSession Session => session ?? throw new InvalidOperationException("No SDL/Vulkan session exists.");
     internal StartupRoutingTransaction Routing => routing ?? throw new InvalidOperationException("A complete startup profile is not prepared.");
+    internal void RemoveStartupRouting() => routing?.Dispose();
     internal void NoteStartup(string stage)
     {
         if (stage is "game.window.request" or "game.window.construct") windowRequested = true;

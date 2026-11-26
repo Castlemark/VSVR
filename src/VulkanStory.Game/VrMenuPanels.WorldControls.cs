@@ -10,7 +10,10 @@ internal sealed partial class VrMenuPanels
     private MeshCache worldControlMesh;
 
     private sealed record WorldWidgetCapture(GuiDialog Dialog, uint PointerRevision,
-        GuiElement Widget, ControlPose Pose, bool Held);
+        GuiElement Widget, ControlPose Pose, bool Held, float? DropdownHinge);
+
+    private bool CanCaptureWorldControl((int Width, int Height) extent) =>
+        graphics.CanBeginControlCapture(extent, world: true);
 
     private void RenderWorldControls(GuiDialog dialog, Action render)
     {
@@ -46,27 +49,42 @@ internal sealed partial class VrMenuPanels
 
         bool split = false;
         uint revision = worldPointerRevision;
-        var pose = StockControlPose(selected, held ? input.WorldPressToken : null, geometry, world: true, worldControlFrameDelta);
+        var (pose, hinge) = WorldControlPose(selected, held, geometry);
         try
         {
-            VrControlCapture.Render(render, selected, dialog.Composers.Values, _ => !split &&
-                (split = graphics.TryBeginControlCapture(workspace.Extent, world: true)), graphics.BeginControlForeground);
+            RenderPanelControl(render, selected, dialog.Composers.Values, geometry.Extent,
+                () => !split && CanCaptureWorldControl(geometry.Extent),
+                _ => !split && (split = graphics.TryBeginControlCapture(geometry.Extent, world: true)),
+                graphics.BeginControlForeground);
         }
         finally
         {
             if (split) graphics.RestoreControlCapture(workspace.Extent);
         }
         if (split)
-            worldControl = new WorldWidgetCapture(dialog, revision, selected, pose, held);
+            worldControl = new WorldWidgetCapture(dialog, revision, selected, pose, held, hinge);
     }
 
     private (GuiElement? Widget, bool Held) SelectWorldControl(GuiDialog dialog, GameInputBridge.MenuRay ray)
     {
+        var sections = dialog.Composers.Values;
+        if (dropdownCapture.OpenedByPointer is { } opened &&
+            (ray.Dialog == null || ReferenceEquals(ray.Dialog, dialog)) && VrControlCapture.FindOwner(sections, opened) != null)
+            return (SelectPanelControl(sections, opened, workspace.Extent), false);
+
         var held = input.HeldWorldControl(dialog);
         var selected = held ?? (!input.WorldPointerPressed && ReferenceEquals(dialog, ray.Dialog) && ray.PanelUv is { } uv
             ? VrControlCapture.HoverAt(dialog, MenuGuiPointer.RasterPoint(uv, workspace.Extent)) : null);
         if (FlatPauseSliderHarnessReference(selected)) return default;
-        return selected != null && VrControlCapture.Eligible(selected) ? (selected, held != null) : default;
+        return (SelectPanelControl(sections, selected, workspace.Extent), held != null);
+    }
+
+    private (ControlPose Pose, float? Hinge) WorldControlPose(GuiElement selected, bool held, VrMenuPanelGeometry geometry)
+    {
+        if (selected is not GuiElementDropDown dropdown)
+            return (StockControlPose(selected, held ? input.WorldPressToken : null, geometry, world: true, worldControlFrameDelta), null);
+        StockControlPose(null, null, geometry, world: true, 0);
+        return (default(ControlPose) with { Depth = VrControlDepth.Hover }, VrDropdownCapture.Hinge(dropdown, geometry.Extent.Height));
     }
 
     private void ResolveWorldControlCapture()
@@ -92,7 +110,7 @@ internal sealed partial class VrMenuPanels
         var (control, foreground) = graphics.ControlImages;
         dialogTextures.Add(control);
         dialogTextures.Add(foreground);
-        dialogSurfaces.Add(panel with { Mesh = GetMesh(ref worldControlMesh, geometry, split.Pose.Depth),
+        dialogSurfaces.Add(panel with { Mesh = GetMesh(ref worldControlMesh, geometry, split.Pose.Depth, split.DropdownHinge),
             Texture = control, Model = split.Pose.Transform(geometry) * panel.Model });
         dialogSurfaces.Add(panel with { Texture = foreground });
     }

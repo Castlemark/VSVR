@@ -6,19 +6,17 @@ namespace VulkanStory.Game;
 internal sealed partial class VrMenuPanels
 {
     private readonly Dictionary<GuiDialog, ShelfDraw> dialogShelfLayers = new(ReferenceEqualityComparer.Instance);
-    private MeshCache shelfMesh, shelfHoverMesh, shelfPressMesh, shelfFocusMesh, shelfDialogButtonMesh;
+    private MeshCache shelfMesh, shelfHoverMesh, shelfPressMesh, shelfFocusMesh, shelfDialogButtonMesh, shelfDropdownMesh;
 
     private sealed record ShelfDraw(uint PointerRevision, List<ShelfLayer> Layers);
     private readonly record struct ShelfLayer(int Texture, GuiElementItemSlotGridBase? Grid = null,
-        GuiElement? Widget = null, ControlPose Pose = default, bool Held = false);
+        GuiElement? Widget = null, ControlPose Pose = default, bool Held = false, float? DropdownHinge = null);
 
     private void RenderShelfLayers(GuiDialog dialog, VrMenuPanelGeometry geometry, Action render)
     {
         int parent = graphics.Stated.UiImageFramebuffer;
         var (widget, held) = !suppressWorldHover && menuRay is { } ray ? SelectWorldControl(dialog, ray) : default;
-        var pose = widget != null
-            ? StockControlPose(widget, held ? input.WorldPressToken : null, geometry, world: true, worldControlFrameDelta)
-            : default;
+        var (pose, hinge) = widget != null ? WorldControlPose(widget, held, geometry) : default;
         var draw = new ShelfDraw(worldPointerRevision, []);
         var layers = draw.Layers;
         var extent = geometry.Extent;
@@ -28,7 +26,8 @@ internal sealed partial class VrMenuPanels
             VrShelfCapture.Render(() =>
                 {
                     if (widget == null) render();
-                    else VrControlCapture.Render(render, widget, dialog.Composers.Values, BeginControl, EndSplit);
+                    else RenderPanelControl(render, widget, dialog.Composers.Values, extent,
+                        () => !splitOpen && graphics.CanSplitShelfLayers && CanCaptureWorldControl(extent), BeginControl, EndSplit);
                 },
                 BeginGrid, EndSplit);
         }
@@ -59,7 +58,8 @@ internal sealed partial class VrMenuPanels
             if (splitOpen || !graphics.CanSplitShelfLayers ||
                 !graphics.CanBeginControlCapture(extent, world: true, allowScissor: allowScissor)) return false;
             var target = graphics.TakeShelfLayer(extent);
-            layers.Add(new(target.ColorTextureIds[0], grid, control, control != null ? pose : default, held));
+            layers.Add(new(target.ColorTextureIds[0], grid, control, control != null ? pose : default, held,
+                control != null ? hinge : null));
             graphics.BindShelfLayer(target, parent);
             splitOpen = true;
             return true;
@@ -126,7 +126,9 @@ internal sealed partial class VrMenuPanels
             var motion = layer.Widget != null && ReferenceEquals(layer.Widget, selected) && layer.Held == held
                 ? layer.Pose : default;
             var depth = motion.Depth;
-            int mesh = (onShelf, depth) switch
+            int mesh = depth != VrControlDepth.Flat && layer.DropdownHinge is { } hinge
+                ? GetMesh(ref shelfDropdownMesh, geometry, depth, hinge, onShelf)
+                : (onShelf, depth) switch
             {
                 (true, VrControlDepth.Hover) => GetMesh(ref shelfHoverMesh, geometry, depth, onShelf: true),
                 (true, VrControlDepth.Pressed) => GetMesh(ref shelfPressMesh, geometry, depth, onShelf: true),
@@ -143,7 +145,7 @@ internal sealed partial class VrMenuPanels
 
     private void DisposeShelfLayers()
     {
-        foreach (var cache in new[] { shelfMesh, shelfHoverMesh, shelfPressMesh, shelfFocusMesh, shelfDialogButtonMesh })
+        foreach (var cache in new[] { shelfMesh, shelfHoverMesh, shelfPressMesh, shelfFocusMesh, shelfDialogButtonMesh, shelfDropdownMesh })
             if (cache.Mesh != 0) Device.DeleteMesh(cache.Mesh);
         graphics.ReleaseShelfLayers();
     }

@@ -36,6 +36,20 @@ internal static class VrControlCapture
     internal static bool Contains(GuiComposer? composer, GuiElement element) =>
         composer is { Enabled: true, Composed: true } && DrawOrder(composer).Contains(element);
 
+    internal static IEnumerable<GuiElement> InteractiveElements(GuiComposer composer) => DrawOrder(composer);
+
+    internal static GuiComposer? FindOwner(IEnumerable<GuiComposer?> sections, GuiElement selected)
+    {
+        GuiComposer? owner = null;
+        foreach (var section in sections)
+        {
+            if (!Contains(section, selected)) continue;
+            if (owner != null && !ReferenceEquals(owner, section)) return null;
+            owner = section;
+        }
+        return owner;
+    }
+
     internal static bool HasShelf(GuiComposer composer) =>
         composer.Enabled && DrawOrder(composer).Any(VrShelfCapture.IsGrid);
 
@@ -58,13 +72,7 @@ internal static class VrControlCapture
         Func<GuiElement, bool> begin, Action end)
     {
         if (!Eligible(selected)) { draw(); return; }
-        GuiComposer? owner = null;
-        foreach (var section in sections)
-        {
-            if (!Contains(section, selected)) continue;
-            if (owner != null) { draw(); return; }
-            owner = section;
-        }
+        var owner = FindOwner(sections, selected);
         if (owner == null) { draw(); return; }
         if (VrControlArtwork.HasBakedArtwork(selected.GetType()))
         {

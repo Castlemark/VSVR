@@ -27,6 +27,14 @@ internal static class VrControlArtwork
     [ThreadStatic] private static Artwork? composing;
     [ThreadStatic] private static Capture? capture;
     private static readonly ConditionalWeakTable<GuiComposer, Artwork> ArtworkByComposer = new();
+    private static readonly AccessTools.FieldRef<GuiComposer, bool> Premultiplied =
+        AccessTools.FieldRefAccess<GuiComposer, bool>("premultipliedAlpha");
+    private static readonly AccessTools.FieldRef<GuiComposer, bool> DynamicOnly =
+        AccessTools.FieldRefAccess<GuiComposer, bool>("onlyDynamicRender");
+    private static readonly AccessTools.FieldRef<GuiComposer, bool> PendingRecompose =
+        AccessTools.FieldRefAccess<GuiComposer, bool>("recomposeOnRender");
+    private static readonly AccessTools.FieldRef<GuiComposer, Dictionary<string, GuiElement>> StaticElements =
+        AccessTools.FieldRefAccess<GuiComposer, Dictionary<string, GuiElement>>("staticElements");
     private static readonly MethodInfo UploadMethod = AccessTools.Method(typeof(IGuiAPI),
         nameof(IGuiAPI.LoadOrUpdateCairoTexture), [typeof(ImageSurface), typeof(bool), typeof(LoadedTexture).MakeByRefType()]);
     private static readonly Type[] BakedControls =
@@ -37,6 +45,25 @@ internal static class VrControlArtwork
     ];
 
     internal static bool HasBakedArtwork(Type type) => Array.IndexOf(BakedControls, type) >= 0;
+
+    internal static void RefreshForOptIn(GuiComposer? composer, GuiElement widget, bool gestureActive)
+    {
+        if (!Record || gestureActive || !VrControlCapture.Contains(composer, widget) ||
+            !(HasBakedArtwork(widget.GetType()) || widget is GuiElementDropDown) ||
+            !CanRecord(composer!) || PendingRecompose(composer!) ||
+            ArtworkByComposer.TryGetValue(composer!, out _) ||
+            VrDropdownCapture.HasOpenPopup(composer!))
+            return;
+
+        var mouse = composer!.Api?.Input?.MouseButton;
+        if (mouse is { Left: true } or { Middle: true } or { Right: true }) return;
+        // Stock ReCompose keeps the elements and calls Compose(false), so it
+        // neither changes focus nor replays a gesture. A recorded composition
+        // counts even if overlap or clipping prevents usable artwork.
+        composer.ReCompose();
+    }
+
+    private static bool CanRecord(GuiComposer composer) => Premultiplied(composer) && !DynamicOnly(composer);
 
     private static IEnumerable<MethodInfo> BakedMethods(string name) =>
         BakedControls.Select(type => AccessTools.Method(type, name))
@@ -77,14 +104,14 @@ internal static class VrControlArtwork
         finally { capture = old; }
     }
 
-    private static void BeforeCompose(GuiComposer __instance, bool ___premultipliedAlpha, bool ___onlyDynamicRender,
-        out Artwork? __state)
+    private static void BeforeCompose(GuiComposer __instance, out Artwork? __state)
     {
         __state = composing;
         composing = null;
         if (__instance.Composed) return;
         DisposeArtwork(__instance);
-        if (Record && ___premultipliedAlpha && !___onlyDynamicRender)
+        if (Record && CanRecord(__instance) && StaticElements(__instance).Values.Any(e =>
+                HasBakedArtwork(e.GetType()) || e.GetType() == typeof(GuiElementDropDown)))
             composing = ArtworkByComposer.GetOrCreateValue(__instance);
     }
 
