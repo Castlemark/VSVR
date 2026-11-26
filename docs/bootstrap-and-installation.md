@@ -296,8 +296,19 @@ managed bootstrap entirely.
 
 ### Repeatable Windows test builds
 
-Use the repository scripts with a complete staged client package and a fresh
-external backup directory on each run. Start with `-WhatIf` to check the plan.
+For every new test candidate, run the full [package build](#building-a-package)
+from the current checkout, even for managed-only changes. Run `build-runtime.ps1`
+without `-SkipShaders`. Stage the `shaders-vk.pak` it produced in that run,
+alongside the managed and native outputs from the same workflow. Let the build
+scripts handle any verified dependency reuse; do not take binaries or shader
+packs from an older staged package or the live installation. Package hashes
+verify that files match the inventory, not that the shaders match the current
+source. If any build or packaging step fails, stop before deployment.
+The runtime build pins the managed MSBuild platform to `AnyCPU` so staging takes
+the current outputs even when the MSVC environment sets `Platform=x64`.
+
+Deploy the fresh staged client package with a fresh external backup directory.
+Start with `-WhatIf` to check the plan.
 
 ```powershell
 .\scripts\deploy-runtime.ps1 -GameDirectory $game -PackageDirectory $stage -BackupDirectory $deployBackup -Clean

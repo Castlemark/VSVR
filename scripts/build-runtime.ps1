@@ -39,19 +39,21 @@ if ($RuntimeIdentifier -eq 'linux-x64') {
     & (Join-Path $projectRoot 'sdk/rescaleframe/runtime/vulkan/streamline/build-sdk.ps1') -HostRoot $projectRoot
     & (Join-Path $projectRoot 'native/openxr/build.ps1') -Configuration $Configuration
 }
+# MSVC's vcvars64 can export Platform=x64; pin the managed layout used by staging.
+$managedPlatform = '-p:Platform=AnyCPU'
 # Bootstrap uses reflection to load Game; build it explicitly, without a test project.
 foreach ($project in @('VulkanStory.Bootstrap', 'VulkanStory.Game', 'VulkanStory.Mod', 'VulkanStory.Input.Companion')) {
-    $arguments = @('build', (Join-Path $projectRoot "src/$project/$project.csproj"), '-c', $Configuration)
+    $arguments = @('build', (Join-Path $projectRoot "src/$project/$project.csproj"), '-c', $Configuration, $managedPlatform)
     if ($RuntimeIdentifier -eq 'linux-x64') { $arguments += @('-r', $RuntimeIdentifier, '-p:SelfContained=false', '-p:IsRidAgnostic=false') }
     if ($VintageStoryPath) { $arguments += "-p:VintageStoryPath=$VintageStoryPath" }
     & dotnet @arguments
     if ($LASTEXITCODE -ne 0) { throw "Managed build failed: $project" }
 }
-& dotnet build (Join-Path $projectRoot 'tools/VulkanStory.PerformanceHarness/VulkanStory.PerformanceHarness.csproj') -c $Configuration
+& dotnet build (Join-Path $projectRoot 'tools/VulkanStory.PerformanceHarness/VulkanStory.PerformanceHarness.csproj') -c $Configuration $managedPlatform
 if ($LASTEXITCODE -ne 0) { throw 'Performance harness build failed.' }
 if (-not $SkipShaders) {
     $shaderProject = Join-Path $projectRoot 'tools/VulkanStory.Shaders.Compiler/VulkanStory.Shaders.Compiler.csproj'
-    & dotnet build $shaderProject -c $Configuration
+    & dotnet build $shaderProject -c $Configuration $managedPlatform
     if ($LASTEXITCODE -ne 0) { throw 'Shader compiler build failed.' }
     $shaderTool = Join-Path $projectRoot "tools/VulkanStory.Shaders.Compiler/bin/$Configuration/net10.0/VulkanStory.Shaders.Compiler.dll"
     & dotnet $shaderTool --build (Join-Path $projectRoot 'shaders/native') (Join-Path $projectRoot "artifacts/runtime-shaders/$Configuration")
