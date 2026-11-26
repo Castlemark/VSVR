@@ -230,18 +230,25 @@ internal sealed partial class VrMenuPanels
             if (ArrangeWorldDialogs()) InvalidateWorldPointer();
             RecordDialogCoverage();
             if (workspace.ViewGeometry is not { } basis) return true;
-            if (workspace.Modal is { } modal) AddSurface(modal, basis);
-            else foreach (var panel in workspace.Panels) AddSurface(panel.Dialog, panel.Geometry);
+            if (workspace.Modal is { } modal && workspace.GeometryFor(modal) is { } modalPanel)
+                AddSurface(modal, modalPanel, panelDepth: false);
+            else
+            {
+                // Coincident arcs can overlap during a slide. Use the same row order as hit testing,
+                // rather than letting differences in tessellation decide which panel is on top.
+                bool panelDepth = !workspace.SharesCylinder(basis);
+                foreach (var panel in workspace.Panels) AddSurface(panel.Dialog, panel.Geometry, panelDepth);
+            }
             visuals = PrepareWorldVisuals(basis, System.Runtime.InteropServices.CollectionsMarshal.AsSpan(dialogSurfaces));
             return true;
 
-            void AddSurface(GuiDialog dialog, VrMenuPanelGeometry geometry)
+            void AddSurface(GuiDialog dialog, VrMenuPanelGeometry geometry, bool panelDepth)
             {
                 if (!capturedDialogs.TryGetValue(dialog, out int index)) return;
                 int texture = graphics.WorldDialogImage(index);
                 dialogTextures.Add(texture);
                 dialogSurfaces.Add(new(GetMesh(ref worldMesh, geometry), texture,
-                    geometry.PanelTransform * basis.TransformFrom(geometry), Premultiplied: true, PanelDepth: true));
+                    geometry.PanelTransform * basis.TransformFrom(geometry), Premultiplied: true, PanelDepth: panelDepth));
             }
         }
         catch (XrCompositionException error)

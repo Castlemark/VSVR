@@ -1,8 +1,10 @@
 using System.Diagnostics;
+using System.Numerics;
 using System.Text.Json;
 using HarmonyLib;
 using Vintagestory.API.Client;
 using Vintagestory.API.Common;
+using Vintagestory.API.Config;
 using Vintagestory.API.Datastructures;
 using Vintagestory.Client;
 using Vintagestory.Client.NoObf;
@@ -20,10 +22,14 @@ internal sealed partial class GameRenderSession
         World, Character, CharacterClose, RowPair, RowLookAside, RowTriple, RowFour, WideRowLeft, WideRowRight,
         RowClose, RowResize, ClearRow, SlideSingle, SlideOpen, SlideMoving, SlideInterrupt, SlideSettled,
         CallbackReady, CallbackOpen, SlideClear,
-        Map, MapZoom, CloseMap, PrepareInventory, Inventory,
+        Map, MapZoom, MapTab, PrepareMapProspecting, MapProspecting, RestoreMapProspecting, OpenMapPair, MapPair,
+        PrepareProspectingPair, ProspectingPair, OpenProspectingRight, OpenProspectingLeft, OpenProspectingTriple,
+        PrepareProspectingTriple, ProspectingTriple,
+        RestoreProspectingTriple, CloseMap, PrepareInventory, Inventory,
         Chest, BeforeModal, Pause, Settings, DismissModal, RestoredRow, Take,
         GesturePanel, HoldDuringReflow, InterruptedRelease, FreshPress, ClearGesturePanels,
-        MoveToInventory, Retake, Return, Restore, Closed, LeavePause, SaveAndLeave, Done
+        MoveToInventory, Retake, Return, OpenFourPanelMap, OpenFourPanelCharacter, PrepareFourPanelProspecting,
+        FourPanelProspecting, CloseFourPanelProspecting, RestoreFourPanelProspecting, Restore, Closed, LeavePause, SaveAndLeave, Done
     }
     private WorkspaceScenario workspaceStage;
     private readonly List<object> workspaceChecks = [];
@@ -45,6 +51,17 @@ internal sealed partial class GameRenderSession
     private int mapZoomFrames;
     private long mapZoomStart;
     private (float Before, float After) workspaceMapZoom;
+    private bool mapTabClicked;
+    private bool mapProspectingWasEnabled;
+    private Vector3 mapProspectingPosition;
+    private float? mapProspectingFirstX;
+    private float? mapProspectingPreviousX;
+    private (float Left, float Map, float Right) prospectingRowStart;
+    private bool prospectingRowObserved;
+    private Vector3[] fourPanelStart = [];
+    private float fourPanelInventoryTravel;
+    private bool fourPanelObserved;
+    private (bool Clicked, float Gap) mapPair;
 
     private void PrepareDialogWorkspaceScenario()
     {
@@ -66,12 +83,11 @@ internal sealed partial class GameRenderSession
                     var title = AccessTools.FieldRefAccess<GuiComposer, Dictionary<string, GuiElement>>("interactiveElements")(character)
                         .Values.OfType<GuiElementDialogTitleBar>().Single();
                     var close = AccessTools.FieldRefAccess<GuiElementDialogTitleBar, Rectangled>("closeIconRect")(title);
-                    var bounds = CharacterBounds();
-                    float metresPerPixel = 2.4f / MenuPanels.DialogWorkspace.Extent.Width;
-                    MenuPanels.QueueWorkspaceAimClickForHarness(new(
-                        (float)(title.Bounds.absX + close.X + close.Width / 2 - (bounds.Left + bounds.Right) / 2) * metresPerPixel,
-                        (float)((bounds.Top + bounds.Bottom) / 2 - title.Bounds.absY - close.Y - close.Height / 2) * metresPerPixel,
-                        -1));
+                    var panel = MenuPanels.DialogWorkspace.GeometryFor(workspaceCharacter!)!.Value;
+                    var closePoint = panel.SurfacePoint(
+                        (float)(title.Bounds.absX + close.X + close.Width / 2) / panel.Extent.Width,
+                        (float)(title.Bounds.absY + close.Y + close.Height / 2) / panel.Extent.Height);
+                    MenuPanels.QueueWorkspaceAimClickForHarness(PanelPoint(panel, closePoint));
                     break;
                 case WorkspaceScenario.RowPair:
                     OpenRowFixture(world, 0);
@@ -217,7 +233,30 @@ internal sealed partial class GameRenderSession
                 case WorkspaceScenario.Retake:
                     MenuPanels.ClickWorkspaceSlotForHarness(world, workspaceInventory!, inventorySlot);
                     break;
+                case WorkspaceScenario.OpenFourPanelMap:
+                    workspaceMap!.ToggleMap(EnumDialogType.Dialog);
+                    break;
+                case WorkspaceScenario.OpenFourPanelCharacter:
+                    Require(workspaceCharacter!.TryOpen(), "Stock Character did not open in the four-panel row.");
+                    break;
+                case WorkspaceScenario.PrepareFourPanelProspecting:
+                    if (MapProspectingEnabled()) QueueProspectingTabClick();
+                    break;
+                case WorkspaceScenario.FourPanelProspecting:
+                    fourPanelStart = FourPanelPositions();
+                    fourPanelObserved = false;
+                    QueueProspectingTabClick();
+                    break;
+                case WorkspaceScenario.CloseFourPanelProspecting:
+                    fourPanelObserved = false;
+                    QueueProspectingTabClick();
+                    break;
+                case WorkspaceScenario.RestoreFourPanelProspecting:
+                    if (MapProspectingEnabled() != mapProspectingWasEnabled) QueueProspectingTabClick();
+                    break;
                 case WorkspaceScenario.Restore:
+                    workspaceMap!.ToggleMap(EnumDialogType.Dialog);
+                    workspaceCharacter!.TryClose();
                     workspaceChest!.TryClose();
                     workspaceInventory!.TryClose();
                     fixture!.Restore();
@@ -230,8 +269,60 @@ internal sealed partial class GameRenderSession
                     workspaceMapZoom.After = map.ZoomLevel;
                     mapZoomStart = Stopwatch.GetTimestamp();
                     break;
+                case WorkspaceScenario.MapTab:
+                    mapTabClicked = ClickMapTab(world);
+                    break;
+                case WorkspaceScenario.PrepareMapProspecting:
+                    mapProspectingWasEnabled = MapProspectingEnabled();
+                    if (mapProspectingWasEnabled) QueueProspectingTabClick();
+                    break;
+                case WorkspaceScenario.MapProspecting:
+                    mapProspectingPosition = MapBodyPosition();
+                    QueueProspectingTabClick();
+                    break;
+                case WorkspaceScenario.RestoreMapProspecting:
+                    if (MapProspectingEnabled() != mapProspectingWasEnabled) QueueProspectingTabClick();
+                    break;
+                case WorkspaceScenario.OpenMapPair:
+                    workspaceMap!.ToggleMap(EnumDialogType.Dialog);
+                    Require(workspaceCharacter!.TryOpen(), "Stock Character did not reopen beside Map.");
+                    workspaceMap.ToggleMap(EnumDialogType.Dialog);
+                    break;
+                case WorkspaceScenario.MapPair:
+                    var tabs = MapTabs();
+                    var mapPanel = MenuPanels.DialogWorkspace.GeometryFor(workspaceMap!.worldMapDlg)!.Value;
+                    var characterPanel = MenuPanels.DialogWorkspace.GeometryFor(workspaceCharacter!)!.Value;
+                    float characterRight = RasterX(characterPanel, CharacterBounds().Right);
+                    mapPair = (ClickMapTab(world), RasterX(mapPanel, tabs.Bounds.absX) - characterRight);
+                    break;
+                case WorkspaceScenario.PrepareProspectingPair:
+                case WorkspaceScenario.PrepareProspectingTriple:
+                    if (MapProspectingEnabled()) QueueProspectingTabClick();
+                    break;
+                case WorkspaceScenario.ProspectingPair:
+                case WorkspaceScenario.ProspectingTriple:
+                    prospectingRowStart = ProspectingRowPositions();
+                    prospectingRowObserved = false;
+                    QueueProspectingTabClick();
+                    break;
+                case WorkspaceScenario.OpenProspectingRight:
+                    workspaceMap!.ToggleMap(EnumDialogType.Dialog);
+                    workspaceCharacter!.TryClose();
+                    OpenRowFixture(world, 0);
+                    break;
+                case WorkspaceScenario.OpenProspectingLeft:
+                    Require(workspaceCharacter!.TryOpen(), "Stock Character did not reopen for the Prospecting trio.");
+                    break;
+                case WorkspaceScenario.OpenProspectingTriple:
+                    workspaceMap!.ToggleMap(EnumDialogType.Dialog);
+                    break;
+                case WorkspaceScenario.RestoreProspectingTriple:
+                    if (MapProspectingEnabled() != mapProspectingWasEnabled) QueueProspectingTabClick();
+                    break;
                 case WorkspaceScenario.CloseMap:
                     workspaceMap!.ToggleMap(EnumDialogType.Dialog);
+                    workspaceCharacter!.TryClose();
+                    ClearRowFixtures(world);
                     break;
             }
         }
@@ -446,6 +537,46 @@ internal sealed partial class GameRenderSession
                 case WorkspaceScenario.ClearGesturePanels:
                     if (workspaceStageFrames < 4) return;
                     break;
+                case WorkspaceScenario.OpenFourPanelMap:
+                case WorkspaceScenario.OpenFourPanelCharacter:
+                    if (workspaceStageFrames < 15) return;
+                    break;
+                case WorkspaceScenario.PrepareFourPanelProspecting:
+                    if (workspaceStageFrames < 15) return;
+                    Require(!MapProspectingEnabled(), "Prospecting must be disabled before the four-panel test.");
+                    break;
+                case WorkspaceScenario.FourPanelProspecting:
+                case WorkspaceScenario.CloseFourPanelProspecting:
+                    bool expanding = workspaceStage == WorkspaceScenario.FourPanelProspecting;
+                    if (workspaceStageFrames == 1 && MapProspectingEnabled() != expanding) return;
+                    Require(MapProspectingEnabled() == expanding, "Prospecting did not toggle in the four-panel row.");
+                    var fourPositions = FourPanelPositions();
+                    for (int i = 0; i < 3; i++)
+                        Require(Vector3.Distance(fourPositions[i], fourPanelStart[i]) < .002f,
+                            $"Panel {i} moved during four-panel Prospecting reflow: {fourPositions[i] - fourPanelStart[i]}.");
+                    var inventoryDelta = fourPositions[3] - fourPanelStart[3];
+                    float expectedStart = expanding ? 0 : fourPanelInventoryTravel;
+                    if (!fourPanelObserved)
+                        Require(Math.Abs(inventoryDelta.X - expectedStart) < .002f, "Inventory jumped at the start of the slide.");
+                    fourPanelObserved = true;
+                    if (workspaceStageFrames < 15) return;
+                    Require(expanding ? inventoryDelta.X > .02f : inventoryDelta.Length() < .002f,
+                        $"Inventory did not slide to the expected position: {inventoryDelta}.");
+                    if (expanding) fourPanelInventoryTravel = inventoryDelta.X;
+                    var dialogRow = MenuPanels.DialogWorkspace.Panels;
+                    float characterEdge = RasterX(dialogRow[1].Geometry, dialogRow[1].Bounds.Right);
+                    float mapEdge = RasterX(dialogRow[2].Geometry, dialogRow[2].Bounds.Left);
+                    float outerGap = RasterX(dialogRow[3].Geometry, dialogRow[3].Bounds.Left) -
+                        RasterX(dialogRow[2].Geometry, dialogRow[2].Bounds.Right);
+                    Require(Math.Abs(mapEdge - characterEdge - .05f) < .002f &&
+                        Math.Abs((mapEdge + characterEdge) / 2) < .002f && Math.Abs(outerGap - .05f) < .002f,
+                        "The settled four-panel row did not preserve the centered gap and Inventory spacing.");
+                    detail = new { inventoryX = inventoryDelta.X, centerGap = mapEdge - characterEdge, outerGap };
+                    break;
+                case WorkspaceScenario.RestoreFourPanelProspecting:
+                    if (workspaceStageFrames < 4) return;
+                    Require(MapProspectingEnabled() == mapProspectingWasEnabled, "Prospecting tab state was not restored.");
+                    break;
                 case WorkspaceScenario.Restore:
                     if (HeadlessGameBindings.CurrentRunningClient()!.player.WorldData.CurrentGameMode != originalGameMode)
                         return;
@@ -468,6 +599,71 @@ internal sealed partial class GameRenderSession
                         before = workspaceMapZoom.Before, afterInput = workspaceMapZoom.After,
                         afterRender = renderedMap.ZoomLevel, renderedFrames = mapZoomFrames
                     };
+                    break;
+                case WorkspaceScenario.MapTab:
+                    detail = new { clicked = mapTabClicked };
+                    break;
+                case WorkspaceScenario.PrepareMapProspecting:
+                    if (workspaceStageFrames < 15) return;
+                    Require(!MapProspectingEnabled(), "Prospecting must be disabled before the click.");
+                    break;
+                case WorkspaceScenario.MapProspecting:
+                    if (workspaceStageFrames == 1 && !MapProspectingEnabled()) return;
+                    Require(MapProspectingEnabled(), "The stock Prospecting tab did not show its submenu.");
+                    float travelX = MapBodyPosition().X - mapProspectingPosition.X;
+                    mapProspectingFirstX ??= travelX;
+                    Require(mapProspectingPreviousX is not { } previous || travelX <= previous + .002f,
+                        "The lone Map reversed direction during the Prospecting slide.");
+                    mapProspectingPreviousX = travelX;
+                    if (workspaceStageFrames < 15) return;
+                    Require(Math.Abs(mapProspectingFirstX.Value) < .002f && travelX < -.02f,
+                        $"Expected the lone Map to slide left without jumping; first={mapProspectingFirstX:F3} m, settled={travelX:F3} m.");
+                    detail = new { first = mapProspectingFirstX, settled = travelX };
+                    break;
+                case WorkspaceScenario.RestoreMapProspecting:
+                    if (workspaceStageFrames < 4) return;
+                    Require(MapProspectingEnabled() == mapProspectingWasEnabled, "Prospecting tab state was not restored.");
+                    break;
+                case WorkspaceScenario.OpenMapPair:
+                    if (workspaceStageFrames < 15) return;
+                    RequireCaptured(workspaceCharacter!);
+                    RequireCaptured(workspaceMap!.worldMapDlg);
+                    break;
+                case WorkspaceScenario.MapPair:
+                    Require(mapTabClicked && mapPair.Clicked && mapPair.Gap >= .045f,
+                        $"Stock Map tab: alone clicked={mapTabClicked}; beside Character clicked={mapPair.Clicked}, " +
+                        $"tab bounds gap={mapPair.Gap:F3} m (expected at least 0.045 m).");
+                    detail = new { clicked = mapPair.Clicked, gap = mapPair.Gap };
+                    break;
+                case WorkspaceScenario.OpenProspectingTriple:
+                    if (workspaceStageFrames < 15) return;
+                    RequireCaptured(rowFixtures[0]);
+                    break;
+                case WorkspaceScenario.PrepareProspectingPair:
+                case WorkspaceScenario.PrepareProspectingTriple:
+                    if (workspaceStageFrames < 15) return;
+                    Require(!MapProspectingEnabled(), "Prospecting must be disabled before the row test.");
+                    break;
+                case WorkspaceScenario.ProspectingPair:
+                case WorkspaceScenario.ProspectingTriple:
+                    if (workspaceStageFrames == 1 && !MapProspectingEnabled()) return;
+                    Require(MapProspectingEnabled(), "The stock Prospecting submenu did not open.");
+                    var positions = ProspectingRowPositions();
+                    var start = prospectingRowStart;
+                    var (left, middle, right) = (positions.Left - start.Left, positions.Map - start.Map, positions.Right - start.Right);
+                    if (!prospectingRowObserved || workspaceStage == WorkspaceScenario.ProspectingPair)
+                        Require(Math.Abs(left) < .002f && Math.Abs(middle) < .002f && Math.Abs(right) < .002f,
+                            $"Unexpected horizontal jump: left={left:F3} m, Map={middle:F3} m, right={right:F3} m.");
+                    prospectingRowObserved = true;
+                    if (workspaceStageFrames < 15) return;
+                    if (workspaceStage == WorkspaceScenario.ProspectingTriple)
+                        Require(left < -.02f && middle < -.02f && right > .02f,
+                            $"Expected left and Map to slide left and the right panel right: {left:F3}, {middle:F3}, {right:F3} m.");
+                    detail = new { left, middle, right };
+                    break;
+                case WorkspaceScenario.RestoreProspectingTriple:
+                    if (workspaceStageFrames < 4) return;
+                    Require(MapProspectingEnabled() == mapProspectingWasEnabled, "Prospecting tab state was not restored.");
                     break;
                 case WorkspaceScenario.CloseMap:
                 case WorkspaceScenario.Closed:
@@ -592,13 +788,22 @@ internal sealed partial class GameRenderSession
             var (w, h) = Device.OpenXr.EyeExtent(eye);
             Require(pixels.Left > 0 && pixels.Right < w - 2 && pixels.Top > 0 && pixels.Bottom < h - 2 &&
                 pixels.Left < pixels.Right && pixels.Top < pixels.Bottom, $"Character missing or clipped in eye {eye}: {pixels}.");
-            // Convert image pixels back into metres on a plane one metre ahead.
+            // Recover arc width and height independently from the eye readback.
             double l = Math.Tan(view.AngleLeft), r = Math.Tan(view.AngleRight);
             double b = Math.Tan(view.AngleDown), t = Math.Tan(view.AngleUp);
-            double cx = view.Position.X + l + (r - l) * (pixels.Left + pixels.Right) / (2 * w);
-            double cy = view.Position.Y + b + (t - b) * (pixels.Top + pixels.Bottom) / (2 * h);
-            double drawnWidth = (r - l) * (pixels.Right - pixels.Left) / w;
-            double drawnHeight = (t - b) * (pixels.Bottom - pixels.Top) / h;
+            (double Arc, double Depth) Edge(int pixel)
+            {
+                var ray = new Vector3((float)(l + (r - l) * pixel / w), 0, -1);
+                double depth = UnitCylinderDistance(view.Position, ray);
+                return (Math.Atan2(view.Position.X + ray.X * depth, depth - view.Position.Z), depth);
+            }
+            var left = Edge(pixels.Left);
+            var right = Edge(pixels.Right);
+            double depth = Math.Min(left.Depth, right.Depth);
+            double cx = (left.Arc + right.Arc) / 2;
+            double cy = view.Position.Y + (b + (t - b) * (pixels.Top + pixels.Bottom) / (2 * h)) * depth;
+            double drawnWidth = right.Arc - left.Arc;
+            double drawnHeight = (t - b) * (pixels.Bottom - pixels.Top) / h * depth;
             // Allow GUI shadows and inset translucent artwork around the authored bounds.
             Require(Math.Abs(cx) < .04 && Math.Abs(cy) < .04 &&
                 Math.Abs(drawnWidth - width) < .065 && Math.Abs(drawnHeight - height) < .065,
@@ -612,7 +817,7 @@ internal sealed partial class GameRenderSession
     private (double Left, double Top, double Right, double Bottom) CharacterBounds()
     {
         var sections = workspaceCharacter!.Composers.Values.Where(section => section is { Composed: true, Enabled: true })
-            .Select(section => section.Bounds).ToArray();
+            .Select(section => section.Bounds).Append(CharacterComposer().GetElement("tabs").Bounds).ToArray();
         return (sections.Min(b => b.absX), sections.Min(b => b.absY),
             sections.Max(b => b.absX + b.OuterWidth), sections.Max(b => b.absY + b.OuterHeight));
     }
@@ -640,6 +845,95 @@ internal sealed partial class GameRenderSession
     private void RequireCaptured(GuiDialog dialog) =>
         Require(dialog.IsOpened() && MenuPanels.HasWorldPanel && MenuPanels.IsWorldDialog(dialog),
             "Stock dialog not captured: " + dialog.GetType().Name);
+
+    private GuiElement MapTabs() => workspaceMap!.worldMapDlg.SingleComposer.GetElement("verticalTabs");
+
+    private GuiComposer ProspectingComposer() => workspaceMap!.worldMapDlg.Composers["worldmap-layer-prospecting"]
+        ?? throw new InvalidOperationException("The stock Prospecting submenu is missing.");
+
+    private bool MapProspectingEnabled() => ProspectingComposer().Enabled;
+
+    private Vector3 MapBodyPosition() => MapBoundsPosition(MapElement().Bounds);
+
+    private Vector3[] FourPanelPositions()
+    {
+        var panels = MenuPanels.DialogWorkspace.Panels;
+        GuiDialog[] expected = [workspaceChest!, workspaceCharacter!, workspaceMap!.worldMapDlg, workspaceInventory!];
+        Require(panels.Select(panel => panel.Dialog).SequenceEqual(expected),
+            "Expected Chest | Character | Map | Inventory; got " +
+            string.Join(", ", panels.Select(panel => panel.Dialog.GetType().Name)));
+        return panels.Select(panel => new Vector3(RasterX(panel.Geometry, panel.Geometry.Extent.Width / 2.0),
+            panel.Geometry.Offset.Y, 0)).ToArray();
+    }
+
+    private (float Left, float Map, float Right) ProspectingRowPositions()
+    {
+        var workspace = MenuPanels.DialogWorkspace;
+        var map = workspaceMap!.worldMapDlg;
+        var ordered = workspace.Panels;
+        Require(ordered.Count == (rowFixtures.Count == 0 ? 2 : 3) &&
+            ReferenceEquals(ordered[0].Dialog, workspaceCharacter) && ReferenceEquals(ordered[1].Dialog, map),
+            "Expected Character to the left of Map in the Prospecting row; got " +
+            string.Join(", ", ordered.Select(panel => panel.Dialog.GetType().Name)));
+        float Arc(GuiDialog dialog)
+        {
+            var geometry = workspace.GeometryFor(dialog)!.Value;
+            return RasterX(geometry, geometry.Extent.Width / 2.0);
+        }
+        return (Arc(workspaceCharacter!), MapBodyPosition().X, rowFixtures.Count == 0 ? 0 : Arc(rowFixtures[0]));
+    }
+
+    private Vector3 MapBoundsPosition(ElementBounds bounds)
+    {
+        var panel = MenuPanels.DialogWorkspace.GeometryFor(workspaceMap!.worldMapDlg)!.Value;
+        float arc = RasterX(panel, bounds.absX + bounds.InnerWidth / 2);
+        float y = panel.SurfacePoint(.5f, (float)((bounds.absY + bounds.InnerHeight / 2) / panel.Extent.Height)).Y;
+        return new(arc, panel.Offset.Y + y, 0);
+    }
+
+    private void QueueProspectingTabClick()
+    {
+        var dialog = workspaceMap!.worldMapDlg;
+        var names = AccessTools.Field(typeof(GuiDialogWorldMap), "tabnames").GetValue(dialog);
+        Require(names is IEnumerable<string>, "The stock Map tab names are unavailable.");
+        int index = ((IEnumerable<string>)names!).ToList().IndexOf("prospecting");
+        Require(index >= 0, "The stock Prospecting tab is missing.");
+        var bounds = MapTabs().Bounds;
+        float scale = RuntimeEnv.GUIScale;
+        var panel = MenuPanels.DialogWorkspace.GeometryFor(dialog)!.Value;
+        var point = panel.SurfacePoint(
+            (float)((bounds.absX + bounds.InnerWidth - 16 * scale) / panel.Extent.Width),
+            (float)((bounds.absY + (10 + 30 * index) * scale) / panel.Extent.Height));
+        MenuPanels.QueueWorkspaceAimClickForHarness(PanelPoint(panel, point));
+    }
+
+    private static Vector3 PanelPoint(VrMenuPanelGeometry panel, Vector3 surfacePoint) =>
+        panel.Anchor.Position + Vector3.Transform(surfacePoint + panel.Offset, panel.Anchor.Heading);
+
+    private float RasterX(VrMenuPanelGeometry panel, double x)
+    {
+        var basis = MenuPanels.DialogWorkspace.ViewGeometry!.Value;
+        var point = basis.ToLocal(PanelPoint(panel, panel.SurfacePoint((float)(x / panel.Extent.Width), .5f)));
+        return MathF.Atan2(point.X, -point.Z);
+    }
+
+    private bool ClickMapTab(ClientMain world)
+    {
+        var tabs = MapTabs().Bounds;
+        // The labels of the stock left-side tabs start at the Map edge.
+        Vector2 point = new((float)(tabs.absX + tabs.InnerWidth - 16 * RuntimeEnv.GUIScale),
+            (float)(tabs.absY + 10 * RuntimeEnv.GUIScale));
+        var layers = workspaceMap!.MapLayers;
+        var before = layers.Select(layer => layer.Active).ToArray();
+        MenuPanels.ClickWorkspacePointForHarness(world, workspaceMap.worldMapDlg, point);
+        bool changed = !layers.Select(layer => layer.Active).SequenceEqual(before);
+        if (changed)
+        {
+            MenuPanels.ClickWorkspacePointForHarness(world, workspaceMap.worldMapDlg, point);
+            Require(layers.Select(layer => layer.Active).SequenceEqual(before), "Map tab did not restore its original layers.");
+        }
+        return changed;
+    }
 
     private GuiElementMap MapElement() => workspaceMap!.worldMapDlg.SingleComposer.GetElement("mapElem") as GuiElementMap
         ?? throw new InvalidOperationException("Stock map element is absent.");

@@ -24,12 +24,13 @@ internal sealed partial class VrMenuPanels
     internal TextureCaptureData CaptureCenteredModalReferenceForHarness(int eye, GuiDialog dialog, float cx, float cy)
     {
         var extent = workspace.Extent;
-        var geometry = new VrMenuPanelLayout(VrMenuPanelShape.Flat, 2.4f, 1, VrMenuPanelAnchor.OnOpen)
+        var geometry = new VrMenuPanelLayout(VrMenuPanelShape.Cylinder, 2.4f, 1, VrMenuPanelAnchor.OnOpen, Radius: 1)
             .Place((Vector3.Zero, Quaternion.Identity), extent);
         var center = geometry.SurfacePoint(cx / extent.Width, cy / extent.Height);
+        float yaw = (cx / extent.Width - .5f) * 2.4f;
         var surface = new VulkanDevice.MenuSurface(GetMesh(ref worldMesh, geometry), CapturedDialogTexture(dialog),
-            Matrix4x4.CreateTranslation(geometry.Offset - new Vector3(center.X, center.Y, 0)),
-            Premultiplied: true, PanelDepth: true);
+            Matrix4x4.CreateTranslation(0, -center.Y, 0) * Matrix4x4.CreateRotationY(yaw),
+            Premultiplied: true);
         Device.SelectOpenXrCompositionScratch(eye);
         try
         {
@@ -154,10 +155,12 @@ internal sealed partial class VrMenuPanels
     }
 
     internal void ClickWorkspaceSlotForHarness(ClientMain world, GuiDialog dialog, ControllerSlotTarget slot)
+        => ClickWorkspacePointForHarness(world, dialog, new(slot.Center.X, slot.Center.Y));
+
+    internal void ClickWorkspacePointForHarness(ClientMain world, GuiDialog dialog, Vector2 point)
     {
         if (!DialogWorkspaceHarness.Enabled || workspace.GeometryFor(dialog) is not { } panel)
             throw new InvalidOperationException("The Dialog Workspace is not ready for simulated input.");
-        Vector2 point = new(slot.Center.X, slot.Center.Y);
         Sample(world, panel, point, 0, 0);
         Sample(world, panel, point, 1, 0);
         Sample(world, panel, point, 0, 0);
@@ -197,7 +200,10 @@ internal sealed partial class VrMenuPanels
     {
         Vector3 surface = Vector3.Transform(
             panel.SurfacePoint(pixel.X / panel.Extent.Width, pixel.Y / panel.Extent.Height), panel.PanelTransform);
-        return (panel.Anchor.Position + Vector3.Transform(surface + Vector3.UnitZ, panel.Anchor.Heading), panel.Anchor.Heading);
+        var inward = panel.InwardNormal(surface);
+        var direction = Vector3.Transform(-inward, panel.Anchor.Heading);
+        return (panel.Anchor.Position + Vector3.Transform(surface + inward * .5f, panel.Anchor.Heading),
+            Quaternion.CreateFromRotationMatrix(Matrix4x4.CreateWorld(Vector3.Zero, direction, Vector3.UnitY)));
     }
 
     private GameInputBridge.MenuRay UpdateSample(GuiManager manager, VrMenuPanelGeometry panel,

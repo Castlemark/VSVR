@@ -22,7 +22,7 @@ internal static class MenuGuiPointer
 
     internal static bool AllowComposerWheel(GuiComposer composer, MouseWheelEventArgs args) =>
         !ReferenceEquals(worldWheel, args) || (sample is { } point &&
-            composer is { Composed: true, Enabled: true } && composer.Bounds.PointInside(point.X, point.Y));
+            VrDialogWorkspace.SectionContains(composer, point.X, point.Y));
 
     internal static void WheelFallback(GuiElement element, ICoreClientAPI api, MouseWheelEventArgs args)
     {

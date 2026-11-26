@@ -45,18 +45,22 @@ public sealed class VrDialogWorkspaceTests
         workspace.Capture(dialog, left, right, Quaternion.Identity);
         var panel = workspace.Geometry!.Value;
         var (width, height) = panel.Extent;
-        var center = panel.Hit(Vector3.Zero, -Vector3.UnitZ)!.Value;
+        var basis = workspace.ViewGeometry!.Value;
+        var center = workspace.HitPanel(dialog, Vector3.Zero, -Vector3.UnitZ)!.Value;
 
         Assert.Equal(350, center.Uv.X * width, 3);
         Assert.Equal(250, center.Uv.Y * height, 3);
         Assert.Equal(new Vector3(0, 1.5f, 0), panel.Anchor.Position);
-        Assert.True(Quaternion.Dot(heading, panel.Anchor.Heading) > .99999f);
+        Assert.True(Quaternion.Dot(heading, basis.Anchor.Heading) > .99999f);
         Assert.Equal(-1, center.Position.Z, 5);
         Assert.Equal(0, center.Position.Y, 5);
 
         var first = panel.SurfacePoint(200.5f / width, 200.5f / height) + panel.Offset;
         var second = panel.SurfacePoint(500.5f / width, 300.5f / height) + panel.Offset;
-        Assert.Equal(300 * 2.4f / width, second.X - first.X, 5);
+        Assert.Equal(1, new Vector2(first.X, first.Z).Length(), 5);
+        Assert.Equal(1, new Vector2(second.X, second.Z).Length(), 5);
+        Assert.Equal(300 * 2.4f / width,
+            MathF.Atan2(second.X, -second.Z) - MathF.Atan2(first.X, -first.Z), 5);
         Assert.Equal(-100 * 2.4f / width, second.Y - first.Y, 5);
         Assert.Equal((200, 200), MenuGuiPoint(panel.Hit(Vector3.Zero, first)!.Value.Uv));
         Assert.Equal((500, 300), MenuGuiPoint(panel.Hit(Vector3.Zero, second)!.Value.Uv));
@@ -102,8 +106,11 @@ public sealed class VrDialogWorkspaceTests
         float Center(GuiDialog dialog)
         {
             var geometry = workspace.GeometryFor(dialog)!.Value;
-            return (geometry.SurfacePoint(100f / geometry.Extent.Width, 100f / geometry.Extent.Height) +
-                geometry.Offset).X;
+            var point = Vector3.Transform(
+                geometry.SurfacePoint(100f / geometry.Extent.Width, 100f / geometry.Extent.Height) + geometry.Offset,
+                geometry.Anchor.Heading);
+            Assert.Equal(1, new Vector2(point.X, point.Z).Length(), 5);
+            return MathF.Atan2(point.X, -point.Z);
         }
     }
 
@@ -127,9 +134,9 @@ public sealed class VrDialogWorkspaceTests
         var workspace = new VrDialogWorkspace();
         var survivor = PanelDialog();
         var opened = PanelDialog();
-        OpenXrEyeView eye = new() { Orientation = Quaternion.Identity };
+        OpenXrEyeView eye = new() { Position = new(0, 0, .1f), Orientation = Quaternion.Identity };
         workspace.Capture(survivor, eye, eye, Quaternion.Identity);
-        eye = eye with { Orientation = Quaternion.CreateFromAxisAngle(Vector3.UnitY, -.12f) };
+        eye = eye with { Position = Vector3.Zero, Orientation = Quaternion.CreateFromAxisAngle(Vector3.UnitY, -.12f) };
         workspace.Capture(opened, eye, eye, Quaternion.Identity);
 
         var basis = workspace.ViewGeometry!.Value;
@@ -230,12 +237,12 @@ public sealed class VrDialogWorkspaceTests
         Assert.Null(workspace.GeometryFor(chest));
         Assert.Same(pause, workspace.Hit(Vector3.Zero, -Vector3.UnitZ, pause)!.Value.Dialog);
         Assert.Null(workspace.Hit(Vector3.Zero, new Vector3(.2f, 0, -1), pause));
-        var modalAnchor = workspace.Geometry!.Value.Anchor;
+        var modalAnchor = workspace.ViewGeometry!.Value.Anchor;
         Assert.Equal(turned.Orientation, modalAnchor.Heading);
 
         Compose(pause, 480, 360);
         workspace.Arrange(forward, forward, Quaternion.Identity);
-        Assert.Equal(modalAnchor, workspace.Geometry!.Value.Anchor);
+        Assert.Equal(modalAnchor, workspace.ViewGeometry!.Value.Anchor);
         Assert.Same(pause, workspace.Hit(Vector3.Zero, -Vector3.UnitZ, pause)!.Value.Dialog);
 
         workspace.Close(pause);

@@ -89,7 +89,7 @@ internal sealed partial class GameRenderSession
         {
             // Read the overlap just below the pointer marker along the rear
             // button's ray, using each eye's own calibration.
-            Vector2 point = SlideEyePixel(eye, new Vector3(-.029f, .053f, -1.037f) / 1.037f);
+            Vector2 point = SlideEyePixel(eye, CylinderPoint(MathF.Atan2(-.029f, 1.037f), .053f / 1.037f));
             int i = 4 * ((int)point.Y * after.Width + (int)point.X);
             slideOverlapColor[eye] = result[i] > 225 && result[i + 1] < 30 && result[i + 2] < 30 ? 1 : 0;
         }
@@ -136,8 +136,7 @@ internal sealed partial class GameRenderSession
             Require(red.Right > red.Left && green.Right > green.Left, $"Slide artwork missing in eye {eye}.");
             double x = (red.Right + red.Left) / 2.0;
             float start = SlideEyePixel(eye, new(0, 0, -1)).X;
-            float destination = SlideEyePixel(eye,
-                Vector3.Transform(new(.15f, 0, -1), Quaternion.CreateFromAxisAngle(Vector3.UnitY, -RowYaw))).X;
+            float destination = SlideEyePixel(eye, CylinderPoint(.15f + RowYaw, 0)).X;
             if (opened)
                 Require(Math.Abs(x - start) < 14 && slideOverlapColor[eye] == 1,
                     $"Slide moved before its first sample or drew the rear panel on top in eye {eye}.");
@@ -149,9 +148,7 @@ internal sealed partial class GameRenderSession
                 var blue = rowPixels[eye, 2];
                 // The new center panel can cover the survivor's right edge.
                 // Compare the unobscured left edge across the interruption instead.
-                float newRight = SlideEyePixel(eye,
-                    Vector3.Transform(new(175 * 2.4f / 1920 / 2, 0, -1),
-                        Quaternion.CreateFromAxisAngle(Vector3.UnitY, -RowYaw))).X;
+                float newRight = SlideEyePixel(eye, CylinderPoint(RowYaw + 175 * 2.4f / 1920 / 2, 0)).X;
                 Require(Math.Abs(red.Left - previousSlideLeft[eye]) < 4 && blue.Right > blue.Left &&
                     Math.Abs(blue.Right - newRight) < 14,
                     $"Interrupted slide snapped or misplaced the new panel in eye {eye}: " +
@@ -162,6 +159,16 @@ internal sealed partial class GameRenderSession
         }
         return new { eyes = results, frontClicks = rowFixtures[0].Clicks, rearClicks = rowFixtures[1].Clicks,
             frontHovered = rowFixtures[0].HoveredButton };
+    }
+
+    private static Vector3 CylinderPoint(float arc, float height) => new(MathF.Sin(arc), height, -MathF.Cos(arc));
+
+    private static double UnitCylinderDistance(Vector3 origin, Vector3 ray)
+    {
+        double a = ray.X * ray.X + ray.Z * ray.Z;
+        double b = origin.X * ray.X + origin.Z * ray.Z;
+        double c = origin.X * origin.X + origin.Z * origin.Z - 1;
+        return (-b + Math.Sqrt(b * b - a * c)) / a;
     }
 
     private object VerifyRowEyes(int[] order, float anchorYaw = 0, bool resized = false, bool wideEnd = false)
@@ -179,7 +186,6 @@ internal sealed partial class GameRenderSession
             Vector3 eyeOrigin = Vector3.Transform(view.Position, toRow);
             Vector3 Direction(int pixel) => Vector3.Transform(new Vector3((float)(l + (r - l) * pixel / w), 0, -1),
                 Quaternion.Concatenate(view.Orientation, toRow));
-            double Distance(Vector3 direction) => (-1 - eyeOrigin.Z) / direction.Z;
             double Y(int pixel, double distance) => eyeOrigin.Y + (b + (t - b) * pixel / h) * distance;
             var edges = order.Select(panel =>
             {
@@ -191,9 +197,11 @@ internal sealed partial class GameRenderSession
                 if (wideEnd) width = 700;
                 var leftRay = Direction(p.Left);
                 var rightRay = Direction(p.Right);
-                double left = eyeOrigin.X + leftRay.X * Distance(leftRay);
-                double right = eyeOrigin.X + rightRay.X * Distance(rightRay);
-                double nearEdge = Math.Min(Distance(leftRay), Distance(rightRay));
+                double leftDepth = UnitCylinderDistance(eyeOrigin, leftRay);
+                double rightDepth = UnitCylinderDistance(eyeOrigin, rightRay);
+                double left = Math.Atan2(eyeOrigin.X + leftRay.X * leftDepth, -eyeOrigin.Z - leftRay.Z * leftDepth);
+                double right = Math.Atan2(eyeOrigin.X + rightRay.X * rightDepth, -eyeOrigin.Z - rightRay.Z * rightDepth);
+                double nearEdge = Math.Min(leftDepth, rightDepth);
                 double top = Y(p.Bottom, nearEdge), bottom = Y(p.Top, nearEdge);
                 Require(Math.Abs(right - left - width * scale) < tolerance &&
                     Math.Abs(top - bottom - height * scale) < tolerance && Math.Abs((top + bottom) / 2) < tolerance,
