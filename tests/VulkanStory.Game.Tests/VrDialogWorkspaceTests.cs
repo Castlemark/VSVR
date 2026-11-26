@@ -136,6 +136,42 @@ public sealed class VrDialogWorkspaceTests
         Vector3 direction = basis.ToLocal(new(-.1f, 0, -1)) - basis.ToLocal(Vector3.Zero);
         Assert.Same(survivor, workspace.Hit(Vector3.Zero, direction, null)?.Dialog);
         Assert.Same(opened, workspace.Hit(Vector3.Zero, direction, opened)?.Dialog);
+        workspace.ProbeCoverage = (dialog, _, _) => ReferenceEquals(dialog, survivor) ? false : true;
+        Assert.Same(opened, workspace.Hit(Vector3.Zero, direction, null)?.Dialog);
+        workspace.ProbeCoverage = (dialog, _, _) => ReferenceEquals(dialog, survivor) ? null : true;
+        Assert.Same(survivor, workspace.Hit(Vector3.Zero, direction, null)?.Dialog);
+        workspace.ProbeCoverage = (_, _, _) => false;
+        Assert.Null(workspace.Hit(Vector3.Zero, direction, null));
+    }
+
+    [Fact]
+    public void ReferenceSpaceChangeUnderModalPreservesWorldPoseAndPausedSlide()
+    {
+        var workspace = new VrDialogWorkspace();
+        var survivor = PanelDialog();
+        var modal = new FixtureDialog(EnumDialogType.Dialog, modal: true);
+        modal.Composers["page"] = PanelDialog().Composers["panel"];
+        OpenXrEyeView eye = new() { Position = new(1, 2, 3), Orientation = Quaternion.Identity };
+        workspace.Capture(survivor, eye, eye, Quaternion.Identity);
+        workspace.Capture(PanelDialog(), eye, eye, Quaternion.Identity);
+        workspace.Arrange(eye, eye, Quaternion.Identity, .05f);
+        var before = workspace.GeometryFor(survivor)!.Value;
+        workspace.SetModal(modal);
+        workspace.Arrange(eye, eye, Quaternion.Identity);
+        var rotation = Quaternion.CreateFromYawPitchRoll(.4f, .1f, 0);
+        var translation = new Vector3(.3f, .2f, -.8f);
+        var turned = eye with { Position = new(-6, 2, 1),
+            Orientation = Quaternion.CreateFromAxisAngle(Vector3.UnitY, 1) };
+        workspace.Arrange(turned, turned, rotation, .15f, translation);
+        workspace.Close(modal);
+        workspace.Arrange(turned, turned, rotation, translation: translation);
+        var after = workspace.GeometryFor(survivor)!.Value;
+        Assert.InRange(Vector3.Distance(WorldPoint(before), Vector3.Transform(WorldPoint(after), rotation) + translation), 0, .00001f);
+        workspace.Arrange(turned, turned, rotation, .1f, translation);
+        Assert.InRange(Vector3.Distance(WorldPoint(after), WorldPoint(workspace.GeometryFor(survivor)!.Value)), .09f, .11f);
+
+        static Vector3 WorldPoint(VrMenuPanelGeometry panel) =>
+            panel.Anchor.Position + Vector3.Transform(panel.SurfacePoint(.5f, .5f) + panel.Offset, panel.Anchor.Heading);
     }
 
     [Fact]

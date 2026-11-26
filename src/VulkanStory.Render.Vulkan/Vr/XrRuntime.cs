@@ -59,6 +59,7 @@ internal abstract unsafe class XrRuntime : IDisposable
         callTimings[(int)call].Accumulate(1, ticks, ticks);
     }
     internal Quaternion LocalToAnchorRotation { get; private protected set; } = Quaternion.Identity;
+    internal Vector3 LocalToAnchorTranslation { get; private protected set; }
     internal bool Running { get; private protected set; }
     internal bool ShouldRender { get; private protected set; }
     internal bool WorldSubmittedThisFrame { get; private protected set; }

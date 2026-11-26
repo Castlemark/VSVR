@@ -29,6 +29,7 @@ internal sealed partial class VrMenuPanels : IDisposable
         controllerVisuals = new(device, message => logger.Warning(message));
         this.catalog = catalog;
         composer = new(message => logger.Error(message), device);
+        workspace.ProbeCoverage = ProbeDialogCoverage;
     }
 
     internal void EndPointer(bool enteringGameplay)

@@ -2,7 +2,9 @@ using System.Numerics;
 using Vintagestory.API.Client;
 using Vintagestory.Client;
 using Vintagestory.Client.NoObf;
+using VulkanStory.Contracts;
 using VulkanStory.Game.Input;
+using VulkanStory.Render.Vulkan;
 
 namespace VulkanStory.Game;
 
@@ -11,12 +13,32 @@ internal sealed partial class VrMenuPanels
     private Vector2? workspaceHarnessClick;
     private Vector3? workspaceHarnessAim;
     private int workspaceHarnessClickStep;
-    private (GuiDialog Dialog, GuiElement Control, float Trigger)? workspaceHarnessControlSample;
+    private (GuiDialog Dialog, GuiElement Control, float[] Triggers)? workspaceHarnessControlSample;
     private (GuiDialog Dialog, Vector2 Point, float Trigger)? workspaceHarnessSlotSample;
     private (Vector3 Direction, float[] Triggers)? workspaceHarnessRaySamples;
+    private (VrMenuPanelGeometry Panel, Vector2 Point)? workspaceHarnessHiddenSlot;
 
     internal bool IsWorldDialog(GuiDialog dialog) => capturedDialogs.ContainsKey(dialog);
     internal int WorkspaceCaptureCountForHarness => capturedDialogs.Count;
+
+    internal TextureCaptureData CaptureCenteredModalReferenceForHarness(int eye, GuiDialog dialog, float cx, float cy)
+    {
+        var extent = workspace.Extent;
+        var geometry = new VrMenuPanelLayout(VrMenuPanelShape.Flat, 2.4f, 1, VrMenuPanelAnchor.OnOpen)
+            .Place((Vector3.Zero, Quaternion.Identity), extent);
+        var center = geometry.SurfacePoint(cx / extent.Width, cy / extent.Height);
+        var surface = new VulkanDevice.MenuSurface(GetMesh(ref worldMesh, geometry), CapturedDialogTexture(dialog),
+            Matrix4x4.CreateTranslation(geometry.Offset - new Vector3(center.X, center.Y, 0)),
+            Premultiplied: true, PanelDepth: true);
+        Device.SelectOpenXrCompositionScratch(eye);
+        try
+        {
+            Device.DrawMenuProjection(eye, [surface], Vector4.Zero, geometry.Anchor);
+            return Device.ReadTextureForParity(Device.DefaultColorTextureId)
+                ?? throw new InvalidOperationException("Missing centered reference eye.");
+        }
+        finally { Device.SelectOpenXrCompositionScratch(null); }
+    }
 
     internal void QueueWorkspaceClickForHarness(GuiElement control)
     {
@@ -39,6 +61,15 @@ internal sealed partial class VrMenuPanels
 
     private bool TrySampleWorkspaceClickForHarness(GuiManager manager, VrMenuPanelGeometry panel)
     {
+        if (workspaceHarnessHiddenSlot is { } hidden)
+        {
+            workspaceHarnessHiddenSlot = null;
+            var pose = PixelAim(hidden.Panel, hidden.Point);
+            foreach (float sample in new[] { 0f, 1f, 0f })
+                if (UpdateSample(manager, panel, pose, sample, 0).Dialog != null)
+                    throw new InvalidOperationException("The hidden chest sample did not miss the active panel.");
+            return true;
+        }
         if (workspaceHarnessSlotSample is { } slot)
         {
             workspaceHarnessSlotSample = null;
@@ -56,7 +87,9 @@ internal sealed partial class VrMenuPanels
         if (workspaceHarnessControlSample is { } held)
         {
             workspaceHarnessControlSample = null;
-            Sample(manager, workspace.GeometryFor(held.Dialog)!.Value, ControlCenter(held.Control), held.Trigger, 0);
+            var geometry = workspace.GeometryFor(held.Dialog)!.Value;
+            foreach (float value in held.Triggers)
+                menuRay = Sample(manager, geometry, ControlCenter(held.Control), value, 0);
             return true;
         }
 
@@ -77,11 +110,11 @@ internal sealed partial class VrMenuPanels
         return true;
     }
 
-    internal void QueueWorkspaceControlSampleForHarness(GuiDialog dialog, GuiElement control, float trigger)
+    internal void QueueWorkspaceControlSampleForHarness(GuiDialog dialog, GuiElement control, params float[] triggers)
     {
         if (!DialogWorkspaceHarness.Enabled || workspaceHarnessControlSample != null)
             throw new InvalidOperationException("The Dialog Workspace is not ready for a simulated control sample.");
-        workspaceHarnessControlSample = (dialog, control, trigger);
+        workspaceHarnessControlSample = (dialog, control, triggers);
     }
 
     internal void QueueWorkspaceRaySamplesForHarness(Vector3 direction, params float[] triggers)
@@ -137,21 +170,11 @@ internal sealed partial class VrMenuPanels
         workspaceHarnessSlotSample = (dialog, new(slot.Center.X, slot.Center.Y), trigger);
     }
 
-    internal void TryBlockedWorkspaceSlotForHarness(ClientMain world, VrMenuPanelGeometry previousPanel,
-        ControllerSlotTarget slot, GuiDialog modal)
+    internal void QueueBlockedWorkspaceSlotForHarness(VrMenuPanelGeometry previousPanel, ControllerSlotTarget slot)
     {
-        var current = workspace.Geometry!.Value;
-        var manager = world.clientSystems.OfType<GuiManager>().Single();
-        var oldSlotPose = PixelAim(previousPanel, new(slot.Center.X, slot.Center.Y));
-        var ray = UpdateSample(manager, current, oldSlotPose, 0, 0);
-        if (ray.Dialog != null && !ReferenceEquals(ray.Dialog, modal))
-            throw new InvalidOperationException("A simulated ray reached a panel behind Pause.");
-        if (ray.Hit == null)
-        {
-            // Do not activate a Pause button if it occupies the old chest slot's screen position.
-            UpdateSample(manager, current, oldSlotPose, 1, 0);
-            UpdateSample(manager, current, oldSlotPose, 0, 0);
-        }
+        if (!DialogWorkspaceHarness.Enabled || workspaceHarnessHiddenSlot != null)
+            throw new InvalidOperationException("The Dialog Workspace is not ready for a hidden chest sample.");
+        workspaceHarnessHiddenSlot = (previousPanel, new(slot.Center.X, slot.Center.Y));
     }
 
     internal void SampleWorkspaceRayForHarness(ClientMain world, Vector3 direction, params float[] triggers)

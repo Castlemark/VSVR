@@ -49,10 +49,10 @@ internal sealed class VrDialogWorkspace
     // separate so a desktop placement cannot put controls off the logical canvas.
     [ThreadStatic] private static VrDialogWorkspace? activeCanvas;
     internal static VrDialogWorkspace? ActiveCanvas => activeCanvas;
-    private Quaternion referenceRotation;
+    private Quaternion referenceRotation = Quaternion.Identity;
+    private Vector3 referenceTranslation;
     private VrMenuPanelGeometry? canvasGeometry;
     internal GuiDialog? Modal { get; private set; }
-    private Quaternion modalReferenceRotation;
     private VrMenuPanelGeometry? modalCanvas, modalGeometry;
     internal VrMenuPanelGeometry? Geometry => Modal != null
         ? modalGeometry : panels.Count == 1 ? panels[0].Geometry : canvasGeometry;
@@ -79,31 +79,51 @@ internal sealed class VrDialogWorkspace
     {
         if (ViewGeometry is not { } basis) return null;
         if (Modal != null)
-            return ReferenceEquals(Modal, modal) && HitSection(Modal, basis) is { } modalHit
+            return ReferenceEquals(Modal, modal) && HitSection(Modal, basis, out _) is { } modalHit
                 ? (Modal, modalHit.Position, modalHit.Uv) : null;
-        (GuiDialog, Vector3, Vector2)? nearest = null;
+        (GuiDialog Dialog, Vector3 Position, Vector2 Uv)? nearest = null;
         float distance = float.PositiveInfinity;
+        GuiComposer? nearestSection = null;
+        bool overlaps = false;
         foreach (var panel in panels)
         {
             if ((modal != null && !ReferenceEquals(panel.Dialog, modal)) ||
-                HitSection(panel.Dialog, panel.Geometry) is not { } hit) continue;
+                HitSection(panel.Dialog, panel.Geometry, out var section) is not { } hit) continue;
+            if (!overlaps && nearest is { } first)
+            {
+                overlaps = true;
+                if (ProbeCoverage?.Invoke(first.Dialog, nearestSection!, first.Uv) == false)
+                {
+                    nearest = null;
+                    distance = float.PositiveInfinity;
+                }
+            }
+            if (overlaps && ProbeCoverage?.Invoke(panel.Dialog, section!, hit.Uv) == false) continue;
             float candidate = Vector3.DistanceSquared(origin, hit.Position);
             if (candidate >= distance) continue;
             nearest = (panel.Dialog, hit.Position, hit.Uv);
+            nearestSection = section;
             distance = candidate;
         }
         return nearest;
 
-        (Vector3 Position, Vector2 Uv)? HitSection(GuiDialog dialog, VrMenuPanelGeometry geometry)
+        (Vector3 Position, Vector2 Uv)? HitSection(GuiDialog dialog, VrMenuPanelGeometry geometry, out GuiComposer? matched)
         {
+            matched = null;
             if (!Includes(dialog) || HitPanel(basis, geometry, origin, direction) is not { } hit) return null;
             var (x, y) = Input.MenuGuiPointer.RasterPoint(hit.Uv, Extent);
             foreach (var section in dialog.Composers.Values)
                 if (section is { Composed: true, Enabled: true } && section.Bounds.PointInside(x, y))
+                {
+                    matched = section;
                     return hit;
+                }
             return null;
         }
     }
+
+    // Unknown coverage keeps rectangle priority instead of clicking through possibly visible artwork.
+    internal Func<GuiDialog, GuiComposer, Vector2, bool?>? ProbeCoverage { get; set; }
 
     internal (Vector3 Position, Vector2 Uv)? HitPanel(GuiDialog dialog, Vector3 origin, Vector3 direction) =>
         ViewGeometry is { } basis && GeometryFor(dialog) is { } geometry
@@ -202,13 +222,9 @@ internal sealed class VrDialogWorkspace
         return true;
     }
 
-    private bool ArrangeModal(GuiDialog dialog, OpenXrEyeView left, OpenXrEyeView right, Quaternion rotation)
+    private bool ArrangeModal(GuiDialog dialog, OpenXrEyeView left, OpenXrEyeView right)
     {
-        if (modalCanvas == null || modalReferenceRotation != rotation)
-        {
-            modalCanvas = SampleCanvas(left, right);
-            modalReferenceRotation = rotation;
-        }
+        modalCanvas ??= SampleCanvas(left, right);
         var canvas = modalCanvas.Value;
         if (canvas.Extent != Extent) modalCanvas = canvas = Layout.Place(canvas.Anchor, Extent);
         VrMenuPanelGeometry? next = Includes(dialog) && PanelBounds(dialog) is { } bounds
@@ -218,17 +234,16 @@ internal sealed class VrDialogWorkspace
         return changed;
     }
 
-    internal bool Arrange(OpenXrEyeView left, OpenXrEyeView right, Quaternion rotation, float delta = 0)
+    internal bool Arrange(OpenXrEyeView left, OpenXrEyeView right, Quaternion rotation, float delta = 0,
+        Vector3 translation = default)
     {
+        bool rebased = Rebase(rotation, translation);
         // The obscured row keeps its last visible pose and does not advance under a modal.
-        if (Modal is { } modal) return ArrangeModal(modal, left, right, rotation);
+        if (Modal is { } modal) return ArrangeModal(modal, left, right) || rebased;
         if (dialogs.Count == 0) return false;
         var oldCanvas = canvasGeometry;
-        if (opened || canvasGeometry == null || referenceRotation != rotation)
-        {
+        if (opened || canvasGeometry == null)
             canvasGeometry = SampleCanvas(left, right);
-            referenceRotation = rotation;
-        }
         opened = false;
         var canvas = canvasGeometry.Value;
         if (canvas.Extent != Extent) canvasGeometry = canvas = Layout.Place(canvas.Anchor, Extent);
@@ -264,7 +279,7 @@ internal sealed class VrDialogWorkspace
             (destinations, nextDestinations) = (nextDestinations, destinations);
             slideElapsed = 0;
         }
-        else if (starts.Count == 0 || delta <= 0) return false;
+        else if (starts.Count == 0 || delta <= 0) return rebased;
         else slideElapsed += delta;
 
         float progress = Math.Min(1, slideElapsed / SlideSeconds);
@@ -285,7 +300,40 @@ internal sealed class VrDialogWorkspace
             }
             panels.Add(panel);
         }
-        return changed;
+        return changed || rebased;
+    }
+
+    private bool Rebase(Quaternion rotation, Vector3 translation)
+    {
+        if (referenceRotation == rotation && referenceTranslation == translation) return false;
+        var toLocal = Quaternion.Inverse(rotation);
+        var change = Quaternion.Concatenate(referenceRotation, toLocal);
+        var offset = Vector3.Transform(referenceTranslation - translation, toLocal);
+        referenceRotation = rotation;
+        referenceTranslation = translation;
+        if (canvasGeometry is { } canvas) canvasGeometry = Move(canvas);
+        if (modalCanvas is { } modal) modalCanvas = Move(modal);
+        MovePanels(panels);
+        MovePanels(destinations);
+        // nextDestinations is scratch. The gesture is interrupted, not the slide.
+        foreach (var dialog in starts.Keys)
+        {
+            var start = starts[dialog];
+            starts[dialog] = (Vector3.Transform(start.Center, change) + offset,
+                Quaternion.Concatenate(start.Heading, change));
+        }
+        return true;
+
+        VrMenuPanelGeometry Move(VrMenuPanelGeometry geometry) => geometry with
+        {
+            Anchor = (Vector3.Transform(geometry.Anchor.Position, change) + offset,
+                Quaternion.Concatenate(geometry.Anchor.Heading, change))
+        };
+        void MovePanels(List<Panel> list)
+        {
+            for (int i = 0; i < list.Count; i++)
+                list[i] = list[i] with { Geometry = Move(list[i].Geometry) };
+        }
     }
 
     private VrMenuPanelGeometry SampleCanvas(OpenXrEyeView left, OpenXrEyeView right)

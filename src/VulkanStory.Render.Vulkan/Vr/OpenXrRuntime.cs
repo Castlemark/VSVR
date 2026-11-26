@@ -52,7 +52,7 @@ internal sealed unsafe partial class OpenXrRuntime : XrRuntime
     private long previousDisplayTime;
     private long previousStereoEndFrame;
     private SessionState state;
-    private readonly PriorityQueue<Quaternion, (long Time, long Order)> localChanges = new();
+    private readonly PriorityQueue<(Quaternion Rotation, Vector3 Translation), (long Time, long Order)> localChanges = new();
     private long localChangeOrder;
 
     private OpenXrRuntime(XR api, bool gazeRequested)
@@ -383,7 +383,9 @@ internal sealed unsafe partial class OpenXrRuntime : XrRuntime
                     referenceChange->ReferenceSpaceType == ReferenceSpaceType.Local && referenceChange->PoseValid != 0)
                 {
                     var orientation = referenceChange->PoseInPreviousSpace.Orientation;
-                    localChanges.Enqueue(new Quaternion(orientation.X, orientation.Y, orientation.Z, orientation.W),
+                    var position = referenceChange->PoseInPreviousSpace.Position;
+                    localChanges.Enqueue((new(orientation.X, orientation.Y, orientation.Z, orientation.W),
+                        new(position.X, position.Y, position.Z)),
                         (referenceChange->ChangeTime, localChangeOrder++));
                 }
             }
@@ -481,13 +483,14 @@ internal sealed unsafe partial class OpenXrRuntime : XrRuntime
             ? displayTime - previousDisplayTime : frame.PredictedDisplayPeriod;
         previousDisplayTime = displayTime;
         if (elapsed > 0) FrameDeltaSeconds = (float)Math.Min(elapsed / 1e9, .1);
-        // Locate and submit in the runtime's current LOCAL space. Only the game
-        // camera uses this rotation from the new LOCAL space back to the anchor.
+        // Locate and submit in the current LOCAL space. Accumulate the transform
+        // back to the original space for anchored content and camera rotation.
         // Consume every due change even if this frame cannot locate usable eyes.
-        while (localChanges.TryPeek(out var rotation, out var change) && change.Time <= displayTime)
+        while (localChanges.TryPeek(out var pose, out var change) && change.Time <= displayTime)
         {
             localChanges.Dequeue();
-            LocalToAnchorRotation = Quaternion.Normalize(Quaternion.Concatenate(rotation, LocalToAnchorRotation));
+            LocalToAnchorTranslation += Vector3.Transform(pose.Translation, LocalToAnchorRotation);
+            LocalToAnchorRotation = Quaternion.Normalize(Quaternion.Concatenate(pose.Rotation, LocalToAnchorRotation));
             panelAnchored = false;
         }
         if (frame.ShouldRender == 0) { FrameStatus = "Runtime requests no rendering."; return; }

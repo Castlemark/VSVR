@@ -17,6 +17,37 @@ public sealed unsafe partial class VulkanDevice
     private QueryRing _queryRing = null!;
     private ReadbackManager _readbacks = null!;
 
+    internal readonly record struct AlphaProbe(ReadbackTicket Ticket, int Slot, uint Generation,
+        int X, int Y, int Width, int Height);
+
+    // Record a small probe on the regular frame submission, never a partial
+    // submit or wait. Dialog targets are RGBA8 and sampled with nearest filtering.
+    internal AlphaProbe? RecordAlphaProbe(int textureId, int x, int y)
+    {
+        if (!_frameActive || _textures.Get(textureId) is not { Format: Format.R8G8B8A8Unorm } texture) return null;
+        const int radius = 16;
+        int left = Math.Max(0, x - radius), top = Math.Max(0, y - radius);
+        int width = Math.Min((int)texture.Width, x + radius) - left;
+        int height = Math.Min((int)texture.Height, y + radius) - top;
+        if (width <= 0 || height <= 0) return null;
+        EndNativePass();
+        _targets.FlushPendingClears(Commands, texture);
+        _targets.EndRendering(Commands);
+        int slot = _frames.Current.Index;
+        var ticket = _readbacks.CopyToHost(texture, left, top, (uint)width, (uint)height,
+            ImageAspectFlags.ColorBit, (ulong)(width * height * 4));
+        return new(ticket, slot, _readbacks.Generation(slot), left, top, width, height);
+    }
+
+    internal bool? TryReadAlphaProbe(AlphaProbe probe, int x, int y)
+    {
+        x -= probe.X;
+        y -= probe.Y;
+        if ((uint)x >= probe.Width || (uint)y >= probe.Height) return null;
+        return _readbacks.TryReadByte(probe.Ticket, probe.Slot, probe.Generation,
+            (ulong)(4 * (y * probe.Width + x) + 3)) is { } alpha ? alpha != 0 : null;
+    }
+
     /// <summary>Whether occlusion queries count samples exactly. Tests only.</summary>
     internal bool PreciseOcclusionForTests => _context.Capabilities.OcclusionQueryPrecise;
 

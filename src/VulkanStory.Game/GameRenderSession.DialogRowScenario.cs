@@ -17,7 +17,7 @@ internal sealed partial class GameRenderSession
     private readonly int[] slideOverlapColor = new int[2];
     private const float RowYaw = .24f;
     private bool IsRowCapture => workspaceStage is >= WorkspaceScenario.RowPair and <= WorkspaceScenario.RowResize
-        or >= WorkspaceScenario.SlideSingle and <= WorkspaceScenario.SlideSettled;
+        or >= WorkspaceScenario.SlideSingle and <= WorkspaceScenario.CallbackOpen;
 
     private void SetRowHeadYaw(float yaw) => ((SimulatedXrRuntime)Device.OpenXr!).SetHeadYaw(yaw);
 
@@ -44,6 +44,7 @@ internal sealed partial class GameRenderSession
     {
         public override string ToggleKeyCombinationCode => null!;
         internal int Clicks { get; private set; }
+        internal Action? ButtonAction { get; set; }
         internal bool HoveredButton { get; private set; }
         internal GuiElement Button => SingleComposer.GetElement("gesture");
 
@@ -72,7 +73,8 @@ internal sealed partial class GameRenderSession
                     context.Fill();
                 });
             if (withButton)
-                composer.AddSmallButton("Test", () => { Clicks++; return true; }, ElementBounds.Fixed(60, 40, 80, 35),
+                composer.AddSmallButton("Test", () =>
+                    { Clicks++; ButtonAction?.Invoke(); return true; }, ElementBounds.Fixed(60, 40, 80, 35),
                     key: "gesture");
             SingleComposer = composer.Compose();
         }

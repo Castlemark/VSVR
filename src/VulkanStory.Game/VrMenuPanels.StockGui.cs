@@ -20,6 +20,9 @@ internal sealed partial class VrMenuPanels
     private readonly Dictionary<GuiDialog, int> capturedDialogs = new(ReferenceEqualityComparer.Instance);
     private readonly List<VulkanDevice.MenuSurface> dialogSurfaces = [];
     private readonly List<int> dialogTextures = [];
+    private bool suppressWorldHover;
+    private bool samplingWorldPointer;
+    private uint worldPointerRevision;
     private static readonly AccessTools.FieldRef<ScreenManager, GuiComposer> MainMenuComposer =
         AccessTools.FieldRefAccess<ScreenManager, GuiComposer>("mainMenuComposer");
     private static readonly AccessTools.FieldRef<ScreenManager, GuiCompositeMainMenuLeft> MainMenuNavigation =
@@ -89,7 +92,9 @@ internal sealed partial class VrMenuPanels
         frontEndScreen = null;
         screenAnchor = null;
         menuRay = null;
-        if (workspace.RemoveIneligibleDialogs()) EndPointer(enteringGameplay: workspace.Geometry == null);
+        suppressWorldHover = false;
+        BeginDialogCoverageFrame();
+        if (workspace.RemoveIneligibleDialogs()) InvalidateWorldPointer();
         bool extentChanged = workspace.UpdateExtent();
         if (manager == null)
         {
@@ -100,24 +105,43 @@ internal sealed partial class VrMenuPanels
         bool modalChanged = workspace.SetModal(target.ModalDialog);
         // Sample three deterministic steps even on a slow diagnostic readback.
         bool layoutChanged = ArrangeWorldDialogs(modalChanged ? 0 : DialogWorkspaceHarness.Enabled ? .05f : delta);
-        if (extentChanged || modalChanged || layoutChanged) EndPointer(enteringGameplay: false);
+        if (extentChanged || modalChanged || layoutChanged) InvalidateWorldPointer();
         if (workspace.ViewGeometry is { } geometry)
         {
-            if (!TrySampleWorkspaceClickForHarness(manager, geometry))
-                SampleMenuPointer(new(workspace, null, World: target), geometry, Xr, delta);
-        }
-        // Stock pointer callbacks run before either eye and can themselves open
-        // or close a modal. Both eyes must use the resulting visibility.
-        if (manager.World is ClientMain { disposed: false, exitToMainMenu: false, exitToDisconnectScreen: false } &&
-            workspace.SetModal(target.ModalDialog))
-        {
-            EndPointer(enteringGameplay: false);
-            ArrangeWorldDialogs();
+            uint revision = worldPointerRevision;
+            var sampledModal = workspace.Modal;
+            samplingWorldPointer = true;
+            try
+            {
+                if (!TrySampleWorkspaceClickForHarness(manager, geometry))
+                    SampleMenuPointer(new(workspace, null, World: target), geometry, Xr, delta);
+            }
+            finally { samplingWorldPointer = false; }
+            if (manager.World is not ClientMain { disposed: false, exitToMainMenu: false, exitToDisconnectScreen: false })
+            {
+                InvalidateWorldPointer();
+                return;
+            }
+            // Stock callbacks may open another dialog, replace a page or close
+            // the modal (including through the close hook). Do not sample twice.
+            workspace.SetModal(target.ModalDialog);
+            bool removed = workspace.RemoveIneligibleDialogs();
+            bool rearranged = ArrangeWorldDialogs();
+            if (removed || rearranged || revision != worldPointerRevision ||
+                !ReferenceEquals(sampledModal, workspace.Modal)) InvalidateWorldPointer();
+            else if (menuRay != null) suppressWorldHover = false;
         }
     }
 
     private bool ArrangeWorldDialogs(float delta = 0) =>
-        workspace.Arrange(Xr.MenuEye(0), Xr.MenuEye(1), Xr.LocalToAnchorRotation, delta);
+        workspace.Arrange(Xr.MenuEye(0), Xr.MenuEye(1), Xr.LocalToAnchorRotation, delta, Xr.LocalToAnchorTranslation);
+
+    private void InvalidateWorldPointer()
+    {
+        worldPointerRevision++;
+        suppressWorldHover = true;
+        EndPointer(enteringGameplay: workspace.ViewGeometry == null);
+    }
 
     internal void BeginWorldCaptureFrame() => capturedDialogs.Clear();
 
@@ -134,7 +158,8 @@ internal sealed partial class VrMenuPanels
             try
             {
                 graphics.BeginWorldDialogCapture(index, workspace.Extent);
-                workspace.Open(item); // Also covers dialogs promoted from HUD without a stock open event.
+                // Also covers dialogs promoted from HUD without a stock open event.
+                if (workspace.Open(item)) InvalidateWorldPointer();
                 WithWorldPointer(client, item, () => workspace.RenderOnCanvas(client, item, dt));
                 capturedDialogs.Add(item, index);
             }
@@ -157,13 +182,20 @@ internal sealed partial class VrMenuPanels
 
     private void WithWorldPointer(ClientMain client, GuiDialog dialog, Action render) =>
         MenuGuiPointer.RenderWithPointer(menuRay, workspace.Extent, render, client,
-            blocked: (menuRay is { } ray && !ReferenceEquals(ray.Dialog, dialog)) ||
+            blocked: suppressWorldHover || (menuRay is { } ray && !ReferenceEquals(ray.Dialog, dialog)) ||
                 (MenuGuiPointer.WorldTarget.Modal(client) is { } modal && !ReferenceEquals(dialog, modal)));
 
     internal void CloseDialog(GuiDialog dialog)
     {
+        // Stock page navigation can close and reopen the same modal host in
+        // one callback. Keep its anchor until stock dispatch settles priority.
+        if (samplingWorldPointer && ReferenceEquals(workspace.Modal, dialog))
+        {
+            InvalidateWorldPointer();
+            return;
+        }
         if (!workspace.Close(dialog)) return;
-        EndPointer(enteringGameplay: workspace.Geometry == null);
+        InvalidateWorldPointer();
     }
 
     internal void FinishWorldCaptureFrame()
@@ -177,6 +209,7 @@ internal sealed partial class VrMenuPanels
         if (workspace.Geometry != null) EndPointer(enteringGameplay: true);
         workspace.Reset();
         capturedDialogs.Clear();
+        ResetDialogCoverage();
     }
 
     internal bool HasWorldPanel => capturedDialogs.Count != 0;
@@ -192,9 +225,10 @@ internal sealed partial class VrMenuPanels
         dialogSurfaces.Clear();
         try
         {
-            // First-time composer bounds may be available only after capture. Never
-            // replace a layout that the pointer has already sampled this frame.
-            if (menuRay == null && ArrangeWorldDialogs()) EndPointer(enteringGameplay: false);
+            // Capture can make first-time/recomposed bounds available. Compose
+            // the final layout, dropping any ray sampled on the superseded one.
+            if (ArrangeWorldDialogs()) InvalidateWorldPointer();
+            RecordDialogCoverage();
             if (workspace.ViewGeometry is not { } basis) return true;
             if (workspace.Modal is { } modal) AddSurface(modal, basis);
             else foreach (var panel in workspace.Panels) AddSurface(panel.Dialog, panel.Geometry);

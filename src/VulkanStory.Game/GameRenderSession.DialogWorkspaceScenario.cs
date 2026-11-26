@@ -18,7 +18,8 @@ internal sealed partial class GameRenderSession
     private enum WorkspaceScenario
     {
         World, Character, CharacterClose, RowPair, RowLookAside, RowTriple, RowFour, WideRowLeft, WideRowRight,
-        RowClose, RowResize, ClearRow, SlideSingle, SlideOpen, SlideMoving, SlideInterrupt, SlideSettled, SlideClear,
+        RowClose, RowResize, ClearRow, SlideSingle, SlideOpen, SlideMoving, SlideInterrupt, SlideSettled,
+        CallbackReady, CallbackOpen, SlideClear,
         Map, MapZoom, CloseMap, PrepareInventory, Inventory,
         Chest, BeforeModal, Pause, Settings, DismissModal, RestoredRow, Take,
         GesturePanel, HoldDuringReflow, InterruptedRelease, FreshPress, ClearGesturePanels,
@@ -31,6 +32,7 @@ internal sealed partial class GameRenderSession
     private readonly (int Left, int Top, int Right, int Bottom)[] characterEyeBounds = new (int, int, int, int)[2];
     private (int Left, int Top, int Right, int Bottom)[]? preModalEyeBounds;
     private VrMenuPanelGeometry preModalChest;
+    private readonly ModalEyeCheck[] modalEyeChecks = new ModalEyeCheck[2];
     private WorldMapManager? workspaceMap;
     private bool workspaceStageStarted;
     private int workspaceStageFrames;
@@ -122,10 +124,21 @@ internal sealed partial class GameRenderSession
                 case WorkspaceScenario.SlideInterrupt:
                     OpenRowFixture(world, 2);
                     break;
+                case WorkspaceScenario.CallbackReady:
+                    SetRowHeadYaw(0);
+                    ClearRowFixtures(world);
+                    OpenRowFixture(world, 0, withButton: true);
+                    rowFixtures[0].ButtonAction = () => OpenRowFixture(world, 1);
+                    break;
+                case WorkspaceScenario.CallbackOpen:
+                    MenuPanels.QueueWorkspaceControlSampleForHarness(rowFixtures[0], rowFixtures[0].Button, 0, 1, 0);
+                    break;
                 case WorkspaceScenario.Pause:
                 case WorkspaceScenario.LeavePause:
                     workspacePause = FindScenarioPauseMenu(world);
                     Require(workspacePause.TryOpen(), "Stock Pause did not open.");
+                    if (workspaceStage == WorkspaceScenario.Pause)
+                        MenuPanels.QueueBlockedWorkspaceSlotForHarness(preModalChest, chestSlot);
                     break;
                 case WorkspaceScenario.SaveAndLeave:
                     var action = AccessTools.FieldRefAccess<GuiElementTextButton, ActionConsumable>("onClick");
@@ -135,6 +148,7 @@ internal sealed partial class GameRenderSession
                     MenuPanels.QueueWorkspaceClickForHarness(button);
                     break;
                 case WorkspaceScenario.Settings:
+                    SetRowHeadYaw(.25f); // Settings must retain Pause's original anchor, not follow this turn.
                     var settings = AccessTools.FieldRefAccess<GuiElementTextButton, ActionConsumable>("onClick");
                     var controls = AccessTools.FieldRefAccess<GuiComposer, Dictionary<string, GuiElement>>("interactiveElements");
                     MenuPanels.QueueWorkspaceClickForHarness(controls(workspacePause!.SingleComposer).Values
@@ -289,6 +303,7 @@ internal sealed partial class GameRenderSession
                     Require(!MenuPanels.HasWorldPanel, "Fixture row remained after close.");
                     break;
                 case WorkspaceScenario.SlideSingle:
+                case WorkspaceScenario.CallbackReady:
                     detail = VerifyRowEyes([0]);
                     break;
                 case WorkspaceScenario.SlideOpen:
@@ -299,6 +314,13 @@ internal sealed partial class GameRenderSession
                 case WorkspaceScenario.SlideSettled:
                     if (workspaceStageFrames < 3) return;
                     detail = VerifyRowEyes([1, 2, 0], -RowYaw);
+                    break;
+                case WorkspaceScenario.CallbackOpen:
+                    Require(rowFixtures.Count == 2 && rowFixtures[0].Clicks == 1,
+                        "The pre-render click did not open exactly one panel.");
+                    for (int eye = 0; eye < 2; eye++)
+                        Require(rowPixels[eye, 1].Left < rowPixels[eye, 1].Right,
+                            $"The panel opened by a stock click was not visible in eye {eye} that frame.");
                     break;
                 case WorkspaceScenario.Pause:
                 case WorkspaceScenario.Settings:
@@ -312,6 +334,13 @@ internal sealed partial class GameRenderSession
                     workspaceTransferWait = 0;
                     if (workspaceStage is WorkspaceScenario.Pause or WorkspaceScenario.Settings)
                     {
+                        foreach (var check in modalEyeChecks)
+                            Require(check.visible > 1000 && check.visible > check.expected / 2 &&
+                                check.unexpectedArtwork < 12,
+                                $"{workspaceStage} eye {check.eye}: expected only centered modal artwork; " +
+                                $"{check.visible}/{check.expected} visible samples, " +
+                                $"{check.unexpectedArtwork} unexpected outside artwork samples. " +
+                                $"Actual pose: {MenuPanels.DialogWorkspace.GeometryFor(workspacePause!)?.Anchor}.");
                         Require(MenuPanels.WorkspaceCaptureCountForHarness == 1 &&
                             workspaceInventory!.IsOpened() && workspaceChest!.IsOpened(),
                             "Pause/Settings did not isolate the still-open stock row.");
@@ -319,12 +348,11 @@ internal sealed partial class GameRenderSession
                         if (workspaceStage == WorkspaceScenario.Pause)
                         {
                             var modalWorld = HeadlessGameBindings.CurrentRunningClient()!;
-                            MenuPanels.TryBlockedWorkspaceSlotForHarness(modalWorld, preModalChest, chestSlot, workspacePause!);
                             Require(fixture!.IsFixture(Slot(chestSlot)) && modalWorld.player.InventoryManager.MouseItemSlot.Empty,
                                 "A Menu Pointer click at the hidden chest reached its stock slot.");
                         }
                     }
-                    detail = composer;
+                    detail = IsModalArtworkCapture ? new { composer, eyes = modalEyeChecks.ToArray() } : composer;
                     break;
                 case WorkspaceScenario.Inventory:
                     RequireCaptured(workspaceInventory!);
@@ -461,7 +489,7 @@ internal sealed partial class GameRenderSession
     private TextureCaptureData? CaptureCharacterEyeBeforePanel() =>
         DialogWorkspaceHarness.Enabled && !headlessDone && workspaceStageStarted &&
             (workspaceStage is WorkspaceScenario.Character or WorkspaceScenario.BeforeModal or WorkspaceScenario.RestoredRow ||
-                IsRowCapture)
+                IsRowCapture || IsModalArtworkCapture)
             ? ReadCharacterEye() : null;
 
     private TextureCaptureData ReadCharacterEye() =>
@@ -471,6 +499,16 @@ internal sealed partial class GameRenderSession
     private void CaptureCharacterEyeAfterPanel(int eye, TextureCaptureData before)
     {
         var after = ReadCharacterEye();
+        if (IsModalArtworkCapture)
+        {
+            // Settings takes effect on a stock click; do not compare the preceding Pause frames.
+            if (workspacePause?.SingleComposer is { } page &&
+                ((page.DialogName == "escapemenu") == (workspaceStage == WorkspaceScenario.Pause)))
+            {
+                modalEyeChecks[eye] = VerifyModalEye(eye, workspacePause, before, after);
+            }
+            return;
+        }
         if (IsRowCapture)
         {
             CaptureRowEye(eye, before, after);
@@ -490,6 +528,41 @@ internal sealed partial class GameRenderSession
             right = Math.Max(right, x); bottom = Math.Max(bottom, y);
         }
         characterEyeBounds[eye] = (left, top, right, bottom);
+    }
+
+    private bool IsModalArtworkCapture => workspaceStage is WorkspaceScenario.Pause or WorkspaceScenario.Settings;
+
+    private readonly record struct ModalEyeCheck(int eye, int visible, int expected, int unexpectedArtwork);
+
+    private ModalEyeCheck VerifyModalEye(int eye, GuiDialog dialog, TextureCaptureData before, TextureCaptureData after)
+    {
+        var sections = dialog.Composers.Values.Where(section => section is { Composed: true, Enabled: true })
+            .Select(section => section.Bounds).ToArray();
+        float cx = (float)((sections.Min(b => b.absX) + sections.Max(b => b.absX + b.OuterWidth)) / 2);
+        float cy = (float)((sections.Min(b => b.absY) + sections.Max(b => b.absY + b.OuterHeight)) / 2);
+        // Draw only the stock page into a transparent reference eye. Derive
+        // its placement from authored bounds and the known, pre-turn anchor,
+        // not from the workspace's actual layout or visibility list.
+        var artwork = MenuPanels.CaptureCenteredModalReferenceForHarness(eye, dialog, cx, cy);
+        var source = before.Bytes!;
+        var result = after.Bytes!;
+        var texels = artwork.Bytes!;
+        int visible = 0, expected = 0, unexpectedArtwork = 0;
+        for (int y = 0; y < after.Height; y += 2)
+            for (int x = 0; x < after.Width; x += 2)
+            {
+                int i = 4 * (y * after.Width + x);
+                int alpha = texels[i + 3];
+                bool changed = Math.Abs(result[i] - source[i]) > 8 || Math.Abs(result[i + 1] - source[i + 1]) > 8 ||
+                    Math.Abs(result[i + 2] - source[i + 2]) > 8;
+                if (alpha >= 32)
+                {
+                    expected++;
+                    if (changed) visible++;
+                }
+                if (changed && alpha == 0) unexpectedArtwork++;
+            }
+        return new(eye, visible, expected, unexpectedArtwork);
     }
 
     private void VerifyRestoredRowEyes()
@@ -590,7 +663,11 @@ internal sealed partial class GameRenderSession
         headlessDone = true;
         if (fixture != null)
         {
-            try { fixture.Restore(); }
+            try
+            {
+                if (workspacePause?.IsOpened() == true) workspacePause.TryClose();
+                fixture.Restore();
+            }
             catch (Exception cleanup) { error = error == null ? cleanup : new AggregateException(error, cleanup); }
             fixture = null;
         }

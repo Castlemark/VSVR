@@ -38,6 +38,7 @@ internal sealed unsafe class ReadbackManager : IDisposable
     private readonly FrameRing _frames;
     private readonly VulkanBuffer?[] _arenas;
     private readonly ulong[] _cursors;
+    private readonly uint[] _generations;
     private bool _disposed;
 
     /// <summary>Borrows renderer owners and creates per-frame-slot readback arena bookkeeping.</summary>
@@ -49,10 +50,24 @@ internal sealed unsafe class ReadbackManager : IDisposable
         _frames = frames;
         _arenas = new VulkanBuffer?[frames.FramesInFlight];
         _cursors = new ulong[frames.FramesInFlight];
+        _generations = new uint[frames.FramesInFlight];
     }
 
     /// <summary>The slot's previous frame has finished and every ticket into its arena was read.</summary>
-    public void BeginSlot(int slotIndex) => _cursors[slotIndex] = 0;
+    public void BeginSlot(int slotIndex)
+    {
+        _generations[slotIndex]++;
+        _cursors[slotIndex] = 0;
+    }
+
+    internal uint Generation(int slot) => _generations[slot];
+
+    internal byte? TryReadByte(ReadbackTicket ticket, int slot, uint generation, ulong offset)
+    {
+        if (generation != Generation(slot) || !ReferenceEquals(ticket.Buffer, _arenas[slot]) ||
+            offset >= ticket.Size || !IsReady(ticket)) return null;
+        return *((byte*)ticket.Buffer.Mapped + ticket.Offset + offset);
+    }
 
     internal static VulkanBuffer CreateHostBuffer(VulkanContext context, ulong size) =>
         new(context, size, BufferUsageFlags.TransferDstBit,
