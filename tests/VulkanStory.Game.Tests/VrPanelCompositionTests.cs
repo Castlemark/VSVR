@@ -10,6 +10,33 @@ namespace VulkanStory.Game.Tests;
 
 public sealed class VrPanelCompositionTests
 {
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void ButtonHoverIncreasesStereoDisparityAndPressReducesIt(bool flat)
+    {
+        var panel = new VrMenuPanelGeometry((Vector3.Zero, Quaternion.Identity), (1920, 1080),
+            Shape: flat ? VrMenuPanelShape.Flat : VrMenuPanelShape.Cylinder);
+        var surface = panel.SurfacePoint(.5f, .5f);
+        var left = new OpenXrEyeView { Position = new(-.032f, 0, 0), Orientation = Quaternion.Identity,
+            AngleLeft = -.8f, AngleRight = .8f, AngleUp = .8f, AngleDown = -.8f };
+        var right = left with { Position = new(.032f, 0, 0) };
+        var hover = panel.ControlPoint(.5f, .5f, VrControlDepth.Hover);
+        var pressed = panel.ControlPoint(.5f, .5f, VrControlDepth.Pressed);
+
+        Assert.True(Project(hover, left) > Project(pressed, left));
+        Assert.True(Project(hover, right) < Project(pressed, right));
+        Assert.True(Project(pressed, left) > Project(surface, left));
+        Assert.True(Project(pressed, right) < Project(surface, right));
+        Assert.Equal(surface, panel.Hit(Vector3.Zero, -Vector3.UnitZ)!.Value.Position);
+
+        float Project(Vector3 point, OpenXrEyeView eye)
+        {
+            var clip = Vector4.Transform(new Vector4(point, 1), VulkanDevice.MenuViewProjection(eye, panel.Anchor));
+            return clip.X / clip.W;
+        }
+    }
+
     [Fact]
     public void AsymmetricEyesProjectTheSameWorkspacePointThatThePointerHits()
     {

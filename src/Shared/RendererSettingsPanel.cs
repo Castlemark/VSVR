@@ -311,6 +311,8 @@ internal sealed class RendererSettingsPanel
                 Switch("Enable VR (restart)", "OpenXr",
                     "Render in your OpenXR headset. Connect the headset before restarting the game.");
                 SecondColumn();
+                Switch("VR control depth (experimental)", "VrControlDepth",
+                    "Lift compatible stock buttons on Menu Pointer hover and depress them on press.");
                 Switch("Foveated rendering (restart)", "OpenXrFoveation",
                     "Shade less detail away from where you look. Uses the center of each eye view when eye tracking is unavailable.");
                 Switch("Reduce peripheral god-ray samples", "OpenXrFoveatedGodRays",

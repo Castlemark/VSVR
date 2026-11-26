@@ -17,7 +17,8 @@ internal sealed partial class VrMenuPanels : IDisposable
     private readonly VrMenuPanelCatalog catalog;
     private readonly VrPanelComposer composer;
     private readonly VulkanDevice.MenuSurface[] pointerSurfaces = new VulkanDevice.MenuSurface[2];
-    private MeshCache frontEndMesh, worldMesh;
+    private MeshCache frontEndMesh, worldMesh, controlMesh;
+    private readonly VulkanDevice.MenuSurface[] controlSurfaces = new VulkanDevice.MenuSurface[3];
     private XrRuntime Xr => Device.OpenXr!;
 
     internal VrMenuPanels(VulkanDevice device, GameGraphicsAdapter graphics, GameInputBridge input,
@@ -43,11 +44,21 @@ internal sealed partial class VrMenuPanels : IDisposable
         ref var mesh = ref (overlay ? ref worldMesh : ref frontEndMesh);
         VulkanDevice.MenuSurface panel = new(GetMesh(ref mesh, geometry), texture, geometry.PanelTransform,
             Opaque: !overlay, Premultiplied: overlay);
-        if (!interactive) return new(geometry.Anchor, panel, [], []);
+        ReadOnlySpan<VulkanDevice.MenuSurface> layers = default;
+        if (!overlay && controlSeparated)
+        {
+            var (control, foreground) = graphics.ControlImages;
+            controlSurfaces[0] = panel;
+            controlSurfaces[1] = new(interactive ? GetMesh(ref controlMesh, geometry, controlDepth) : panel.Mesh,
+                control, geometry.PanelTransform, Premultiplied: true);
+            controlSurfaces[2] = new(panel.Mesh, foreground, geometry.PanelTransform, Premultiplied: true);
+            layers = controlSurfaces;
+        }
+        if (!interactive) return new(geometry.Anchor, panel, [], [], layers);
         var controllers = controllerVisuals.Build(Xr.SampleMenuControllers(), geometry.Anchor);
         var head = (Xr.MenuEye(0).Position + Xr.MenuEye(1).Position) * .5f;
         int pointers = BuildMenuPointerSurfaces(pointerSurfaces, geometry, geometry.ToLocal(head));
-        return new(geometry.Anchor, panel, controllers, pointerSurfaces.AsSpan(0, pointers));
+        return new(geometry.Anchor, panel, controllers, pointerSurfaces.AsSpan(0, pointers), layers);
     }
 
     private Visuals PrepareWorldVisuals(VrMenuPanelGeometry geometry, ReadOnlySpan<VulkanDevice.MenuSurface> panels)
@@ -58,10 +69,10 @@ internal sealed partial class VrMenuPanels : IDisposable
         return new(geometry.Anchor, default, controllers, pointerSurfaces.AsSpan(0, pointers), panels);
     }
 
-    private int GetMesh(ref MeshCache cache, VrMenuPanelGeometry geometry)
+    private int GetMesh(ref MeshCache cache, VrMenuPanelGeometry geometry, VrControlDepth depth = VrControlDepth.Flat)
     {
         var key = (geometry.Shape, geometry.Width, geometry.Height,
-            geometry.Shape == VrMenuPanelShape.Cylinder ? geometry.CurveRadius : 0);
+            geometry.Shape == VrMenuPanelShape.Cylinder ? geometry.CurveRadius : 0, depth);
         if (cache.Mesh != 0 && cache.Key == key) return cache.Mesh;
         int strips = geometry.Shape == VrMenuPanelShape.Cylinder ? 96 : 1;
         int vertices = (strips + 1) * 2;
@@ -74,8 +85,8 @@ internal sealed partial class VrMenuPanels : IDisposable
         {
             float u = strip / (float)strips;
             int bottom = strip * 2, top = bottom + 1;
-            var low = geometry.SurfacePoint(u, 1);
-            var high = geometry.SurfacePoint(u, 0);
+            var low = geometry.ControlPoint(u, 1, depth);
+            var high = geometry.ControlPoint(u, 0, depth);
             (xyz[bottom * 3], xyz[bottom * 3 + 1], xyz[bottom * 3 + 2]) = (low.X, low.Y, low.Z);
             (xyz[top * 3], xyz[top * 3 + 1], xyz[top * 3 + 2]) = (high.X, high.Y, high.Z);
             uv[bottom * 2] = uv[top * 2] = u;
@@ -117,13 +128,16 @@ internal sealed partial class VrMenuPanels : IDisposable
         controllerVisuals.Dispose();
         if (frontEndMesh.Mesh != 0) Device.DeleteMesh(frontEndMesh.Mesh);
         if (worldMesh.Mesh != 0) Device.DeleteMesh(worldMesh.Mesh);
+        if (controlMesh.Mesh != 0) Device.DeleteMesh(controlMesh.Mesh);
         if (menuPointerMesh != 0) Device.DeleteMesh(menuPointerMesh);
         if (menuPointerMarkerMesh != 0) Device.DeleteMesh(menuPointerMarkerMesh);
         if (menuPointerTexture != 0) Device.DeleteTexture(menuPointerTexture);
         graphics.ReleaseWorldDialogCapture();
+        graphics.ReleaseControlCapture();
     }
 
-    private readonly record struct MeshCache(int Mesh, (VrMenuPanelShape Shape, float Width, float Height, float Radius) Key);
+    private readonly record struct MeshCache(int Mesh,
+        (VrMenuPanelShape Shape, float Width, float Height, float Radius, VrControlDepth Depth) Key);
     private readonly record struct OpenAnchor(Quaternion LocalRotation, (Vector3 Position, Quaternion Heading) Pose);
     internal readonly ref struct Visuals((Vector3 Position, Quaternion Heading) anchor,
         VulkanDevice.MenuSurface panel, ReadOnlySpan<VulkanDevice.MenuSurface> controllers,

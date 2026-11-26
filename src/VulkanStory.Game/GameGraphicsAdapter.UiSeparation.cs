@@ -18,8 +18,68 @@ internal sealed partial class GameGraphicsAdapter
     private readonly NativeFullscreenPass nativeGeneratedUiCompose = new("ui-compose", [], ["uiTex"]);
     private int uiComposeProgram;
     private bool uiComposeFailed;
-    internal bool UiScopeOpen => Stated.UiImageFramebuffer > 0;
+    internal bool UiScopeOpen => Stated.UiImageFramebuffer > 0 && !capturingControl;
     private readonly List<FrameBufferRef> worldDialogTargets = [];
+    private FrameBufferRef? separatedControl, controlForeground;
+    private bool capturingControl;
+
+    internal bool TryBeginControlCapture((int Width, int Height) extent)
+    {
+        // A scissored control must not move past its authored viewport.
+        var viewport = Stated.Viewport;
+        if (Stated.ScissorEnabled || Stated.UiImageFramebuffer != 0 || CurrentTargetId != NativeDefaultTarget ||
+            viewport.Offset.X != 0 || viewport.Offset.Y != 0 ||
+            viewport.Extent.Width != extent.Width || viewport.Extent.Height != extent.Height ||
+            UiComposeProgram() <= 0) return false;
+        var renderer = RequireDevice();
+        int depth = renderer.NativeFramebufferDepthTexture(NativeDefaultTarget);
+        if (depth == 0) return false;
+        if (separatedControl != null && (separatedControl.Width, separatedControl.Height) != extent)
+            ReleaseControlCapture();
+        separatedControl ??= CreateLayer();
+        controlForeground ??= CreateLayer();
+        BindControlTarget(separatedControl);
+        capturingControl = true;
+        return true;
+
+        FrameBufferRef CreateLayer()
+        {
+            var layer = CreateOwnedTarget(extent.Width, extent.Height, withDepth: false);
+            // Both layers borrow the panel depth attachment. Retain the stock depth
+            // comparisons/writes across the colour split without owning this texture.
+            renderer.AttachTexture(layer.FboId, FramebufferAttachment.DepthAttachment, depth, 0);
+            return layer;
+        }
+    }
+
+    internal void BeginControlForeground() => BindControlTarget(controlForeground!);
+
+    private void BindControlTarget(FrameBufferRef target)
+    {
+        var renderer = RequireDevice();
+        renderer.ClearNativeColor(target.FboId, 0, 0, 0, 0, 0);
+        SelectWorldDialogFramebuffer(target.FboId);
+        Viewport(target.Width, target.Height);
+    }
+
+    internal (int Control, int Foreground) ControlImages =>
+        (separatedControl!.ColorTextureIds[0], controlForeground!.ColorTextureIds[0]);
+
+    internal void RestoreControlCapture((int Width, int Height) extent)
+    {
+        SelectWorldDialogFramebuffer(0);
+        capturingControl = false;
+        Viewport(extent.Width, extent.Height);
+    }
+
+    internal void ReleaseControlCapture()
+    {
+        if (separatedControl != null)
+            DisposeFramebufferCore(RequireLifecycleDevice(), separatedControl, disposeTextures: true);
+        if (controlForeground != null)
+            DisposeFramebufferCore(RequireLifecycleDevice(), controlForeground, disposeTextures: true);
+        separatedControl = controlForeground = null;
+    }
 
     internal void BeginWorldDialogCapture(int index, (int Width, int Height) extent)
     {

@@ -123,7 +123,8 @@ internal sealed partial class GameRenderSession
                 openXrMenuLayoutExtent = (width, height);
             }
             MenuPanels.PrepareFrontEnd(screen, (width, height));
-            render(manager, delta);
+            MenuPanels.RenderFrontEndControls(() => render(manager, delta),
+                VrControlDepthScenario.Enabled ? MenuPanels.ControlDepthScenarioOptIn : services.RendererSettings.Settings.VrControlDepth);
             CaptureOpenXrUiImage();
             frontEndPanelRetained = true;
         }
@@ -142,8 +143,12 @@ internal sealed partial class GameRenderSession
             bool enteringGameplay = current is GuiScreenRunningGame;
             MenuPanels.EndPointer(enteringGameplay);
         }
-        frontEndSubmittedThisFrame = MenuPanels.DrawFrontEnd(openXrMirrorTexture,
-            interactive: !changed && GameInputBridge.AllowsMenuPointer(screen));
+        try
+        {
+            frontEndSubmittedThisFrame = MenuPanels.DrawFrontEnd(openXrMirrorTexture,
+                interactive: !changed && GameInputBridge.AllowsMenuPointer(screen));
+        }
+        finally { MenuPanels.FlattenFrontEndControls(); }
     }
 
     private bool RenderOpenXrWorld(ScreenManager manager, GuiScreen screen, float delta,

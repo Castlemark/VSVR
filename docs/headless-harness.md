@@ -24,6 +24,18 @@ slide in both eyes, verify the nearer panel blocks the rear button, and
 exercise a fresh press on a moving stock button. Failures are not skipped.
 The harness does not verify physical headset output or controller bindings.
 
+For the front-end Menu Panel control-depth scenario, use the normal Windows
+client and profile with the staged startup hook and **only** `--logPath`
+as a game argument. Set `VULKANSTORY_HEADLESS=1`,
+`VULKANSTORY_HEADLESS_STEREO=1`, `VULKANSTORY_MENU_CONTROL_DEPTH_HARNESS=1`, and
+`VULKANSTORY_HEADLESS_FRAMES` to a fresh absolute output directory. Do not use
+the isolated capture script or combine this with the Dialog Workspace run.
+This scenario never opens a world, suppresses stock settings saves, and exits
+after writing `menu-control-depth-result.json` and one PPM per stage and eye.
+It drives the stock Settings button with simulated Menu Pointer samples,
+measures projected button disparity against its owning panel, and requires one
+stock action after the successful release and none on tracking loss.
+
 ## Capture options
 
 | Parameter | Default | Meaning |

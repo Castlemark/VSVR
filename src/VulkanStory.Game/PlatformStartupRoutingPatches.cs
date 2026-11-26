@@ -78,7 +78,8 @@ internal static class PlatformStartupRoutingPatches
             if (HeadlessHarnessOptions.Enabled)
             {
                 HeadlessGameBindings.Validate();
-                if (!DialogWorkspaceHarness.Enabled) collectHeadlessMods = HeadlessModDiscovery.Validate();
+                if (!DialogWorkspaceHarness.Enabled && !VrControlDepthScenario.Enabled)
+                    collectHeadlessMods = HeadlessModDiscovery.Validate();
                 crashReporter = typeof(Vintagestory.ClientNative.CrashReporter).GetConstructor([typeof(EnumAppSide)]) ??
                     throw new MissingMethodException("Original crash reporter constructor is missing.");
                 if (AccessTools.Field(typeof(Vintagestory.ClientNative.CrashReporter), "launchCrashReporterGui")?.FieldType != typeof(bool))

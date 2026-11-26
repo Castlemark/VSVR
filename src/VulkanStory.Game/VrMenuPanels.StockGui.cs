@@ -27,9 +27,13 @@ internal sealed partial class VrMenuPanels
         AccessTools.FieldRefAccess<ScreenManager, GuiComposer>("mainMenuComposer");
     private static readonly AccessTools.FieldRef<ScreenManager, GuiCompositeMainMenuLeft> MainMenuNavigation =
         AccessTools.FieldRefAccess<ScreenManager, GuiCompositeMainMenuLeft>("guiMainmenuLeft");
+    private GuiComposer? depthPrimary, depthSecondary;
+    private bool controlSeparated;
+    private VrControlDepth controlDepth;
 
     internal void PrepareFrontEnd(GuiScreen screen, (int Width, int Height) extent)
     {
+        (depthPrimary, depthSecondary) = (null, null);
         if (!ReferenceEquals(frontEndScreen, screen))
         {
             frontEndScreen = screen;
@@ -45,8 +49,50 @@ internal sealed partial class VrMenuPanels
             return;
         }
         var navigation = screen.ShowMainMenu ? MainMenuNavigation(screen.ScreenManager) : null;
-        SampleMenuPointer(new(screen, navigation != null ? MainMenuComposer(screen.ScreenManager) : null,
-            screen.ElementComposer, PrimaryPress: navigation == null ? null : navigation.OnMouseDown), frontEndGeometry, Xr);
+        depthPrimary = navigation != null ? MainMenuComposer(screen.ScreenManager) : null;
+        depthSecondary = screen.ElementComposer;
+        var target = new GameInputBridge.MenuTarget(screen, depthPrimary, depthSecondary,
+            PrimaryPress: navigation == null ? null : navigation.OnMouseDown);
+        if (!TrySampleControlDepthScenario(screen, target, frontEndGeometry))
+            SampleMenuPointer(target, frontEndGeometry, Xr);
+    }
+
+    internal void RenderFrontEndControls(Action render, bool enabled)
+    {
+        controlSeparated = false;
+        if (!enabled || menuRay == null) { render(); return; }
+        var held = input.PressedMenuButton;
+        var hovered = menuRay.Value.PanelUv is { } uv
+            ? VrControlCapture.HoverAt(depthPrimary, depthSecondary, MenuGuiPointer.RasterPoint(uv, frontEndGeometry.Extent))
+            : null;
+        var selected = held ?? hovered;
+        if (selected == null) { render(); return; }
+        controlDepth = held != null ? VrControlDepth.Pressed : VrControlDepth.Hover;
+        try
+        {
+            VrControlCapture.Render(render, button => !controlSeparated && ReferenceEquals(button, selected) &&
+                (controlSeparated = graphics.TryBeginControlCapture(frontEndGeometry.Extent)), graphics.BeginControlForeground);
+        }
+        finally
+        {
+            if (controlSeparated) graphics.RestoreControlCapture(frontEndGeometry.Extent);
+        }
+    }
+
+    internal void FlattenFrontEndControls()
+    {
+        if (!controlSeparated) return;
+        controlSeparated = false;
+        // The conventional mirror and retained loading backdrop still see a flat stock GUI.
+        var (control, foreground) = graphics.ControlImages;
+        var (width, height) = frontEndGeometry.Extent;
+        Device.SelectOpenXrMenuFramebuffer(frontEndGeometry.Extent);
+        try
+        {
+            graphics.ComposeUiImage(control, width, height);
+            graphics.ComposeUiImage(foreground, width, height);
+        }
+        finally { Device.SelectOpenXrMenuFramebuffer(null); }
     }
 
     internal bool DrawFrontEnd(int texture, bool retained = false, bool interactive = false)
@@ -71,6 +117,7 @@ internal sealed partial class VrMenuPanels
                         EndPointer(enteringGameplay: retained);
                         return false;
                     }
+                    if (!retained) RecordControlDepthEye(eye, visuals);
                 }
                 finally
                 {

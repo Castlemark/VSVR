@@ -19,6 +19,7 @@ internal static class MenuGuiPointer
     [ThreadStatic] private static WorldGesture? worldGesture;
     [ThreadStatic] private static bool worldDown;
     [ThreadStatic] private static MouseWheelEventArgs? worldWheel;
+    [ThreadStatic] private static GuiElementTextButton? acceptedButton;
 
     internal static bool AllowComposerWheel(GuiComposer composer, MouseWheelEventArgs args) =>
         !ReferenceEquals(worldWheel, args) || (sample is { } point &&
@@ -214,11 +215,28 @@ internal static class MenuGuiPointer
         Dispatch(composer, new MouseEvent(x, y, dx, dy), null, false);
 
     internal static bool Button(GuiComposer composer, int x, int y, bool down, bool cancel = false,
-        Action<MouseEvent>? press = null)
+        Action<MouseEvent>? press = null) =>
+        Button(composer, x, y, down, out _, cancel, press);
+
+    internal static bool Button(GuiComposer composer, int x, int y, bool down, out GuiElementTextButton? button,
+        bool cancel = false, Action<MouseEvent>? press = null)
     {
         var e = new MouseEvent(x, y, EnumMouseButton.Left, 0);
-        Dispatch(composer, e, down, cancel, press);
+        var previous = acceptedButton;
+        acceptedButton = null;
+        try
+        {
+            Dispatch(composer, e, down, cancel, press);
+            button = acceptedButton;
+        }
+        finally { acceptedButton = previous; }
         return e.Handled;
+    }
+
+    internal static void ObserveButtonPress(GuiElementTextButton button, bool held, MouseEvent e)
+    {
+        if (sample is { Cancel: false } && held && e.Button == EnumMouseButton.Left)
+            acceptedButton ??= button;
     }
 
     private static void Dispatch(GuiComposer composer, MouseEvent e, bool? down, bool cancel,

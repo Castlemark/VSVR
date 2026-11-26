@@ -423,6 +423,7 @@ internal sealed partial class GameRenderSession : IDisposable
             GodRaysSampleCap = next.GodRaysSampleCap,
             Enabled = next.Enabled,
             OpenXr = next.OpenXr,
+            VrControlDepth = next.VrControlDepth,
             OpenXrFoveation = next.OpenXrFoveation,
             OpenXrFoveatedGodRays = next.OpenXrFoveatedGodRays,
             NativeShaders = next.NativeShaders,

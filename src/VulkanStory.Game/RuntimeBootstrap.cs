@@ -29,6 +29,7 @@ public static class RuntimeBootstrap
         try
         {
             if (DialogWorkspaceHarness.Enabled) DialogWorkspaceHarness.Install(gameDirectory);
+            if (VrControlDepthScenario.Enabled) VrControlDepthScenario.Install(gameDirectory);
             StartupObservation.StageEntering += runtime.NoteStartup;
             StartupObservation.Install(gameDirectory, trace);
             VersionProfile1227.Prepare(runtime, gameDirectory);

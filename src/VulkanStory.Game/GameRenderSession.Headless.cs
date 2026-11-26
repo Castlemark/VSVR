@@ -26,6 +26,12 @@ internal sealed partial class GameRenderSession
     private void PrepareHeadlessFrame(ref float delta)
     {
         if (!HeadlessHarnessOptions.Active) return;
+        if (VrControlDepthScenario.Enabled)
+        {
+            if (!headlessDone && headlessDeadline.Elapsed.TotalSeconds >= headlessTimeout)
+                FinishControlDepthScenario("Menu Panel scenario timed out.");
+            return;
+        }
         if (DialogWorkspaceHarness.Enabled)
         {
             if (!headlessDone && headlessDeadline.Elapsed.TotalSeconds >= headlessTimeout)
@@ -77,6 +83,11 @@ internal sealed partial class GameRenderSession
     /// <summary>Reads and writes configured headless frame output only after the harness readiness/warmup boundaries are satisfied.</summary>
     private void CaptureHeadlessFrame()
     {
+        if (VrControlDepthScenario.Enabled)
+        {
+            if (!headlessDone && MenuPanels.ControlDepthScenarioComplete) FinishControlDepthScenario(null);
+            return;
+        }
         if (DialogWorkspaceHarness.Enabled)
         {
             ObserveDialogWorkspaceScenario();

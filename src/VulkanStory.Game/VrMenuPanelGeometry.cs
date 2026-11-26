@@ -3,6 +3,8 @@ using VulkanStory.Render.Vulkan.Vr;
 
 namespace VulkanStory.Game;
 
+internal enum VrControlDepth { Flat, Hover, Pressed }
+
 internal readonly record struct VrMenuPanelGeometry(
     (Vector3 Position, Quaternion Heading) Anchor, (int Width, int Height) Extent, Vector3 Offset = default,
     VrMenuPanelShape Shape = VrMenuPanelShape.Cylinder, float Width = VrMenuPanelGeometry.ArcWidth,
@@ -23,6 +25,13 @@ internal readonly record struct VrMenuPanelGeometry(
         if (Shape == VrMenuPanelShape.Flat) return new(x, y, -Radius);
         float angle = x / CurveRadius;
         return new(MathF.Sin(angle) * CurveRadius, y, -MathF.Cos(angle) * CurveRadius);
+    }
+
+    internal Vector3 ControlPoint(float u, float v, VrControlDepth depth)
+    {
+        var point = SurfacePoint(u, v);
+        float meters = depth switch { VrControlDepth.Hover => .026f, VrControlDepth.Pressed => .008f, _ => 0 };
+        return point + InwardNormal(point + Offset) * meters;
     }
 
     internal Vector3 InwardNormal(Vector3 point)

@@ -14,6 +14,7 @@ internal sealed partial class GameInputBridge
     private MenuTarget? menuTarget;
     private object? menuPointerScreen => menuTarget?.Owner;
     private GuiComposer? pressedComposer;
+    internal GuiElementTextButton? PressedMenuButton { get; private set; }
     private MenuGuiPointer.WorldGesture? pressedWorld;
     private bool PointerPressed => pressedComposer != null || pressedWorld != null;
     private (int X, int Y)? pointerHover;
@@ -245,8 +246,10 @@ internal sealed partial class GameInputBridge
     {
         if (composer == null) return;
         pressedComposer = composer;
-        if (!MenuGuiPointer.Button(composer, x, y, down: true, press: press) && ReferenceEquals(composer, pressedComposer))
-            Release(-1, -1, cancel: true);
+        bool handled = MenuGuiPointer.Button(composer, x, y, true, out var button, press: press);
+        if (!ReferenceEquals(composer, pressedComposer)) return;
+        if (!handled) Release(-1, -1, cancel: true);
+        else PressedMenuButton = button;
     }
 
     private void CancelMenuPress()
@@ -273,6 +276,7 @@ internal sealed partial class GameInputBridge
         var composer = pressedComposer;
         var world = pressedWorld;
         pressedComposer = null;
+        PressedMenuButton = null;
         pressedWorld = null;
         world?.Release(x, y, cancel, releaseDialog);
         if (composer != null) MenuGuiPointer.Button(composer, x, y, down: false, cancel);
