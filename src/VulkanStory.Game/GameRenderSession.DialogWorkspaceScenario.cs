@@ -22,6 +22,9 @@ internal sealed partial class GameRenderSession
         World, Character, CharacterClose, RowPair, RowLookAside, RowTriple, RowFour, WideRowLeft, WideRowRight,
         RowClose, RowResize, ClearRow, SlideSingle, SlideOpen, SlideMoving, SlideInterrupt, SlideSettled,
         CallbackReady, CallbackOpen, SlideClear,
+        DepthFixture, DepthFixtureHover, DepthFixturePress, DepthFixtureRelease, DepthDisabled, DepthClipped, DepthClipVisible,
+        DepthCustom, DepthReplacePress, DepthReplace, DepthReplaceRelease, DepthPause, DepthCovered,
+        DepthPauseHover, DepthPausePress, DepthPauseRelease, DepthClear,
         Map, MapZoom, MapTab, PrepareMapProspecting, MapProspecting, RestoreMapProspecting, OpenMapPair, MapPair,
         PrepareProspectingPair, ProspectingPair, OpenProspectingRight, OpenProspectingLeft, OpenProspectingTriple,
         PrepareProspectingTriple, ProspectingTriple,
@@ -72,6 +75,11 @@ internal sealed partial class GameRenderSession
         {
             scenarioGui ??= new();
             workspaceStageStarted = true;
+            if (WorkspaceControlDepthScenario)
+            {
+                PrepareWorkspaceControlDepth(world);
+                return;
+            }
             switch (workspaceStage)
             {
                 case WorkspaceScenario.Character:
@@ -349,6 +357,7 @@ internal sealed partial class GameRenderSession
                 xr.EyeExtent(1) == (3504, 3504), "Expected two simulated 3504x3504 eye copies.");
             object? detail = null;
             workspaceStageFrames++;
+            if (WorkspaceControlDepthScenario) detail = ObserveWorkspaceControlDepth();
             switch (workspaceStage)
             {
                 case WorkspaceScenario.World:

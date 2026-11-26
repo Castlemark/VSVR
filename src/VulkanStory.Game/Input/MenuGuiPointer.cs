@@ -48,12 +48,35 @@ internal static class MenuGuiPointer
     {
         private readonly Dictionary<GuiDialog, GuiComposer[]> pendingRelease = new(ReferenceEqualityComparer.Instance);
         private bool dispatchingDown;
+        private (GuiComposer Composer, GuiElementTextButton Button)? heldButton;
         internal bool Cancelled { get; private set; }
         internal EnumMouseButton Button => button;
         internal GuiDialog? Dialog => dialog;
 
         internal void ReceivedDown(GuiDialog dialog) => pendingRelease.TryAdd(dialog, dialog.Composers.Values.ToArray());
         internal void ReceivedUp(GuiDialog dialog) => pendingRelease.Remove(dialog);
+
+        internal void ObserveButtonPress(GuiElementTextButton element)
+        {
+            if (Cancelled || heldButton != null || dialog == null ||
+                !pendingRelease.TryGetValue(dialog, out var composers)) return;
+            foreach (var composer in composers)
+                if (VrControlCapture.Contains(composer, element))
+                {
+                    heldButton = (composer, element);
+                    return;
+                }
+        }
+
+        internal GuiElementTextButton? HeldButton(GuiDialog owner)
+        {
+            if (!ReferenceEquals(dialog, owner) || heldButton is not { } held) return null;
+            if (!Cancelled && owner.IsOpened() && pendingRelease.ContainsKey(owner) &&
+                owner.Composers.Values.Contains(held.Composer) && VrControlCapture.Contains(held.Composer, held.Button))
+                return held.Button;
+            heldButton = null;
+            return null;
+        }
 
         internal void Press(int x, int y)
         {
@@ -236,7 +259,10 @@ internal static class MenuGuiPointer
     internal static void ObserveButtonPress(GuiElementTextButton button, bool held, MouseEvent e)
     {
         if (sample is { Cancel: false } && held && e.Button == EnumMouseButton.Left)
-            acceptedButton ??= button;
+        {
+            if (worldDown) worldGesture?.ObserveButtonPress(button);
+            else acceptedButton ??= button;
+        }
     }
 
     internal static bool IsPrimaryDispatch(MouseEvent e) =>
