@@ -149,7 +149,7 @@ internal sealed partial class GameRenderSession
         if (index < 0) throw new InvalidOperationException("Unknown Options diagnostic page.");
         if (index != 0)
         {
-            var bounds = composer.GetButton("vulkanstory-page-" + DiagnosticOptionsPage).Bounds;
+            var bounds = composer.GetToggleButton("vulkanstory-page-" + DiagnosticOptionsPage).Bounds;
             ClickOptionsControl(composer, bounds, DiagnosticOptionsPage + " page");
         }
         pendingOptionsPage = (current, DiagnosticOptionsPage);
@@ -166,11 +166,7 @@ internal sealed partial class GameRenderSession
     }
     private void ClickOptionsFooter(GuiComposer shown, string action, bool throughInput = false)
     {
-        var background = shown.GetScrollbar("vulkanstory-scroll").Bounds.ParentBounds;
-        double contentWidth = background.fixedWidth - 30;
-        var footer = ElementBounds.Fixed(contentWidth - (action == "save" ? 120 : 260),
-            background.fixedHeight - 30, 120, 30).WithParent(background);
-        footer.CalcWorldBounds();
+        var footer = shown.GetButton("vulkanstory-" + action).Bounds;
         if (throughInput)
         {
             int x = (int)(footer.renderX + footer.OuterWidth / 2);

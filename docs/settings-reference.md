@@ -28,6 +28,7 @@ values to supported ranges, depending on the entry point.
 | Change | Takes effect |
 | --- | --- |
 | `Enabled`, `NativeShaders`, `Streamline`, `OpenXr`, `OpenXrFoveation` | Next game launch |
+| `OpenXrFoveatedGodRays` | Live while OpenXR foveation is active |
 | `ParallelChunkReads` | Next world load |
 | Reconstruction provider/quality, DLSS model preset, render scale, TAA/AO | Live; may rebuild targets and reset history |
 | Generation provider | Live; resets previous presentation/provider state |
@@ -48,7 +49,7 @@ occlusion histories for each eye.
 
 ## Choices
 
-`OpenXr` enables the initial headset stereo path on the Device page. Connect the
+**Enable VR (restart)** on the **VR** tab enables headset stereo. Connect the
 headset to the selected PC OpenXR runtime before restarting the game. VR renders
 two eye views with tracked head position/orientation and the runtime's eye FOVs.
 World drawing replays per eye, including shadows, while shared stock world updates
@@ -73,8 +74,8 @@ frame limiter use the player's saved setting.
 Headset loss or missing tracking submits no
 scene layer; runtime session exit returns to desktop presentation.
 
-Foveation is on by default in OpenXR. To disable it, set `"OpenXrFoveation": false`
-in `ModConfig/vulkanstory.json` and restart the game. With OpenXR eye tracking,
+Foveation is on by default in OpenXR. To disable it, turn off **Foveated rendering**
+on the **VR** tab and restart the game. With OpenXR eye tracking,
 the rings follow gaze; without it, they are fixed at each eye image's center.
 On Steam Frame, enable eye tracking and allow Steam Link to share eye tracking
 with PC applications. This is separate from foveated streaming.
@@ -93,8 +94,8 @@ OpenXR foveation also combines pairs of god-ray samples in the outer ring by
 default, without changing the eye resolution or the god-ray buffer size. It
 uses the same per-eye gaze or fixed center as VRS, keeps a guard band at the
 ring boundary, and uses the ordinary taps at texture edges or when foveation
-is inactive. To keep global VRS but disable this optimization, set
-`"OpenXrFoveatedGodRays": false` in the same JSON file. This does not change
+is inactive. To keep global VRS but disable this optimization, turn off
+**Reduce peripheral god-ray samples** on the **VR** tab. This does not change
 `GodRaysSampleCap`.
 
 | Property | Values |

@@ -20,7 +20,7 @@ internal sealed class RendererSettingsPanel
     private readonly Func<string?> controllerOpened;
     private bool controllerPending;
     private int page;
-    internal static readonly string[] PageNames = ["Image", "Generation", "Effects", "Device", "Performance", "Status"];
+    internal static readonly string[] PageNames = ["Image", "Generation", "Effects", "Device", "VR", "Performance", "Status"];
     /// <summary>Display name of the currently selected settings page.</summary>
     internal string CurrentPageName => PageNames[page];
     private bool refresh;
@@ -69,8 +69,8 @@ internal sealed class RendererSettingsPanel
         {
             nextStatusRefresh = Environment.TickCount64 + 1000;
             ReadAvailability();
+            if (page == 0 && !value && !refresh) refreshImageStatus?.Invoke();
             value |= refresh; refresh = false;
-            if (page == 0) refreshImageStatus?.Invoke();
             if (PageNames[page] == "Status") return true;
         }
         return value;
@@ -140,21 +140,57 @@ internal sealed class RendererSettingsPanel
         initialize();
         return result;
     }
+    internal static ElementBounds StockButtonBounds(string label, double x, double y)
+    {
+        var bounds = ElementBounds.Fixed(x, y, 0, 0);
+        CairoFont.ButtonText().AutoBoxSize(label, bounds);
+        // AutoBoxSize includes one unit; stock tabs allow fifteen in total.
+        return bounds.WithFixedSize(bounds.fixedWidth + 14, 40).WithFixedPadding(0, 3);
+    }
+
+    private const string SaveHint = "Save keeps changes. Cancel restores the previous settings.";
+
     /// <summary>Adds width-adaptive page buttons and returns the height reserved for navigation.</summary>
     internal double AddPageNavigation(GuiComposer composer, double width, double y = 0,
-        Func<bool>? canInteract = null)
+        Func<bool>? canInteract = null, bool secondary = false)
     {
         string[] pages = PageNames;
-        int columns = Math.Max(1, Math.Min(pages.Length, (int)(width / 110)));
+        var font = secondary ? CairoFont.SmallButtonText() : CairoFont.ButtonText();
+        double gap = secondary ? 10 : 15;
+        double rowPitch = secondary ? 40 : 52;
+        double x = 0;
+        double rowY = y;
         for (int index = 0; index < pages.Length; index++)
         {
             int selected = index;
-            composer.AddSmallButton(pages[index], () =>
-                { if (canInteract?.Invoke() != false && !controllerPending) { page = selected; refresh = true; } return true; },
-                ElementBounds.Fixed(index % columns * 110, y + index / columns * 36, 100, 28),
-                key: "vulkanstory-page-" + pages[index]);
+            var bounds = StockButtonBounds(pages[index], x, rowY);
+            if (secondary)
+            {
+                font.AutoBoxSize(pages[index], bounds);
+                bounds.WithFixedSize(bounds.fixedWidth + 18, 30).WithFixedPadding(0, 2);
+            }
+            if (x != 0 && x + bounds.fixedWidth > width)
+            {
+                x = 0;
+                rowY += rowPitch;
+                bounds.WithFixedPosition(x, rowY);
+            }
+            string key = "vulkanstory-page-" + pages[index];
+            composer.AddToggleButton(pages[index], font, on =>
+            {
+                if (!on || canInteract?.Invoke() == false || controllerPending || page == selected)
+                {
+                    composer.GetToggleButton(key).SetValue(page == selected);
+                    return;
+                }
+                composer.GetToggleButton("vulkanstory-page-" + pages[page]).SetValue(false);
+                page = selected;
+                refresh = true;
+            }, bounds, key);
+            composer.GetToggleButton(key).SetValue(page == selected);
+            x += bounds.fixedWidth + gap;
         }
-        return Math.Ceiling((double)pages.Length / columns) * 36 + 12;
+        return rowY - y + (secondary ? 48 : 58);
     }
 
     /// <summary>Adds a single-row page selector for standalone hosts with a bounded viewport.</summary>
@@ -176,9 +212,13 @@ internal sealed class RendererSettingsPanel
     /// <param name="canInteract">Optional current-host guard checked by user callbacks.</param>
     /// <param name="includeFooter">Whether to append Save/Cancel controls.</param>
     /// <param name="includePages">Whether to append page navigation before the content.</param>
+    /// <param name="twoColumns">Whether the host can use a two-column layout when wide enough.</param>
+    /// <param name="hoverClip">The scroll viewport that limits tooltip activation.</param>
+    /// <param name="showSaveHint">Whether to include the ordinary Save/Cancel note in the body.</param>
     /// <returns>Widget initialization callback to invoke after the host composer has been composed.</returns>
     internal Action AddContent(GuiComposer composer, double width, out double height, bool embedded = true,
-        Func<bool>? canInteract = null, bool includeFooter = true, bool includePages = true)
+        Func<bool>? canInteract = null, bool includeFooter = true, bool includePages = true, bool twoColumns = false,
+        ElementBounds? hoverClip = null, bool showSaveHint = true)
     {
         bool Live() => canInteract?.Invoke() != false;
         bool initializing = true;
@@ -188,12 +228,17 @@ internal sealed class RendererSettingsPanel
         refreshImageStatus = null;
         ErrorContentY = null;
         double y = includePages ? AddPageNavigation(composer, width, canInteract: canInteract) : 0;
-        double rowHeight = embedded ? 60 : 40;
+        double top = y, leftBottom = y;
+        bool split = twoColumns && width >= 640;
+        const double columnGap = 40;
+        double columnWidth = split ? (width - columnGap) / 2 : width;
+        double columnX = 0;
+        double rowHeight = split ? 42 : embedded ? 60 : 40;
         double labelHeight = embedded ? 46 : 26;
-        bool stacked = embedded && width < 480;
-        double controlX = stacked ? 0 : embedded ? width * 0.55 + 10 : 315;
-        double controlWidth = width - controlX;
-        double labelWidth = stacked ? width : controlX - 15;
+        bool stacked = embedded && !split && width < 480;
+        double controlOffset = stacked ? 0 : split ? Math.Min(235, columnWidth * 0.55) : embedded ? columnWidth * 0.55 + 10 : 315;
+        double controlWidth = columnWidth - controlOffset;
+        double labelWidth = stacked ? columnWidth : controlOffset - 15;
         double controlY = y;
         double lastLabelHeight = 0;
         int textSequence = 0;
@@ -202,13 +247,14 @@ internal sealed class RendererSettingsPanel
             var values = RendererChoices.Get(key, xess: key == "UpscalerQuality");
             Choice(label, key, values.Select(item => item.Value).ToArray(), values.Select(item => item.Label).ToArray());
         }
-        switch (page)
+        switch (CurrentPageName)
         {
-            case 0:
+            case "Image":
                 DefinedChoice("Upscaler", "Upscaler");
                 DefinedChoice("Quality", "UpscalerQuality");
                 if (draft["Upscaler"]?.GetValue<string>() == "dlss") DefinedChoice("DLSS preset", "DlssPreset");
                 Slider("Render scale (%)", "RenderScale");
+                SecondColumn();
                 Switch("Temporal anti-aliasing", "Taa");
                 Slider("TAA sharpness (%)", "TaaSharpness");
                 Slider("TAA mip bias", "TaaMipBias");
@@ -219,41 +265,58 @@ internal sealed class RendererSettingsPanel
                         line.StartsWith("Upscaler", StringComparison.Ordinal) || line.StartsWith("Render resolution:", StringComparison.Ordinal))) +
                         "\n" + (AppContext.GetData("VulkanStory.Runtime.FpsText") is Func<string> fps ? fps() : "FPS unavailable")
                     : "Renderer runtime is unavailable.";
-                Label(ImageStatus(), CairoFont.WhiteSmallText(), ElementBounds.Fixed(0, y, width, 125), imageStatusKey);
-                refreshImageStatus = () => composer.GetDynamicText(imageStatusKey).SetNewText(ImageStatus(), false, true, false);
-                y += Math.Max(135, lastLabelHeight + 10);
-                Text("Quality controls the selected upscaler's internal resolution. Render scale applies when the upscaler is Off. FPS gains can be limited by VSync, a frame cap or the CPU.");
+                Text(ImageStatus(), imageStatusKey);
+                double composedStatusHeight = lastLabelHeight;
+                refreshImageStatus = () =>
+                {
+                    var statusText = composer.GetDynamicText(imageStatusKey);
+                    statusText.SetNewText(ImageStatus());
+                    if (statusText.Bounds.fixedHeight != composedStatusHeight) refresh = true;
+                };
+                Text("Quality controls the selected upscaler's internal resolution. Render scale applies when the upscaler is Off. FPS gains can be limited by VSync, a frame cap or the CPU.",
+                    "vulkanstory-image-quality-help");
                 break;
-            case 1:
+            case "Generation":
                 DefinedChoice("Frame generation", "FrameGeneration");
                 DefinedChoice("Multiplier", "FrameGenerationMultiplier");
+                SecondColumn();
                 DefinedChoice("Low latency", "LowLatencyMode");
                 Switch("Show FPS counter", "ShowFpsCounter");
                 Text("Greyed-out choices are unavailable. Multiplier limits update when the selected provider reports its capabilities.");
                 Text("With frame generation selected, low latency remains enabled. Boost depends on the provider.");
                 break;
-            case 2:
+            case "Effects":
                 DefinedChoice("Ambient occlusion", "AmbientOcclusion");
                 DefinedChoice("AO quality", "AmbientOcclusionPreset");
                 Switch("Show ambient occlusion", "AmbientOcclusionDebugView");
+                SecondColumn();
                 Switch("Reduce god-ray sample cost", "GodRaysSampleCap");
                 Switch("Handheld shadow tier", "HandheldShadowTier");
                 DebugView();
                 break;
-            case 3:
+            case "Device":
                 Switch("Enable VulkanStory (restart)", "Enabled");
-                Switch("OpenXR headset / stereo (restart)", "OpenXr");
-                Text("VR currently uses ordinary rendering. TAA, upscaling and frame generation remain desktop features.");
                 Switch("Controllers", "ControllerEnabled");
                 Switch("Touch input", "TouchEnabled");
+                SecondColumn();
                 Switch("Native shaders (restart)", "NativeShaders");
                 Switch("Streamline (restart)", "Streamline");
                 Text("Controller remapping, gyro and haptics are available from the controller settings panel.");
-                composer.AddSmallButton("Save and open controller settings", () => Editable() ? SaveAndOpenController() : true,
-                    ElementBounds.Fixed(0, y, width, 30));
-                y += 42;
+                const string openController = "Save and open controller settings";
+                composer.AddButton(openController, () => Editable() ? SaveAndOpenController() : true,
+                    StockButtonBounds(openController, columnX, y));
+                y += 52;
                 break;
-            case 4:
+            case "VR":
+                Switch("Enable VR (restart)", "OpenXr",
+                    "Render in your OpenXR headset. Connect the headset before restarting the game.");
+                SecondColumn();
+                Switch("Foveated rendering (restart)", "OpenXrFoveation",
+                    "Shade less detail away from where you look. Uses the center of each eye view when eye tracking is unavailable.");
+                Switch("Reduce peripheral god-ray samples", "OpenXrFoveatedGodRays",
+                    "Use fewer god-ray samples in the outer foveation ring. Applies immediately while foveation is active.");
+                break;
+            case "Performance":
                 Switch("Chunk visibility walk", "ChunkVisibilityWalk");
                 Switch("Flood-fill chunk visibility", "BfsChunkVisibility");
                 Switch("Indexed flood-fill visibility", "IndexedChunkVisibility");
@@ -262,6 +325,22 @@ internal sealed class RendererSettingsPanel
                 Switch("Skip foliage in far shadows", "ShadowFarFoliage");
                 Switch("Cull distant entity shadows", "EntityShadowCull");
                 Slider("Entity shadow distance (blocks)", "EntityShadowDistance");
+                Switch("Skip unchanged chunk upload sorting", "UploadQueueSortSkip");
+                Switch("Reuse chunk mesh buffers", "MeshPartPool");
+                Switch("Parallel chunk reads (next world)", "ParallelChunkReads");
+                DefinedChoice("Worldgen workers", "WorldgenWorkers");
+                Switch("Parallel Terrain columns", "ParallelTerrainGeneration");
+                Switch("Reuse occlusion hierarchy storage", "OcclusionStorageReuse");
+                Switch("World map page cache", "WorldMapPageCache");
+                Switch("Reuse pathfinding nodes", "PathfindingNodePool");
+                Switch("SIMD frustum tests", "SimdFrustumTests");
+                Switch("Reuse physics client lists", "PhysicsCollectionReuse");
+                Switch("Batch physics activation capacity", "PhysicsActivationBatch");
+                Switch("Reuse audio decode buffers", "AudioDecodeBufferReuse");
+                Switch("Cache translation lookups", "TranslationLookupCache");
+                Switch("Reuse cloud tile coordinates", "CloudCoordinateReuse");
+                Switch("Cache weather wind samples", "WeatherWindSampleCache");
+                SecondColumn();
                 Switch("Skip distant particle spawns", "ParticleDistanceGate");
                 Switch("Limit particle quantities", "ParticleBudgets");
                 Slider("Particle density (%)", "ParticleQuantityPercent");
@@ -271,35 +350,20 @@ internal sealed class RendererSettingsPanel
                 Text("Particle limits apply live to cubes and quads, including mod effects. Effects marked to ignore user settings are preserved. Lowering the live limit stops new spawns until the pool falls below it; existing particles finish normally. Drop merging preserves matching attributes, player ownership and the game's automatic stack rules.");
                 Switch("Cull distant dropped items", "DroppedItemCull");
                 Slider("Dropped item distance (blocks)", "DroppedItemDistance");
-                Switch("Skip unchanged chunk upload sorting", "UploadQueueSortSkip");
-                Switch("Reuse chunk mesh buffers", "MeshPartPool");
-                Switch("Parallel chunk reads (next world)", "ParallelChunkReads");
-                DefinedChoice("Worldgen workers", "WorldgenWorkers");
                 Switch("Allocation-free animation checks", "AnimationLinqFree");
                 Switch("Falling block mesh fix", "FallingBlockMeshFix");
                 Switch("Villager outfit cache", "OutfitShapeCache");
                 Switch("Reuse inventory render info", "GuiItemRenderInfoReuse");
-                Switch("Cache weather wind samples", "WeatherWindSampleCache");
                 Switch("Animated block distance LOD", "AnimatedBlockLod");
                 Switch("Cache dynamic light scans", "DynamicLightScanCache");
                 Switch("Allocation-free nearest lights", "NearestLightSelection");
                 Switch("Spread entity mesh rebuilds", "EntityRetessellationBudget");
-                Switch("Reuse pathfinding nodes", "PathfindingNodePool");
                 Switch("Batch entity lighting", "EntityLightBatch");
-                Switch("SIMD frustum tests", "SimdFrustumTests");
                 Switch("Cache outfit animator builds", "OutfitAnimatorCache");
-                Switch("Parallel Terrain columns", "ParallelTerrainGeneration");
-                Switch("Reuse physics client lists", "PhysicsCollectionReuse");
-                Switch("Batch physics activation capacity", "PhysicsActivationBatch");
                 Switch("Distant chisel mesh LOD", "ChiselMeshLod");
                 Slider("Chisel LOD distance (blocks)", "ChiselLodDistance");
-                Switch("World map page cache", "WorldMapPageCache");
-                Switch("Reuse occlusion hierarchy storage", "OcclusionStorageReuse");
-                Switch("Cache translation lookups", "TranslationLookupCache");
-                Switch("Reuse audio decode buffers", "AudioDecodeBufferReuse");
                 Switch("Cache fruiting-bush shape parsing", "ShapeParseCache");
                 Switch("Prepare outfit metadata off-thread", "OutfitMetadataPreparation");
-                Switch("Reuse cloud tile coordinates", "CloudCoordinateReuse");
                 string unavailable = AppContext.GetData("VulkanStory.Runtime.Presentation") is Func<string> performance
                     ? string.Join("\n", performance().Split('\n').Where(line => line.Contains(": unavailable (", StringComparison.Ordinal)).Select(line => line.Trim()))
                     : "";
@@ -310,24 +374,38 @@ internal sealed class RendererSettingsPanel
                 string status = AppContext.GetData("VulkanStory.Runtime.Presentation") is Func<string> read
                     ? read() : "Renderer runtime is unavailable.";
                 foreach (string line in status.Split('\n'))
-                {
-                    Label(line, CairoFont.WhiteSmallText(), ElementBounds.Fixed(0, y, width, embedded ? 65 : 35));
-                    y += embedded ? lastLabelHeight + 12 : Math.Max(40, lastLabelHeight + 10);
-                }
+                    Text(line, gap: 4);
                 Text("Input preparation is not proof that generated frames were presented. Reported counts are shown when available.");
                 break;
         }
+        y = Math.Max(y, leftBottom);
+        columnX = 0;
+        columnWidth = width;
         if (errorMessage != null) { ErrorContentY = y; Text(errorMessage); }
-        if (controllerPending) Text("Applying settings and opening controller settings...");
-        Text(controllerPending
-            ? "Settings have been saved. Cancel stops opening the controller panel; saved settings remain applied."
-            : "Changes apply immediately. Save keeps them; Cancel restores the previous settings. Options marked restart still require a restart.");
+        if (controllerPending)
+        {
+            Text("Applying settings and opening controller settings...");
+            Text("Settings have been saved. Cancel stops opening the controller panel; saved settings remain applied.");
+        }
+        else if (showSaveHint) Text(SaveHint);
         if (includeFooter) AddFooter(composer, width, y + 8, canInteract);
-        height = y + (includeFooter ? 46 : 0);
+        height = y + (includeFooter ? 54 : 0);
         return () => { foreach (var action in initialize) action(); initializing = false; };
 
-        void Text(string label)
-        { Label(label, CairoFont.WhiteSmallText(), ElementBounds.Fixed(0, y, width, embedded ? 75 : 55)); y += Math.Max(embedded ? 85 : 65, lastLabelHeight + 10); }
+        void SecondColumn()
+        {
+            if (!split) return;
+            leftBottom = y;
+            columnX = columnWidth + columnGap;
+            y = top;
+        }
+        void Text(string label, string? elementKey = null, double gap = 8)
+        {
+            if (string.IsNullOrWhiteSpace(label)) return;
+            Label(label, CairoFont.WhiteSmallText(), ElementBounds.Fixed(columnX, y, columnWidth, 1),
+                elementKey ?? "vulkanstory-text-" + textSequence++);
+            y += lastLabelHeight + gap;
+        }
         GuiComposer Label(string text, CairoFont font, ElementBounds bounds, string? elementKey = null)
         {
             lastLabelHeight = bounds.fixedHeight;
@@ -339,24 +417,31 @@ internal sealed class RendererSettingsPanel
             bounds.CalcWorldBounds();
             label.AutoHeight();
             lastLabelHeight = bounds.fixedHeight;
-            controlY = y + (stacked ? lastLabelHeight + 6 : 0);
+            controlY = y + (stacked ? lastLabelHeight + 6 : split ? 4 : 0);
             return composer;
         }
         void DebugView()
         {
             string[] labels = ["Off", "Motion vectors", "Reactive mask", "Writer validity", "Motion overlay"];
             int value = Math.Clamp(draft["TaaDebugView"]?.Deserialize<int>() ?? 0, 0, labels.Length - 1);
-            Label("Temporal debug view", CairoFont.WhiteSmallishText(), ElementBounds.Fixed(0, y, labelWidth, labelHeight))
-                .AddSmallButton(labels[value], () => { if (Editable()) { draft["TaaDebugView"] = (value + 1) % labels.Length; Preview(); refresh = true; } return true; },
-                    ElementBounds.Fixed(controlX, controlY, controlWidth, 28));
-            NextRow();
+            Label("Temporal debug view", CairoFont.WhiteSmallishText(), ElementBounds.Fixed(columnX, y, labelWidth, labelHeight))
+                .AddButton(labels[value], () => { if (Editable()) { draft["TaaDebugView"] = (value + 1) % labels.Length; Preview(); refresh = true; } return true; },
+                    StockButtonBounds(labels[value], columnX + controlOffset, controlY));
+            y = Math.Max(y + rowHeight, controlY + 52);
         }
         void NextRow() => y += stacked ? lastLabelHeight + 46 : Math.Max(rowHeight, lastLabelHeight + 12);
-        void Switch(string label, string key)
+        void Switch(string label, string key, string? tooltip = null)
         {
             bool value = draft[key]?.GetValue<bool>() ?? false;
-            Label(label, CairoFont.WhiteSmallishText(), ElementBounds.Fixed(0, y, labelWidth, labelHeight))
-                .AddSwitch(next => { if (Editable()) { draft[key] = next; Preview(); } }, ElementBounds.Fixed(controlX, controlY, 35, 26), key);
+            Label(label, CairoFont.WhiteSmallishText(), ElementBounds.Fixed(columnX, y, labelWidth, labelHeight))
+                .AddSwitch(next => { if (Editable()) { draft[key] = next; Preview(); } }, ElementBounds.Fixed(columnX + controlOffset, controlY, 35, 26), key);
+            if (tooltip != null)
+            {
+                var hover = new GuiElementHoverText(composer.Api, tooltip, CairoFont.WhiteSmallText(), 250,
+                    ElementBounds.Fixed(columnX, y, labelWidth, lastLabelHeight));
+                composer.AddInteractiveElement(hover, key + "-hint");
+                hover.InsideClipBounds = hoverClip;
+            }
             initialize.Add(() => composer.GetSwitch(key).SetValue(value)); NextRow();
         }
         void Slider(string label, string key)
@@ -369,7 +454,7 @@ internal sealed class RendererSettingsPanel
             string? valueKey = key == "FrameGenerationMultiplier" ? "vulkanstory-multiplier-value" : null;
             string Caption(int current) => valueKey == null ? label : label + " (" + current + "x)";
             Label(Caption(Math.Clamp(value, min, max)), CairoFont.WhiteSmallishText(),
-                ElementBounds.Fixed(0, y, labelWidth, labelHeight), valueKey)
+                ElementBounds.Fixed(columnX, y, labelWidth, labelHeight), valueKey)
                 .AddSlider(next =>
                 {
                     if (!Editable()) return true;
@@ -378,7 +463,7 @@ internal sealed class RendererSettingsPanel
                     if (valueKey != null)
                         composer.GetDynamicText(valueKey).SetNewText(Caption(next), false, true, false);
                     return true;
-                }, ElementBounds.Fixed(controlX, controlY, controlWidth, 26), key);
+                }, ElementBounds.Fixed(columnX + controlOffset, controlY, split ? Math.Min(160, controlWidth) : controlWidth, 26), key);
             initialize.Add(() => composer.GetSlider(key).SetValues(Math.Clamp(value, min, max), min, max, step)); NextRow();
         }
         void Choice(string label, string key, string[] values, string[] labels)
@@ -413,7 +498,7 @@ internal sealed class RendererSettingsPanel
             }
             int index = Array.FindIndex(values, value => value == Current());
             if (index < 0) index = 0;
-            Label(label, CairoFont.WhiteSmallishText(), ElementBounds.Fixed(0, y, labelWidth, labelHeight));
+            Label(label, CairoFont.WhiteSmallishText(), ElementBounds.Fixed(columnX, y, labelWidth, labelHeight));
             bool[] enabled = values.Select(value => Refusal(value) == null).ToArray();
             var dropdown = new RendererChoiceDropDown(composer.Api, values, labels, enabled, index, value =>
                 {
@@ -429,20 +514,37 @@ internal sealed class RendererSettingsPanel
                     Preview();
                     refresh = true;
                 },
-                    ElementBounds.Fixed(controlX, controlY, controlWidth, 28), Editable);
+                    ElementBounds.Fixed(columnX + controlOffset, controlY, controlWidth, 28), Editable);
             composer.AddInteractiveElement(dropdown, key);
             NextRow();
             if (Refusal(Current()) is string reason) Text(label + ": " + reason);
         }
     }
     /// <summary>Adds guarded Cancel and Save buttons; Save is disabled while a controller transition is pending.</summary>
-    internal GuiComposer AddFooter(GuiComposer composer, double width, double y, Func<bool>? canInteract = null)
+    internal GuiComposer AddFooter(GuiComposer composer, double width, double y, Func<bool>? canInteract = null,
+        bool showSaveHint = false)
     {
         bool Live() => canInteract?.Invoke() != false;
-        return composer.AddSmallButton("Cancel", () => Live() ? Cancel() : true,
-                ElementBounds.Fixed(width - 260, y, 120, 30))
-            .AddSmallButton("Save", () => Live() && !controllerPending ? Save() : true,
-                ElementBounds.Fixed(width - 120, y, 120, 30));
+        string cancel = Vintagestory.API.Config.Lang.Get("Cancel");
+        string saveLabel = Vintagestory.API.Config.Lang.Get("Save");
+        var saveBounds = StockButtonBounds(saveLabel, 0, y);
+        var cancelBounds = StockButtonBounds(cancel, 0, y);
+        saveBounds.fixedX = width - saveBounds.fixedWidth;
+        cancelBounds.fixedX = saveBounds.fixedX - 15 - cancelBounds.fixedWidth;
+        if (showSaveHint)
+        {
+            double rowHeight = cancelBounds.fixedHeight + 2 * cancelBounds.fixedPaddingY;
+            var font = CairoFont.WhiteSmallText();
+            font.Orientation = EnumTextOrientation.Right;
+            var bounds = ElementBounds.Fixed(0, y, cancelBounds.fixedX - 15, rowHeight);
+            var hint = new GuiElementDynamicText(composer.Api, SaveHint, font, bounds);
+            composer.AddInteractiveElement(hint, "vulkanstory-save-hint");
+            bounds.CalcWorldBounds();
+            hint.AutoHeight();
+            bounds.fixedY += Math.Max(0, (rowHeight - bounds.fixedHeight) / 2);
+        }
+        return composer.AddButton(cancel, () => Live() ? Cancel() : true, cancelBounds, key: "vulkanstory-cancel")
+            .AddButton(saveLabel, () => Live() && !controllerPending ? Save() : true, saveBounds, key: "vulkanstory-save");
     }
 }
 

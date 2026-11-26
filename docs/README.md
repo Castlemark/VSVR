@@ -44,6 +44,6 @@ graphs. Frame generation, for example, adds presentation images without adding
 game simulation ticks. Performance results depend on the scene, settings and
 hardware; use a capture rather than treating a diagram as a benchmark.
 
-OpenXR's initial stereo/headset path is available in development through the Device settings page.
+OpenXR headset stereo can be enabled on the VulkanStory **VR** tab.
 VR controller input, world-space UI, body tracking, ray/path tracing and user-selectable shader packs remain roadmap work.
 They are not part of the renderer described here.

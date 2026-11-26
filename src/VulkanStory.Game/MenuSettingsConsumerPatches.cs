@@ -8,7 +8,7 @@ using VulkanStory.Game.Input;
 
 namespace VulkanStory.Game;
 
-/// <summary>Connects original menu and world Graphics pages to the shared VulkanStory Options owner.</summary>
+/// <summary>Connects the native menu and world settings tabs to the shared VulkanStory Options owner.</summary>
 /// <remarks>Patch discovery and installation belong to startup. Callbacks use the committed routing predicate; game object identity remains in the integration assembly.</remarks>
 internal static class MenuSettingsConsumerPatches
 {
@@ -87,9 +87,9 @@ internal static class MenuSettingsConsumerPatches
         yield return (AccessTools.Method(Escape, "OnGuiClosed", []), nameof(CloseEscapeOwner), null);
         yield return (AccessTools.Method(Escape, "Dispose", []), nameof(CloseEscapeOwner), null);
     }
-    private static void HeaderComposed(GuiCompositeSettings __instance, string currentTab, GuiComposer __result)
+    private static void HeaderComposed(GuiCompositeSettings __instance, GuiComposer __result)
     {
-        if (enabled?.Invoke() == true) OptionsSettingsOwner.Get(__instance).AddTab(__result, currentTab);
+        if (enabled?.Invoke() == true) OptionsSettingsOwner.Get(__instance).AddTab(__result);
     }
     private static void RenderOwner(object __instance)
     {

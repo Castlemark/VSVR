@@ -42,8 +42,8 @@ internal sealed class RendererSettingsDialog : GuiDialog
         geometry = (capi.Render.FrameWidth, capi.Render.FrameHeight, RuntimeEnv.GUIScale);
         double scale = Math.Max(.1, RuntimeEnv.GUIScale), padding = GuiStyle.ElementToDialogPadding;
         double width = Math.Max(180, Math.Min(580, capi.Render.FrameWidth / scale - 2 * padding - 20));
-        double height = Math.Max(108, Math.Min(620, capi.Render.FrameHeight / scale - 2 * padding - 30));
-        double contentWidth = width - 25, visibleHeight = height - 82;
+        double height = Math.Max(128, Math.Min(620, capi.Render.FrameHeight / scale - 2 * padding - 30));
+        double contentWidth = width - 25, visibleHeight = height - 102;
         if (composedPage != panel.CurrentPageName) scrollOffset = 0;
         composedPage = panel.CurrentPageName;
         var background = ElementBounds.Fixed(0, 0, width, height).WithFixedPadding(padding);
@@ -64,9 +64,9 @@ internal sealed class RendererSettingsDialog : GuiDialog
         }, ElementBounds.Fixed(width - 20, 42, 20, visibleHeight), "vulkanstory-scroll")
             .AddInteractiveElement(body, "vulkanstory-content");
         Action initialize = panel.AddContent(body.Content, contentWidth, out double contentHeight,
-            canInteract: Live, includeFooter: false, includePages: false);
+            canInteract: Live, includeFooter: false, includePages: false, hoverClip: clip);
         body.SetHeight(contentHeight);
-        panel.AddFooter(composer, contentWidth, height - 30, Live);
+        panel.AddFooter(composer, contentWidth, height - 48, Live);
         SingleComposer = composer.EndChildElements().Compose();
         initialize();
         var scrollbar = composer.GetScrollbar("vulkanstory-scroll");

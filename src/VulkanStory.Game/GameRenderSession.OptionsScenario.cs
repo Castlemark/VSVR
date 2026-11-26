@@ -109,8 +109,13 @@ internal sealed partial class GameRenderSession
             GuiComposer shown = ScenarioOptionsComposer ?? throw new InvalidOperationException("Original Options host is closed.");
             if (OptionsSettingsOwner.DiagnosticPage(shown) == null)
             {
+                ClickOptionsControl(shown, shown.GetToggleButton("mouse").Bounds, "native Mouse tab");
+                shown = ScenarioOptionsComposer ?? throw new InvalidOperationException("Mouse tab closed Options.");
+                if (shown.GetToggleButton("mouse")?.On != true)
+                    throw new InvalidOperationException("Options did not select the native Mouse tab.");
                 var entry = shown.GetToggleButton("vulkanstory")
-                    ?? throw new InvalidOperationException("VulkanStory entry is absent from original Graphics.");
+                    ?? throw new InvalidOperationException("VulkanStory entry is absent from native Mouse settings.");
+                AssertVulkanStoryTabOrder(shown);
                 ClickOptionsControl(shown, entry.Bounds, "VulkanStory entry");
                 shown = ScenarioOptionsComposer ?? throw new InvalidOperationException("Options entry closed its original host.");
                 if (OptionsSettingsOwner.DiagnosticPage(shown) == null)
@@ -118,7 +123,7 @@ internal sealed partial class GameRenderSession
             }
             string page = action.Page ?? "Image";
             if (OptionsSettingsOwner.DiagnosticPage(shown) != page)
-                ClickOptionsControl(shown, shown.GetButton("vulkanstory-page-" + page).Bounds, page + " page");
+                ClickOptionsControl(shown, shown.GetToggleButton("vulkanstory-page-" + page).Bounds, page + " page");
         }
         else
         {
@@ -129,7 +134,8 @@ internal sealed partial class GameRenderSession
                     if (OptionsSettingsOwner.DiagnosticPage(shown) != "Image")
                         throw new InvalidOperationException("TAA toggle requires the Image page.");
                     // Preview and its footer are separate scheduled operations, allowing settled-frame assertions.
-                    ClickOptionsControl(shown, shown.GetSwitch("Taa").Bounds, "TAA switch");
+                    var content = ((SettingsScrollContent)shown.GetElement("vulkanstory-content")).Content;
+                    ClickOptionsControl(shown, content.GetSwitch("Taa").Bounds, "TAA switch");
                     break;
                 case "save":
                 case "cancel":
@@ -189,6 +195,36 @@ internal sealed partial class GameRenderSession
         RequireScenarioContext();
         GuiComposer? shown = ScenarioOptionsComposer;
         string? page = shown == null ? null : OptionsSettingsOwner.DiagnosticPage(shown);
+        if (shown != null && page != null)
+        {
+            AssertVulkanStoryTabOrder(shown);
+            foreach (string tab in new[] { "graphics", "mouse", "controls", "accessibility", "sounds", "interface", "developer" })
+                if (shown.GetToggleButton(tab)?.On == true)
+                    throw new InvalidOperationException($"Native tab '{tab}' is pressed on the VulkanStory page.");
+            if (shown.GetToggleButton("vulkanstory")?.On != true)
+                throw new InvalidOperationException("The top-level VulkanStory tab is not pressed.");
+            foreach (string tab in RendererSettingsPanel.PageNames)
+                if (shown.GetToggleButton("vulkanstory-page-" + tab)?.On != (tab == page))
+                    throw new InvalidOperationException($"VulkanStory tab '{tab}' has the wrong pressed state on page '{page}'.");
+            var hint = shown.GetDynamicText("vulkanstory-save-hint").Bounds;
+            var cancel = shown.GetButton("vulkanstory-cancel").Bounds;
+            var viewport = shown.GetElement("vulkanstory-content").Bounds;
+            if (hint.renderX + hint.OuterWidth > cancel.renderX ||
+                hint.renderY >= cancel.renderY + cancel.OuterHeight || hint.renderY + hint.OuterHeight <= cancel.renderY)
+                throw new InvalidOperationException("The Save/Cancel hint is not to the left of the footer buttons.");
+            foreach (string action in new[] { "save", "cancel" })
+                if (shown.GetButton("vulkanstory-" + action).Bounds.renderY < viewport.renderY + viewport.OuterHeight)
+                    throw new InvalidOperationException($"VulkanStory {action} button is not below the viewport.");
+            if (page == "Image")
+            {
+                var content = ((SettingsScrollContent)shown.GetElement("vulkanstory-content")).Content;
+                var status = content.GetDynamicText("vulkanstory-image-status").Bounds;
+                var help = content.GetDynamicText("vulkanstory-image-quality-help").Bounds;
+                double gap = help.fixedY - (status.fixedY + status.fixedHeight);
+                if (gap < 0 || gap > 12)
+                    throw new InvalidOperationException($"Image help is not directly below the live status (gap: {gap:0.#}).");
+            }
+        }
         if (page == null && shown != null)
             page = shown.DialogName.StartsWith("gamesettings-graphics", StringComparison.Ordinal) ? "Graphics"
                 : shown.DialogName == "escapemenu" ? "Home" : null;
@@ -197,5 +233,18 @@ internal sealed partial class GameRenderSession
         bool persisted = new RendererSettingsStore(services.DataPath).Load().Taa;
         return (host, page, scenarioOriginalWorld?.IsPaused, scenarioPauseMenu?.IsOpened() == true,
             requested, services.RendererSettings.Settings.Taa, persisted);
+    }
+
+    private static void AssertVulkanStoryTabOrder(GuiComposer shown)
+    {
+        double previous = double.NegativeInfinity;
+        foreach (string tab in new[] { "graphics", "vulkanstory", "mouse", "controls", "accessibility", "sounds", "interface" })
+        {
+            var button = shown.GetToggleButton(tab)
+                ?? throw new InvalidOperationException($"Settings tab '{tab}' is missing.");
+            if (button.Bounds.fixedX <= previous)
+                throw new InvalidOperationException($"Settings tab '{tab}' is out of order or overlaps the previous tab.");
+            previous = button.Bounds.fixedX + button.Bounds.fixedWidth + 2 * button.Bounds.fixedPaddingX;
+        }
     }
 }

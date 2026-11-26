@@ -64,7 +64,9 @@ contains the whole runtime; the latter contains only the download dialog.
 
 ## Options and commands
 
-Open the game's regular **Options** menu for VulkanStory settings. In a loaded
+Open **Options → VulkanStory** for VulkanStory settings. **VulkanStory** is a
+top-level tab immediately after **Graphics**. Its settings use two columns when
+there is room, and the active subtab stays pressed like the stock tabs. In a loaded
 world, `.vulkanstory settings` opens the settings dialog and
 `.vulkanstory controller` opens controller settings.
 
@@ -87,8 +89,9 @@ Setting names are case-insensitive in the command parser. Boolean values are
 `off`, `dlss`, `fsr3`, `fsr4` and `xess` for reconstruction, and `off`, `dlss`,
 `fsr3` and `xess` for frame generation.
 
-The settings dialog previews changes. **Save** persists them; **Cancel** restores
-the earlier preview state. Renderer enablement, native shaders, Streamline and OpenXR
+The settings dialog previews changes. In Options, a note to the left of the
+buttons explains what they do: **Save** persists changes and
+**Cancel** restores the earlier preview state. Renderer enablement, native shaders, Streamline and OpenXR
 initialization need a restart. Parallel chunk reads apply on the next world load.
 Provider and quality changes otherwise apply through the runtime's control queue.
 They can rebuild resources and briefly stall; initializing FSR or XeSS can take
@@ -130,7 +133,7 @@ World generation and chunk meshing use the game's CPU paths. Singleplayer worldg
 can use per-pass workers with column leases and parallel Terrain columns with
 independent workspaces, controlled by the Performance page.
 
-**OpenXR** on the Device page enables headset stereo after restarting with a
+**Enable VR (restart)** on the VulkanStory **VR** tab enables headset stereo after restarting with a
 connected runtime. World rendering replays for each eye while shared world updates
 advance once per frame. TAA, temporal upscaling, frame generation and vendor latency
 pacing stay off in stereo; saved desktop settings are retained. The stock HUD
