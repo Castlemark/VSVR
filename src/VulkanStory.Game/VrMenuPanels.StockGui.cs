@@ -28,6 +28,7 @@ internal sealed partial class VrMenuPanels
     private static readonly AccessTools.FieldRef<ScreenManager, GuiCompositeMainMenuLeft> MainMenuNavigation =
         AccessTools.FieldRefAccess<ScreenManager, GuiCompositeMainMenuLeft>("guiMainmenuLeft");
     private GuiComposer? depthPrimary, depthSecondary;
+    private readonly GameGuiBindings depthGui = new();
     private bool controlSeparated;
     private VrControlDepth controlDepth;
 
@@ -55,12 +56,15 @@ internal sealed partial class VrMenuPanels
             PrimaryPress: navigation == null ? null : navigation.OnMouseDown);
         if (!TrySampleControlDepthScenario(screen, target, frontEndGeometry))
             SampleMenuPointer(target, frontEndGeometry, Xr);
+        // Stock callbacks can replace the screen during pointer dispatch.
+        if (!ReferenceEquals(screen, depthGui.CurrentScreenOf(screen.ScreenManager)))
+            (depthPrimary, depthSecondary) = (null, null);
     }
 
     internal void RenderFrontEndControls(Action render, bool enabled)
     {
         controlSeparated = false;
-        if (!enabled || menuRay == null) { render(); return; }
+        if (!enabled || menuRay == null || (depthPrimary == null && depthSecondary == null)) { render(); return; }
         var held = input.PressedMenuButton;
         var hovered = menuRay.Value.PanelUv is { } uv
             ? VrControlCapture.HoverAt(depthPrimary, depthSecondary, MenuGuiPointer.RasterPoint(uv, frontEndGeometry.Extent))

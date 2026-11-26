@@ -121,8 +121,14 @@ internal sealed partial class VrMenuPanels
             if (disparity <= .00005) throw new InvalidOperationException("Hover did not produce stereo disparity.");
             hoverDisparity = disparity;
         }
-        if (expected == VrControlDepth.Pressed && !(disparity > 0 && disparity < hoverDisparity))
-            throw new InvalidOperationException("Press did not reduce the lifted button's stereo disparity.");
+        // The small residual press depth can rasterize to the same silhouette as flat.
+        // Require visible depression from hover, not a separately visible lift on press.
+        double halfPixel = .5 / image.Width;
+        if (expected == VrControlDepth.Pressed &&
+            (disparity < -halfPixel || hoverDisparity - disparity < halfPixel))
+            throw new InvalidOperationException($"Press did not reduce the lifted button's stereo disparity at {stage}: " +
+                $"pressed={disparity:G9}, hover={hoverDisparity:G9}, " +
+                $"left={scenarioEyeShift[0]:G9}, right={scenarioEyeShift[1]:G9}.");
         ControlDepthScenarioChecks.Add(new
         {
             stage, stockActions, separated, leftShift = scenarioEyeShift[0], rightShift = scenarioEyeShift[1], disparity
