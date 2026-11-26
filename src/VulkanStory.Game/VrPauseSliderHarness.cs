@@ -85,6 +85,8 @@ internal sealed partial class VrMenuPanels
     private void RecordPauseSliderEye(int eye, Visuals visuals)
     {
         if (pauseSlider is not { } slider || PauseSliderDone) return;
+        var sliderCapture = worldControl is WorldWidgetCapture capture && ReferenceEquals(capture.Widget, slider)
+            ? capture.Pose : (ControlPose?)null;
         int stage = pauseSliderStage;
         string name = PauseSliderStages[stage];
         var anchor = visuals.Anchor;
@@ -99,7 +101,7 @@ internal sealed partial class VrMenuPanels
             throw new InvalidOperationException($"Unexpected Pause capture or stock slider gesture at {name}: " +
                 $"capture={sliderCapture != null}, held={input.HeldWorldSlider != null}, " +
                 $"hitsPause={ReferenceEquals(menuRay?.Dialog, pauseSliderOwner)}, " +
-                $"trackRecorded={VrSliderArtwork.CanSeparate(section, slider)}, " +
+                $"trackRecorded={VrControlArtwork.CanSeparate(section, slider)}, " +
                 $"top={top?.GetType().Name ?? "none"}, hitsSlider={ReferenceEquals(top, slider)}.");
         }
 
@@ -109,7 +111,7 @@ internal sealed partial class VrMenuPanels
         {
             if (visuals.Panels.Length != 3 || workspace.ViewGeometry is not { } panel)
                 throw new InvalidOperationException("Pause stock slider, base and foreground were not composed.");
-            float tilt = motion.Tilt;
+            float tilt = motion.Yaw;
             if (stage is 3 or 9 ? tilt <= 0 : stage == 4 ? tilt >= 0 :
                 stage is 5 or 6 or 7 ? tilt > 0 : tilt != 0)
                 throw new InvalidOperationException($"Unexpected slider tilt {tilt} at {name}.");
@@ -143,7 +145,7 @@ internal sealed partial class VrMenuPanels
             throw new InvalidOperationException($"Unexpected stereo disparity or stock gamma action at {name}: {before}->{value}, {calls} callbacks.");
         PauseSliderChecks.Add(new
         {
-            stage = name, held, value, callbacks = calls, tilt = sliderCapture?.Tilt,
+            stage = name, held, value, callbacks = calls, tilt = sliderCapture?.Yaw,
             disparity = pauseSliderShift[0] - pauseSliderShift[1], tiltPixels = pauseSliderTiltPixels.ToArray()
         });
         pauseSliderStage++;
@@ -158,6 +160,7 @@ internal sealed partial class VrMenuPanels
                 return Device.ReadTextureForParity(Device.DefaultColorTextureId)
                     ?? throw new InvalidOperationException("Could not read the projected stock slider.");
             }
+
             finally { Device.SelectOpenXrCompositionScratch(null); }
         }
 
@@ -174,6 +177,9 @@ internal sealed partial class VrMenuPanels
             return (double)x / alpha / capture.Width;
         }
     }
+
+    private bool FlatPauseSliderHarnessReference(GuiElement? selected) =>
+        pauseSlider is not null && pauseSliderStage == 0 && ReferenceEquals(selected, pauseSlider);
 
     private void RequireTrackAndThumb(int texture, GuiElementSlider slider)
     {

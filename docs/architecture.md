@@ -127,6 +127,31 @@ Lifetimes:
   The first blocking dialog in stock input order takes a centered slot of its own.
   The underlying row is hidden from both eyes and the Menu Pointer until the modal
   closes; it returns to its prior anchor. Stock keyboard dispatch is unchanged.
+  Opt-in Control Depth separates eligible stock widgets at the GUI composition
+  and draw boundaries, including stock widgets used by mods. Switches and
+  toggleable buttons lean toward the resulting state, vertical scrollbars
+  pitch along the drag, and editable fields lift farther when the VR press
+  gives them stock focus. The Menu Pointer keeps using the original surface.
+  The stock widget still owns every input event and callback.
+
+  Control Depth keeps the following artwork flat:
+  - Disabled or hidden controls, ambiguous composer overlaps, controls behind a
+    modal, and controls whose drawing is constrained by an outer scissor.
+    Moving that artwork could expose clipped or covered pixels.
+  - Custom drawing and subclasses, virtualized cells, config lists, and title
+    bars: their draw can combine child controls, overlays, popup content, or
+    mod-owned drawing without an isolated stock control surface.
+  - Tab strips and skill grids: the stock draw batches several hit targets
+    together. Raising the batch would also raise untargeted neighbors.
+  - Color/icon pickers and independently embedded list menus: their draw can
+    include tooltips or popup/selection artwork outside the widget's surface.
+    The certified front-end dropdown capture handles its attached list separately.
+  - Legacy sliders, rich-text links and composite text controls such as chat:
+    their baked frame, text, or nested content has no verified isolated
+    artwork path. Static labels, decorations, and passive HUD aren't controls.
+  - A widget with a baked frame or trough stays flat if its composer was
+    built before opt-in and hasn't recomposed, recomposes inside the draw,
+    uses straight alpha, or later static drawing overlaps the tracked region.
 - **Shutdown:** stop frames, drain GPU work, release providers and resources,
   destroy device and surface, destroy the SDL window, remove patches, clear the
   `AppContext` delegates. Nothing runs from `DLL_PROCESS_DETACH`.

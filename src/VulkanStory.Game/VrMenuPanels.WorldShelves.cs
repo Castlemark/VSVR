@@ -6,23 +6,30 @@ namespace VulkanStory.Game;
 internal sealed partial class VrMenuPanels
 {
     private readonly Dictionary<GuiDialog, ShelfDraw> dialogShelfLayers = new(ReferenceEqualityComparer.Instance);
-    private MeshCache shelfMesh, shelfHoverMesh, shelfPressMesh, shelfDialogButtonMesh;
+    private MeshCache shelfMesh, shelfHoverMesh, shelfPressMesh, shelfFocusMesh, shelfDialogButtonMesh;
 
     private sealed record ShelfDraw(uint PointerRevision, List<ShelfLayer> Layers);
     private readonly record struct ShelfLayer(int Texture, GuiElementItemSlotGridBase? Grid = null,
-        GuiElementTextButton? Button = null, VrControlDepth Depth = VrControlDepth.Flat);
+        GuiElement? Widget = null, ControlPose Pose = default, bool Held = false);
 
     private void RenderShelfLayers(GuiDialog dialog, VrMenuPanelGeometry geometry, Action render)
     {
         int parent = graphics.Stated.UiImageFramebuffer;
-        var (button, depth) = !suppressWorldHover && menuRay is { } ray ? SelectWorldButton(dialog, ray) : default;
+        var (widget, held) = !suppressWorldHover && menuRay is { } ray ? SelectWorldControl(dialog, ray) : default;
+        var pose = widget != null
+            ? StockControlPose(widget, held ? input.WorldPressToken : null, geometry, world: true, worldControlFrameDelta)
+            : default;
         var draw = new ShelfDraw(worldPointerRevision, []);
         var layers = draw.Layers;
         var extent = geometry.Extent;
         bool splitOpen = false;
         try
         {
-            VrShelfCapture.Render(() => VrControlCapture.Render(render, BeginButton, EndSplit),
+            VrShelfCapture.Render(() =>
+                {
+                    if (widget == null) render();
+                    else VrControlCapture.Render(render, widget, dialog.Composers.Values, BeginControl, EndSplit);
+                },
                 BeginGrid, EndSplit);
         }
         finally
@@ -34,27 +41,25 @@ internal sealed partial class VrMenuPanels
         bool BeginGrid(GuiElementItemSlotGridBase grid)
         {
             if (!BelongsToDialog(grid) || !VisibleGrid(grid)) return false;
-            return BeginSplit(grid, null, VrControlDepth.Flat, allowScissor: true);
+            return BeginSplit(grid, null, allowScissor: true);
         }
 
-        bool BeginButton(GuiElementTextButton candidate)
+        bool BeginControl(GuiElement candidate)
         {
-            if (!ReferenceEquals(button, candidate) || !BelongsToDialog(candidate)) return false;
-            var grid = layers.FindLast(layer => layer.Grid != null && layer.Button == null &&
+            var grid = layers.FindLast(layer => layer.Grid != null && layer.Widget == null &&
                 VrShelfCapture.IsChild(candidate, layer.Grid)).Grid;
-            return BeginSplit(grid, candidate, depth, allowScissor: false);
+            return BeginSplit(grid, candidate, allowScissor: false);
         }
 
         bool BelongsToDialog(GuiElement element) =>
             dialog.Composers.Values.Any(composer => VrControlCapture.Contains(composer, element));
 
-        bool BeginSplit(GuiElementItemSlotGridBase? grid, GuiElementTextButton? control,
-            VrControlDepth motion, bool allowScissor)
+        bool BeginSplit(GuiElementItemSlotGridBase? grid, GuiElement? control, bool allowScissor)
         {
             if (splitOpen || !graphics.CanSplitShelfLayers ||
                 !graphics.CanBeginControlCapture(extent, world: true, allowScissor: allowScissor)) return false;
             var target = graphics.TakeShelfLayer(extent);
-            layers.Add(new(target.ColorTextureIds[0], grid, control, motion));
+            layers.Add(new(target.ColorTextureIds[0], grid, control, control != null ? pose : default, held));
             graphics.BindShelfLayer(target, parent);
             splitOpen = true;
             return true;
@@ -113,29 +118,32 @@ internal sealed partial class VrMenuPanels
     {
         if (!dialogShelfLayers.TryGetValue(dialog, out var draw) || draw.Layers.Count == 0) return;
         VulkanDevice.MenuSurface panel = dialogSurfaces[^1];
-        var (selected, motion) = draw.PointerRevision == worldPointerRevision && !suppressWorldHover && menuRay is { } ray
-            ? SelectWorldButton(dialog, ray) : default;
+        var (selected, held) = draw.PointerRevision == worldPointerRevision && !suppressWorldHover && menuRay is { } ray
+            ? SelectWorldControl(dialog, ray) : default;
         foreach (var layer in draw.Layers)
         {
             bool onShelf = layer.Grid != null;
-            var depth = layer.Button != null && ReferenceEquals(layer.Button, selected) && layer.Depth == motion &&
-                layer.Button is { Visible: true, Enabled: true } ? layer.Depth : VrControlDepth.Flat;
+            var motion = layer.Widget != null && ReferenceEquals(layer.Widget, selected) && layer.Held == held
+                ? layer.Pose : default;
+            var depth = motion.Depth;
             int mesh = (onShelf, depth) switch
             {
                 (true, VrControlDepth.Hover) => GetMesh(ref shelfHoverMesh, geometry, depth, onShelf: true),
                 (true, VrControlDepth.Pressed) => GetMesh(ref shelfPressMesh, geometry, depth, onShelf: true),
+                (true, VrControlDepth.Focused) => GetMesh(ref shelfFocusMesh, geometry, depth, onShelf: true),
                 (true, _) => GetMesh(ref shelfMesh, geometry, onShelf: true),
                 (false, VrControlDepth.Flat) => panel.Mesh,
                 _ => GetMesh(ref shelfDialogButtonMesh, geometry, depth)
             };
             dialogTextures.Add(layer.Texture);
-            dialogSurfaces.Add(panel with { Mesh = mesh, Texture = layer.Texture });
+            dialogSurfaces.Add(panel with { Mesh = mesh, Texture = layer.Texture,
+                Model = motion.Transform(geometry, onShelf) * panel.Model });
         }
     }
 
     private void DisposeShelfLayers()
     {
-        foreach (var cache in new[] { shelfMesh, shelfHoverMesh, shelfPressMesh, shelfDialogButtonMesh })
+        foreach (var cache in new[] { shelfMesh, shelfHoverMesh, shelfPressMesh, shelfFocusMesh, shelfDialogButtonMesh })
             if (cache.Mesh != 0) Device.DeleteMesh(cache.Mesh);
         graphics.ReleaseShelfLayers();
     }

@@ -14,9 +14,14 @@ internal sealed partial class GameInputBridge
     private MenuTarget? menuTarget;
     private object? menuPointerScreen => menuTarget?.Owner;
     private GuiComposer? pressedComposer;
-    internal GuiElementTextButton? PressedMenuButton { get; private set; }
+    private GuiElement? pressedMenuControl;
+    internal GuiElement? PressedMenuControl => pressedComposer is { } owner && pressedMenuControl is { } control &&
+        VrControlCapture.Contains(owner, control) ? control : null;
+    internal object? MenuPressToken { get; private set; }
     private MenuGuiPointer.WorldGesture? pressedWorld;
-    internal GuiElementTextButton? HeldWorldButton(GuiDialog dialog) => pressedWorld?.HeldButton(dialog);
+    internal GuiElement? HeldWorldControl(GuiDialog dialog) => pressedWorld?.HeldControl(dialog);
+    internal object? WorldPressToken => pressedWorld;
+    internal int? MenuDragY => pointerHover?.Y;
     internal bool WorldPointerPressed => pressedWorld != null;
     internal MenuGuiPointer.WorldGesture? HeldWorldSlider =>
         pressedWorld is { Cancelled: false, Slider: not null } ? pressedWorld : null;
@@ -254,7 +259,11 @@ internal sealed partial class GameInputBridge
         bool handled = MenuGuiPointer.Button(composer, x, y, true, out var button, press: press);
         if (!ReferenceEquals(composer, pressedComposer)) return;
         if (!handled) Release(-1, -1, cancel: true);
-        else PressedMenuButton = button;
+        else
+        {
+            pressedMenuControl = button;
+            MenuPressToken = button == null ? null : new object();
+        }
     }
 
     private void CancelMenuPress()
@@ -281,7 +290,8 @@ internal sealed partial class GameInputBridge
         var composer = pressedComposer;
         var world = pressedWorld;
         pressedComposer = null;
-        PressedMenuButton = null;
+        pressedMenuControl = null;
+        MenuPressToken = null;
         pressedWorld = null;
         world?.Release(x, y, cancel, releaseDialog);
         if (composer != null) MenuGuiPointer.Button(composer, x, y, down: false, cancel);

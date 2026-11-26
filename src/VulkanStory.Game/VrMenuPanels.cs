@@ -36,6 +36,7 @@ internal sealed partial class VrMenuPanels : IDisposable
     internal void EndPointer(bool enteringGameplay)
     {
         input.EndMenuPointer(enteringGameplay);
+        ResetStockControlMotion();
         menuRay = null;
         openDropdown = null;
     }
@@ -51,7 +52,7 @@ internal sealed partial class VrMenuPanels : IDisposable
             var (control, foreground) = graphics.ControlImages;
             controlSurfaces[0] = panel;
             controlSurfaces[1] = new(interactive ? GetMesh(ref controlMesh, geometry, controlDepth, dropdownHinge) : panel.Mesh,
-                control, geometry.PanelTransform, Premultiplied: true);
+                control, interactive ? frontEndControlPose.Transform(geometry) * panel.Model : panel.Model, Premultiplied: true);
             controlSurfaces[2] = new(panel.Mesh, foreground, geometry.PanelTransform, Premultiplied: true);
             layers = controlSurfaces;
         }

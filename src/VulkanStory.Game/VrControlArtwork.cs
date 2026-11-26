@@ -8,9 +8,9 @@ using Vintagestory.API.Common;
 
 namespace VulkanStory.Game;
 
-// Stock sliders bake the trough into the composer's static texture. Record
-// its authored footprint at composition, not by recognizing pixels at render.
-internal static class VrSliderArtwork
+// Some stock widgets bake their frame or trough into the composer. Record
+// that authored draw before upload so the interactive artwork can move with it.
+internal static class VrControlArtwork
 {
     [ThreadStatic] internal static bool Record;
     internal readonly struct RecordingScope(bool enabled) : IDisposable
@@ -29,29 +29,50 @@ internal static class VrSliderArtwork
     private static readonly ConditionalWeakTable<GuiComposer, Artwork> ArtworkByComposer = new();
     private static readonly MethodInfo UploadMethod = AccessTools.Method(typeof(IGuiAPI),
         nameof(IGuiAPI.LoadOrUpdateCairoTexture), [typeof(ImageSurface), typeof(bool), typeof(LoadedTexture).MakeByRefType()]);
+    private static readonly Type[] BakedControls =
+    [
+        typeof(GuiElementSlider), typeof(GuiElementSwitch), typeof(GuiElementSwitchOld),
+        typeof(GuiElementScrollbar), typeof(GuiElementCompactScrollbar),
+        typeof(GuiElementTextInput), typeof(GuiElementNumberInput), typeof(GuiElementTextArea)
+    ];
+
+    internal static bool HasBakedArtwork(Type type) => Array.IndexOf(BakedControls, type) >= 0;
+
+    private static IEnumerable<MethodInfo> BakedMethods(string name) =>
+        BakedControls.Select(type => AccessTools.Method(type, name))
+            .Select(method => method == null ? null! : AccessTools.DeclaredMethod(method.DeclaringType, name)).Distinct();
+
+    internal static void Validate()
+    {
+        if (BakedMethods(nameof(GuiElement.ComposeElements)).Concat(BakedMethods(nameof(GuiElement.RenderInteractiveElements)))
+            .Any(method => method?.GetMethodBody() == null))
+            throw new InvalidOperationException("Stock control artwork profile changed.");
+    }
 
     internal static void Install(Harmony harmony)
     {
         Patch<GuiComposer>(nameof(GuiComposer.Compose), nameof(BeforeCompose), nameof(AfterCompose), nameof(InterceptUpload));
         Patch<GuiComposer>(nameof(GuiComposer.Render), nameof(BeforeComposerDraw), nameof(AfterComposerDraw));
         Patch<GuiComposer>(nameof(GuiComposer.Dispose), nameof(DisposeArtwork));
-        Patch<GuiElementSlider>(nameof(GuiElementSlider.ComposeElements), nameof(BeforeTrack), nameof(AfterTrack));
-        Patch<GuiElementSlider>(nameof(GuiElementSlider.RenderInteractiveElements), nameof(BeforeSliderDraw), nameof(AfterSliderDraw));
+        foreach (var method in BakedMethods(nameof(GuiElement.ComposeElements)))
+            harmony.Patch(method, prefix: Hook(nameof(BeforeTrack)), finalizer: Hook(nameof(AfterTrack)));
+        foreach (var method in BakedMethods(nameof(GuiElement.RenderInteractiveElements)))
+            harmony.Patch(method, prefix: Hook(nameof(BeforeControlDraw)), finalizer: Hook(nameof(AfterControlDraw)));
         Patch<GuiElementSlider>(nameof(GuiElementSlider.OnMouseDownOnElement), postfix: nameof(ObservePress));
 
         void Patch<T>(string target, string? prefix = null, string? finalizer = null, string? transpiler = null,
             string? postfix = null) => harmony.Patch(AccessTools.DeclaredMethod(typeof(T), target),
                 prefix: Hook(prefix), finalizer: Hook(finalizer), transpiler: Hook(transpiler), postfix: Hook(postfix));
-        static HarmonyMethod? Hook(string? name) => name == null ? null : new(typeof(VrSliderArtwork), name);
+        static HarmonyMethod? Hook(string? name) => name == null ? null : new(typeof(VrControlArtwork), name);
     }
 
-    internal static bool CanSeparate(GuiComposer composer, GuiElementSlider slider) =>
-        ArtworkByComposer.TryGetValue(composer, out var artwork) && artwork.Tracks.ContainsKey(slider);
+    internal static bool CanSeparate(GuiComposer composer, GuiElement element) =>
+        ArtworkByComposer.TryGetValue(composer, out var artwork) && artwork.Tracks.ContainsKey(element);
 
-    internal static void Render(Action draw, GuiComposer composer, GuiElementSlider slider, Func<bool> begin, Action end)
+    internal static void Render(Action draw, GuiComposer composer, GuiElement element, Func<bool> begin, Action end)
     {
         var old = capture;
-        capture = new(composer, slider, begin, end);
+        capture = new(composer, element, begin, end);
         try { draw(); }
         finally { capture = old; }
     }
@@ -78,28 +99,33 @@ internal static class VrSliderArtwork
         }
     }
 
-    private static void BeforeTrack(GuiElementSlider __instance, ref Context __0, ImageSurface __1, out TrackDraw? __state)
+    [ThreadStatic] private static GuiElement? composingTrack;
+
+    private static void BeforeTrack(GuiElement __instance, ref Context __0, ImageSurface __1, out TrackDraw? __state)
     {
         __state = null;
-        if (composing == null || __instance.GetType() != typeof(GuiElementSlider) || __instance.InsideClipBounds != null)
+        if (composing == null || composingTrack != null || !HasBakedArtwork(__instance.GetType()) ||
+            __instance.InsideClipBounds != null)
             return;
         var b = __instance.Bounds;
-        // The stock one-pixel embossed edge is antialiased; include its fringe.
+        // Include the stock embossed edge and its antialiased fringe.
         int x = (int)Math.Floor(b.drawX) - 4, y = (int)Math.Floor(b.drawY) - 4;
-        int w = (int)Math.Ceiling(b.drawX + b.InnerWidth) + 4 - x;
-        int h = (int)Math.Ceiling(b.drawY + b.InnerHeight) + 4 - y;
+        int w = (int)Math.Ceiling(b.drawX + (__instance is GuiElementSlider ? b.InnerWidth : b.OuterWidth)) + 4 - x;
+        int h = (int)Math.Ceiling(b.drawY + (__instance is GuiElementSlider ? b.InnerHeight : b.OuterHeight)) + 4 - y;
         if (w <= 8 || h <= 8 || x < 0 || y < 0 || x + w > __1.Width || y + h > __1.Height) return;
         var region = new Region(x, y, w, h);
         var layer = new ImageSurface(Format.Argb32, w, h);
         var current = new Context(layer) { Antialias = __0.Antialias };
         current.Translate(-x, -y);
         __state = new(composing, __instance, __0, __1, layer, current, region, region.Read(__1));
+        composingTrack = __instance;
         __0 = current;
     }
 
     private static void AfterTrack(TrackDraw? __state, Exception? __exception)
     {
         if (__state is not { } s) return;
+        composingTrack = null;
         using (s.Context)
         using (s.Layer)
         {
@@ -112,7 +138,7 @@ internal static class VrSliderArtwork
             }
             finally { s.Original.Restore(); }
             s.Layer.Flush();
-            s.Artwork.Tracks[s.Slider] = new(s.Region, s.Before, s.Region.Read(s.Static), s.Layer.Data);
+            s.Artwork.Tracks[s.Element] = new(s.Region, s.Before, s.Region.Read(s.Static), s.Layer.Data);
         }
     }
 
@@ -125,7 +151,7 @@ internal static class VrSliderArtwork
             {
                 matches++;
                 instruction.opcode = OpCodes.Call;
-                instruction.operand = AccessTools.DeclaredMethod(typeof(VrSliderArtwork), nameof(Upload));
+                instruction.operand = AccessTools.DeclaredMethod(typeof(VrControlArtwork), nameof(Upload));
             }
             yield return instruction;
         }
@@ -160,8 +186,8 @@ internal static class VrSliderArtwork
         __state = null;
         if (capture is not { } c || !ReferenceEquals(c.Composer, __instance) || ___recomposeOnRender ||
             !ArtworkByComposer.TryGetValue(__instance, out var artwork) ||
-            !artwork.Tracks.TryGetValue(c.Slider, out var track)) return;
-        artwork.Prepare(__instance.Api, c.Slider, track);
+            !artwork.Tracks.TryGetValue(c.Element, out var track)) return;
+        artwork.Prepare(__instance.Api, c.Element, track);
         __state = ___staticElementsTexture;
         ___staticElementsTexture = artwork.Base!;
         c.Track = (artwork.Track!, track.Region);
@@ -174,10 +200,11 @@ internal static class VrSliderArtwork
         if (capture is { } c) c.Track = null;
     }
 
-    private static void BeforeSliderDraw(GuiElementSlider __instance, ICoreClientAPI ___api, out bool __state)
+    private static void BeforeControlDraw(GuiElement __instance, ICoreClientAPI ___api, out bool __state)
     {
         __state = false;
-        if (capture is not { Track: { } track } c || !ReferenceEquals(c.Slider, __instance)) return;
+        if (capture is not { Track: { } track } c || !ReferenceEquals(c.Element, __instance)) return;
+        c.Track = null; // Number inputs also call the hooked base text-input draw.
         __state = c.Begin();
         try
         {
@@ -195,18 +222,18 @@ internal static class VrSliderArtwork
         }
     }
 
-    private static void AfterSliderDraw(bool __state)
+    private static void AfterControlDraw(bool __state)
     {
         if (__state) capture!.End();
     }
 
     private static void ObservePress(GuiElementSlider __instance, MouseEvent __1, bool ___mouseDownOnSlider) =>
-        Input.MenuGuiPointer.ObserveWorldSliderPress(__instance, __1, ___mouseDownOnSlider);
+        Input.MenuGuiPointer.ObserveControlPress(__instance, ___mouseDownOnSlider, __1);
 
-    private sealed class Capture(GuiComposer composer, GuiElementSlider slider, Func<bool> begin, Action end)
+    private sealed class Capture(GuiComposer composer, GuiElement element, Func<bool> begin, Action end)
     {
         internal GuiComposer Composer { get; } = composer;
-        internal GuiElementSlider Slider { get; } = slider;
+        internal GuiElement Element { get; } = element;
         internal Func<bool> Begin { get; } = begin;
         internal Action End { get; } = end;
         internal (LoadedTexture Texture, Region Region)? Track;
@@ -232,25 +259,25 @@ internal static class VrSliderArtwork
     }
 
     private sealed record Track(Region Region, byte[] Before, byte[] After, byte[] Layer);
-    private sealed record TrackDraw(Artwork Artwork, GuiElementSlider Slider, Context Original, ImageSurface Static,
+    private sealed record TrackDraw(Artwork Artwork, GuiElement Element, Context Original, ImageSurface Static,
         ImageSurface Layer, Context Context, Region Region, byte[] Before);
 
     private sealed class Artwork : IDisposable
     {
-        internal readonly Dictionary<GuiElementSlider, Track> Tracks = new(ReferenceEqualityComparer.Instance);
+        internal readonly Dictionary<GuiElement, Track> Tracks = new(ReferenceEqualityComparer.Instance);
         internal byte[] Static = [];
         internal int Width, Height;
         internal LoadedTexture? Base, Track;
-        private GuiElementSlider? selected;
+        private GuiElement? selected;
 
-        internal unsafe void Prepare(ICoreClientAPI api, GuiElementSlider slider, Track track)
+        internal unsafe void Prepare(ICoreClientAPI api, GuiElement element, Track track)
         {
-            if (ReferenceEquals(selected, slider)) return;
+            if (ReferenceEquals(selected, element)) return;
             var alternate = (byte[])Static.Clone();
             track.Region.Restore(track.Before, alternate, Width * 4);
             Base = UploadPixels(Base, alternate, Width, Height);
             Track = UploadPixels(Track, track.Layer, track.Region.Width, track.Region.Height);
-            selected = slider;
+            selected = element;
 
             LoadedTexture UploadPixels(LoadedTexture? current, byte[] pixels, int width, int height)
             {

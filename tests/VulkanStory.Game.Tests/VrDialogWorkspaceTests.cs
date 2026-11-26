@@ -13,6 +13,7 @@ public sealed class VrDialogWorkspaceTests
     [Theory]
     [InlineData(typeof(GuiElementTextButton))]
     [InlineData(typeof(GuiElementSlider))]
+    [InlineData(typeof(GuiElementScrollbar))]
     public void HeldStockControlBelongsOnlyToTheDialogAndComposerThatReceivedItsPress(Type type)
     {
         var dialog = new FixtureDialog(EnumDialogType.Dialog);
@@ -28,14 +29,14 @@ public sealed class VrDialogWorkspaceTests
         gesture.ObserveControlPress(element);
 
         Assert.Same(element, Held());
-        Assert.Null(gesture.HeldButton(other));
+        Assert.Null(gesture.HeldControl(other));
         // Even reusing the element on a new composer must not transfer the press.
         dialog.Composers["page"] = Composer(element);
         Assert.Null(Held());
         dialog.Composers["page"] = page;
         Assert.Null(Held());
 
-        GuiElement? Held() => element is GuiElementSlider ? gesture.Slider : gesture.HeldButton(dialog);
+        GuiElement? Held() => gesture.HeldControl(dialog);
 
         static GuiComposer Composer(GuiElement element)
         {

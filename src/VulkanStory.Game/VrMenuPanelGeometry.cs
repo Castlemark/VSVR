@@ -3,7 +3,7 @@ using VulkanStory.Render.Vulkan.Vr;
 
 namespace VulkanStory.Game;
 
-internal enum VrControlDepth { Flat, Hover, Pressed }
+internal enum VrControlDepth { Flat, Hover, Pressed, Focused }
 
 internal readonly record struct VrMenuPanelGeometry(
     (Vector3 Position, Quaternion Heading) Anchor, (int Width, int Height) Extent, Vector3 Offset = default,
@@ -31,7 +31,11 @@ internal readonly record struct VrMenuPanelGeometry(
         bool onShelf = false)
     {
         var point = SurfacePoint(u, v);
-        float meters = depth switch { VrControlDepth.Hover => .026f, VrControlDepth.Pressed => .008f, _ => 0 };
+        float meters = depth switch
+        {
+            VrControlDepth.Hover => .026f, VrControlDepth.Pressed => .008f,
+            VrControlDepth.Focused => .035f, _ => 0
+        };
         if (onShelf) meters += .014f;
         // The entire dropdown and popup share one shallow pitch about the top of the face.
         if (dropdownHinge is { } hinge)
