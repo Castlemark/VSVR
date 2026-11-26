@@ -21,12 +21,14 @@ internal sealed partial class GameGraphicsAdapter
     internal bool UiScopeOpen => Stated.UiImageFramebuffer > 0;
     private FrameBufferRef? worldDialogTarget;
 
-    internal void BeginWorldDialogCapture()
+    internal void BeginWorldDialogCapture((int Width, int Height) extent)
     {
         if (!UiScopeOpen) throw new InvalidOperationException("VR dialog capture requires the stock UI target.");
+        if (worldDialogTarget is { } existing && (existing.Width, existing.Height) != extent)
+            ReleaseWorldDialogCapture();
         if (worldDialogTarget is not { } target)
         {
-            var (width, height) = VrDialogWorkspace.Extent;
+            var (width, height) = extent;
             worldDialogTarget = target = CreateOwnedTarget(width, height, withDepth: true);
         }
         var renderer = RequireDevice();

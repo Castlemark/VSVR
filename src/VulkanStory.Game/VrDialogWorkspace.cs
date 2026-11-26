@@ -1,5 +1,6 @@
 using System.Numerics;
 using Vintagestory.API.Client;
+using Vintagestory.API.Config;
 using Vintagestory.API.MathTools;
 using Vintagestory.Client.NoObf;
 using VulkanStory.Render.Vulkan.Vr;
@@ -8,11 +9,25 @@ namespace VulkanStory.Game;
 
 internal sealed class VrDialogWorkspace
 {
-    internal static readonly (int Width, int Height) Extent = (1920, 1080);
-    // One scale for all the stock layout, not one scale per dialog.
-    private const float MetersPerPixel = .00125f;
-    private static readonly VrMenuPanelLayout Layout = new(VrMenuPanelShape.Flat,
-        1920 * MetersPerPixel, 1, VrMenuPanelAnchor.OnOpen);
+    private static readonly VrMenuPanelLayout Layout = new(VrMenuPanelShape.Flat, 2.4f, 1, VrMenuPanelAnchor.OnOpen);
+    // Stock bounds are expressed in scaled pixels; give them a consistent layout area in GUI units.
+    internal (int Width, int Height) Extent { get; private set; } = ScaledExtent();
+
+    private static (int Width, int Height) ScaledExtent()
+    {
+        float scale = Math.Max(1f, RuntimeEnv.GUIScale);
+        return ((int)MathF.Ceiling(1920 * scale), (int)MathF.Ceiling(1080 * scale));
+    }
+
+    internal bool UpdateExtent()
+    {
+        var extent = ScaledExtent();
+        if (extent == Extent) return false;
+        positions.Clear();
+        Extent = extent;
+        if (Geometry is { } geometry) Geometry = Layout.Place(geometry.Anchor, extent);
+        return true;
+    }
 
     private readonly HashSet<GuiDialog> dialogs = new(ReferenceEqualityComparer.Instance);
     private readonly Dictionary<string, Vec2i> positions = new(StringComparer.Ordinal);

@@ -144,6 +144,8 @@ internal sealed partial class GameRenderSession
                     string composer = workspacePause!.SingleComposer.DialogName;
                     Require((workspaceStage != WorkspaceScenario.Settings) == (composer == "escapemenu"),
                         "Unexpected active composer on the stock Pause host: " + composer);
+                    if (workspaceStage is WorkspaceScenario.Pause or WorkspaceScenario.Settings)
+                        CaptureWorkspaceDiagnostic(workspacePause!.SingleComposer);
                     detail = composer;
                     break;
                 case WorkspaceScenario.Inventory:
@@ -243,6 +245,25 @@ internal sealed partial class GameRenderSession
         catch (Exception error) { FinishDialogWorkspaceScenario(error); }
     }
 
+    private void CaptureWorkspaceDiagnostic(GuiComposer composer)
+    {
+        var image = Device.ReadTextureForParity(Graphics.WorldDialogImage().Texture)
+            ?? throw new InvalidOperationException("The Dialog Workspace image could not be read.");
+        var pixels = image.Bytes ?? throw new InvalidOperationException("Expected a byte color image.");
+        var bounds = composer.Bounds;
+        var output = Path.Combine(HeadlessHarnessOptions.FrameDirectory!, workspaceStage.ToString());
+        File.WriteAllText(output + "-bounds.json", JsonSerializer.Serialize(new
+        {
+            image.Width, image.Height, bounds.absX, bounds.absY, bounds.OuterWidth, bounds.OuterHeight,
+        }));
+        for (int i = 0; i < pixels.Length; i += 4)
+            (pixels[i], pixels[i + 2]) = (pixels[i + 2], pixels[i]);
+        WriteHeadlessPng(output + ".png", image.Width, image.Height, pixels, preserveAlpha: true);
+        Require(bounds.absX >= 0 && bounds.absY >= 0 &&
+            bounds.absX + bounds.OuterWidth <= image.Width && bounds.absY + bounds.OuterHeight <= image.Height,
+            $"Stock {workspaceStage} extends past the captured {image.Width}x{image.Height} workspace.");
+    }
+
     private void RequireCaptured(GuiDialog dialog) =>
         Require(dialog.IsOpened() && MenuPanels.HasWorldPanel && MenuPanels.IsWorldDialog(dialog),
             "Stock dialog not captured: " + dialog.GetType().Name);
@@ -255,10 +276,11 @@ internal sealed partial class GameRenderSession
 
     private static ItemSlot Slot(ControllerSlotTarget target) => target.Grid.renderedSlots[target.SlotId];
 
-    private static bool HitsSlot(ControllerSlotTarget slot, GuiDialog owner, GuiDialog other)
+    private bool HitsSlot(ControllerSlotTarget slot, GuiDialog owner, GuiDialog other)
     {
         var (x, y) = ((int)slot.Center.X, (int)slot.Center.Y);
-        return x >= 0 && x < VrDialogWorkspace.Extent.Width && y >= 0 && y < VrDialogWorkspace.Extent.Height &&
+        var (width, height) = MenuPanels.DialogWorkspace.Extent;
+        return x >= 0 && x < width && y >= 0 && y < height &&
             slot.Grid.IsPositionInside(x, y) && slot.Grid.Bounds.ParentBounds.PointInside(x, y) &&
             owner.Composers.Values.Any(composer => composer.Bounds.PointInside(x, y)) &&
             !other.Composers.Values.Any(composer => composer.Bounds.PointInside(x, y));

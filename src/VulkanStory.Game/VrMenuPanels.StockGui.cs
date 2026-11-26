@@ -86,7 +86,7 @@ internal sealed partial class VrMenuPanels
         frontEndScreen = null;
         screenAnchor = null;
         menuRay = null;
-        if (manager == null || !workspace.InReferenceSpace(Xr.LocalToAnchorRotation))
+        if (workspace.UpdateExtent() || manager == null || !workspace.InReferenceSpace(Xr.LocalToAnchorRotation))
         {
             EndPointer(enteringGameplay: true);
             return;
@@ -108,7 +108,7 @@ internal sealed partial class VrMenuPanels
             var scissor = graphics.Stated.Scissor;
             bool scissorEnabled = graphics.Stated.ScissorEnabled;
             if (capturedWorkspace) graphics.ResumeWorldDialogCapture();
-            else graphics.BeginWorldDialogCapture();
+            else graphics.BeginWorldDialogCapture(workspace.Extent);
             try
             {
                 WithWorldPointer(client, item, () => workspace.RenderOnCanvas(client, item, dt));
@@ -133,7 +133,7 @@ internal sealed partial class VrMenuPanels
     }
 
     private void WithWorldPointer(ClientMain client, GuiDialog dialog, Action render) =>
-        MenuGuiPointer.RenderWithPointer(menuRay, VrDialogWorkspace.Extent, render, client,
+        MenuGuiPointer.RenderWithPointer(menuRay, workspace.Extent, render, client,
             blocked: MenuGuiPointer.WorldTarget.Modal(client) is { } modal && !ReferenceEquals(dialog, modal));
 
     internal void CloseDialog(GuiDialog dialog)

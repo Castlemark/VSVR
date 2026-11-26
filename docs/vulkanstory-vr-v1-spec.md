@@ -92,7 +92,7 @@ Keep the stock stereo path as the fallback when the chosen feature is unavailabl
 
 In-headset dialogs are outside the V1 acceptance scope. The Dialog Workspace captures open, interactive dialogs from stock game GUI dispatch. Pause and its nested settings use that same path, including when a settings page replaces the current composer. Passive HUD and the front-end Menu Panel remain on their existing render paths.
 
-The first dialog anchors a flat workspace one metre in front of the player. Later dialogs share the anchor until the last closes. The fixed 1920 × 1080 layout canvas uses one physical scale for every dialog, independent of desktop and eye dimensions. The game draws each dialog's GUI sections to one transparent workspace image; each eye projects that same image from its own viewpoint.
+The first dialog anchors a flat workspace one metre in front of the player. Later dialogs share the anchor until the last closes. The 1920 × 1080 base canvas grows in pixels with stock GUI scales above 100%, so larger GUI settings do not cut off the layout. All dialogs still share one physical scale, independently of desktop and eye dimensions. The game draws each dialog's GUI sections to one transparent workspace image; each eye projects that same image from its own viewpoint.
 
 Tracked controller models are part of every supported VR menu. Pause reuses the main menu's animated OpenXR models and battery indicators, independently of whether the pointer is active.
 
