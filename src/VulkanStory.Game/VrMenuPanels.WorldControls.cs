@@ -15,6 +15,14 @@ internal sealed partial class VrMenuPanels
 
     private void RenderWorldControls(GuiDialog dialog, Action render)
     {
+        if (worldControlDepthEnabled && workspace.Modal == null &&
+            workspace.GeometryFor(dialog) is { } geometry &&
+            dialog.Composers.Values.Any(VrControlCapture.HasShelf))
+        {
+            RenderShelfLayers(dialog, geometry, render);
+            return;
+        }
+
         if (worldControl != null || suppressWorldHover || menuRay is not { } ray ||
             workspace.GeometryFor(dialog) == null)
         {
@@ -29,9 +37,7 @@ internal sealed partial class VrMenuPanels
             return;
         }
 
-        var held = input.HeldWorldButton(dialog);
-        var selected = held ?? (!input.WorldPointerPressed && ReferenceEquals(dialog, ray.Dialog) && ray.PanelUv is { } uv
-            ? VrControlCapture.HoverAt(dialog, MenuGuiPointer.RasterPoint(uv, workspace.Extent)) : null);
+        var (selected, depth) = SelectWorldButton(dialog, ray);
         if (selected == null)
         {
             render();
@@ -50,8 +56,15 @@ internal sealed partial class VrMenuPanels
             if (split) graphics.RestoreControlCapture(workspace.Extent);
         }
         if (split)
-            worldControl = new WorldButtonCapture(dialog, revision, selected,
-                held != null ? VrControlDepth.Pressed : VrControlDepth.Hover);
+            worldControl = new WorldButtonCapture(dialog, revision, selected, depth);
+    }
+
+    private (GuiElementTextButton? Button, VrControlDepth Depth) SelectWorldButton(GuiDialog dialog, GameInputBridge.MenuRay ray)
+    {
+        var held = input.HeldWorldButton(dialog);
+        return (held ?? (!input.WorldPointerPressed && ReferenceEquals(dialog, ray.Dialog) && ray.PanelUv is { } uv
+            ? VrControlCapture.HoverAt(dialog, MenuGuiPointer.RasterPoint(uv, workspace.Extent)) : null),
+            held != null ? VrControlDepth.Pressed : VrControlDepth.Hover);
     }
 
     private void ResolveWorldControlCapture()

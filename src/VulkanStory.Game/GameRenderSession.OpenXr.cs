@@ -59,7 +59,8 @@ internal sealed partial class GameRenderSession
                 client is { disposed: false } && VrMenuPanels.IsPauseDialog(MenuGuiPointer.WorldTarget.Modal(client)));
             MenuPanels.StartWorldFrame(client is { disposed: false } && renderEyes && worldGuiReady &&
                 composition?.Holding != true ? (client.api.Gui as GuiAPI)?.guimgr : null, delta,
-                DialogWorkspaceHarness.Enabled ? WorkspaceControlDepthScenario : services.RendererSettings.Settings.VrControlDepth);
+                DialogWorkspaceHarness.Enabled ? WorkspaceControlDepthScenario || WorkspaceInventoryShelfScenario
+                    : services.RendererSettings.Settings.VrControlDepth);
             if (!renderEyes) return false;
             if (!ReferenceEquals(screen, ActiveScreen(manager)) ||
                 client is not { disposed: false, exitToMainMenu: false, exitToDisconnectScreen: false })
@@ -228,6 +229,7 @@ internal sealed partial class GameRenderSession
                         if (DialogWorkspaceHarness.Enabled && WorkspaceControlDepthScenario)
                             MenuPanels.RecordWorldControlDepth(dialogVisuals, workspaceStage is
                                 WorkspaceScenario.DepthFixtureHover or WorkspaceScenario.DepthFixturePress);
+                        RecordInventoryShelf(dialogVisuals);
                         if (drawDesktopMirror) dialogMirror = DrawWorldDialogMirror(dialogTextures);
                     }
                     if (dialogPanel == null) Device.CopyOpenXrEye(eye);

@@ -504,6 +504,7 @@ internal sealed partial class GameRenderSession
                     var destinations = Targets(workspaceInventory!);
                     int destinationIndex = destinations.FindIndex(slot =>
                         Slot(slot).Empty && Slot(slot).CanHold(Slot(chestSlot)) &&
+                        (!WorkspaceInventoryShelfScenario || MenuPanels.HasInventoryShelf(workspaceInventory!, slot.Grid)) &&
                         HitsSlot(slot, workspaceInventory!));
                     Require(destinationIndex >= 0, "Stock Inventory has no suitable empty slot: " +
                         world.player.WorldData.CurrentGameMode + ", " +
@@ -538,7 +539,8 @@ internal sealed partial class GameRenderSession
                     workspaceTransferWait = 0;
                     detail = new { chest = Slot(workspaceStage == WorkspaceScenario.Return ? returnSlot : chestSlot).StackSize,
                         inventory = Slot(inventorySlot).StackSize, carried = mouse.StackSize,
-                        serverReturnVerified = workspaceStage == WorkspaceScenario.Return ? true : (bool?)null };
+                        serverReturnVerified = workspaceStage == WorkspaceScenario.Return ? true : (bool?)null,
+                        shelf = RequireInventoryShelfEvidence() };
                     break;
                 case WorkspaceScenario.HoldDuringReflow:
                 case WorkspaceScenario.InterruptedRelease:
@@ -694,6 +696,7 @@ internal sealed partial class GameRenderSession
             });
             workspaceStageStarted = false;
             workspaceStageFrames = 0;
+            inventoryShelfEvidence = null;
             if (++workspaceStage == WorkspaceScenario.PauseSlider && !VrPauseSliderHarness.Enabled)
                 workspaceStage++;
             if (workspaceStage == WorkspaceScenario.Done) FinishDialogWorkspaceScenario(null);

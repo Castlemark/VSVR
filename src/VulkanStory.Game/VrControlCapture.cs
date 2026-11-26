@@ -36,6 +36,9 @@ internal static class VrControlCapture
     internal static bool Contains(GuiComposer? composer, GuiElement element) =>
         composer is { Enabled: true, Composed: true } && DrawOrder(composer).Contains(element);
 
+    internal static bool HasShelf(GuiComposer composer) =>
+        composer.Enabled && DrawOrder(composer).Any(VrShelfCapture.IsGrid);
+
     internal static GuiElement? TopAt(GuiComposer? composer, (int X, int Y) point)
     {
         if (composer is not { Enabled: true, Composed: true }) return null;
@@ -64,6 +67,7 @@ internal static class VrControlCapture
         if (Draw?.GetMethodBody() == null || Press?.GetMethodBody() == null ||
             AccessTools.DeclaredField(typeof(GuiElementTextButton), "currentlyMouseDownOnElement")?.FieldType != typeof(bool))
             throw new InvalidOperationException("Stock button rendering or press profile changed.");
+        VrShelfCapture.Validate();
     }
 
     internal static void Install(Harmony harmony)
@@ -71,6 +75,7 @@ internal static class VrControlCapture
         harmony.Patch(Draw, prefix: new HarmonyMethod(typeof(VrControlCapture), nameof(BeforeDraw)),
             finalizer: new HarmonyMethod(typeof(VrControlCapture), nameof(AfterDraw)));
         harmony.Patch(Press, postfix: new HarmonyMethod(typeof(VrControlCapture), nameof(AfterPress)));
+        VrShelfCapture.Install(harmony);
     }
 
     private static void BeforeDraw(GuiElementTextButton __instance, out bool __state)

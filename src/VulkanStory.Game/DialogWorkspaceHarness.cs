@@ -9,6 +9,8 @@ internal static class DialogWorkspaceHarness
 {
     internal static readonly bool Enabled =
         Environment.GetEnvironmentVariable("VULKANSTORY_DIALOG_WORKSPACE_HARNESS") == "1";
+    internal static readonly bool InventoryShelf = Enabled &&
+        Environment.GetEnvironmentVariable("VULKANSTORY_INVENTORY_SHELF_HARNESS") == "1";
     private const string World = "PCVR_Disposable_Test_2026-11-06";
     private static string profile = "";
     private static string database = "";

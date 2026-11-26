@@ -26,6 +26,10 @@ The same run opts into Control Depth during dedicated steps for stock Pause
 and an unregistered mod-style dialog. It checks lifted and pressed disparity
 against the flat panel in both eyes, stock click outcomes, modal coverage,
 disabled and clipped buttons, composer replacement, and flat custom artwork.
+Pass `-InventoryShelf` to enable Depth Shelves for the same stock transfer.
+Each pickup and placement checks the target grid's stereo disparity against
+its flat panel and requires that the tagged stack did not drop into the world.
+The final return is also verified on the integrated server.
 The harness does not verify physical headset output or controller bindings.
 
 For the front-end Menu Panel control-depth scenario, use the normal Windows
