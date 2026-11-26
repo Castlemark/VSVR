@@ -54,6 +54,14 @@ Use `-ControlDepthOnly` to run the dialog control checks without the broader
 workspace layout and inventory scenarios. Combine it with `-PauseSlider` to
 include the gamma slider checks in the focused run.
 
+The focused run also includes a mod-style fixture with a stock switch,
+vertical scrollbar, and toggle button. It compares the flat and lifted switch
+with the same pointer hit, checks opposite switch motion for on and off in
+both eyes, drags the scrollbar down and back up outside its hit area, checks
+that scrolling stops on release, and requires one stock toggle selection that
+persists after release. These checks are the `Stock*` stages in the same JSON
+report.
+
 Run `-InventoryShelf` separately from `-ControlDepthOnly` and `-PauseSlider`.
 It runs only the stock chest-to-inventory-and-back transfer with Depth Shelves,
 then restores the fixture and uses the stock Save & Leave path. Each pickup

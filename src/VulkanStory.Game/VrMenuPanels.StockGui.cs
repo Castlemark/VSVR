@@ -77,27 +77,40 @@ internal sealed partial class VrMenuPanels
             openDropdown = null;
     }
 
-    internal void RenderFrontEndControls(Action render, bool enabled)
+    internal void RenderFrontEndControls(Action render, bool enabled, float delta)
     {
         controlSeparated = false;
         dropdownHinge = null;
+        frontEndControlPose = default;
         if (!enabled)
         {
             openDropdown = null;
             dropdownCapture.Dispose();
         }
-        if (!enabled || menuRay == null || (depthPrimary == null && depthSecondary == null)) { render(); return; }
-        var held = input.PressedMenuButton;
-        if (held == null && TryRenderDropdown(render)) return;
+        if (!enabled || menuRay == null || (depthPrimary == null && depthSecondary == null))
+        {
+            StockControlPose(null, null, frontEndGeometry, world: false, delta);
+            render();
+            return;
+        }
+        var held = input.PressedMenuControl;
+        if (held == null && TryRenderDropdown(render))
+        {
+            StockControlPose(null, null, frontEndGeometry, world: false, delta);
+            return;
+        }
         var hovered = menuRay.Value.PanelUv is { } uv
             ? VrControlCapture.HoverAt(depthPrimary, depthSecondary, MenuGuiPointer.RasterPoint(uv, frontEndGeometry.Extent))
             : null;
         var selected = held ?? hovered;
+        if (selected != null && !VrControlCapture.Eligible(selected)) selected = null;
+        frontEndControlPose = StockControlPose(selected, held != null ? input.MenuPressToken : null,
+            frontEndGeometry, world: false, delta);
         if (selected == null) { render(); return; }
-        controlDepth = held != null ? VrControlDepth.Pressed : VrControlDepth.Hover;
+        controlDepth = frontEndControlPose.Depth;
         try
         {
-            VrControlCapture.Render(render, button => !controlSeparated && ReferenceEquals(button, selected) &&
+            VrControlCapture.Render(render, selected, new[] { depthPrimary, depthSecondary }, _ => !controlSeparated &&
                 (controlSeparated = graphics.TryBeginControlCapture(frontEndGeometry.Extent)), graphics.BeginControlForeground);
         }
         finally
@@ -202,7 +215,7 @@ internal sealed partial class VrMenuPanels
         frontEndScreen = null;
         screenAnchor = null;
         menuRay = null;
-        sliderFrameDelta = delta;
+        worldControlFrameDelta = DialogWorkspaceHarness.Enabled ? .05f : delta;
         suppressWorldHover = false;
         BeginDialogCoverageFrame();
         if (workspace.RemoveIneligibleDialogs()) InvalidateWorldPointer();
@@ -242,6 +255,8 @@ internal sealed partial class VrMenuPanels
                 !ReferenceEquals(sampledModal, workspace.Modal)) InvalidateWorldPointer();
             else if (menuRay != null) suppressWorldHover = false;
         }
+        if (!worldControlDepthEnabled || menuRay == null || menuRay.Value.Dialog == null && !input.WorldPointerPressed)
+            StockControlPose(null, null, default, world: true, 0);
     }
 
     private bool ArrangeWorldDialogs(float delta = 0) =>
@@ -327,7 +342,7 @@ internal sealed partial class VrMenuPanels
     {
         if (workspace.Geometry != null) EndPointer(enteringGameplay: true);
         workspace.Reset();
-        sliderMotion.Sample(null, null, 0);
+        StockControlPose(null, null, default, world: true, 0);
         capturedDialogs.Clear();
         worldControl = null;
         dialogShelfLayers.Clear();

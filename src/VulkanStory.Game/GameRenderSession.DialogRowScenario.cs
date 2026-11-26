@@ -21,9 +21,10 @@ internal sealed partial class GameRenderSession
 
     private void SetRowHeadYaw(float yaw) => ((SimulatedXrRuntime)Device.OpenXr!).SetHeadYaw(yaw);
 
-    private void OpenRowFixture(ClientMain world, int index, bool withButton = false, bool withDepthCases = false)
+    private void OpenRowFixture(ClientMain world, int index, bool withButton = false, bool withDepthCases = false,
+        bool withStockMotion = false)
     {
-        var dialog = new RowFixture(world.api, index, withButton, withDepthCases);
+        var dialog = new RowFixture(world.api, index, withButton, withDepthCases, withStockMotion);
         rowFixtures.Add(dialog);
         world.RegisterDialog(dialog);
         Require(dialog.TryOpen(), $"Row fixture {index} did not open.");
@@ -40,7 +41,7 @@ internal sealed partial class GameRenderSession
         rowFixtures.Clear();
     }
 
-    private sealed class RowFixture(ICoreClientAPI api, int index, bool withButton, bool withDepthCases) : GuiDialog(api)
+    private sealed class RowFixture(ICoreClientAPI api, int index, bool withButton, bool withDepthCases, bool withStockMotion) : GuiDialog(api)
     {
         public override string ToggleKeyCombinationCode => null!;
         internal int Clicks { get; private set; }
@@ -48,6 +49,9 @@ internal sealed partial class GameRenderSession
         internal bool HoveredButton { get; private set; }
         internal GuiElement Button => SingleComposer.GetElement("gesture");
         internal int CustomClicks { get; private set; }
+        internal List<bool> SwitchChanges { get; } = [];
+        internal List<float> ScrollChanges { get; } = [];
+        internal List<bool> ToggleChanges { get; } = [];
 
         public override void OnMouseMove(MouseEvent args)
         {
@@ -59,6 +63,7 @@ internal sealed partial class GameRenderSession
         {
             base.OnGuiOpened();
             var (width, height, _) = rowArtwork[index];
+            if (withStockMotion) (width, height) = (320, 228);
             ComposeArtwork(width, height);
         }
 
@@ -90,6 +95,18 @@ internal sealed partial class GameRenderSession
                     .AddInteractiveElement(new CustomButton(capi, () => { CustomClicks++; return true; }), "custom")
                     .AddInteractiveElement(new ButtonCover(capi));
                 ((GuiElementTextButton)composer.GetElement("disabled")).Enabled = false;
+            }
+            if (withStockMotion)
+            {
+                var scroll = new GuiElementScrollbar(capi, ScrollChanges.Add, ElementBounds.Fixed(245, 24, 23, 134));
+                composer.AddSwitch(SwitchChanges.Add, ElementBounds.Fixed(32, 24, 54, 43), "switch", 43)
+                    .AddInteractiveElement(scroll, "scroll")
+                    .AddInteractiveElement(new GuiElementToggleButton(capi, null, "Select", CairoFont.WhiteSmallText(),
+                        ToggleChanges.Add, ElementBounds.Fixed(32, 122, 102, 36), toggleable: true), "toggle");
+                SingleComposer = composer.Compose();
+                scroll.SetHeights(60, 300);
+                ScrollChanges.Clear();
+                return;
             }
             SingleComposer = composer.Compose();
         }

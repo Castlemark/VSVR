@@ -153,14 +153,14 @@ internal sealed partial class VrMenuPanels
     private readonly double[] worldControlEyeShift = new double[2];
 
     internal (GuiDialog? Owner, VrControlDepth Depth, double Left, double Right) WorldControlDepthForHarness =>
-        worldControl is WorldButtonCapture button
-            ? (button.Dialog, button.Depth, worldControlEyeShift[0], worldControlEyeShift[1])
+        worldControl is WorldWidgetCapture button
+            ? (button.Dialog, button.Pose.Depth, worldControlEyeShift[0], worldControlEyeShift[1])
             : (null, VrControlDepth.Flat, 0, 0);
 
-    internal Vector3 WorkspaceControlRayForHarness(GuiDialog dialog, GuiElement button)
+    internal Vector3 WorkspaceControlRayForHarness(GuiDialog dialog, GuiElement button, Vector2 offset = default)
     {
         var panel = workspace.GeometryFor(dialog)!.Value;
-        var pixel = ControlCenter(button);
+        var pixel = ControlCenter(button) + offset;
         var aim = Vector3.Transform(panel.SurfacePoint(pixel.X / panel.Extent.Width,
             pixel.Y / panel.Extent.Height), panel.PanelTransform);
         return Vector3.Normalize(Vector3.Transform(aim, panel.Anchor.Heading) + panel.Anchor.Position);
@@ -185,9 +185,11 @@ internal sealed partial class VrMenuPanels
         return (pixels, left, top, right, bottom);
     }
 
-    internal void RecordWorldControlDepth(Visuals visuals, bool verifyForeground)
+    private readonly int[] stockMotionEyePixels = new int[2];
+
+    internal void RecordWorldControlDepth(Visuals visuals, bool verifyForeground, bool verifyMotion = false)
     {
-        if (worldControl is not WorldButtonCapture) return;
+        if (worldControl is not WorldWidgetCapture widget) return;
         var anchor = visuals.Anchor;
         for (int i = 1; i < visuals.Panels.Length; i++)
         {
@@ -196,7 +198,18 @@ internal sealed partial class VrMenuPanels
             for (int eye = 0; eye < 2; eye++)
             {
                 worldControlEyeShift[eye] = AlphaCenter(eye, control) -
-                    AlphaCenter(eye, control with { Mesh = visuals.Panels[i - 1].Mesh });
+                    AlphaCenter(eye, control with { Mesh = visuals.Panels[i - 1].Mesh, Model = visuals.Panels[i - 1].Model });
+                if (verifyMotion)
+                {
+                    stockMotionEyePixels[eye] = 0;
+                    if (widget.Pose is { Pitch: not 0 } or { Yaw: not 0 })
+                    {
+                        var animated = Project(eye, [control]).Bytes!;
+                        var neutral = Project(eye, [control with { Model = visuals.Panels[i - 1].Model }]).Bytes!;
+                        for (int p = 3; p < animated.Length; p += 4)
+                            if (Math.Abs(animated[p] - neutral[p]) > 4) stockMotionEyePixels[eye]++;
+                    }
+                }
                 if (!verifyForeground) continue;
                 var foreground = visuals.Panels[i + 1];
                 int expected = GreenPixels(Project(eye, [foreground]));
@@ -206,7 +219,7 @@ internal sealed partial class VrMenuPanels
             }
             return;
         }
-        throw new InvalidOperationException("Captured button was not submitted with its dialog.");
+        throw new InvalidOperationException("Captured control was not submitted with its dialog.");
 
         double AlphaCenter(int eye, VulkanDevice.MenuSurface surface)
         {

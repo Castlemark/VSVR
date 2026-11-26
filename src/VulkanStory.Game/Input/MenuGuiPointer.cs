@@ -19,7 +19,8 @@ internal static class MenuGuiPointer
     [ThreadStatic] private static WorldGesture? worldGesture;
     [ThreadStatic] private static bool worldDown;
     [ThreadStatic] private static MouseWheelEventArgs? worldWheel;
-    [ThreadStatic] private static GuiElementTextButton? acceptedButton;
+    [ThreadStatic] private static GuiElement? acceptedControl;
+    [ThreadStatic] private static bool frontEndDown;
 
     internal static bool AllowComposerWheel(GuiComposer composer, MouseWheelEventArgs args) =>
         !ReferenceEquals(worldWheel, args) || (sample is { } point &&
@@ -69,8 +70,8 @@ internal static class MenuGuiPointer
                 }
         }
 
-        internal GuiElementTextButton? HeldButton(GuiDialog owner) =>
-            ReferenceEquals(dialog, owner) ? HeldControl() as GuiElementTextButton : null;
+        internal GuiElement? HeldControl(GuiDialog owner) =>
+            ReferenceEquals(dialog, owner) ? HeldControl() : null;
 
         private GuiElement? HeldControl()
         {
@@ -111,13 +112,6 @@ internal static class MenuGuiPointer
             foreach (var (dialog, composers) in pendingRelease) target.CancelRelease(dialog, composers, button);
             pendingRelease.Clear();
         }
-    }
-
-    internal static void ObserveWorldSliderPress(GuiElementSlider slider, MouseEvent e, bool held)
-    {
-        if (held && e.Button == EnumMouseButton.Left && worldDown && sample is { Cancel: false } &&
-            worldGesture is { Cancelled: false, Dialog: not null } gesture)
-            gesture.ObserveControlPress(slider);
     }
 
     internal readonly record struct WorldTarget(GuiManager Manager, VrDialogWorkspace Workspace)
@@ -252,27 +246,27 @@ internal static class MenuGuiPointer
         Action<MouseEvent>? press = null) =>
         Button(composer, x, y, down, out _, cancel, press);
 
-    internal static bool Button(GuiComposer composer, int x, int y, bool down, out GuiElementTextButton? button,
+    internal static bool Button(GuiComposer composer, int x, int y, bool down, out GuiElement? control,
         bool cancel = false, Action<MouseEvent>? press = null)
     {
         var e = new MouseEvent(x, y, EnumMouseButton.Left, 0);
-        var previous = acceptedButton;
-        acceptedButton = null;
+        var (previous, previousDown) = (acceptedControl, frontEndDown);
+        (acceptedControl, frontEndDown) = (null, down);
         try
         {
             Dispatch(composer, e, down, cancel, press);
-            button = acceptedButton;
+            control = acceptedControl;
         }
-        finally { acceptedButton = previous; }
+        finally { (acceptedControl, frontEndDown) = (previous, previousDown); }
         return e.Handled;
     }
 
-    internal static void ObserveButtonPress(GuiElementTextButton button, bool held, MouseEvent e)
+    internal static void ObserveControlPress(GuiElement control, bool accepted, MouseEvent e)
     {
-        if (sample is { Cancel: false } && held && e.Button == EnumMouseButton.Left)
+        if (accepted && IsPrimaryDispatch(e))
         {
-            if (worldDown)             worldGesture?.ObserveControlPress(button);
-            else acceptedButton ??= button;
+            if (worldDown) worldGesture?.ObserveControlPress(control);
+            else if (frontEndDown) acceptedControl ??= control;
         }
     }
 

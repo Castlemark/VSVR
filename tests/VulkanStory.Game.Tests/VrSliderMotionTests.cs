@@ -55,10 +55,17 @@ public sealed class VrSliderMotionTests
     }
 
     [Fact]
-    public void PinnedStockAssemblySupportsSliderArtworkAndGestureHooks()
+    public void PinnedStockAssemblySupportsSharedArtworkAndGestureHooks()
     {
         var harmony = new Harmony("vulkanstory.tests.pause-slider");
-        try { VrSliderArtwork.Install(harmony); }
+        try
+        {
+            VrControlCapture.Validate();
+            VrControlArtwork.Validate();
+            VrControlCapture.Install(harmony);
+            VrControlArtwork.Install(harmony);
+            VrDropdownCapture.Install(harmony);
+        }
         finally { harmony.UnpatchAll(harmony.Id); }
     }
 }

@@ -54,12 +54,14 @@ internal sealed partial class GameRenderSession
         if (screen is GuiScreenRunningGame running)
         {
             ClientMain? client = RunningClient(running);
-            using var sliderRecording = new VrSliderArtwork.RecordingScope(renderEyes && worldGuiReady &&
-                (VrPauseSliderHarness.Enabled || services.RendererSettings.Settings.VrControlDepth) &&
-                client is { disposed: false } && VrMenuPanels.IsPauseDialog(MenuGuiPointer.WorldTarget.Modal(client)));
+            using var controlRecording = new VrControlArtwork.RecordingScope(renderEyes && worldGuiReady &&
+                (DialogWorkspaceHarness.Enabled ? WorkspaceControlDepthScenario || WorkspaceStockMotionScenario :
+                    services.RendererSettings.Settings.VrControlDepth));
             MenuPanels.StartWorldFrame(client is { disposed: false } && renderEyes && worldGuiReady &&
                 composition?.Holding != true ? (client.api.Gui as GuiAPI)?.guimgr : null, delta,
-                DialogWorkspaceHarness.Enabled ? WorkspaceControlDepthScenario || WorkspaceInventoryShelfScenario
+                DialogWorkspaceHarness.Enabled ? WorkspaceControlDepthScenario || WorkspaceInventoryShelfScenario ||
+                    WorkspaceStockMotionScenario && workspaceStage != WorkspaceScenario.StockFlat ||
+                    workspaceStage == WorkspaceScenario.PauseSlider
                     : services.RendererSettings.Settings.VrControlDepth);
             if (!renderEyes) return false;
             if (!ReferenceEquals(screen, ActiveScreen(manager)) ||
@@ -114,6 +116,7 @@ internal sealed partial class GameRenderSession
             extent = openXrMenuLayoutExtent != default ? openXrMenuLayoutExtent : Window.DisplaySize;
         Device.SelectOpenXrMenuFramebuffer(extent);
         OpenXrScreenReplay = true;
+        using var controlRecording = new VrControlArtwork.RecordingScope(FrontEndControlDepth());
         try
         {
             var (width, height) = RenderExtent;
@@ -128,8 +131,7 @@ internal sealed partial class GameRenderSession
                 openXrMenuLayoutExtent = (width, height);
             }
             MenuPanels.PrepareFrontEnd(screen, (width, height));
-            MenuPanels.RenderFrontEndControls(() => render(manager, delta),
-                VrControlDepthScenario.Enabled ? MenuPanels.ControlDepthScenarioOptIn : services.RendererSettings.Settings.VrControlDepth);
+            MenuPanels.RenderFrontEndControls(() => render(manager, delta), FrontEndControlDepth(), delta);
             CaptureOpenXrUiImage();
             frontEndPanelRetained = true;
         }
@@ -154,6 +156,9 @@ internal sealed partial class GameRenderSession
                 interactive: !changed && GameInputBridge.AllowsMenuPointer(screen));
         }
         finally { MenuPanels.FlattenFrontEndControls(); }
+
+        bool FrontEndControlDepth() => VrControlDepthScenario.Enabled
+            ? MenuPanels.ControlDepthScenarioOptIn : services.RendererSettings.Settings.VrControlDepth;
     }
 
     private bool RenderOpenXrWorld(ScreenManager manager, GuiScreen screen, float delta,
@@ -226,9 +231,10 @@ internal sealed partial class GameRenderSession
                     {
                         dialogPanel = VrMenuPanels.WorldPanelName;
                         if (!MenuPanels.TryPrepareWorldVisuals(out dialogVisuals, out var dialogTextures)) return false;
-                        if (DialogWorkspaceHarness.Enabled && WorkspaceControlDepthScenario)
+                        if (DialogWorkspaceHarness.Enabled && (WorkspaceControlDepthScenario || WorkspaceStockMotionScenario))
                             MenuPanels.RecordWorldControlDepth(dialogVisuals, workspaceStage is
-                                WorkspaceScenario.DepthFixtureHover or WorkspaceScenario.DepthFixturePress);
+                                WorkspaceScenario.DepthFixtureHover or WorkspaceScenario.DepthFixturePress,
+                                WorkspaceStockMotionScenario);
                         RecordInventoryShelf(dialogVisuals);
                         if (drawDesktopMirror) dialogMirror = DrawWorldDialogMirror(dialogTextures);
                     }

@@ -41,13 +41,13 @@ internal sealed partial class VrMenuPanels
 {
     internal bool HasInventoryShelf(GuiDialog dialog, GuiElementItemSlotGridBase grid) =>
         dialogShelfLayers.TryGetValue(dialog, out var draw) &&
-        draw.Layers.Exists(layer => layer.Button == null && ReferenceEquals(layer.Grid, grid));
+        draw.Layers.Exists(layer => layer.Widget == null && ReferenceEquals(layer.Grid, grid));
 
     internal (double Left, double Right)? MeasureInventoryShelf(Visuals visuals, GuiDialog dialog,
         GuiElementItemSlotGridBase grid)
     {
         if (!dialogShelfLayers.TryGetValue(dialog, out var draw)) return null;
-        int index = draw.Layers.FindIndex(layer => layer.Button == null && ReferenceEquals(layer.Grid, grid));
+        int index = draw.Layers.FindIndex(layer => layer.Widget == null && ReferenceEquals(layer.Grid, grid));
         if (index < 0) return null;
         var anchor = visuals.Anchor;
         for (int i = index + 1; i < visuals.Panels.Length; i++)

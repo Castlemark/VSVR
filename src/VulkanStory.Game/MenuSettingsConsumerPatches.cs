@@ -52,6 +52,7 @@ internal static class MenuSettingsConsumerPatches
                     throw new InvalidOperationException("Stock GUI pointer profile changed.");
             VrWorldDialogHooks.Validate();
             VrControlCapture.Validate();
+            VrControlArtwork.Validate();
             foreach (MethodInfo target in new[] { Graphics, GraphicsValues })
                 if (target == null || target.ReturnType != typeof(void) || target.GetMethodBody() == null)
                     throw new InvalidOperationException("Original Graphics dropdown composition changed.");
@@ -66,7 +67,7 @@ internal static class MenuSettingsConsumerPatches
                     postfix: postfix == null ? null : new HarmonyMethod(typeof(MenuSettingsConsumerPatches), postfix));
             VrWorldDialogHooks.Install(harmony);
             VrControlCapture.Install(harmony);
-            VrSliderArtwork.Install(harmony);
+            VrControlArtwork.Install(harmony);
             VrDropdownCapture.Install(harmony);
             foreach (var (target, prefix) in MenuGuiPointer.Bindings())
                 harmony.Patch(target, prefix: new HarmonyMethod(typeof(MenuGuiPointer), prefix));

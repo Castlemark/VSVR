@@ -25,6 +25,9 @@ internal sealed partial class GameRenderSession
         DepthFixture, DepthFixtureHover, DepthFixturePress, DepthFixtureRelease, DepthDisabled, DepthClipped, DepthClipVisible,
         DepthCustom, DepthReplacePress, DepthReplace, DepthReplaceRelease, DepthPause, DepthCovered,
         DepthPauseHover, DepthPausePress, DepthPauseRelease, DepthClear,
+        StockOpen, StockFlat, StockSwitchHover, StockSwitchOn, StockSwitchRelease, StockSwitchOff,
+        StockScrollHover, StockScrollPress, StockScrollDown, StockScrollUp, StockScrollRelease,
+        StockScrollAfterRelease, StockToggleHover, StockTogglePress, StockToggleRelease, StockClear,
         Map, MapZoom, MapTab, PrepareMapProspecting, MapProspecting, RestoreMapProspecting, OpenMapPair, MapPair,
         PrepareProspectingPair, ProspectingPair, OpenProspectingRight, OpenProspectingLeft, OpenProspectingTriple,
         PrepareProspectingTriple, ProspectingTriple,
@@ -80,6 +83,11 @@ internal sealed partial class GameRenderSession
             if (WorkspaceControlDepthScenario)
             {
                 PrepareWorkspaceControlDepth(world);
+                return;
+            }
+            if (WorkspaceStockMotionScenario)
+            {
+                PrepareWorkspaceStockMotion(world);
                 return;
             }
             switch (workspaceStage)
@@ -366,6 +374,7 @@ internal sealed partial class GameRenderSession
             object? detail = null;
             workspaceStageFrames++;
             if (WorkspaceControlDepthScenario) detail = ObserveWorkspaceControlDepth();
+            if (WorkspaceStockMotionScenario) detail = ObserveWorkspaceStockMotion();
             switch (workspaceStage)
             {
                 case WorkspaceScenario.World:
@@ -711,7 +720,7 @@ internal sealed partial class GameRenderSession
                 (false, true, WorkspaceScenario.World) => WorkspaceScenario.DepthFixture,
                 (false, true, WorkspaceScenario.DepthPauseRelease) when VrPauseSliderHarness.Enabled => WorkspaceScenario.PauseSlider,
                 (false, true, WorkspaceScenario.PauseSlider) => WorkspaceScenario.DepthClear,
-                (false, true, WorkspaceScenario.DepthClear) => WorkspaceScenario.LeavePause,
+                (false, true, WorkspaceScenario.StockClear) => WorkspaceScenario.LeavePause,
                 _ => workspaceStage + 1
             };
             if (workspaceStage == WorkspaceScenario.PauseSlider && !VrPauseSliderHarness.Enabled)
