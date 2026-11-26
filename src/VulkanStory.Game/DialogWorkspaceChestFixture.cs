@@ -80,6 +80,14 @@ internal sealed class DialogWorkspaceChestFixture
         return returned;
     }
 
+    internal bool NoDroppedStackOnServer()
+    {
+        bool none = false;
+        OnServer((world, player) => none = !world.GetEntitiesAround(player!.Entity.Pos.XYZ, 12, 12)
+            .OfType<EntityItem>().Any(item => item.Itemstack?.Attributes.GetString(Marker) == token));
+        return none;
+    }
+
     private IInventory ChestInventory() =>
         placed != null && AccessTools.Property(placed.GetType(), "Inventory")?.GetValue(placed) is IInventory inventory
             ? inventory : throw new InvalidOperationException("Placed chest has no stock inventory.");

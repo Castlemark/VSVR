@@ -54,6 +54,14 @@ Use `-ControlDepthOnly` to run the dialog control checks without the broader
 workspace layout and inventory scenarios. Combine it with `-PauseSlider` to
 include the gamma slider checks in the focused run.
 
+Run `-InventoryShelf` separately from `-ControlDepthOnly` and `-PauseSlider`.
+It runs only the stock chest-to-inventory-and-back transfer with Depth Shelves,
+then restores the fixture and uses the stock Save & Leave path. Each pickup
+and placement checks the target grid's stereo disparity against its flat
+panel and requires that the tagged stack did not drop into the world. The
+final return is also verified on the integrated server. The result is recorded
+in `dialog-workspace-result.json`.
+
 ## Capture options
 
 | Parameter | Default | Meaning |

@@ -7,6 +7,7 @@ designated disposable save. Both simulated eyes are 3504x3504. The child is hidd
 Pass -PreflightOnly to validate inputs without creating a run or starting the game.
 Pass -PauseSlider to include the stock Graphics gamma slider drag scenario.
 Pass -ControlDepthOnly to skip unrelated workspace geometry and inventory checks.
+Pass -InventoryShelf by itself to run only the stock inventory shelf transfer checks.
 #>
 [CmdletBinding()]
 param(
@@ -15,9 +16,13 @@ param(
     [ValidateRange(60,900)][int]$TimeoutSeconds = 300,
     [switch]$PreflightOnly,
     [switch]$PauseSlider,
-    [switch]$ControlDepthOnly
+    [switch]$ControlDepthOnly,
+    [switch]$InventoryShelf
 )
 $ErrorActionPreference = 'Stop'
+if ($InventoryShelf -and ($ControlDepthOnly -or $PauseSlider)) {
+    throw 'Run -InventoryShelf separately from -ControlDepthOnly and -PauseSlider.'
+}
 $save = 'PCVR_Disposable_Test_2026-11-06'
 $game = Join-Path $env:APPDATA 'Vintagestory'
 $profile = Join-Path $env:APPDATA 'VintagestoryData'
@@ -57,6 +62,13 @@ foreach ($assembly in @($hook, $integration)) {
     if (-not [Text.Encoding]::Unicode.GetString($bytes).Contains($mode) -and
         -not [Text.Encoding]::Unicode.GetString($bytes, 1, $bytes.Length - 1).Contains($mode)) {
         throw "Stage a candidate with Dialog Workspace harness support: $assembly"
+    }
+    if ($InventoryShelf -and $assembly -eq $integration) {
+        $marker = 'VULKANSTORY_INVENTORY_SHELF_HARNESS'
+        if (-not [Text.Encoding]::Unicode.GetString($bytes).Contains($marker) -and
+            -not [Text.Encoding]::Unicode.GetString($bytes, 1, $bytes.Length - 1).Contains($marker)) {
+            throw "Stage a candidate with Inventory Shelf harness support: $integration"
+        }
     }
 }
 $database = Get-Item -LiteralPath (Join-Path $profile "Saves\$save.vcdbs")
@@ -108,6 +120,7 @@ try {
     $info.EnvironmentVariables[$mode] = '1'
     if ($PauseSlider) { $info.EnvironmentVariables['VULKANSTORY_PAUSE_SLIDER_HARNESS'] = '1' }
     if ($ControlDepthOnly) { $info.EnvironmentVariables['VULKANSTORY_DIALOG_CONTROL_DEPTH_ONLY'] = '1' }
+    if ($InventoryShelf) { $info.EnvironmentVariables['VULKANSTORY_INVENTORY_SHELF_HARNESS'] = '1' }
     $info.EnvironmentVariables['VULKANSTORY_HEADLESS'] = '1'
     $info.EnvironmentVariables['VULKANSTORY_HEADLESS_STEREO'] = '1'
     $info.EnvironmentVariables['VULKANSTORY_HEADLESS_STEREO_SIZE'] = '3504x3504'
@@ -137,6 +150,16 @@ try {
     $result = Get-Content -LiteralPath $receipt -Raw | ConvertFrom-Json
     if (-not $result.pass) {
         throw "Dialog Workspace did not pass; see $receipt."
+    }
+    if ($InventoryShelf) {
+        foreach ($stage in @('Take', 'MoveToInventory', 'Retake', 'Return')) {
+            $check = @($result.checks | Where-Object { $_.scenario -eq $stage -and $_.status -eq 'pass' })
+            if ($check.Count -ne 1 -or -not $check[0].detail.shelf.noDroppedStack -or
+                $check[0].detail.shelf.disparity -le 0 -or
+                ($stage -eq 'Return' -and -not $check[0].detail.serverReturnVerified)) {
+                throw "Inventory Shelf evidence missing for $stage; see $receipt."
+            }
+        }
     }
     Get-Content -LiteralPath $receipt -Raw
 } finally {

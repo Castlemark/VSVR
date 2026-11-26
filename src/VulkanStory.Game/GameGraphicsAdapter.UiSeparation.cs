@@ -24,12 +24,12 @@ internal sealed partial class GameGraphicsAdapter
     private bool capturingControl;
     private int controlParentFramebuffer, controlDepthAttachment;
 
-    internal bool CanBeginControlCapture((int Width, int Height) extent, bool world = false)
+    internal bool CanBeginControlCapture((int Width, int Height) extent, bool world = false, bool allowScissor = false)
     {
         // A scissored control must not move past its authored viewport.
         var viewport = Stated.Viewport;
         int parent = Stated.UiImageFramebuffer;
-        return !Stated.ScissorEnabled && !capturingControl && (world ? parent != 0 : parent == 0) &&
+        return (allowScissor || !Stated.ScissorEnabled) && !capturingControl && (world ? parent != 0 : parent == 0) &&
             CurrentTargetId == NativeDefaultTarget &&
             viewport.Offset.X == 0 && viewport.Offset.Y == 0 &&
             viewport.Extent.Width == extent.Width && viewport.Extent.Height == extent.Height &&

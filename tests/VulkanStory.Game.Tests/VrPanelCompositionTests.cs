@@ -13,6 +13,55 @@ public sealed class VrPanelCompositionTests
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
+    public void InventoryShelfHasShallowStereoDepthWithoutMovingThePointer(bool flat)
+    {
+        var panel = new VrMenuPanelGeometry((Vector3.Zero, Quaternion.Identity), (1920, 1080),
+            Shape: flat ? VrMenuPanelShape.Flat : VrMenuPanelShape.Cylinder);
+        var left = new OpenXrEyeView { Position = new(-.032f, 0, 0), Orientation = Quaternion.Identity,
+            AngleLeft = -.8f, AngleRight = .8f, AngleUp = .8f, AngleDown = -.8f };
+        var right = left with { Position = new(.032f, 0, 0) };
+        float? lift = null;
+        foreach (float u in new[] { .45f, .5f, .55f })
+        {
+            var surface = panel.SurfacePoint(u, .52f);
+            var shelf = panel.ControlPoint(u, .52f, VrControlDepth.Flat, onShelf: true);
+            Assert.True(Disparity(shelf) > Disparity(surface));
+            Assert.True(Disparity(shelf) < Disparity(panel.ControlPoint(u, .52f, VrControlDepth.Hover)));
+            Assert.Equal(lift ?? Vector3.Distance(surface, shelf), Vector3.Distance(surface, shelf), 5);
+            lift = Vector3.Distance(surface, shelf);
+            Assert.InRange(Vector3.Distance(surface, panel.Hit(Vector3.Zero, Vector3.Normalize(surface))!.Value.Position),
+                0, .00001f);
+        }
+
+        float Disparity(Vector3 point) => Project(point, left) - Project(point, right);
+        float Project(Vector3 point, OpenXrEyeView eye)
+        {
+            var clip = Vector4.Transform(new Vector4(point, 1), VulkanDevice.MenuViewProjection(eye, panel.Anchor));
+            return clip.X / clip.W;
+        }
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void ChildHoverAndPressStayRelativeToTheInventoryShelf(bool flat)
+    {
+        var panel = new VrMenuPanelGeometry((Vector3.Zero, Quaternion.Identity), (1920, 1080),
+            Shape: flat ? VrMenuPanelShape.Flat : VrMenuPanelShape.Cylinder);
+        const float u = .61f, v = .48f;
+        var shelf = panel.ControlPoint(u, v, VrControlDepth.Flat, onShelf: true);
+        var hovered = panel.ControlPoint(u, v, VrControlDepth.Hover, onShelf: true);
+        var pressed = panel.ControlPoint(u, v, VrControlDepth.Pressed, onShelf: true);
+        var inward = panel.InwardNormal(panel.SurfacePoint(u, v));
+        Assert.True(Vector3.Dot(hovered - pressed, inward) > 0);
+        Assert.True(Vector3.Dot(pressed - shelf, inward) > 0);
+        Assert.Equal(Vector3.Distance(hovered, shelf),
+            Vector3.Distance(panel.ControlPoint(u, v, VrControlDepth.Hover), panel.SurfacePoint(u, v)), 5);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
     public void ButtonHoverIncreasesStereoDisparityAndPressReducesIt(bool flat)
     {
         var panel = new VrMenuPanelGeometry((Vector3.Zero, Quaternion.Identity), (1920, 1080),

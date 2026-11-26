@@ -258,6 +258,8 @@ internal sealed partial class VrMenuPanels
     {
         capturedDialogs.Clear();
         worldControl = null;
+        dialogShelfLayers.Clear();
+        graphics.BeginShelfLayers(workspace.Extent);
     }
 
     internal void DispatchWorldDialog(int eye, ClientMain client, GuiDialog dialog, float delta) =>
@@ -317,6 +319,7 @@ internal sealed partial class VrMenuPanels
     internal void FinishWorldCaptureFrame()
     {
         if (capturedDialogs.Count == 0 && workspace.Modal == null) ResetWorldDialog();
+        graphics.EndShelfLayers();
         graphics.ReleaseWorldDialogCapture(capturedDialogs.Count);
     }
 
@@ -327,6 +330,7 @@ internal sealed partial class VrMenuPanels
         sliderMotion.Sample(null, null, 0);
         capturedDialogs.Clear();
         worldControl = null;
+        dialogShelfLayers.Clear();
         ResetDialogCoverage();
     }
 
@@ -347,6 +351,7 @@ internal sealed partial class VrMenuPanels
             // the final layout, dropping any ray sampled on the superseded one.
             if (ArrangeWorldDialogs()) InvalidateWorldPointer();
             ResolveWorldControlCapture();
+            ResolveShelfLayers();
             RecordDialogCoverage();
             if (workspace.ViewGeometry is not { } basis) return true;
             if (workspace.Modal is { } modal && workspace.GeometryFor(modal) is { } modalPanel)
@@ -369,6 +374,7 @@ internal sealed partial class VrMenuPanels
                 dialogSurfaces.Add(new(GetMesh(ref worldMesh, geometry), texture,
                     geometry.PanelTransform * basis.TransformFrom(geometry), Premultiplied: true, PanelDepth: panelDepth));
                 AddWorldControlSurfaces(dialog, geometry);
+                AddShelfSurfaces(dialog, geometry);
             }
         }
         catch (XrCompositionException error)
