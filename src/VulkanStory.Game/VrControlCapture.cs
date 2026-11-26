@@ -21,6 +21,21 @@ internal static class VrControlCapture
         return first != null && second != null ? null : (first ?? second) as GuiElementTextButton;
     }
 
+    internal static GuiElementTextButton? HoverAt(GuiDialog dialog, (int X, int Y) point)
+    {
+        GuiElement? top = null;
+        foreach (var composer in dialog.Composers.Values)
+        {
+            if (TopAt(composer, point) is not { } hit) continue;
+            if (top != null) return null; // Ambiguous across authored sections.
+            top = hit;
+        }
+        return top as GuiElementTextButton;
+    }
+
+    internal static bool Contains(GuiComposer composer, GuiElementTextButton button) =>
+        composer is { Composed: true, Enabled: true } && DrawOrder(composer).Contains(button);
+
     private static GuiElement? TopAt(GuiComposer? composer, (int X, int Y) point)
     {
         if (composer is not { Enabled: true, Composed: true }) return null;

@@ -129,6 +129,7 @@ internal sealed partial class VrMenuPanels : IDisposable
         if (frontEndMesh.Mesh != 0) Device.DeleteMesh(frontEndMesh.Mesh);
         if (worldMesh.Mesh != 0) Device.DeleteMesh(worldMesh.Mesh);
         if (controlMesh.Mesh != 0) Device.DeleteMesh(controlMesh.Mesh);
+        if (worldControlMesh.Mesh != 0) Device.DeleteMesh(worldControlMesh.Mesh);
         if (menuPointerMesh != 0) Device.DeleteMesh(menuPointerMesh);
         if (menuPointerMarkerMesh != 0) Device.DeleteMesh(menuPointerMarkerMesh);
         if (menuPointerTexture != 0) Device.DeleteTexture(menuPointerTexture);
