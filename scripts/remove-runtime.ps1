@@ -7,11 +7,14 @@ Reads the install/package inventory, rejects invalid paths/reparse traversal/run
 Installation containing a recognized VulkanStory/install.json or package.json ownership inventory.
 .PARAMETER BackupDirectory
 Fresh directory outside the game root receiving unchanged owned files and removal.json.
+.PARAMETER RequireClean
+Refuses removal before moving anything if a modified owned file would be left behind.
 #>
 [CmdletBinding(SupportsShouldProcess)]
 param(
     [Parameter(Mandatory)][string]$GameDirectory,
-    [Parameter(Mandatory)][string]$BackupDirectory
+    [Parameter(Mandatory)][string]$BackupDirectory,
+    [switch]$RequireClean
 )
 $ErrorActionPreference = 'Stop'
 $gameRoot = (Resolve-Path -LiteralPath $GameDirectory).Path
@@ -88,6 +91,11 @@ foreach ($relative in $owned.Keys) {
 if (Get-Process -Name 'Vintagestory','VintagestoryServer','VSCrashReporter' -ErrorAction SilentlyContinue) {
     throw 'Close game, server and crash reporter before removal.'
 }
+$leftovers = @($preserved.Keys | Sort-Object)
+if ($RequireClean -and $leftovers.Count -gt 0) {
+    throw "Clean removal would leave modified payload files: $($leftovers -join ', ')"
+}
+foreach ($relative in $preserved.Keys | Sort-Object) { Write-Warning "Leaving modified file: $relative" }
 if (-not $PSCmdlet.ShouldProcess($gameRoot, "Move $($planned.Count) unchanged VulkanStory files to $backupRoot")) { return }
 New-Item -ItemType Directory -Path $backupRoot | Out-Null
 $moved = [ordered]@{}

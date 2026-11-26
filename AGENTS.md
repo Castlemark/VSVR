@@ -5,6 +5,7 @@
 - A validation phase runs one planned batch (build, package, checks) once and reports the result. If it fails, diagnose from the logs and fix it in the same turn with a new implementation phase, then repeat review and validation again. Repeat this cycle until validation passes. A turn can't be considered ended until validation passes.
 - **Game validation:** Use only the user's normal Vintage Story installation and existing profile for all game runs, including headset and automated checks. Never create or use an isolated installation or profile, including a copied client or alternate `--dataPath`. If a tool requires either, skip it and report the blocked check.
 - Never deploy to, open, focus or close the user's game unless the user asks. Get approval before changing saves or settings. Use **foggy village story** for representative renderer checks, not development superflat.
+- For approved Windows test installs and removals, use the [scripted build swap](docs/bootstrap-and-installation.md#repeatable-windows-test-builds) rather than copying individual DLLs. If a script refuses a modified payload, stop before launch and report the paths.
 - Leave the user's audio settings alone: do not inspect them, change them, or ask the user to mute the game.
 - Tests are deferred until the renderer, SDL and provider integration is finished.
 

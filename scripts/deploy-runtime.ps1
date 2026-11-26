@@ -2,19 +2,22 @@
 .SYNOPSIS
 Installs or updates an owned runtime candidate with an external backup and installation receipt.
 .DESCRIPTION
-Verifies package/game hashes and ownership, rejects reparse traversal/collisions/running client processes, and preserves an owned loader.ini. Backs up overwritten files and receipt, writes dependencies before activation, and retains ownership for omitted older files. On copy failure, unchanged new files move into the failed-batch backup and old dependencies/activation are restored. The existing version.dll hash is checked; no game launch occurs.
+Verifies package/game hashes and ownership, rejects reparse traversal/collisions/running client processes, and preserves an owned loader.ini. Backs up overwritten files and receipt and writes dependencies before activation. On failure it restores the prior payload. Supports WhatIf. No game launch occurs.
 .PARAMETER GameDirectory
 Existing official game installation matching the package profile.
 .PARAMETER PackageDirectory
 Candidate tree containing VulkanStory/package.json and all client payload files.
 .PARAMETER BackupDirectory
 Fresh backup root outside both game and package directories; retains deployment metadata and recovery files.
+.PARAMETER Clean
+Moves unchanged, previously owned files absent from the new package into the backup. Refuses the deployment if any such file was modified.
 #>
-[CmdletBinding()]
+[CmdletBinding(SupportsShouldProcess)]
 param(
     [Parameter(Mandatory)][string]$GameDirectory,
     [Parameter(Mandatory)][string]$PackageDirectory,
-    [Parameter(Mandatory)][string]$BackupDirectory
+    [Parameter(Mandatory)][string]$BackupDirectory,
+    [switch]$Clean
 )
 $ErrorActionPreference = 'Stop'
 $gameRoot = (Resolve-Path -LiteralPath $GameDirectory).Path
@@ -73,9 +76,20 @@ foreach ($entry in $package.files.PSObject.Properties) {
 }
 foreach ($required in @('hostfxr.dll','VulkanStory/native/win-x64/VulkanStory.CrashMonitor.exe',
     'VulkanStory/native/win-x64/VulkanStory.CrashReport.ps1','VulkanStory/loader.ini','VulkanStory/managed/VulkanStory.Bootstrap.dll',
-    'VulkanStory/managed/VulkanStory.Game.dll','VulkanStory/managed/profiles/vs-1.22.7-win-x64.json','Mods/vulkanstory/modinfo.json',
+    'VulkanStory/managed/VulkanStory.Game.dll','VulkanStory/managed/VulkanStory.Input.dll',
+    'VulkanStory/managed/profiles/vs-1.22.7-win-x64.json','Mods/vulkanstory/modinfo.json',
     'Mods/vulkanstoryinput/modinfo.json','Mods/vulkanstoryinput/VulkanStory.Input.Companion.dll','Mods/vulkanstoryinput/VulkanStory.Input.dll')) {
     if (-not $sources.Contains($required)) { throw "Incomplete client package: $required" }
+}
+# Managed runtime and mod assemblies share a load context; native tools may
+# intentionally ship architecture-specific binaries with the same filename.
+$managedDlls = $package.files.PSObject.Properties | Where-Object {
+    $_.Name -match '^(VulkanStory/managed/|Mods/vulkanstory(?:input)?/).+\.dll$'
+}
+foreach ($group in $managedDlls | Group-Object { Split-Path $_.Name -Leaf }) {
+    if (@($group.Group.Value | Sort-Object -Unique).Count -gt 1) {
+        throw "Packaged copies of $($group.Name) must be byte-identical: $($group.Group.Name -join ', ')"
+    }
 }
 $sources['VulkanStory/package.json'] = Join-Path $packageRoot 'VulkanStory/package.json'
 $profile = Get-Content -LiteralPath $sources['VulkanStory/managed/profiles/vs-1.22.7-win-x64.json'] -Raw | ConvertFrom-Json
@@ -136,6 +150,20 @@ foreach ($relative in $sources.Keys) {
     }
     $writes[$relative] = $sources[$relative]
 }
+$obsolete = [ordered]@{}
+if ($Clean) {
+    foreach ($relative in $owned.Keys | Sort-Object) {
+        if ($sources.Contains($relative)) { continue }
+        $existing = Resolve-Child $gameRoot $relative
+        if (-not (Test-Path -LiteralPath $existing)) { continue }
+        if (-not (Test-Path -LiteralPath $existing -PathType Leaf) -or
+            (Get-FileHash -LiteralPath $existing -Algorithm SHA256).Hash -ine $owned[$relative]) {
+            throw "Obsolete owned file has changed; clean deployment cannot proceed: $relative"
+        }
+        $obsolete[$relative] = $owned[$relative]
+    }
+}
+if (-not $PSCmdlet.ShouldProcess($gameRoot, "Deploy $($writes.Count) files and back up $($obsolete.Count) obsolete files to $backupRoot")) { return }
 $versionPath = Join-Path $gameRoot 'version.dll'
 $versionHash = if (Test-Path -LiteralPath $versionPath) { (Get-FileHash -LiteralPath $versionPath -Algorithm SHA256).Hash } else { $null }
 New-Item -ItemType Directory -Path $backupRoot | Out-Null
@@ -148,15 +176,26 @@ foreach ($relative in @($writes.Keys) + @($receiptRelative)) {
     Copy-Item -LiteralPath $existing -Destination $backup
     $backedUp[$relative] = (Get-FileHash -LiteralPath $backup -Algorithm SHA256).Hash
 }
-[ordered]@{ schema=1; gameDirectory=$gameRoot; previousReceipt=$previousReceipt; backups=$backedUp; plannedWrites=@($writes.Keys) } |
+[ordered]@{ schema=1; gameDirectory=$gameRoot; previousReceipt=$previousReceipt; backups=$backedUp; plannedWrites=@($writes.Keys); obsolete=$obsolete } |
     ConvertTo-Json -Depth 6 | Set-Content -LiteralPath (Join-Path $backupRoot 'deployment.json') -Encoding utf8
 # Dependencies and shaders precede Game, Bootstrap and finally the activation proxy.
 $last = @('VulkanStory/managed/VulkanStory.Game.dll','VulkanStory/managed/VulkanStory.Bootstrap.dll','hostfxr.dll')
 $order = @($writes.Keys | Where-Object { $_ -notin $last }) + @($last | Where-Object { $writes.Contains($_) })
 $newFiles = [ordered]@{}
+$retired = [ordered]@{}
 $receiptTemporary = $receiptPath + '.tmp'
 if (Test-Path -LiteralPath $receiptTemporary) { throw 'A receipt temporary file already exists; preserve it before retrying deployment.' }
 try {
+    foreach ($relative in $obsolete.Keys) {
+        $existing = Resolve-Child $gameRoot $relative
+        $retiredPath = Resolve-Child $backupRoot ('obsolete/' + $relative)
+        if ((Get-FileHash -LiteralPath $existing -Algorithm SHA256).Hash -ine $obsolete[$relative]) {
+            throw "Obsolete file changed during deployment: $relative"
+        }
+        New-Item -ItemType Directory -Path (Split-Path $retiredPath -Parent) -Force | Out-Null
+        Move-Item -LiteralPath $existing -Destination $retiredPath
+        $retired[$relative] = $retiredPath
+    }
     foreach ($relative in $order) {
         $destination = Resolve-Child $gameRoot $relative
         New-Item -ItemType Directory -Path (Split-Path $destination -Parent) -Force | Out-Null
@@ -166,7 +205,13 @@ try {
         [IO.File]::Copy($writes[$relative], $destination, $true)
     }
     $installed = [ordered]@{}
-    foreach ($relative in $sources.Keys) { $installed[$relative] = (Get-FileHash -LiteralPath (Resolve-Child $gameRoot $relative) -Algorithm SHA256).Hash }
+    foreach ($relative in $sources.Keys) {
+        $installed[$relative] = (Get-FileHash -LiteralPath (Resolve-Child $gameRoot $relative) -Algorithm SHA256).Hash
+        if ($relative -notin @('VulkanStory/loader.ini','VulkanStory/package.json') -and
+            $installed[$relative] -ine $package.files.PSObject.Properties[$relative].Value) {
+            throw "Installed hash mismatch: $relative"
+        }
+    }
     # Files omitted by a newer package remain owned until explicitly removed.
     foreach ($relative in $owned.Keys) {
         if (-not $installed.Contains($relative) -and (Test-Path -LiteralPath (Resolve-Child $gameRoot $relative) -PathType Leaf)) {
@@ -193,6 +238,9 @@ try {
     }
     if (Test-Path -LiteralPath $receiptTemporary -PathType Leaf) {
         Move-Item -LiteralPath $receiptTemporary -Destination (Resolve-Child $backupRoot 'failed-install.json')
+    }
+    foreach ($relative in $retired.Keys) {
+        Move-Item -LiteralPath $retired[$relative] -Destination (Resolve-Child $gameRoot $relative)
     }
     # Restore dependencies and receipt before restoring activation.
     $restoreOrder = @($backedUp.Keys | Where-Object { $_ -notin $last }) + @($last | Where-Object { $backedUp.Contains($_) })

@@ -294,6 +294,30 @@ Disabling in the mod manager takes effect at the next launch's first window
 request: routing is removed and the game uses OpenGL. `Enabled=0` skips the
 managed bootstrap entirely.
 
+### Repeatable Windows test builds
+
+Use the repository scripts with a complete staged client package and a fresh
+external backup directory on each run. Start with `-WhatIf` to check the plan.
+
+```powershell
+.\scripts\deploy-runtime.ps1 -GameDirectory $game -PackageDirectory $stage -BackupDirectory $deployBackup -Clean
+.\scripts\remove-runtime.ps1 -GameDirectory $game -BackupDirectory $removeBackup -RequireClean
+```
+
+Deploy with `-Clean` to move unchanged payload files omitted by the new package
+into the backup. Deployment verifies every packaged client DLL, including
+native dependencies, against the package inventory before and after the
+installation. Duplicate managed DLLs in the runtime and installed VulkanStory
+mods must be byte-identical. Copying one DLL by hand can leave a different
+build with the same assembly version in a mod directory, causing a
+duplicate-assembly error during world loading.
+
+Remove with `-RequireClean` to stop before detaching anything if a modified
+owned payload would be left behind. Both scripts refuse to overwrite modified
+payload files; reconcile an older manual deployment separately rather than
+bypassing the ownership checks. Unowned files and game data are not removed,
+and neither script launches the game.
+
 ## Installer mod
 
 The separate `vulkanstoryinstaller` mod is an ordinary client code mod. Its ZIP
