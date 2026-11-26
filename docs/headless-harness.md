@@ -35,6 +35,10 @@ after writing `menu-control-depth-result.json` and one PPM per stage and eye.
 It drives the stock Settings button with simulated Menu Pointer samples,
 measures projected button disparity against its owning panel, and requires one
 stock action after the successful release and none on tracking loss.
+It then visits the stock Mouse settings tab, selects a different item collection
+mode through the dropdown, and checks that both eyes show the lifted face and
+the list when open. It verifies one stock selection, followed by reopening and
+dismissing without a second selection. Settings saves remain suppressed.
 
 ## Capture options
 

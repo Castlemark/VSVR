@@ -50,11 +50,12 @@ internal sealed partial class VrMenuPanels
     private double hoverDisparity;
     internal List<object> ControlDepthScenarioChecks { get; } = [];
     internal bool ControlDepthScenarioOptIn => controlScenarioStage > 0;
-    internal bool ControlDepthScenarioComplete => controlScenarioStage == ControlStages.Length;
+    internal bool ControlDepthScenarioComplete => dropdownScenarioStage == DropdownStages.Length;
 
     private bool TrySampleControlDepthScenario(GuiScreen screen, GameInputBridge.MenuTarget target, VrMenuPanelGeometry panel)
     {
         if (!VrControlDepthScenario.Enabled || ControlDepthScenarioComplete) return false;
+        if (controlScenarioStage == ControlStages.Length) return SampleDropdownScenario(target, panel);
         if (scenarioButton == null)
         {
             if (target.Primary is not { Composed: true } primary ||
@@ -91,6 +92,11 @@ internal sealed partial class VrMenuPanels
     private void RecordControlDepthEye(int eye, Visuals visuals)
     {
         if (!VrControlDepthScenario.Enabled || scenarioButton == null || ControlDepthScenarioComplete) return;
+        if (controlScenarioStage == ControlStages.Length)
+        {
+            RecordDropdownScenarioEye(eye, visuals);
+            return;
+        }
         string stage = ControlStages[controlScenarioStage];
         var expected = controlScenarioStage switch
         {

@@ -23,17 +23,21 @@ internal sealed partial class GameGraphicsAdapter
     private FrameBufferRef? separatedControl, controlForeground;
     private bool capturingControl;
 
-    internal bool TryBeginControlCapture((int Width, int Height) extent)
+    internal bool CanBeginControlCapture((int Width, int Height) extent)
     {
         // A scissored control must not move past its authored viewport.
         var viewport = Stated.Viewport;
-        if (Stated.ScissorEnabled || Stated.UiImageFramebuffer != 0 || CurrentTargetId != NativeDefaultTarget ||
-            viewport.Offset.X != 0 || viewport.Offset.Y != 0 ||
-            viewport.Extent.Width != extent.Width || viewport.Extent.Height != extent.Height ||
-            UiComposeProgram() <= 0) return false;
+        return !Stated.ScissorEnabled && Stated.UiImageFramebuffer == 0 && CurrentTargetId == NativeDefaultTarget &&
+            viewport.Offset.X == 0 && viewport.Offset.Y == 0 &&
+            viewport.Extent.Width == extent.Width && viewport.Extent.Height == extent.Height &&
+            UiComposeProgram() > 0 && RequireDevice().NativeFramebufferDepthTexture(NativeDefaultTarget) != 0;
+    }
+
+    internal bool TryBeginControlCapture((int Width, int Height) extent)
+    {
+        if (!CanBeginControlCapture(extent)) return false;
         var renderer = RequireDevice();
         int depth = renderer.NativeFramebufferDepthTexture(NativeDefaultTarget);
-        if (depth == 0) return false;
         if (separatedControl != null && (separatedControl.Width, separatedControl.Height) != extent)
             ReleaseControlCapture();
         separatedControl ??= CreateLayer();

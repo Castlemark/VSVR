@@ -27,10 +27,13 @@ internal readonly record struct VrMenuPanelGeometry(
         return new(MathF.Sin(angle) * CurveRadius, y, -MathF.Cos(angle) * CurveRadius);
     }
 
-    internal Vector3 ControlPoint(float u, float v, VrControlDepth depth)
+    internal Vector3 ControlPoint(float u, float v, VrControlDepth depth, float? dropdownHinge = null)
     {
         var point = SurfacePoint(u, v);
         float meters = depth switch { VrControlDepth.Hover => .026f, VrControlDepth.Pressed => .008f, _ => 0 };
+        // The entire dropdown and popup share one shallow pitch about the top of the face.
+        if (dropdownHinge is { } hinge)
+            meters += (v - hinge) * Height * .075f;
         return point + InwardNormal(point + Offset) * meters;
     }
 
