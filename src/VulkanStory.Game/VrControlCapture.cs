@@ -21,7 +21,7 @@ internal static class VrControlCapture
         return first != null && second != null ? null : (first ?? second) as GuiElementTextButton;
     }
 
-    private static GuiElement? TopAt(GuiComposer? composer, (int X, int Y) point)
+    internal static GuiElement? TopAt(GuiComposer? composer, (int X, int Y) point)
     {
         if (composer is not { Enabled: true, Composed: true }) return null;
         var ordered = DrawOrder(composer);

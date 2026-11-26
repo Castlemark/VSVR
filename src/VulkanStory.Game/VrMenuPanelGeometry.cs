@@ -34,6 +34,15 @@ internal readonly record struct VrMenuPanelGeometry(
         return point + InwardNormal(point + Offset) * meters;
     }
 
+    internal Matrix4x4 SliderTransform(Vector2 pivot, float tilt)
+    {
+        var point = ControlPoint(pivot.X, pivot.Y, VrControlDepth.Hover);
+        // A rightward drag lifts the right edge toward the viewer, around the
+        // lifted track's center. Neither the hit surface nor the cursor moves.
+        return Matrix4x4.CreateTranslation(-point) * Matrix4x4.CreateRotationY(-tilt) *
+            Matrix4x4.CreateTranslation(point);
+    }
+
     internal Vector3 InwardNormal(Vector3 point)
     {
         point -= Offset;

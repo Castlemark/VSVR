@@ -54,6 +54,9 @@ internal sealed partial class GameRenderSession
         if (screen is GuiScreenRunningGame running)
         {
             ClientMain? client = RunningClient(running);
+            using var sliderRecording = new VrSliderArtwork.RecordingScope(renderEyes && worldGuiReady &&
+                (VrPauseSliderHarness.Enabled || services.RendererSettings.Settings.VrControlDepth) &&
+                client is { disposed: false } && VrMenuPanels.IsPauseDialog(MenuGuiPointer.WorldTarget.Modal(client)));
             MenuPanels.StartWorldFrame(client is { disposed: false } && renderEyes && worldGuiReady &&
                 composition?.Holding != true ? (client.api.Gui as GuiAPI)?.guimgr : null, delta);
             if (!renderEyes) return false;

@@ -143,6 +143,7 @@ internal sealed partial class VrMenuPanels
         frontEndScreen = null;
         screenAnchor = null;
         menuRay = null;
+        sliderFrameDelta = delta;
         suppressWorldHover = false;
         BeginDialogCoverageFrame();
         if (workspace.RemoveIneligibleDialogs()) InvalidateWorldPointer();
@@ -164,7 +165,7 @@ internal sealed partial class VrMenuPanels
             samplingWorldPointer = true;
             try
             {
-                if (!TrySampleWorkspaceClickForHarness(manager, geometry))
+                if (!TrySamplePauseSliderHarness(manager, geometry) && !TrySampleWorkspaceClickForHarness(manager, geometry))
                     SampleMenuPointer(new(workspace, null, World: target), geometry, Xr, delta);
             }
             finally { samplingWorldPointer = false; }
@@ -194,7 +195,11 @@ internal sealed partial class VrMenuPanels
         EndPointer(enteringGameplay: workspace.ViewGeometry == null);
     }
 
-    internal void BeginWorldCaptureFrame() => capturedDialogs.Clear();
+    internal void BeginWorldCaptureFrame()
+    {
+        capturedDialogs.Clear();
+        sliderCapture = null;
+    }
 
     internal void DispatchWorldDialog(int eye, ClientMain client, GuiDialog dialog, float delta) =>
         workspace.Dispatch(dialog, delta, (item, dt) =>
@@ -211,7 +216,7 @@ internal sealed partial class VrMenuPanels
                 graphics.BeginWorldDialogCapture(index, workspace.Extent);
                 // Also covers dialogs promoted from HUD without a stock open event.
                 if (workspace.Open(item)) InvalidateWorldPointer();
-                WithWorldPointer(client, item, () => workspace.RenderOnCanvas(client, item, dt));
+                WithWorldPointer(client, item, () => RenderPauseSlider(item, () => workspace.RenderOnCanvas(client, item, dt)));
                 capturedDialogs.Add(item, index);
             }
             finally
@@ -259,6 +264,7 @@ internal sealed partial class VrMenuPanels
     {
         if (workspace.Geometry != null) EndPointer(enteringGameplay: true);
         workspace.Reset();
+        sliderMotion.Sample(null, null, 0);
         capturedDialogs.Clear();
         ResetDialogCoverage();
     }
@@ -300,6 +306,7 @@ internal sealed partial class VrMenuPanels
                 dialogTextures.Add(texture);
                 dialogSurfaces.Add(new(GetMesh(ref worldMesh, geometry), texture,
                     geometry.PanelTransform * basis.TransformFrom(geometry), Premultiplied: true, PanelDepth: panelDepth));
+                AddPauseSliderSurfaces(dialog, geometry, basis, dialogSurfaces[^1]);
             }
         }
         catch (XrCompositionException error)
@@ -311,7 +318,11 @@ internal sealed partial class VrMenuPanels
 
     internal bool TryComposeWorldEye(int eye, Visuals visuals, string panel)
     {
-        if (composer.TryEye(Xr, panel, eye, visuals)) return true;
+        if (composer.TryEye(Xr, panel, eye, visuals))
+        {
+            RecordPauseSliderEye(eye, visuals);
+            return true;
+        }
         EndPointer(enteringGameplay: true);
         return false;
     }

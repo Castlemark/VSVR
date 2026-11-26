@@ -16,6 +16,9 @@ internal sealed partial class GameInputBridge
     private GuiComposer? pressedComposer;
     internal GuiElementTextButton? PressedMenuButton { get; private set; }
     private MenuGuiPointer.WorldGesture? pressedWorld;
+    internal MenuGuiPointer.WorldGesture? HeldWorldSlider =>
+        pressedWorld is { Cancelled: false, Slider: not null } ? pressedWorld : null;
+    internal int? WorldDragX => pointerHover?.X;
     private bool PointerPressed => pressedComposer != null || pressedWorld != null;
     private (int X, int Y)? pointerHover;
     private GuiDialog? pointerHoverDialog;

@@ -22,23 +22,27 @@ internal sealed partial class GameGraphicsAdapter
     private readonly List<FrameBufferRef> worldDialogTargets = [];
     private FrameBufferRef? separatedControl, controlForeground;
     private bool capturingControl;
+    private int controlParent, controlDepthTexture;
 
-    internal bool TryBeginControlCapture((int Width, int Height) extent)
+    internal bool TryBeginControlCapture((int Width, int Height) extent, bool world = false)
     {
         // A scissored control must not move past its authored viewport.
         var viewport = Stated.Viewport;
-        if (Stated.ScissorEnabled || Stated.UiImageFramebuffer != 0 || CurrentTargetId != NativeDefaultTarget ||
+        int parent = Stated.UiImageFramebuffer;
+        if (Stated.ScissorEnabled || capturingControl || (world ? parent == 0 : parent != 0) || CurrentTargetId != NativeDefaultTarget ||
             viewport.Offset.X != 0 || viewport.Offset.Y != 0 ||
             viewport.Extent.Width != extent.Width || viewport.Extent.Height != extent.Height ||
             UiComposeProgram() <= 0) return false;
         var renderer = RequireDevice();
         int depth = renderer.NativeFramebufferDepthTexture(NativeDefaultTarget);
         if (depth == 0) return false;
-        if (separatedControl != null && (separatedControl.Width, separatedControl.Height) != extent)
+        if (separatedControl != null && ((separatedControl.Width, separatedControl.Height) != extent || controlDepthTexture != depth))
             ReleaseControlCapture();
         separatedControl ??= CreateLayer();
         controlForeground ??= CreateLayer();
         BindControlTarget(separatedControl);
+        controlParent = parent;
+        controlDepthTexture = depth;
         capturingControl = true;
         return true;
 
@@ -67,7 +71,7 @@ internal sealed partial class GameGraphicsAdapter
 
     internal void RestoreControlCapture((int Width, int Height) extent)
     {
-        SelectWorldDialogFramebuffer(0);
+        SelectWorldDialogFramebuffer(controlParent);
         capturingControl = false;
         Viewport(extent.Width, extent.Height);
     }
@@ -79,6 +83,7 @@ internal sealed partial class GameGraphicsAdapter
         if (controlForeground != null)
             DisposeFramebufferCore(RequireLifecycleDevice(), controlForeground, disposeTextures: true);
         separatedControl = controlForeground = null;
+        controlDepthTexture = 0;
     }
 
     internal void BeginWorldDialogCapture(int index, (int Width, int Height) extent)

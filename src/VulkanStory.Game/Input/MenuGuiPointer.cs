@@ -51,6 +51,7 @@ internal static class MenuGuiPointer
         internal bool Cancelled { get; private set; }
         internal EnumMouseButton Button => button;
         internal GuiDialog? Dialog => dialog;
+        internal GuiElementSlider? Slider { get; set; }
 
         internal void ReceivedDown(GuiDialog dialog) => pendingRelease.TryAdd(dialog, dialog.Composers.Values.ToArray());
         internal void ReceivedUp(GuiDialog dialog) => pendingRelease.Remove(dialog);
@@ -84,6 +85,13 @@ internal static class MenuGuiPointer
             foreach (var (dialog, composers) in pendingRelease) target.CancelRelease(dialog, composers, button);
             pendingRelease.Clear();
         }
+    }
+
+    internal static void ObserveWorldSliderPress(GuiElementSlider slider, MouseEvent e, bool held)
+    {
+        if (held && e.Button == EnumMouseButton.Left && worldDown && sample is { Cancel: false } &&
+            worldGesture is { Cancelled: false, Dialog: not null } gesture)
+            gesture.Slider ??= slider;
     }
 
     internal readonly record struct WorldTarget(GuiManager Manager, VrDialogWorkspace Workspace)
