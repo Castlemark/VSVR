@@ -215,8 +215,8 @@ internal sealed partial class GameRenderSession
                     if (eye == 0 && MenuPanels.HasWorldPanel)
                     {
                         dialogPanel = VrMenuPanels.WorldPanelName;
-                        if (!MenuPanels.TryPrepareWorldVisuals(out dialogVisuals, out int dialogTexture)) return false;
-                        if (!Window.RelativeMouseMode) dialogMirror = DrawWorldDialogMirror(dialogTexture);
+                        if (!MenuPanels.TryPrepareWorldVisuals(out dialogVisuals, out var dialogTextures)) return false;
+                        if (!Window.RelativeMouseMode) dialogMirror = DrawWorldDialogMirror(dialogTextures);
                     }
                     if (dialogPanel == null) Device.CopyOpenXrEye(eye);
                     else
@@ -267,7 +267,7 @@ internal sealed partial class GameRenderSession
         openXrMirrorExtent = RenderExtent;
     }
 
-    private int DrawWorldDialogMirror(int texture)
+    private int DrawWorldDialogMirror(IReadOnlyList<int> textures)
     {
         var (width, height) = Device.OpenXr!.EyeExtent(0);
         int source = Device.DefaultColorTextureId;
@@ -278,7 +278,7 @@ internal sealed partial class GameRenderSession
             TextureBlitRectangle bounds = new(0, 0, width, height);
             Device.BlitTextureRectangle(source, 0, 0, mirror, 0, 0, bounds, bounds,
                 width, height, width, height, null, linear: false);
-            Graphics.ComposeUiImage(texture, width, height);
+            foreach (int texture in textures) Graphics.ComposeUiImage(texture, width, height);
             return mirror;
         }
         finally { Device.SelectOpenXrCompositionScratch(null); }

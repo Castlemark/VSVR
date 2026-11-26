@@ -126,9 +126,13 @@ internal static class VrWorldDialogHooks
         __state = session.MenuPanels.DialogWorkspace.EnterCanvas(client);
     }
 
-    private static void EndOpen((Size2i Size, int Width, int Height, VrDialogWorkspace? Previous)? __state)
+    private static void EndOpen(GuiDialog __instance, Exception? __exception,
+        (Size2i Size, int Width, int Height, VrDialogWorkspace? Previous)? __state)
     {
-        if (__state is { } state) VrDialogWorkspace.ExitCanvas(state);
+        if (__state is not { } state) return;
+        var workspace = VrDialogWorkspace.ActiveCanvas!;
+        VrDialogWorkspace.ExitCanvas(state);
+        if (__exception == null) workspace.Open(__instance);
     }
 
     private static bool GetCanvasPosition(string __0, ref Vec2i? __result)

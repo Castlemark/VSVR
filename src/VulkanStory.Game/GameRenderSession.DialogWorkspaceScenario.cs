@@ -15,7 +15,13 @@ namespace VulkanStory.Game;
 
 internal sealed partial class GameRenderSession
 {
-    private enum WorkspaceScenario { World, Character, CharacterClose, Pause, Settings, Map, MapZoom, CloseMap, PrepareInventory, Inventory, Chest, Take, MoveToInventory, Retake, Return, Restore, Closed, LeavePause, SaveAndLeave, Done }
+    private enum WorkspaceScenario
+    {
+        World, Character, CharacterClose, RowPair, RowLookAside, RowTriple, RowFour, WideRowLeft, WideRowRight,
+        RowClose, RowResize, ClearRow, Pause, Settings, Map, MapZoom, CloseMap, PrepareInventory, Inventory,
+        Chest, Take, GesturePanel, HoldDuringReflow, InterruptedRelease, FreshPress, ClearGesturePanels,
+        MoveToInventory, Retake, Return, Restore, Closed, LeavePause, SaveAndLeave, Done
+    }
     private WorkspaceScenario workspaceStage;
     private readonly List<object> workspaceChecks = [];
     private GuiDialog? workspacePause, workspaceInventory, workspaceChest;
@@ -60,6 +66,40 @@ internal sealed partial class GameRenderSession
                         (float)((bounds.Top + bounds.Bottom) / 2 - title.Bounds.absY - close.Y - close.Height / 2) * metresPerPixel,
                         -1));
                     break;
+                case WorkspaceScenario.RowPair:
+                    OpenRowFixture(world, 0);
+                    OpenRowFixture(world, 1);
+                    break;
+                case WorkspaceScenario.RowLookAside:
+                    SetRowHeadYaw(RowYaw);
+                    break;
+                case WorkspaceScenario.RowTriple:
+                    OpenRowFixture(world, 2);
+                    break;
+                case WorkspaceScenario.RowFour:
+                    OpenRowFixture(world, 3);
+                    break;
+                case WorkspaceScenario.WideRowLeft:
+                    rowFixtures[0].ComposeArtwork(700, 125);
+                    rowFixtures[1].ComposeArtwork(700, 225);
+                    SetRowHeadYaw(RowYaw + .65f);
+                    break;
+                case WorkspaceScenario.WideRowRight:
+                    SetRowHeadYaw(RowYaw - .65f);
+                    break;
+                case WorkspaceScenario.RowClose:
+                    SetRowHeadYaw(RowYaw / 2);
+                    Require(rowFixtures[3].TryClose(), "Could not close the newest row fixture.");
+                    rowFixtures[0].ComposeArtwork(200, 125);
+                    rowFixtures[1].ComposeArtwork(300, 225);
+                    break;
+                case WorkspaceScenario.RowResize:
+                    rowFixtures[2].ComposeArtwork(275, 300);
+                    break;
+                case WorkspaceScenario.ClearRow:
+                    SetRowHeadYaw(0);
+                    ClearRowFixtures(world);
+                    break;
                 case WorkspaceScenario.Pause:
                 case WorkspaceScenario.LeavePause:
                     workspacePause = FindScenarioPauseMenu(world);
@@ -96,21 +136,38 @@ internal sealed partial class GameRenderSession
                     fixture!.Open();
                     break;
                 case WorkspaceScenario.Take:
-                    MenuPanels.ClickWorkspaceSlotForHarness(world, chestSlot);
+                    MenuPanels.ClickWorkspaceSlotForHarness(world, workspaceChest!, chestSlot);
+                    break;
+                case WorkspaceScenario.GesturePanel:
+                    OpenRowFixture(world, 0, withButton: true);
+                    break;
+                case WorkspaceScenario.HoldDuringReflow:
+                    MenuPanels.SampleWorkspaceControlForHarness(world, rowFixtures[0], rowFixtures[0].Button, 0, 1);
+                    OpenRowFixture(world, 1);
+                    MenuPanels.QueueWorkspaceControlSampleForHarness(rowFixtures[0], rowFixtures[0].Button, 1);
+                    break;
+                case WorkspaceScenario.InterruptedRelease:
+                    MenuPanels.QueueWorkspaceControlSampleForHarness(rowFixtures[0], rowFixtures[0].Button, 0);
+                    break;
+                case WorkspaceScenario.FreshPress:
+                    MenuPanels.SampleWorkspaceControlForHarness(world, rowFixtures[0], rowFixtures[0].Button, 0, 1, 0);
+                    break;
+                case WorkspaceScenario.ClearGesturePanels:
+                    ClearRowFixtures(world);
                     break;
                 case WorkspaceScenario.Return:
                     var carried = world.player.InventoryManager.MouseItemSlot;
                     var destinations = Targets(workspaceChest!);
                     int destination = destinations.FindIndex(slot =>
                         Slot(slot).Empty && Slot(slot).CanHold(carried) &&
-                        HitsSlot(slot, workspaceChest!, workspaceInventory!));
+                        HitsSlot(slot, workspaceChest!));
                     Require(destination >= 0, "Stock chest has no visible destination outside the Inventory dialog.");
                     returnSlot = destinations[destination];
-                    MenuPanels.ClickWorkspaceSlotForHarness(world, returnSlot);
+                    MenuPanels.ClickWorkspaceSlotForHarness(world, workspaceChest!, returnSlot);
                     break;
                 case WorkspaceScenario.MoveToInventory:
                 case WorkspaceScenario.Retake:
-                    MenuPanels.ClickWorkspaceSlotForHarness(world, inventorySlot);
+                    MenuPanels.ClickWorkspaceSlotForHarness(world, workspaceInventory!, inventorySlot);
                     break;
                 case WorkspaceScenario.Restore:
                     workspaceChest!.TryClose();
@@ -168,6 +225,30 @@ internal sealed partial class GameRenderSession
                         "A ray aimed at the centered Character close control did not close the stock dialog.");
                     workspaceTransferWait = 0;
                     break;
+                case WorkspaceScenario.RowPair:
+                    detail = VerifyRowEyes([1, 0]);
+                    break;
+                case WorkspaceScenario.RowLookAside:
+                    detail = VerifyRowEyes([1, 0]);
+                    break;
+                case WorkspaceScenario.RowTriple:
+                case WorkspaceScenario.RowClose:
+                case WorkspaceScenario.RowResize:
+                    detail = VerifyRowEyes([1, 2, 0], RowYaw,
+                        resized: workspaceStage == WorkspaceScenario.RowResize);
+                    break;
+                case WorkspaceScenario.RowFour:
+                    detail = VerifyRowEyes([1, 3, 2, 0], RowYaw);
+                    break;
+                case WorkspaceScenario.WideRowLeft:
+                    detail = VerifyRowEyes([1], RowYaw, wideEnd: true);
+                    break;
+                case WorkspaceScenario.WideRowRight:
+                    detail = VerifyRowEyes([0], RowYaw, wideEnd: true);
+                    break;
+                case WorkspaceScenario.ClearRow:
+                    Require(!MenuPanels.HasWorldPanel, "Fixture row remained after close.");
+                    break;
                 case WorkspaceScenario.Pause:
                 case WorkspaceScenario.Settings:
                 case WorkspaceScenario.LeavePause:
@@ -201,7 +282,7 @@ internal sealed partial class GameRenderSession
                     var destinations = Targets(workspaceInventory!);
                     int destinationIndex = destinations.FindIndex(slot =>
                         Slot(slot).Empty && Slot(slot).CanHold(Slot(chestSlot)) &&
-                        HitsSlot(slot, workspaceInventory!, workspaceChest));
+                        HitsSlot(slot, workspaceInventory!));
                     Require(destinationIndex >= 0, "Stock Inventory has no suitable empty slot: " +
                         world.player.WorldData.CurrentGameMode + ", " +
                         string.Join(", ", workspaceInventory!.Composers.Values.Select(composer => composer.DialogName)) + ": " +
@@ -236,6 +317,17 @@ internal sealed partial class GameRenderSession
                     detail = new { chest = Slot(workspaceStage == WorkspaceScenario.Return ? returnSlot : chestSlot).StackSize,
                         inventory = Slot(inventorySlot).StackSize, carried = mouse.StackSize,
                         serverReturnVerified = workspaceStage == WorkspaceScenario.Return ? true : (bool?)null };
+                    break;
+                case WorkspaceScenario.HoldDuringReflow:
+                case WorkspaceScenario.InterruptedRelease:
+                case WorkspaceScenario.FreshPress:
+                case WorkspaceScenario.GesturePanel:
+                    int expectedClicks = workspaceStage == WorkspaceScenario.FreshPress ? 1 : 0;
+                    Require(rowFixtures[0].Clicks == expectedClicks && rowFixtures.Skip(1).All(dialog => dialog.Clicks == 0),
+                        $"Wrong stock button activation after {workspaceStage}.");
+                    Require(fixture!.IsFixture(HeadlessGameBindings.CurrentRunningClient()!.player.InventoryManager.MouseItemSlot),
+                        $"The carried item was lost during {workspaceStage}.");
+                    detail = new { clicks = rowFixtures[0].Clicks, itemRetained = true };
                     break;
                 case WorkspaceScenario.Restore:
                     if (HeadlessGameBindings.CurrentRunningClient()!.player.WorldData.CurrentGameMode != originalGameMode)
@@ -277,7 +369,8 @@ internal sealed partial class GameRenderSession
     }
 
     private TextureCaptureData? CaptureCharacterEyeBeforePanel() =>
-        DialogWorkspaceHarness.Enabled && !headlessDone && workspaceStageStarted && workspaceStage == WorkspaceScenario.Character
+        DialogWorkspaceHarness.Enabled && !headlessDone && workspaceStageStarted &&
+            (workspaceStage == WorkspaceScenario.Character || IsRowCapture)
             ? ReadCharacterEye() : null;
 
     private TextureCaptureData ReadCharacterEye() =>
@@ -287,6 +380,11 @@ internal sealed partial class GameRenderSession
     private void CaptureCharacterEyeAfterPanel(int eye, TextureCaptureData before)
     {
         var after = ReadCharacterEye();
+        if (IsRowCapture)
+        {
+            CaptureRowEye(eye, before, after);
+            return;
+        }
         int left = after.Width, top = after.Height, right = -1, bottom = -1;
         // Compare the same eye before and after the overlay, avoiding the world
         // and any HUD pixels. Sample on a two-pixel grid at the native eye size.
@@ -344,7 +442,8 @@ internal sealed partial class GameRenderSession
 
     private void CaptureWorkspaceDiagnostic(GuiComposer composer)
     {
-        var image = Device.ReadTextureForParity(Graphics.WorldDialogImage().Texture)
+        var dialog = workspaceStage == WorkspaceScenario.Character ? (GuiDialog)workspaceCharacter! : workspacePause!;
+        var image = Device.ReadTextureForParity(MenuPanels.CapturedDialogTexture(dialog))
             ?? throw new InvalidOperationException("The Dialog Workspace image could not be read.");
         var pixels = image.Bytes ?? throw new InvalidOperationException("Expected a byte color image.");
         var bounds = composer.Bounds;
@@ -373,14 +472,13 @@ internal sealed partial class GameRenderSession
 
     private static ItemSlot Slot(ControllerSlotTarget target) => target.Grid.renderedSlots[target.SlotId];
 
-    private bool HitsSlot(ControllerSlotTarget slot, GuiDialog owner, GuiDialog other)
+    private bool HitsSlot(ControllerSlotTarget slot, GuiDialog owner)
     {
         var (x, y) = ((int)slot.Center.X, (int)slot.Center.Y);
         var (width, height) = MenuPanels.DialogWorkspace.Extent;
         return x >= 0 && x < width && y >= 0 && y < height &&
             slot.Grid.IsPositionInside(x, y) && slot.Grid.Bounds.ParentBounds.PointInside(x, y) &&
-            owner.Composers.Values.Any(composer => composer.Bounds.PointInside(x, y)) &&
-            !other.Composers.Values.Any(composer => composer.Bounds.PointInside(x, y));
+            owner.Composers.Values.Any(composer => composer.Bounds.PointInside(x, y));
     }
 
     private void FinishDialogWorkspaceScenario(Exception? error, bool requestExit = true)

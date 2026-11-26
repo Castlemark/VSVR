@@ -63,15 +63,6 @@ public sealed class VrDialogWorkspaceTests
 
         workspace.Capture(dialog, left with { Orientation = Quaternion.Identity }, right, Quaternion.Identity);
         Assert.Equal(panel, workspace.Geometry);
-        var secondDialog = new FixtureDialog(EnumDialogType.Dialog);
-        workspace.Capture(secondDialog, left, right, Quaternion.Identity);
-        Assert.Equal(panel.Anchor, workspace.Geometry!.Value.Anchor);
-        Assert.Equal(0, workspace.Geometry.Value.Offset.X);
-        Assert.Equal(0, workspace.Geometry.Value.Offset.Y);
-        workspace.Close(secondDialog);
-        workspace.Capture(dialog, left, right, Quaternion.Identity);
-        Assert.Equal(panel, workspace.Geometry);
-
         (int X, int Y) MenuGuiPoint(Vector2 uv) =>
             Input.MenuGuiPointer.RasterPoint(uv, panel.Extent);
 
@@ -88,7 +79,7 @@ public sealed class VrDialogWorkspaceTests
     }
 
     [Fact]
-    public void WorkspaceStaysOneMeterFromItsOpeningPoseUntilTheLastDialogCloses()
+    public void WorkspaceReanchorsOnOpenButNotOnCloseOrHeadTurn()
     {
         var workspace = new VrDialogWorkspace();
         var first = new FixtureDialog(EnumDialogType.Dialog);
@@ -100,8 +91,12 @@ public sealed class VrDialogWorkspaceTests
         var opening = workspace.Geometry!.Value;
         Assert.Equal(-1, (opening.SurfacePoint(.5f, .5f) + opening.Offset).Z);
         workspace.Capture(second, turned, turned, Quaternion.Identity);
+        var moved = workspace.Geometry!.Value;
+        Assert.Equal(turned.Position, moved.Anchor.Position);
+        Assert.Equal(turned.Orientation, moved.Anchor.Heading);
         workspace.Close(first);
-        Assert.Equal(opening, workspace.Geometry);
+        workspace.Arrange(initial, initial, Quaternion.Identity);
+        Assert.Equal(moved, workspace.Geometry);
         workspace.Close(second);
         Assert.Null(workspace.Geometry);
         workspace.Capture(first, turned, turned, Quaternion.Identity);
@@ -115,6 +110,7 @@ public sealed class VrDialogWorkspaceTests
         public override string ToggleKeyCombinationCode => null!;
         public override bool IsOpened() => open;
         public override bool ShouldReceiveMouseEvents() => open;
+        public override bool ShouldReceiveRenderEvents() => open;
         internal float Rendered;
         public override void OnRenderGUI(float deltaTime)
         {

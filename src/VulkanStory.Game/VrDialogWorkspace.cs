@@ -25,12 +25,19 @@ internal sealed class VrDialogWorkspace
         if (extent == Extent) return false;
         positions.Clear();
         Extent = extent;
-        if (canvasGeometry is { } geometry) canvasGeometry = Layout.Place(geometry.Anchor, extent);
-        singlePanel = null;
         return true;
     }
 
-    private readonly HashSet<GuiDialog> dialogs = new(ReferenceEqualityComparer.Instance);
+    private readonly List<GuiDialog> dialogs = [];
+    private readonly List<Panel> panels = [];
+    private bool opened;
+    internal bool HasPendingOpen => opened;
+    internal readonly record struct Panel(GuiDialog Dialog, VrMenuPanelGeometry Geometry, RasterBounds Bounds);
+    internal readonly record struct RasterBounds(double Left, double Top, double Right, double Bottom)
+    {
+        internal double Width => Right - Left;
+    }
+    internal IReadOnlyList<Panel> Panels => panels;
     private readonly Dictionary<string, Vec2i> positions = new(StringComparer.Ordinal);
     // Stock title bars may store desktop pixel positions. Keep their XR layout
     // separate so a desktop placement cannot put controls off the logical canvas.
@@ -38,12 +45,10 @@ internal sealed class VrDialogWorkspace
     internal static VrDialogWorkspace? ActiveCanvas => activeCanvas;
     private Quaternion referenceRotation;
     private VrMenuPanelGeometry? canvasGeometry;
-    private (GuiDialog Dialog, VrMenuPanelGeometry Geometry)? singlePanel;
-    internal VrMenuPanelGeometry? Geometry => singlePanel?.Geometry ?? canvasGeometry;
+    internal VrMenuPanelGeometry? Geometry => panels.Count == 1 ? panels[0].Geometry : canvasGeometry;
 
     internal bool OwnsPlacement(GuiComposer composer) =>
-        singlePanel is { } panel && Contains(panel.Dialog) &&
-        panel.Dialog.Composers.Values.Contains(composer);
+        dialogs.Any(dialog => Includes(dialog) && dialog.Composers.Values.Contains(composer));
 
     internal static bool Includes(GuiDialog dialog) =>
         dialog.DialogType == EnumDialogType.Dialog && dialog.IsOpened() && dialog.ShouldReceiveMouseEvents();
@@ -56,14 +61,25 @@ internal sealed class VrDialogWorkspace
 
     internal bool Contains(GuiDialog dialog) => dialogs.Contains(dialog) && Includes(dialog);
 
-    internal bool HitSections(int x, int y, GuiDialog? modal = null)
+    internal (GuiDialog Dialog, Vector3 Position, Vector2 Uv)? Hit(Vector3 origin, Vector3 direction, GuiDialog? modal)
     {
-        foreach (GuiDialog dialog in dialogs)
-            if ((modal == null || ReferenceEquals(dialog, modal)) && Includes(dialog))
-                foreach (GuiComposer section in dialog.Composers.Values)
-                    if (section is { Composed: true, Enabled: true } && section.Bounds.PointInside(x, y))
-                        return true;
-        return false;
+        foreach (var panel in panels)
+        {
+            if ((modal != null && !ReferenceEquals(panel.Dialog, modal)) || !Includes(panel.Dialog) ||
+                panel.Geometry.Hit(origin, direction) is not { } hit) continue;
+            var (x, y) = Input.MenuGuiPointer.RasterPoint(hit.Uv, Extent);
+            foreach (var section in panel.Dialog.Composers.Values)
+                if (section is { Composed: true, Enabled: true } && section.Bounds.PointInside(x, y))
+                    return (panel.Dialog, hit.Position, hit.Uv);
+        }
+        return null;
+    }
+
+    internal VrMenuPanelGeometry? GeometryFor(GuiDialog dialog)
+    {
+        foreach (var panel in panels)
+            if (ReferenceEquals(panel.Dialog, dialog)) return panel.Geometry;
+        return null;
     }
 
     internal (Size2i Size, int Width, int Height, VrDialogWorkspace? Previous) EnterCanvas(ClientMain client)
@@ -123,10 +139,19 @@ internal sealed class VrDialogWorkspace
         });
     }
 
-    internal void Capture(GuiDialog dialog, OpenXrEyeView left, OpenXrEyeView right, Quaternion rotation)
+    internal bool Open(GuiDialog dialog)
     {
-        dialogs.Add(dialog);
-        if (canvasGeometry == null || referenceRotation != rotation)
+        if (Contains(dialog) || !Includes(dialog)) return false;
+        dialogs.Insert(dialogs.Count / 2, dialog);
+        opened = true;
+        return true;
+    }
+
+    internal bool Arrange(OpenXrEyeView left, OpenXrEyeView right, Quaternion rotation)
+    {
+        if (dialogs.Count == 0) return false;
+        var oldCanvas = canvasGeometry;
+        if (opened || canvasGeometry == null || referenceRotation != rotation)
         {
             var forward = Vector3.Transform(-Vector3.UnitZ, Quaternion.Slerp(left.Orientation, right.Orientation, .5f));
             float yaw = forward.X * forward.X + forward.Z * forward.Z > 1e-6f
@@ -135,12 +160,50 @@ internal sealed class VrDialogWorkspace
                 Quaternion.CreateFromAxisAngle(Vector3.UnitY, yaw)), Extent);
             referenceRotation = rotation;
         }
+        opened = false;
+        var canvas = canvasGeometry.Value;
+        if (canvas.Extent != Extent) canvasGeometry = canvas = Layout.Place(canvas.Anchor, Extent);
+        Span<RasterBounds> bounds = dialogs.Count <= 32
+            ? stackalloc RasterBounds[dialogs.Count] : new RasterBounds[dialogs.Count];
+        int count = 0;
+        double halfWidth = 0;
+        const float gap = .05f;
+        double metresPerPixel = canvas.Width / (double)Extent.Width;
+        foreach (var dialog in dialogs)
+            if (PanelBounds(dialog) is { } b) bounds[count++] = b;
+        int mid = count / 2;
+        for (int i = 0; i < mid; i++)
+            halfWidth += bounds[i].Width * metresPerPixel + gap;
+        if (count % 2 != 0) halfWidth += bounds[mid].Width * metresPerPixel / 2;
+        else if (count > 0) halfWidth -= gap / 2;
 
-        singlePanel = dialogs.Count == 1 && TryCenterPanel(dialog, canvasGeometry.Value) is { } geometry
-            ? (dialog, geometry) : null;
+        bool changed = oldCanvas != canvasGeometry || panels.Count != count;
+        double edge = -halfWidth;
+        int index = 0;
+        foreach (var dialog in dialogs)
+        {
+            if (PanelBounds(dialog) is not { } b) continue;
+            double width = b.Width * metresPerPixel;
+            var center = canvas.SurfacePoint((float)((b.Left + b.Right) / (2 * Extent.Width)),
+                (float)((b.Top + b.Bottom) / (2 * Extent.Height)));
+            var panel = new Panel(dialog, canvas with
+            {
+                Offset = canvas.Offset + new Vector3((float)(edge + width / 2) - center.X, -center.Y, 0)
+            }, b);
+            if (index == panels.Count) panels.Add(panel);
+            else if (panels[index] != panel)
+            {
+                panels[index] = panel;
+                changed = true;
+            }
+            edge += width + gap;
+            index++;
+        }
+        if (index < panels.Count) panels.RemoveRange(index, panels.Count - index);
+        return changed;
     }
 
-    private static VrMenuPanelGeometry? TryCenterPanel(GuiDialog dialog, VrMenuPanelGeometry canvas)
+    private static RasterBounds? PanelBounds(GuiDialog dialog)
     {
         double left = double.PositiveInfinity, top = double.PositiveInfinity;
         double right = double.NegativeInfinity, bottom = double.NegativeInfinity;
@@ -155,35 +218,41 @@ internal sealed class VrDialogWorkspace
         }
         if (!(right > left && bottom > top && double.IsFinite(left + top + right + bottom))) return null;
 
-        // Move the entire image, not its GUI bounds. Rendering and ray hits keep
-        // the same raster coordinates, including gaps and draw overflow between sections.
-        var center = canvas.SurfacePoint((float)((left + right) / (2 * canvas.Extent.Width)),
-            (float)((top + bottom) / (2 * canvas.Extent.Height)));
-        return canvas with { Offset = canvas.Offset - new Vector3(center.X, center.Y, 0) };
+        return new(left, top, right, bottom);
     }
 
-    internal bool InReferenceSpace(Quaternion rotation) => Geometry != null && referenceRotation == rotation;
+    internal void Capture(GuiDialog dialog, OpenXrEyeView left, OpenXrEyeView right, Quaternion rotation)
+    {
+        Open(dialog);
+        Arrange(left, right, rotation);
+    }
 
     internal bool RemoveIneligibleDialogs()
     {
-        if (dialogs.RemoveWhere(dialog => !Includes(dialog)) == 0) return false;
-        if (singlePanel is { } panel && !Contains(panel.Dialog)) singlePanel = null;
-        if (dialogs.Count == 0) canvasGeometry = null;
+        if (dialogs.RemoveAll(dialog => !Includes(dialog) || !dialog.ShouldReceiveRenderEvents()) == 0) return false;
+        panels.RemoveAll(panel => !Contains(panel.Dialog) || !panel.Dialog.ShouldReceiveRenderEvents());
+        if (dialogs.Count == 0) ClearLayout();
         return true;
     }
 
     internal bool Close(GuiDialog dialog)
     {
         if (!dialogs.Remove(dialog)) return false;
-        if (singlePanel is { } panel && ReferenceEquals(panel.Dialog, dialog)) singlePanel = null;
-        if (dialogs.Count == 0) canvasGeometry = null;
+        panels.RemoveAll(panel => ReferenceEquals(panel.Dialog, dialog));
+        if (dialogs.Count == 0) ClearLayout();
         return true;
     }
 
     internal void Reset()
     {
         dialogs.Clear();
+        ClearLayout();
+    }
+
+    private void ClearLayout()
+    {
         canvasGeometry = null;
-        singlePanel = null;
+        panels.Clear();
+        opened = false;
     }
 }

@@ -49,6 +49,14 @@ internal sealed partial class VrMenuPanels : IDisposable
         return new(geometry.Anchor, panel, controllers, pointerSurfaces.AsSpan(0, pointers));
     }
 
+    private Visuals PrepareWorldVisuals(VrMenuPanelGeometry geometry, ReadOnlySpan<VulkanDevice.MenuSurface> panels)
+    {
+        var controllers = controllerVisuals.Build(Xr.SampleMenuControllers(), geometry.Anchor);
+        var head = (Xr.MenuEye(0).Position + Xr.MenuEye(1).Position) * .5f;
+        int pointers = BuildMenuPointerSurfaces(pointerSurfaces, geometry, geometry.ToLocal(head));
+        return new(geometry.Anchor, default, controllers, pointerSurfaces.AsSpan(0, pointers), panels);
+    }
+
     private int GetMesh(ref MeshCache cache, VrMenuPanelGeometry geometry)
     {
         var key = (geometry.Shape, geometry.Width, geometry.Height,
@@ -117,10 +125,12 @@ internal sealed partial class VrMenuPanels : IDisposable
     private readonly record struct MeshCache(int Mesh, (VrMenuPanelShape Shape, float Width, float Height, float Radius) Key);
     private readonly record struct OpenAnchor(Quaternion LocalRotation, (Vector3 Position, Quaternion Heading) Pose);
     internal readonly ref struct Visuals((Vector3 Position, Quaternion Heading) anchor,
-        VulkanDevice.MenuSurface panel, ReadOnlySpan<VulkanDevice.MenuSurface> controllers, ReadOnlySpan<VulkanDevice.MenuSurface> pointer)
+        VulkanDevice.MenuSurface panel, ReadOnlySpan<VulkanDevice.MenuSurface> controllers,
+        ReadOnlySpan<VulkanDevice.MenuSurface> pointer, ReadOnlySpan<VulkanDevice.MenuSurface> panels = default)
     {
         internal (Vector3 Position, Quaternion Heading) Anchor { get; } = anchor;
         internal VulkanDevice.MenuSurface Panel { get; } = panel;
+        internal ReadOnlySpan<VulkanDevice.MenuSurface> Panels { get; } = panels;
         internal ReadOnlySpan<VulkanDevice.MenuSurface> Controllers { get; } = controllers;
         internal ReadOnlySpan<VulkanDevice.MenuSurface> Pointer { get; } = pointer;
     }

@@ -15,6 +15,7 @@ internal static class MenuGuiPointer
     [ThreadStatic] private static (int X, int Y, bool Cancel)? sample;
     [ThreadStatic] private static VrDialogWorkspace? activeWorkspace;
     [ThreadStatic] private static GuiDialog? activeModal;
+    [ThreadStatic] private static GuiDialog? activeDialog;
     [ThreadStatic] private static WorldGesture? worldGesture;
     [ThreadStatic] private static bool worldDown;
     [ThreadStatic] private static MouseWheelEventArgs? worldWheel;
@@ -33,6 +34,7 @@ internal static class MenuGuiPointer
     {
         if (activeWorkspace is not { } workspace) return dialog.ShouldReceiveMouseEvents();
         if (activeModal != null && !ReferenceEquals(activeModal, dialog)) return false;
+        if (activeDialog != null && !ReferenceEquals(activeDialog, dialog)) return false;
         if (worldDown && worldGesture is { Cancelled: true }) return false;
         if (!workspace.Contains(dialog))
             return worldDown && dialog is HudDropItem && dialog.ShouldReceiveMouseEvents();
@@ -41,12 +43,13 @@ internal static class MenuGuiPointer
         return true;
     }
 
-    internal sealed class WorldGesture(WorldTarget target, EnumMouseButton button)
+    internal sealed class WorldGesture(WorldTarget target, EnumMouseButton button, GuiDialog? dialog)
     {
         private readonly Dictionary<GuiDialog, GuiComposer[]> pendingRelease = new(ReferenceEqualityComparer.Instance);
         private bool dispatchingDown;
         internal bool Cancelled { get; private set; }
         internal EnumMouseButton Button => button;
+        internal GuiDialog? Dialog => dialog;
 
         internal void ReceivedDown(GuiDialog dialog) => pendingRelease.TryAdd(dialog, dialog.Composers.Values.ToArray());
         internal void ReceivedUp(GuiDialog dialog) => pendingRelease.Remove(dialog);
@@ -54,7 +57,7 @@ internal static class MenuGuiPointer
         internal void Press(int x, int y)
         {
             dispatchingDown = true;
-            try { target.Button(x, y, down: true, this); }
+            try { target.Button(x, y, down: true, this, dialog); }
             finally
             {
                 dispatchingDown = false;
@@ -62,13 +65,13 @@ internal static class MenuGuiPointer
             }
         }
 
-        internal void Release(int x, int y, bool cancel)
+        internal void Release(int x, int y, bool cancel, GuiDialog? releaseDialog)
         {
             Cancelled = cancel;
             if (dispatchingDown) return; // A stock press handler can close a dialog.
             try
             {
-                if (!cancel) target.Button(x, y, down: false, this);
+                if (!cancel) target.Button(x, y, down: false, this, releaseDialog);
             }
             finally { CleanUp(); }
         }
@@ -86,27 +89,25 @@ internal static class MenuGuiPointer
     {
         private static readonly AccessTools.FieldRef<ClientMain, List<GuiDialog>> OpenedDialogs =
             AccessTools.FieldRefAccess<ClientMain, List<GuiDialog>>("OpenedGuis");
-        private static readonly AccessTools.FieldRef<ClientMain, List<GuiDialog>> LoadedDialogs =
-            AccessTools.FieldRefAccess<ClientMain, List<GuiDialog>>("LoadedGuis");
-
         internal static GuiDialog? Modal(ClientMain client) =>
             OpenedDialogs(client).FirstOrDefault(dialog => dialog.CaptureAllInputs());
         internal GuiDialog? ModalDialog => Modal((ClientMain)Manager.World);
 
         internal bool HasUncapturedDialog()
         {
+            if (Workspace.HasPendingOpen) return true;
             foreach (GuiDialog dialog in OpenedDialogs((ClientMain)Manager.World))
                 if (VrDialogWorkspace.Includes(dialog) && dialog.ShouldReceiveRenderEvents() && !Workspace.Contains(dialog))
                     return true;
             return false;
         }
 
-        internal void Move(int x, int y, int dx, int dy) =>
-            Dispatch(new MouseEvent(x, y, dx, dy), false, Manager.OnMouseMove);
+        internal void Move(GuiDialog dialog, int x, int y, int dx, int dy) =>
+            Dispatch(new MouseEvent(x, y, dx, dy), false, Manager.OnMouseMove, dialog);
 
-        internal void Button(int x, int y, bool down, WorldGesture gesture) =>
+        internal void Button(int x, int y, bool down, WorldGesture gesture, GuiDialog? dialog) =>
             Dispatch(new MouseEvent(x, y, gesture.Button, 0), false,
-                down ? Manager.OnMouseDown : Manager.OnMouseUp, gesture, down);
+                down ? Manager.OnMouseDown : Manager.OnMouseUp, dialog, gesture, down);
 
         internal void CancelRelease(GuiDialog dialog, GuiComposer[] pressedComposers, EnumMouseButton button) =>
             Dispatch(-1, -1, true, () =>
@@ -120,48 +121,31 @@ internal static class MenuGuiPointer
                     if (!current.Contains(composer)) composer.OnMouseUp(new MouseEvent(-1, -1, button, 0));
             });
 
-        internal void Scroll(int x, int y, int step)
+        internal void Scroll(GuiDialog dialog, int x, int y, int step)
         {
             var args = new MouseWheelEventArgs { delta = step, deltaPrecise = step, value = step, valuePrecise = step };
-            var client = (ClientMain)Manager.World;
-            var workspace = Workspace;
             var previous = worldWheel;
             worldWheel = args;
             try
             {
                 Dispatch(x, y, false, () =>
                 {
-                    // Keep the stock modal priority and loaded GUI order, but
-                    // never run the desktop wheel's off-target fallback pass.
-                    var modal = activeModal;
-                    if (modal != null)
-                    {
-                        if (workspace.Contains(modal) && Hits(modal)) modal.OnMouseWheel(args);
-                        return;
-                    }
-                    foreach (var dialog in LoadedDialogs(client).ToArray())
-                    {
-                        if (!workspace.Contains(dialog) || !Hits(dialog)) continue;
-                        dialog.OnMouseWheel(args);
-                        if (args.IsHandled) break;
-                    }
+                    if (activeModal == null || ReferenceEquals(activeModal, dialog)) dialog.OnMouseWheel(args);
                 });
             }
             finally { worldWheel = previous; }
-
-            bool Hits(GuiDialog dialog) => dialog.Composers.Values.Any(section =>
-                section is { Composed: true, Enabled: true } && section.Bounds.PointInside(x, y));
         }
 
         private void Dispatch(MouseEvent e, bool cancel, Action<MouseEvent> dispatch,
-            WorldGesture? gesture = null, bool down = false) =>
-            Dispatch(e.X, e.Y, cancel, () => dispatch(e), gesture, down);
+            GuiDialog? dialog, WorldGesture? gesture = null, bool down = false) =>
+            Dispatch(e.X, e.Y, cancel, () => dispatch(e), gesture, down, dialog);
 
         private void Dispatch(int x, int y, bool cancel, Action dispatch,
-            WorldGesture? gesture = null, bool down = false)
+            WorldGesture? gesture = null, bool down = false, GuiDialog? dialog = null)
         {
             var previousWorkspace = activeWorkspace;
             var previousModal = activeModal;
+            var previousDialog = activeDialog;
             var previousGesture = worldGesture;
             bool previousDown = worldDown;
             var client = (ClientMain)Manager.World;
@@ -169,6 +153,7 @@ internal static class MenuGuiPointer
             var workspace = Workspace;
             activeWorkspace = workspace;
             activeModal = modal;
+            activeDialog = dialog;
             worldGesture = gesture;
             worldDown = down;
             try { WithPointer(x, y, cancel, () => workspace.WithCanvas(client, dispatch), client); }
@@ -176,6 +161,7 @@ internal static class MenuGuiPointer
             {
                 activeWorkspace = previousWorkspace;
                 activeModal = previousModal;
+                activeDialog = previousDialog;
                 worldGesture = previousGesture;
                 worldDown = previousDown;
             }

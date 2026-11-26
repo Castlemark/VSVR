@@ -43,20 +43,22 @@ public sealed class InputArbitrationTests
         using var gui = new WorkspaceInput();
         var source = new GuiProbe(ElementBounds.Fixed(610, 300, 240, 180), recordOutsideRelease: true);
         var destination = new GuiProbe(ElementBounds.Fixed(1000, 340, 280, 220));
-        gui.Add(OpenStock(typeof(GuiDialogBlockEntityInventory)), destination);
-        gui.Add(OpenStock(typeof(GuiDialogInventory)), source);
+        var chest = OpenStock(typeof(GuiDialogBlockEntityInventory));
+        var inventory = OpenStock(typeof(GuiDialogInventory));
+        gui.Add(chest, destination);
+        gui.Add(inventory, source);
 
-        gui.Sample(700, 400, 0);
-        gui.Sample(700, 400, 1);
-        gui.Sample(1100, 400, 1);
-        gui.Sample(1100, 400, 0);
+        gui.Sample(700, 400, 0, dialog: inventory);
+        gui.Sample(700, 400, 1, dialog: inventory);
+        gui.Sample(1100, 400, 1, dialog: chest);
+        gui.Sample(1100, 400, 0, dialog: chest);
 
         Assert.Equal((1100, 400), destination.Hover);
         Assert.Equal([(false, 1100, 400)], destination.Buttons);
         Assert.Equal([(true, 700, 400), (false, -1, -1)], source.Buttons);
 
         // Stock slot selection/placement is press-driven; release itself does not place.
-        gui.Sample(1100, 400, 1);
+        gui.Sample(1100, 400, 1, dialog: chest);
         Assert.Equal([(false, 1100, 400), (true, 1100, 400)], destination.Buttons);
     }
 
@@ -80,10 +82,10 @@ public sealed class InputArbitrationTests
         gui.Add(inventory, below);
         inventory.Focus();
 
-        gui.Sample(700, 400, 0, bumper: false);
-        gui.Sample(700, 400, 0, bumper: true);
-        gui.Sample(700, 400, 0, bumper: true);
-        gui.Sample(700, 400, 0, bumper: false);
+        gui.Sample(700, 400, 0, bumper: false, dialog: chest);
+        gui.Sample(700, 400, 0, bumper: true, dialog: chest);
+        gui.Sample(700, 400, 0, bumper: true, dialog: chest);
+        gui.Sample(700, 400, 0, bumper: false, dialog: chest);
 
         Assert.Equal([EnumMouseButton.Right], top.PressButtons);
         Assert.Equal([EnumMouseButton.Right], top.ReleaseButtons);
@@ -94,20 +96,22 @@ public sealed class InputArbitrationTests
     }
 
     [Fact]
-    public void WorkspaceScrollOnlyReachesTheHoveredControlInStockOrder()
+    public void WorkspaceScrollOnlyReachesTheHoveredPanelAtOverlappingStockCoordinates()
     {
         using var gui = new WorkspaceInput();
         var top = new GuiProbe(ElementBounds.Fixed(610, 300, 160, 180));
         var below = new GuiProbe(ElementBounds.Fixed(610, 300, 500, 180));
-        gui.Add(OpenStock(typeof(GuiDialogBlockEntityInventory)), top, ElementBounds.Fixed(610, 300, 300, 180));
-        gui.Add(OpenStock(typeof(GuiDialogInventory)), below);
+        var chest = OpenStock(typeof(GuiDialogBlockEntityInventory));
+        var inventory = OpenStock(typeof(GuiDialogInventory));
+        gui.Add(chest, top, ElementBounds.Fixed(610, 300, 300, 180));
+        gui.Add(inventory, below);
 
-        gui.Sample(700, 400, 0, scroll: 0);
-        gui.Sample(700, 400, 0, scroll: 1);
-        gui.Sample(850, 400, 0, scroll: 0);
-        gui.Sample(850, 400, 0, scroll: -1);
-        gui.Sample(1150, 400, 0, scroll: 0);
-        gui.Sample(1150, 400, 0, scroll: 1);
+        gui.Sample(700, 400, 0, scroll: 0, dialog: chest);
+        gui.Sample(700, 400, 0, scroll: 1, dialog: chest);
+        gui.Sample(850, 400, 0, scroll: 0, dialog: inventory);
+        gui.Sample(850, 400, 0, scroll: -1, dialog: inventory);
+        gui.Sample(1150, 400, 0, scroll: 0, dialog: chest);
+        gui.Sample(1150, 400, 0, scroll: 1, dialog: chest);
 
         Assert.Equal([1], top.Wheel);
         Assert.Equal([-1], below.Wheel);
@@ -159,13 +163,13 @@ public sealed class InputArbitrationTests
         map.Bounds.ParentBounds = mapSection;
         gui.Add(new VrDialogWorkspaceTests.FixtureDialog(EnumDialogType.Dialog), behind);
 
-        gui.Sample(700, 400, 0, scroll: 0);
-        gui.Sample(700, 400, 0, scroll: 1);
-        gui.Sample(700, 400, 0, scroll: 1);
+        gui.Sample(700, 400, 0, scroll: 0, dialog: mapDialog);
+        gui.Sample(700, 400, 0, scroll: 1, dialog: mapDialog);
+        gui.Sample(700, 400, 0, scroll: 1, dialog: mapDialog);
         Assert.Equal(1.25f, map.ZoomLevel);
         Assert.Empty(behind.Wheel);
-        gui.Sample(700, 400, 0, scroll: 0);
-        gui.Sample(700, 400, 0, scroll: -1);
+        gui.Sample(700, 400, 0, scroll: 0, dialog: mapDialog);
+        gui.Sample(700, 400, 0, scroll: -1, dialog: mapDialog);
         Assert.Equal(1f, map.ZoomLevel);
         Assert.Empty(behind.Wheel);
         Assert.Null(gui.GameplayWheel);
@@ -200,8 +204,9 @@ public sealed class InputArbitrationTests
                 break;
         }
         var next = new GuiProbe(ElementBounds.Fixed(1000, 300, 240, 180));
-        gui.Add(OpenStock(typeof(GuiDialogBlockEntityInventory)), next);
-        gui.Sample(1100, 400, 0, bumper: true, scroll: 1);
+        var nextDialog = OpenStock(typeof(GuiDialogBlockEntityInventory));
+        gui.Add(nextDialog, next);
+        gui.Sample(1100, 400, 0, bumper: true, scroll: 1, dialog: nextDialog);
         Assert.Equal([(true, 700, 400), (false, -1, -1)], control.Buttons);
         Assert.Equal([1], control.Wheel);
         Assert.Empty(next.Buttons);
@@ -209,28 +214,30 @@ public sealed class InputArbitrationTests
         Assert.Empty(drops);
         Assert.Null(gui.GameplayWheel);
 
-        gui.Sample(1100, 400, 0, bumper: false, scroll: 0);
-        gui.Sample(1100, 400, 0, bumper: true, scroll: -1);
-        gui.Sample(1100, 400, 0, bumper: false, scroll: 0);
+        gui.Sample(1100, 400, 0, bumper: false, scroll: 0, dialog: nextDialog);
+        gui.Sample(1100, 400, 0, bumper: true, scroll: -1, dialog: nextDialog);
+        gui.Sample(1100, 400, 0, bumper: false, scroll: 0, dialog: nextDialog);
         Assert.Equal([EnumMouseButton.Right], next.PressButtons);
         Assert.Equal([-1], next.Wheel);
     }
 
     [Fact]
-    public void WorkspaceUsesStockOverlapOrderAndOnlyStockPaddingBlocksPresses()
+    public void WorkspaceOnlyRoutesPressesToTheHitPanelIncludingItsStockPadding()
     {
         using var gui = new WorkspaceInput();
         var top = new GuiProbe(ElementBounds.Fixed(610, 300, 160, 180));
         var below = new GuiProbe(ElementBounds.Fixed(610, 300, 500, 180));
-        gui.Add(OpenStock(typeof(GuiDialogBlockEntityInventory)), top, ElementBounds.Fixed(610, 300, 300, 180));
-        gui.Add(OpenStock(typeof(GuiDialogInventory)), below);
+        var chest = OpenStock(typeof(GuiDialogBlockEntityInventory));
+        var inventory = OpenStock(typeof(GuiDialogInventory));
+        gui.Add(chest, top, ElementBounds.Fixed(610, 300, 300, 180));
+        gui.Add(inventory, below);
 
-        gui.Click(700, 400); // overlapping controls
-        gui.Click(850, 400); // chest padding over an Inventory control
-        gui.Click(950, 400); // past chest padding
+        gui.Click(700, 400, chest);
+        gui.Click(850, 400, chest); // Chest padding with the same raster coordinates as an Inventory control.
+        gui.Click(850, 400, inventory);
 
         Assert.Equal([(true, 700, 400), (false, 700, 400)], top.Buttons);
-        Assert.Equal([(true, 950, 400), (false, 950, 400)], below.Buttons);
+        Assert.Equal([(true, 850, 400), (false, 850, 400)], below.Buttons);
     }
 
     [Fact]
@@ -269,21 +276,22 @@ public sealed class InputArbitrationTests
         var map = new GuiProbe(ElementBounds.Fixed(610, 300, 240, 180), recordOutsideRelease: true);
         var inventory = new GuiProbe(ElementBounds.Fixed(1000, 340, 280, 220));
         gui.Add(mapDialog, map, useSingleComposer: false);
-        gui.Add(OpenStock(typeof(GuiDialogInventory)), inventory);
+        var inventoryDialog = OpenStock(typeof(GuiDialogInventory));
+        gui.Add(inventoryDialog, inventory);
 
-        gui.Sample(700, 400, 0);
-        gui.Sample(700, 400, 1);
+        gui.Sample(700, 400, 0, dialog: mapDialog);
+        gui.Sample(700, 400, 1, dialog: mapDialog);
         AccessTools.Field(typeof(GuiDialog), "Composers").SetValue(mapDialog, new GuiDialog.DlgComposers(mapDialog));
         var minimap = new GuiProbe(ElementBounds.Fixed(610, 300, 240, 180));
         mapDialog.SingleComposer = GuiTarget(minimap).Primary!;
         type.SetValue(mapDialog, EnumDialogType.HUD); // The same open dialog, with no close event.
-        Assert.NotNull(gui.Sample(1100, 400, 1)?.Hit);
+        Assert.NotNull(gui.Sample(1100, 400, 1, dialog: inventoryDialog)?.Hit);
         Assert.Equal([(true, 700, 400), (false, -1, -1)], map.Buttons);
         Assert.Empty(inventory.Buttons);
         Assert.Empty(minimap.Buttons);
-        gui.Sample(1100, 400, 0);
+        gui.Sample(1100, 400, 0, dialog: inventoryDialog);
         Assert.Empty(inventory.Buttons);
-        gui.Click(1100, 400);
+        gui.Click(1100, 400, inventoryDialog);
         Assert.Equal([(true, 1100, 400), (false, 1100, 400)], inventory.Buttons);
     }
 
@@ -322,19 +330,20 @@ public sealed class InputArbitrationTests
         AccessTools.Field(pauseType, "gameSettingsMenu").SetValue(pause, settings);
         var pauseControl = new GuiProbe(ElementBounds.Fixed(1000, 340, 280, 220));
         gui.Add(pause, pauseControl, capture: false);
-        gui.Add(OpenStock(typeof(GuiDialogInventory)), inventory);
+        var inventoryDialog = OpenStock(typeof(GuiDialogInventory));
+        gui.Add(inventoryDialog, inventory);
         var drops = gui.ObserveDrops();
 
         gui.Click(700, 400); // Pause opened since the previous stereo capture.
         gui.Capture(pause);
-        Assert.Null(gui.Sample(700, 400, 0)?.Hit);
-        gui.Click(700, 400);
+        Assert.Null(gui.Sample(700, 400, 0, dialog: inventoryDialog)?.Hit);
+        gui.Click(700, 400, inventoryDialog);
         gui.Click(2100, 400);
-        gui.Click(1100, 400);
-        gui.Sample(700, 400, 0, bumper: false, scroll: 0);
-        gui.Sample(700, 400, 0, bumper: true, scroll: 1); // Pause must block both inputs over Inventory.
-        gui.Sample(700, 400, 0, bumper: false, scroll: 0);
-        gui.Sample(1100, 400, 0, scroll: 1);
+        gui.Click(1100, 400, pause);
+        gui.Sample(700, 400, 0, bumper: false, scroll: 0, dialog: inventoryDialog);
+        gui.Sample(700, 400, 0, bumper: true, scroll: 1, dialog: inventoryDialog);
+        gui.Sample(700, 400, 0, bumper: false, scroll: 0, dialog: inventoryDialog);
+        gui.Sample(1100, 400, 0, scroll: 1, dialog: pause);
 
         Assert.Empty(inventory.Buttons);
         Assert.Null(inventory.Hover);
@@ -355,12 +364,13 @@ public sealed class InputArbitrationTests
         var destination = new GuiProbe(ElementBounds.Fixed(1000, 340, 280, 220), recordOutsideRelease: true);
         var inventory = OpenStock(typeof(GuiDialogInventory));
         gui.Add(inventory, source);
-        gui.Add(OpenStock(typeof(GuiDialogBlockEntityInventory)), destination);
+        var chest = OpenStock(typeof(GuiDialogBlockEntityInventory));
+        gui.Add(chest, destination);
         var drops = gui.ObserveDrops();
 
         gui.Focus(true);
-        gui.Sample(700, 400, 0);
-        gui.Sample(700, 400, 1);
+        gui.Sample(700, 400, 0, dialog: inventory);
+        gui.Sample(700, 400, 1, dialog: inventory);
         switch (interruption)
         {
             case "tracking": gui.LoseTracking(); break;
@@ -368,13 +378,13 @@ public sealed class InputArbitrationTests
             case "close": gui.Close(inventory); break;
         }
         gui.Sample(2100, 400, 1);
-        gui.Sample(1100, 400, 1);
-        gui.Sample(1100, 400, 0);
+        gui.Sample(1100, 400, 1, dialog: chest);
+        gui.Sample(1100, 400, 0, dialog: chest);
 
         Assert.Equal([(true, 700, 400), (false, -1, -1)], source.Buttons);
         Assert.Empty(destination.Buttons);
         Assert.Empty(drops);
-        gui.Sample(1100, 400, 1);
+        gui.Sample(1100, 400, 1, dialog: chest);
         Assert.Equal([(true, 1100, 400)], destination.Buttons);
     }
 
@@ -636,26 +646,28 @@ public sealed class InputArbitrationTests
         {
             var hit = lastGeometry.Hit(RayOrigin(x, y), -Vector3.UnitZ);
             AccessTools.Field(typeof(VrMenuPanels), "menuRay").SetValue(panels,
-                new GameInputBridge.MenuRay(Vector3.Zero, -Vector3.UnitZ, hit?.Position, hit?.Uv));
+                new GameInputBridge.MenuRay(Vector3.Zero, -Vector3.UnitZ, hit?.Position, hit?.Uv, dialog));
             panels.FinalizeWorldDialog(Client, dialog, 0.01f);
         }
 
-        internal GameInputBridge.MenuRay? Sample(int x, int y, float trigger, bool? bumper = null, float? scroll = null) =>
-            fixture.Input.UpdateMenuPointer(target, (RayOrigin(x, y), Quaternion.Identity),
-                lastGeometry, trigger, bumper, scroll, 1f / 90);
+        internal GameInputBridge.MenuRay? Sample(int x, int y, float trigger, bool? bumper = null, float? scroll = null,
+            GuiDialog? dialog = null) =>
+            fixture.Input.UpdateMenuPointer(target, (RayOrigin(x, y, dialog), Quaternion.Identity),
+                workspace.Geometry ?? lastGeometry, trigger, bumper, scroll, 1f / 90);
 
-        private Vector3 RayOrigin(int x, int y)
+        private Vector3 RayOrigin(int x, int y, GuiDialog? dialog = null)
         {
-            var point = lastGeometry.SurfacePoint((x + .5f) / lastGeometry.Extent.Width,
-                (y + .5f) / lastGeometry.Extent.Height) + lastGeometry.Offset;
+            var geometry = (dialog == null ? workspace.Geometry : workspace.GeometryFor(dialog)) ?? lastGeometry;
+            var point = geometry.SurfacePoint((x + .5f) / geometry.Extent.Width,
+                (y + .5f) / geometry.Extent.Height) + geometry.Offset;
             return new(point.X, point.Y, 0);
         }
 
-        internal void Click(int x, int y)
+        internal void Click(int x, int y, GuiDialog? dialog = null)
         {
-            Sample(x, y, 0);
-            Sample(x, y, 1);
-            Sample(x, y, 0);
+            Sample(x, y, 0, dialog: dialog);
+            Sample(x, y, 1, dialog: dialog);
+            Sample(x, y, 0, dialog: dialog);
         }
 
         internal void LoseTracking() => fixture.Input.UpdateMenuPointer(target, null, workspace.Geometry!.Value, null);

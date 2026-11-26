@@ -7,7 +7,7 @@ namespace VulkanStory.Game.Input;
 
 internal sealed partial class GameInputBridge
 {
-    internal readonly record struct MenuRay(Vector3 Origin, Vector3 Direction, Vector3? Hit, Vector2? PanelUv);
+    internal readonly record struct MenuRay(Vector3 Origin, Vector3 Direction, Vector3? Hit, Vector2? PanelUv, GuiDialog? Dialog = null);
     internal readonly record struct MenuTarget(object Owner, GuiComposer? Primary, GuiComposer? Secondary = null,
         Action<MouseEvent>? PrimaryPress = null, MenuGuiPointer.WorldTarget? World = null);
 
@@ -17,6 +17,7 @@ internal sealed partial class GameInputBridge
     private MenuGuiPointer.WorldGesture? pressedWorld;
     private bool PointerPressed => pressedComposer != null || pressedWorld != null;
     private (int X, int Y)? pointerHover;
+    private GuiDialog? pointerHoverDialog;
     private bool traditionalCursor, triggerArmed, bumperArmed, scrollArmed;
     private bool? menuXrFocused;
     private int scrollDirection;
@@ -105,14 +106,14 @@ internal sealed partial class GameInputBridge
         }
 
         Vector3 origin = panel.ToLocal(pose.Position), direction = panel.AimDirection(pose.Orientation);
-        var hit = panel.Hit(origin, direction);
+        var hit = target.World == null ? panel.Hit(origin, direction) : null;
         (int X, int Y)? worldPoint = null;
-        if (hit is { Uv: var canvasUv } && target.World is { } world)
+        GuiDialog? hitDialog = null;
+        if (target.World is { } world && world.Workspace.Hit(origin, direction, world.ModalDialog) is { } worldHit)
         {
-            var (x, y) = MenuGuiPointer.RasterPoint(canvasUv, panel.Extent);
-            worldPoint = (x, y);
-            // Section bounds place the visual marker; stock dispatch owns input hits.
-            if (!world.Workspace.HitSections(x, y, world.ModalDialog)) hit = null;
+            hitDialog = worldHit.Dialog;
+            hit = (worldHit.Position, worldHit.Uv);
+            worldPoint = MenuGuiPointer.RasterPoint(worldHit.Uv, panel.Extent);
         }
         lastPanelHit = hit?.Position;
         int scrollStep = target.World != null ? SampleScroll(scroll, hit.HasValue, delta) : 0;
@@ -146,20 +147,30 @@ internal sealed partial class GameInputBridge
             // Stock drags can derive movement from absolute coordinates. Keep
             // their last position on a canvas miss; only button events use the
             // outside point, so a deliberate outside press still reaches stock.
-            if (worldPoint.HasValue || !PointerPressed) MoveMenuHover(worldPoint);
+            bool crossesPanels = PointerPressed && !ReferenceEquals(hitDialog, pressedWorld?.Dialog);
+            if (!PointerPressed || (worldPoint.HasValue && !crossesPanels))
+                MoveMenuHover(worldPoint, hitDialog);
+            else if (!release && hitDialog == null && pressedWorld?.Dialog is { } dragging &&
+                worldTarget.Workspace.GeometryFor(dragging)?.Hit(origin, direction) is { } dragHit)
+                MoveMenuHover(MenuGuiPointer.RasterPoint(dragHit.Uv, panel.Extent), dragging);
             var (x, y) = worldPoint ?? (-1, -1);
-            if (release && menuTarget == target) Release(x, y, cancel: worldTarget.HasUncapturedDialog());
+            if (release && menuTarget == target)
+            {
+                Release(x, y, cancel: worldTarget.HasUncapturedDialog(), hitDialog);
+                // Clear the old hover only after its release has stopped stock drags.
+                if (crossesPanels && menuTarget == target) MoveMenuHover(worldPoint, hitDialog);
+            }
             // Some stock controls (e.g. Map drag) end their gesture on any
             // mouse-up. Keep one active button; a second edge cannot end it.
             if (menuTarget == target && !PointerPressed && (squeeze || secondaryPress) && !worldTarget.HasUncapturedDialog())
             {
                 var gesture = new MenuGuiPointer.WorldGesture(worldTarget,
-                    squeeze ? EnumMouseButton.Left : EnumMouseButton.Right);
+                    squeeze ? EnumMouseButton.Left : EnumMouseButton.Right, hitDialog);
                 pressedWorld = gesture;
                 gesture.Press(x, y);
             }
             if (menuTarget == target && scrollStep != 0 && !worldTarget.HasUncapturedDialog())
-                worldTarget.Scroll(x, y, scrollStep);
+                worldTarget.Scroll(hitDialog!, x, y, scrollStep);
         }
         else if (hit is { Uv: var uv })
         {
@@ -177,7 +188,7 @@ internal sealed partial class GameInputBridge
             MoveMenuHover(null);
             if (release) Release(-1, -1, cancel: false);
         }
-        return new(origin, direction, hit?.Position, hit?.Uv);
+        return new(origin, direction, hit?.Position, hit?.Uv, hitDialog);
     }
 
     internal void EndMenuPointer(bool enteringGameplay = false)
@@ -206,16 +217,26 @@ internal sealed partial class GameInputBridge
         if (!traditionalCursor) TakeTraditionalCursor((x, y));
     }
 
-    private void MoveMenuHover((int X, int Y)? point)
+    private void MoveMenuHover((int X, int Y)? point, GuiDialog? dialog = null)
     {
-        if (point == pointerHover || menuTarget is not { } target) return;
+        if ((point == pointerHover && ReferenceEquals(dialog, pointerHoverDialog)) || menuTarget is not { } target) return;
         var previous = pointerHover;
+        var previousDialog = pointerHoverDialog;
         pointerHover = point;
+        pointerHoverDialog = dialog;
         int x = point?.X ?? -1;
         int y = point?.Y ?? -1;
         int dx = point.HasValue && previous.HasValue ? x - previous.Value.X : 0;
         int dy = point.HasValue && previous.HasValue ? y - previous.Value.Y : 0;
-        if (target.World is { } world) world.Move(x, y, dx, dy);
+        if (target.World is { } world)
+        {
+            if (!ReferenceEquals(previousDialog, dialog))
+            {
+                if (previousDialog != null) world.Move(previousDialog, -1, -1, 0, 0);
+                dx = dy = 0;
+            }
+            if (dialog != null) world.Move(dialog, x, y, dx, dy);
+        }
         if (target.Primary is { } primary) MenuGuiPointer.Move(primary, x, y, dx, dy);
         if (menuTarget == target && target.Secondary is { } secondary) MenuGuiPointer.Move(secondary, x, y, dx, dy);
     }
@@ -247,13 +268,13 @@ internal sealed partial class GameInputBridge
         return scrollDirection = direction;
     }
 
-    private void Release(int x, int y, bool cancel)
+    private void Release(int x, int y, bool cancel, GuiDialog? releaseDialog = null)
     {
         var composer = pressedComposer;
         var world = pressedWorld;
         pressedComposer = null;
         pressedWorld = null;
-        world?.Release(x, y, cancel);
+        world?.Release(x, y, cancel, releaseDialog);
         if (composer != null) MenuGuiPointer.Button(composer, x, y, down: false, cancel);
     }
 }

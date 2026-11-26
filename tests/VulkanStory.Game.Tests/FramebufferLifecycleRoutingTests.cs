@@ -21,7 +21,8 @@ public sealed class FramebufferLifecycleRoutingTests
         using var adapter = GameGraphicsAdapter.Attach(platform, device, () => enabled, () => true, () => 4,
             () => false, new GameShaderCallbacks(() => false, (_, _) => { }, _ => { }));
         var target = adapter.CreatePlaceholderTarget(640, 360);
-        AccessTools.Field(typeof(GameGraphicsAdapter), "worldDialogTarget").SetValue(adapter, target);
+        var targets = (System.Collections.IList)AccessTools.Field(typeof(GameGraphicsAdapter), "worldDialogTargets").GetValue(adapter)!;
+        targets.Add(target);
         adapter.SetFramebuffer(target, keepViewport: true);
 
         enabled = false;

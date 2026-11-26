@@ -24,6 +24,17 @@ internal sealed class SimulatedXrRuntime : XrRuntime
     private uint gazeFrame;
     internal override (Vector3 Position, Quaternion Heading) MenuAnchor => (Vector3.Zero, Quaternion.Identity);
     internal override OpenXrEyeView MenuEye(int eye) => eyes[eye];
+
+    internal void SetHeadYaw(float yaw)
+    {
+        var heading = Quaternion.CreateFromAxisAngle(Vector3.UnitY, yaw);
+        for (int eye = 0; eye < eyes.Length; eye++)
+            eyes[eye] = eyes[eye] with
+            {
+                Position = Vector3.Transform(new(eye == 0 ? -.032f : .032f, 0, 0), heading),
+                Orientation = heading
+            };
+    }
     internal override bool HasEyeTracking { get; } =
         Environment.GetEnvironmentVariable("VULKANSTORY_HEADLESS_FOVEATION_GAZE") == "1";
 

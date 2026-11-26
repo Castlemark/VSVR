@@ -19,27 +19,22 @@ internal sealed partial class GameGraphicsAdapter
     private int uiComposeProgram;
     private bool uiComposeFailed;
     internal bool UiScopeOpen => Stated.UiImageFramebuffer > 0;
-    private FrameBufferRef? worldDialogTarget;
+    private readonly List<FrameBufferRef> worldDialogTargets = [];
 
-    internal void BeginWorldDialogCapture((int Width, int Height) extent)
+    internal void BeginWorldDialogCapture(int index, (int Width, int Height) extent)
     {
         if (!UiScopeOpen) throw new InvalidOperationException("VR dialog capture requires the stock UI target.");
-        if (worldDialogTarget is { } existing && (existing.Width, existing.Height) != extent)
+        if (worldDialogTargets.Count != 0 && (worldDialogTargets[0].Width, worldDialogTargets[0].Height) != extent)
             ReleaseWorldDialogCapture();
-        if (worldDialogTarget is not { } target)
+        if (index == worldDialogTargets.Count)
         {
             var (width, height) = extent;
-            worldDialogTarget = target = CreateOwnedTarget(width, height, withDepth: true);
+            worldDialogTargets.Add(CreateOwnedTarget(width, height, withDepth: true));
         }
+        var target = worldDialogTargets[index];
         var renderer = RequireDevice();
         renderer.ClearNativeColor(target.FboId, 0, 0, 0, 0, 0);
         renderer.ClearNativeDepth(target.FboId, 1);
-        ResumeWorldDialogCapture();
-    }
-
-    internal void ResumeWorldDialogCapture()
-    {
-        var target = worldDialogTarget!;
         SelectWorldDialogFramebuffer(target.FboId);
         Viewport(target.Width, target.Height);
     }
@@ -51,17 +46,18 @@ internal sealed partial class GameGraphicsAdapter
         LoadFramebuffer(EnumFrameBuffer.Default);
     }
 
-    internal (int Texture, (int Width, int Height) Extent) WorldDialogImage()
+    internal int WorldDialogImage(int index)
     {
-        var target = worldDialogTarget ?? throw new XrCompositionException("No VR dialog image was captured");
-        return (target.ColorTextureIds[0], (target.Width, target.Height));
+        return worldDialogTargets[index].ColorTextureIds[0];
     }
 
-    internal void ReleaseWorldDialogCapture()
+    internal void ReleaseWorldDialogCapture(int keep = 0)
     {
-        if (worldDialogTarget == null) return;
-        DisposeFramebufferCore(RequireLifecycleDevice(), worldDialogTarget, disposeTextures: true);
-        worldDialogTarget = null;
+        for (int i = worldDialogTargets.Count - 1; i >= keep; i--)
+        {
+            DisposeFramebufferCore(RequireLifecycleDevice(), worldDialogTargets[i], disposeTextures: true);
+            worldDialogTargets.RemoveAt(i);
+        }
     }
 
     private string OwnedShaderSource(string pass, string stage)

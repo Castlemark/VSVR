@@ -11,6 +11,7 @@ internal sealed partial class VrMenuPanels
     private Vector2? workspaceHarnessClick;
     private Vector3? workspaceHarnessAim;
     private int workspaceHarnessClickStep;
+    private (GuiDialog Dialog, GuiElement Control, float Trigger)? workspaceHarnessControlSample;
 
     internal bool IsWorldDialog(GuiDialog dialog) => workspace.Contains(dialog);
 
@@ -35,6 +36,12 @@ internal sealed partial class VrMenuPanels
 
     private bool TrySampleWorkspaceClickForHarness(GuiManager manager, VrMenuPanelGeometry panel)
     {
+        if (workspaceHarnessControlSample is { } held)
+        {
+            workspaceHarnessControlSample = null;
+            Sample(manager, workspace.GeometryFor(held.Dialog)!.Value, ControlCenter(held.Control), held.Trigger, 0);
+            return true;
+        }
         if (workspaceHarnessClick is not { } point) return false;
         int step = workspaceHarnessClickStep++;
         float trigger = step == 1 ? 1 : 0;
@@ -50,6 +57,26 @@ internal sealed partial class VrMenuPanels
             workspaceHarnessAim = null;
         }
         return true;
+    }
+
+    internal void QueueWorkspaceControlSampleForHarness(GuiDialog dialog, GuiElement control, float trigger)
+    {
+        if (!DialogWorkspaceHarness.Enabled || workspaceHarnessControlSample != null)
+            throw new InvalidOperationException("The Dialog Workspace is not ready for a simulated control sample.");
+        workspaceHarnessControlSample = (dialog, control, trigger);
+    }
+
+    internal void SampleWorkspaceControlForHarness(ClientMain world, GuiDialog dialog, GuiElement control, params float[] triggers)
+    {
+        if (!DialogWorkspaceHarness.Enabled || workspace.GeometryFor(dialog) is not { } panel)
+            throw new InvalidOperationException("The Dialog Workspace is not ready for simulated input.");
+        foreach (float trigger in triggers) Sample(world, panel, ControlCenter(control), trigger, 0);
+    }
+
+    private static Vector2 ControlCenter(GuiElement control)
+    {
+        var bounds = control.Bounds;
+        return new((float)(bounds.absX + bounds.InnerWidth / 2), (float)(bounds.absY + bounds.InnerHeight / 2));
     }
 
     internal void ScrollDialogWorkspaceForHarness(ClientMain world, GuiElement control)
@@ -68,9 +95,9 @@ internal sealed partial class VrMenuPanels
             throw new InvalidOperationException($"Simulated ray at ({x}, {y}) fell outside the stock map element or its parent.");
     }
 
-    internal void ClickWorkspaceSlotForHarness(ClientMain world, ControllerSlotTarget slot)
+    internal void ClickWorkspaceSlotForHarness(ClientMain world, GuiDialog dialog, ControllerSlotTarget slot)
     {
-        if (!DialogWorkspaceHarness.Enabled || workspace.Geometry is not { } panel)
+        if (!DialogWorkspaceHarness.Enabled || workspace.GeometryFor(dialog) is not { } panel)
             throw new InvalidOperationException("The Dialog Workspace is not ready for simulated input.");
         Vector2 point = new(slot.Center.X, slot.Center.Y);
         Sample(world, panel, point, 0, 0);

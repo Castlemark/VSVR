@@ -4,6 +4,7 @@ using Vintagestory.API.Client;
 using Vintagestory.Client;
 using Vintagestory.Client.NoObf;
 using VulkanStory.Game.Input;
+using VulkanStory.Render.Vulkan;
 using VulkanStory.Render.Vulkan.Vr;
 
 namespace VulkanStory.Game;
@@ -16,8 +17,9 @@ internal sealed partial class VrMenuPanels
     private bool frontEndUsesRuntimeAnchor;
     private string frontEndName = "front end";
     private readonly VrDialogWorkspace workspace = new();
-    private bool capturedWorkspace;
-    private VrMenuPanelGeometry? sampledWorldGeometry;
+    private readonly Dictionary<GuiDialog, int> capturedDialogs = new(ReferenceEqualityComparer.Instance);
+    private readonly List<VulkanDevice.MenuSurface> dialogSurfaces = [];
+    private readonly List<int> dialogTextures = [];
     private static readonly AccessTools.FieldRef<ScreenManager, GuiComposer> MainMenuComposer =
         AccessTools.FieldRefAccess<ScreenManager, GuiComposer>("mainMenuComposer");
     private static readonly AccessTools.FieldRef<ScreenManager, GuiCompositeMainMenuLeft> MainMenuNavigation =
@@ -87,22 +89,25 @@ internal sealed partial class VrMenuPanels
         frontEndScreen = null;
         screenAnchor = null;
         menuRay = null;
-        sampledWorldGeometry = null;
         if (workspace.RemoveIneligibleDialogs()) EndPointer(enteringGameplay: workspace.Geometry == null);
-        if (workspace.UpdateExtent() || manager == null || !workspace.InReferenceSpace(Xr.LocalToAnchorRotation))
+        bool extentChanged = workspace.UpdateExtent();
+        if (manager == null)
         {
             EndPointer(enteringGameplay: true);
             return;
         }
+        bool layoutChanged = ArrangeWorldDialogs();
+        if (extentChanged || layoutChanged) EndPointer(enteringGameplay: false);
         if (workspace.Geometry is { } geometry)
         {
-            sampledWorldGeometry = geometry;
             if (!TrySampleWorkspaceClickForHarness(manager, geometry))
                 SampleMenuPointer(new(workspace, null, World: new(manager, workspace)), geometry, Xr, delta);
         }
     }
 
-    internal void BeginWorldCaptureFrame() => capturedWorkspace = false;
+    private bool ArrangeWorldDialogs() => workspace.Arrange(Xr.MenuEye(0), Xr.MenuEye(1), Xr.LocalToAnchorRotation);
+
+    internal void BeginWorldCaptureFrame() => capturedDialogs.Clear();
 
     internal void DispatchWorldDialog(int eye, ClientMain client, GuiDialog dialog, float delta) =>
         workspace.Dispatch(dialog, delta, (item, dt) =>
@@ -113,13 +118,13 @@ internal sealed partial class VrMenuPanels
             var viewport = graphics.Stated.Viewport;
             var scissor = graphics.Stated.Scissor;
             bool scissorEnabled = graphics.Stated.ScissorEnabled;
-            if (capturedWorkspace) graphics.ResumeWorldDialogCapture();
-            else graphics.BeginWorldDialogCapture(workspace.Extent);
+            int index = capturedDialogs.Count;
             try
             {
+                graphics.BeginWorldDialogCapture(index, workspace.Extent);
+                workspace.Open(item); // Also covers dialogs promoted from HUD without a stock open event.
                 WithWorldPointer(client, item, () => workspace.RenderOnCanvas(client, item, dt));
-                workspace.Capture(item, Xr.MenuEye(0), Xr.MenuEye(1), Xr.LocalToAnchorRotation);
-                capturedWorkspace = true;
+                capturedDialogs.Add(item, index);
             }
             finally
             {
@@ -140,7 +145,8 @@ internal sealed partial class VrMenuPanels
 
     private void WithWorldPointer(ClientMain client, GuiDialog dialog, Action render) =>
         MenuGuiPointer.RenderWithPointer(menuRay, workspace.Extent, render, client,
-            blocked: MenuGuiPointer.WorldTarget.Modal(client) is { } modal && !ReferenceEquals(dialog, modal));
+            blocked: (menuRay is { } ray && !ReferenceEquals(ray.Dialog, dialog)) ||
+                (MenuGuiPointer.WorldTarget.Modal(client) is { } modal && !ReferenceEquals(dialog, modal)));
 
     internal void CloseDialog(GuiDialog dialog)
     {
@@ -150,31 +156,42 @@ internal sealed partial class VrMenuPanels
 
     internal void FinishWorldCaptureFrame()
     {
-        if (!capturedWorkspace) ResetWorldDialog();
+        if (capturedDialogs.Count == 0) ResetWorldDialog();
+        graphics.ReleaseWorldDialogCapture(capturedDialogs.Count);
     }
 
     internal void ResetWorldDialog()
     {
         if (workspace.Geometry != null) EndPointer(enteringGameplay: true);
         workspace.Reset();
-        capturedWorkspace = false;
+        capturedDialogs.Clear();
     }
 
-    internal bool HasWorldPanel => capturedWorkspace && workspace.Geometry != null;
+    internal bool HasWorldPanel => capturedDialogs.Count != 0;
     internal VrDialogWorkspace DialogWorkspace => workspace;
 
-    internal bool TryPrepareWorldVisuals(out Visuals visuals, out int texture)
+    internal int CapturedDialogTexture(GuiDialog dialog) => graphics.WorldDialogImage(capturedDialogs[dialog]);
+
+    internal bool TryPrepareWorldVisuals(out Visuals visuals, out IReadOnlyList<int> textures)
     {
         visuals = default;
-        texture = 0;
+        textures = dialogTextures;
+        dialogTextures.Clear();
+        dialogSurfaces.Clear();
         try
         {
-            if (sampledWorldGeometry is { } sampled && sampled != workspace.Geometry)
-                EndPointer(enteringGameplay: false);
-            var (capturedTexture, _) = graphics.WorldDialogImage();
-            texture = capturedTexture;
-            visuals = PrepareVisuals(workspace.Geometry!.Value,
-                texture, overlay: true, interactive: true);
+            if (ArrangeWorldDialogs()) EndPointer(enteringGameplay: false);
+            // Stock capture order is also the blend order for any GUI overflow.
+            foreach (var (dialog, index) in capturedDialogs)
+            {
+                int texture = graphics.WorldDialogImage(index);
+                dialogTextures.Add(texture);
+                if (workspace.GeometryFor(dialog) is not { } geometry) continue;
+                dialogSurfaces.Add(new(GetMesh(ref worldMesh, geometry), texture, geometry.PanelTransform,
+                    Opaque: false, Premultiplied: true));
+            }
+            if (workspace.Geometry is { } panel)
+                visuals = PrepareWorldVisuals(panel, System.Runtime.InteropServices.CollectionsMarshal.AsSpan(dialogSurfaces));
             return true;
         }
         catch (XrCompositionException error)
