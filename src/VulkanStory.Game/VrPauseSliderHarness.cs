@@ -191,6 +191,7 @@ internal sealed partial class VrMenuPanels
             throw new InvalidOperationException($"The isolated slider is missing its stock trough or thumb: " +
                 $"alpha={troughAlpha} at ({right},{mid}), {thumbAlpha} at ({thumb},{above}).");
 
-        int Alpha(int x, int y) => image.Bytes![4 * (y * image.Width + x) + 3];
+        // Parity reads the render target bottom-up; GUI coordinates start at the top.
+        int Alpha(int x, int y) => image.Bytes![4 * ((image.Height - 1 - y) * image.Width + x) + 3];
     }
 }

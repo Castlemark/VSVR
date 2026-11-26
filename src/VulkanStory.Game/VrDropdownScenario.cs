@@ -20,8 +20,8 @@ internal sealed partial class VrMenuPanels
     private string? expectedDropdownValue, initialDropdownValue;
     private int initialCollectMode;
     private Vector2 dropdownOptionPixel;
-    private readonly double[] closedCoverage = new double[2], dropdownEyeShifts = new double[2];
-    private readonly double[] dropdownGeometryShifts = new double[2];
+    private float dropdownScenarioYaw;
+    private readonly double[] dropdownEyeShifts = new double[2];
 
     private bool SampleDropdownScenario(GameInputBridge.MenuTarget target, VrMenuPanelGeometry panel)
     {
@@ -57,11 +57,7 @@ internal sealed partial class VrMenuPanels
         Vector2 pixel = Center(scenarioDropdown.Bounds);
         if (stage == 3)
         {
-            var list = scenarioDropdown.listMenu;
-            double line = AccessTools.DeclaredField(typeof(GuiElementListMenu), "unscaledLineHeight").GetValue(list) is double h
-                ? h * list.Scale * Vintagestory.API.Config.RuntimeEnv.GUIScale
-                : throw new InvalidOperationException("Missing list row geometry.");
-            pixel.Y = (float)(list.Bounds.renderY + list.Bounds.InnerHeight + (selectedRow + .5) * line);
+            pixel.Y = DropdownRowY(scenarioDropdown.listMenu);
             dropdownOptionPixel = pixel;
         }
         if (stage == 4) pixel = dropdownOptionPixel;
@@ -83,11 +79,20 @@ internal sealed partial class VrMenuPanels
             if (Xr is SimulatedXrRuntime simulated)
             {
                 var center = panel.SurfacePoint(pixel.X / panel.Extent.Width, .5f) + panel.Offset;
-                simulated.SetHeadYaw(MathF.Atan2(-center.X, -center.Z));
+                dropdownScenarioYaw = MathF.Atan2(-center.X, -center.Z);
+                simulated.SetHeadYaw(dropdownScenarioYaw);
             }
             input.ObserveMenuXrFocus(true);
             menuRay = input.UpdateMenuPointer(target, PixelAim(panel, pixel), panel, click ? 1 : 0);
         }
+    }
+
+    private float DropdownRowY(GuiElementListMenu list)
+    {
+        double line = AccessTools.DeclaredField(typeof(GuiElementListMenu), "unscaledLineHeight").GetValue(list) is double h
+            ? h * list.Scale * Vintagestory.API.Config.RuntimeEnv.GUIScale
+            : throw new InvalidOperationException("Missing list row geometry.");
+        return (float)(list.Bounds.renderY + list.Bounds.InnerHeight + (selectedRow + .5) * line);
     }
 
     private void RecordDropdownScenarioEye(int eye, Visuals visuals)
@@ -113,28 +118,41 @@ internal sealed partial class VrMenuPanels
 
         if (expectedSeparation)
         {
-            var (coverage, center) = ReadLayer(visuals.Panels[1]);
-            var (_, flatCenter) = ReadLayer(visuals.Panels[1] with { Mesh = visuals.Panels[0].Mesh });
-            dropdownEyeShifts[eye] = center - flatCenter;
-            var geometry = frontEndGeometry;
-            var b = scenarioDropdown!.Bounds;
-            float u = (float)((b.renderX + b.InnerWidth * .5) / geometry.Extent.Width);
-            float v = (float)((b.renderY + b.InnerHeight * .5) / geometry.Extent.Height);
-            var matrix = geometry.PanelTransform * VulkanDevice.MenuViewProjection(Xr.MenuEye(eye), geometry.Anchor);
-            var raised = Vector4.Transform(new Vector4(geometry.ControlPoint(u, v, controlDepth, dropdownHinge), 1), matrix);
-            var flat = Vector4.Transform(new Vector4(geometry.SurfacePoint(u, v), 1), matrix);
-            dropdownGeometryShifts[eye] = .5 * (raised.X / raised.W - flat.X / flat.W);
-            if (stage == 1) closedCoverage[eye] = coverage;
-            if (open ? coverage < closedCoverage[eye] * 1.5 : coverage > closedCoverage[eye] * 1.2)
-                throw new InvalidOperationException($"Projected list visibility did not follow the stock gesture at {name}, eye {eye}.");
+            if (eye == 0)
+            {
+                var layer = Device.ReadTextureForParity(visuals.Panels[1].Texture)
+                    ?? throw new InvalidOperationException("Could not read the separated dropdown.");
+                var b = scenarioDropdown!.Bounds;
+                int x = (int)(b.renderX + b.InnerWidth * .5), y = layer.Height - 1 - (int)DropdownRowY(scenarioDropdown.listMenu);
+                int alpha = layer.Bytes![4 * (y * layer.Width + x) + 3];
+                if (open ? alpha < 32 : alpha != 0)
+                    throw new InvalidOperationException($"Dropdown popup artwork did not follow the stock gesture at {name}: row alpha={alpha}.");
+            }
+            var flatSurface = visuals.Panels[1] with { Mesh = visuals.Panels[0].Mesh };
+            dropdownEyeShifts[eye] = ReadCenter(visuals.Panels[1]) - ReadCenter(flatSurface);
+            // Thin antialiased artwork can change its centroid with subpixel raster phase.
+            // Measure across symmetric nearby viewpoints, retaining stock IPD and eye size.
+            if (Xr is SimulatedXrRuntime simulated)
+            {
+                try
+                {
+                    for (int step = -4; step <= 4; step++)
+                    {
+                        if (step == 0) continue;
+                        simulated.SetHeadYaw(dropdownScenarioYaw + step * .00017f);
+                        dropdownEyeShifts[eye] += ReadCenter(visuals.Panels[1]) - ReadCenter(flatSurface);
+                    }
+                    dropdownEyeShifts[eye] /= 9;
+                }
+                finally { simulated.SetHeadYaw(dropdownScenarioYaw); }
+            }
         }
 
         if (eye != 1) return;
         double disparity = dropdownEyeShifts[0] - dropdownEyeShifts[1];
         if (expectedSeparation && disparity <= .00005)
             throw new InvalidOperationException($"The dropdown did not lift in stereo at {name}: {disparity:G9}; " +
-                $"left={dropdownEyeShifts[0]:G9}, right={dropdownEyeShifts[1]:G9}, " +
-                $"expected={dropdownGeometryShifts[0] - dropdownGeometryShifts[1]:G9}.");
+                $"left={dropdownEyeShifts[0]:G9}, right={dropdownEyeShifts[1]:G9}.");
         ControlDepthScenarioChecks.Add(new
         {
             stage = name, open, selectedValue = scenarioDropdown?.SelectedValue, selectionCallbacks = dropdownCallbacks,
@@ -142,7 +160,7 @@ internal sealed partial class VrMenuPanels
         });
         dropdownScenarioStage++;
 
-        (double Coverage, double Center) ReadLayer(VulkanDevice.MenuSurface surface)
+        double ReadCenter(VulkanDevice.MenuSurface surface)
         {
             Device.SelectOpenXrCompositionScratch(eye);
             try
@@ -158,7 +176,7 @@ internal sealed partial class VrMenuPanels
                     xSum += (long)bytes[i] * (pixel % capture.Width);
                 }
                 if (alpha == 0) throw new InvalidOperationException("The dropdown layer was empty.");
-                return ((double)alpha / capture.Width / capture.Height, (double)xSum / alpha / capture.Width);
+                return (double)xSum / alpha / capture.Width;
             }
             finally { Device.SelectOpenXrCompositionScratch(null); }
         }
