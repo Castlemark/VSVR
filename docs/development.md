@@ -2,7 +2,7 @@
 
 ## Repository and dependencies
 
-Active development is on `rewrite`. The source is organized around an early
+Active development is on `main`. The source is organized around an early
 bootstrap, game adapter, game-independent renderer/SDL libraries, and ordinary
 mod entry points. See [architecture](architecture.md) for ownership boundaries.
 
@@ -31,7 +31,7 @@ alone is not a replacement for those binaries. Native notices travel with the
 bundle. Dependencies are selected from the pinned inputs rather than whatever
 same-named DLL happens to exist elsewhere on the machine.
 
-Keep reusable local Windows build inputs in the primary `rewrite` checkout,
+Keep reusable local Windows build inputs in the primary checkout,
 not in a linked worktree. These paths are ignored by Git and should be kept
 when cleaning up per-build artifacts:
 

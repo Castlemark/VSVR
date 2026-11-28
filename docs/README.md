@@ -2,7 +2,7 @@
 
 VulkanStory replaces Vintage Story's window, input and graphics backend while
 running in the official game process. These pages describe the implementation in
-the `rewrite` branch. A release ZIP may predate changes documented here; the
+the `main` branch. A release ZIP may predate changes documented here; the
 [roadmap](ROADMAP.md) identifies the current release and known defects.
 
 ## For players
@@ -44,6 +44,7 @@ graphs. Frame generation, for example, adds presentation images without adding
 game simulation ticks. Performance results depend on the scene, settings and
 hardware; use a capture rather than treating a diagram as a benchmark.
 
-OpenXR headset stereo can be enabled on the VulkanStory **VR** tab.
-VR controller input, world-space UI, body tracking, ray/path tracing and user-selectable shader packs remain roadmap work.
-They are not part of the renderer described here.
+OpenXR headset stereo can be enabled on the VulkanStory **VR** tab. The VR
+interface includes world-space panels and controller interaction with stock
+menus and dialogs. Full motion-controller gameplay, body tracking, ray/path
+tracing and user-selectable shader packs remain roadmap work.

@@ -6,7 +6,7 @@ body:
   - type: markdown
     attributes:
       value: |
-        Check the [roadmap](https://github.com/KillerPixelCrew/VulkanStory/blob/rewrite/docs/ROADMAP.md) and existing issues first. For crashes, startup failures, visual bugs or performance regressions, use **Bug report** so the required logs are included.
+        Check the [roadmap](https://github.com/Castlemark/VulkanStoryVR/blob/main/docs/ROADMAP.md) and existing issues first. For crashes, startup failures, visual bugs or performance regressions, use **Bug report** so the required logs are included.
 
   - type: textarea
     id: problem
