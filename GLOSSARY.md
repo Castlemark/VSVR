@@ -33,8 +33,34 @@ An uneven distribution of streamed video quality across the eye view, distinct f
 The fixed, curved surface displaying the stock front-end screens in VR.
 _Avoid_: Main screen (when referring to the surface)
 
+### In-game dialogs
+
+**In-game Dialog Panel**:
+The surface displaying an interactive stock or modded dialog over the world in VR. It is distinct from the passive HUD and the front-end Menu Panel.
+
+**Dialog Workspace**:
+The shared, anchored surface where In-game Dialog Panels appear together at a common distance and scale.
+
+**Dialog Row**:
+The horizontal arrangement of In-game Dialog Panels within the Dialog Workspace. Its center is the middle panel's midpoint for an odd number of panels and the midpoint of the middle gap for an even number.
+
 **Pause Panel**:
 The surface displaying the stock Pause dialog over the stereo world. It appears in front of the player each time Pause opens and stays fixed as they look around.
 
+### Shared input
+
 **Menu Pointer**:
 The visible ray aimed by the left controller, with a marker where it meets the active panel. Aiming at a control hovers it; the left trigger activates the stock primary-button behavior.
+
+### VR UI depth
+
+**Control Depth**:
+The stereo distance of an interactive control relative to its panel or Depth Shelf. Controls lift on hover without changing their hit areas.
+_Avoid_: 3D hitbox, 2D scaling
+
+**Activation Motion**:
+The control-specific movement that responds to a press, drag, or change of state. A button depresses; a slider tilts in the direction of its drag.
+
+**Depth Shelf**:
+A visible group, such as an inventory grid, that sits at a steady stereo depth relative to its panel. Controls in the group have their own Control Depth relative to the shelf.
+_Avoid_: Dialog Panel, layout group

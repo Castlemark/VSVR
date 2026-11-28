@@ -31,6 +31,17 @@ alone is not a replacement for those binaries. Native notices travel with the
 bundle. Dependencies are selected from the pinned inputs rather than whatever
 same-named DLL happens to exist elsewhere on the machine.
 
+Keep reusable local Windows build inputs in the primary `rewrite` checkout,
+not in a linked worktree. These paths are ignored by Git and should be kept
+when cleaning up per-build artifacts:
+
+| Path relative to the primary checkout | Use |
+| --- | --- |
+| `artifacts\portable-tools` | Local PowerShell, MinGW-w64 and Python |
+| `artifacts\windows-build-inputs\core` | `-CoreNativeDirectory` for `prepare-native-bundle.ps1` |
+| `artifacts\windows-build-inputs\licenses\core` | `-CoreNoticesDirectory` for `prepare-native-bundle.ps1` |
+| `artifacts\windows-build-inputs\licenses\managed` | `-ManagedLicensesDirectory` for `stage-runtime.ps1` |
+
 ## Build and package flow
 
 ```mermaid
@@ -164,7 +175,11 @@ effective provider state.
 | Game/provider messages | `<data>/Logs/client-main.log` |
 | Shader/pipeline cache | `<game cache>/vulkanstory-vulkan` |
 | Performance capture | `%LOCALAPPDATA%/VulkanStory/Performance/<capture>/` |
-| Local build/capture artifacts | Repository `artifacts/` |
+| Local run results, traces, logs and test images | Repository `artifacts/runs/` |
+
+Use `artifacts/runs/` for per-run evidence and candidate packages. Leave reusable
+build inputs, caches and script-managed build outputs at their existing paths
+under `artifacts/`.
 
 The performance tool can also target an explicit process:
 
