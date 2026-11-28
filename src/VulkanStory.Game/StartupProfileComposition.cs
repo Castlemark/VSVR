@@ -28,7 +28,7 @@ internal static class StartupProfileComposition
             TemporalConsumerPatches.CreateGroup(runtime),
             OpenXrConsumerPatches.CreateGroup(runtime),
             UiConsumerPatches.CreateGroup(runtime),
-            MenuSettingsConsumerPatches.CreateGroup(enabled),
+            MenuSettingsConsumerPatches.CreateGroup(enabled, survival),
             HotkeyRegistrationConsumerPatches.CreateGroup(enabled),
             ControllerHintConsumerPatches.CreateGroup(enabled),
             AnalogDirectionConsumerPatches.CreateGroup(enabled),

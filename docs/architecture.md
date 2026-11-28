@@ -197,8 +197,16 @@ Lifetimes:
   retaining the stock clip and never rising past the panel face.
   Raised stock grids rasterize their existing item meshes from each eye's
   position. Character equipment with captured mesh bounds aligns its front
-  geometry at the configured lift above the highest equipment shelf. Ordinary
-  inventory keeps its stock slot anchor and uncapped mesh relief.
+  geometry at 2.5 times the configured item lift above the highest equipment
+  shelf (50 mm at the default setting), along the fixed slot normal rather
+  than the viewer's ray. The bounds
+  follow the actual mesh reference, including stock wearable replacements
+  that the game uploads and caches separately from default inventory meshes.
+  Equipment retains its mesh thickness behind the shared front, scaled down
+  only if needed to fit between that front and its own shelf.
+  Equipment meshes turn upright once every 60 seconds. Both eyes use the same
+  capture angle, and the rotated mesh bounds determine the shared front.
+  Ordinary inventory keeps its stock slot anchor and uncapped mesh relief.
   Models without captured bounds retain their slot-origin projection. The stock
   GUI runs once, recording the original grid for the
   desktop mirror and as a fallback. VR captures slot chrome separately from the

@@ -357,6 +357,10 @@ public sealed unsafe partial class VulkanDevice
     /// <summary>Whether a shared game/mod program name still identifies a linked renderer program.</summary>
     internal bool IsProgram(int programId) => _programs.ContainsKey(programId);
 
+    internal bool IsNativeGuiProgram(int programId) =>
+        _programs.TryGetValue(programId, out var program) && program.IsNative &&
+        _programNames.TryGetValue(programId, out var name) && name == "gui";
+
     /// <summary>Invalidates borrowed API views when their shared renderer program is released.</summary>
     internal event Action<int>? ProgramDeleted;
 
@@ -388,6 +392,21 @@ public sealed unsafe partial class VulkanDevice
     internal bool TryReadClientFloatUniform(int programId, string name, out float value)
     {
         value = 0;
+        if (!TryReadClientUniform(programId, name, "float", sizeof(float), out var bytes)) return false;
+        value = BitConverter.ToSingle(bytes);
+        return true;
+    }
+
+    internal bool TryCopyClientMatrixUniform(int programId, string name, float[] destination)
+    {
+        if (!TryReadClientUniform(programId, name, "mat4", 16 * sizeof(float), out var bytes)) return false;
+        bytes.CopyTo(System.Runtime.InteropServices.MemoryMarshal.AsBytes(destination.AsSpan()));
+        return true;
+    }
+
+    private bool TryReadClientUniform(int programId, string name, string type, int size, out ReadOnlySpan<byte> bytes)
+    {
+        bytes = default;
         if (!_programs.TryGetValue(programId, out ShaderProgramResources? program)) return false;
         int location = program.LocationOf(name);
         if (location < 0) return false;
@@ -411,9 +430,9 @@ public sealed unsafe partial class VulkanDevice
             shadow = program.UniformShadow;
         }
 
-        if (member.Type.Name != "float" || member.ArrayLength != 0 || shadow == null || member.Offset < 0 ||
-            (long)member.Offset + sizeof(float) > shadow.Length) return false;
-        value = BitConverter.ToSingle(shadow, member.Offset);
+        if (member.Type.Name != type || member.ArrayLength != 0 || shadow == null || member.Offset < 0 ||
+            (long)member.Offset + size > shadow.Length) return false;
+        bytes = shadow.AsSpan(member.Offset, size);
         return true;
     }
 

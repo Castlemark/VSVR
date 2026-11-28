@@ -160,6 +160,8 @@ internal sealed partial class GameRenderSession
                 case WorkspaceScenario.Character:
                     workspaceCharacter = scenarioGui.LoadedGuis(world)!.OfType<GuiDialogCharacter>().Single();
                     Require(workspaceCharacter.TryOpen(), "Stock Character did not open.");
+                    if (CharacterEquipmentHarness)
+                        MenuPanels.EquipmentFixtureForHarness = new(workspaceCharacter, world.api.World);
                     break;
                 case WorkspaceScenario.CharacterClose:
                     var character = CharacterComposer();
@@ -451,6 +453,12 @@ internal sealed partial class GameRenderSession
                     break;
                 case WorkspaceScenario.Character:
                     RequireCaptured(workspaceCharacter!);
+                    if (CharacterEquipmentHarness)
+                    {
+                        detail = ObserveCharacterEquipment();
+                        if (detail == null) return;
+                        break;
+                    }
                     if (CharacterPreviewHarness)
                     {
                         int previewPixels = MenuPanels.MeasureStereoPreviewPixels(workspaceCharacter!);
@@ -826,8 +834,8 @@ internal sealed partial class GameRenderSession
                 (_, _, WorkspaceScenario.MapZoom) when MapReliefHarness => WorkspaceScenario.MapPan,
                 (_, _, WorkspaceScenario.MapPan) => WorkspaceScenario.Done,
                 (_, _, WorkspaceScenario.World) when CreativeShelfHarness => WorkspaceScenario.PrepareInventory,
-                (_, _, WorkspaceScenario.World) when CharacterPreviewHarness => WorkspaceScenario.Character,
-                (_, _, WorkspaceScenario.Character) when CharacterPreviewHarness => WorkspaceScenario.Done,
+                (_, _, WorkspaceScenario.World) when CharacterPreviewHarness || CharacterEquipmentHarness => WorkspaceScenario.Character,
+                (_, _, WorkspaceScenario.Character) when CharacterPreviewHarness || CharacterEquipmentHarness => WorkspaceScenario.Done,
                 (_, _, WorkspaceScenario.Inventory) when CreativeShelfHarness => WorkspaceScenario.Restore,
                 (_, _, WorkspaceScenario.Restore) when CreativeShelfHarness => WorkspaceScenario.Done,
                 (true, _, WorkspaceScenario.World) => WorkspaceScenario.PrepareInventory,
@@ -849,7 +857,8 @@ internal sealed partial class GameRenderSession
 
     private TextureCaptureData? CaptureCharacterEyeBeforePanel() =>
         DialogWorkspaceHarness.Enabled && !headlessDone && workspaceStageStarted &&
-            (workspaceStage is WorkspaceScenario.Character or WorkspaceScenario.BeforeModal or WorkspaceScenario.RestoredRow ||
+            (workspaceStage == WorkspaceScenario.Character && !CharacterEquipmentHarness ||
+                workspaceStage is WorkspaceScenario.BeforeModal or WorkspaceScenario.RestoredRow ||
                 IsRowCapture || IsModalArtworkCapture)
             ? ReadCharacterEye() : null;
 
@@ -1120,6 +1129,8 @@ internal sealed partial class GameRenderSession
     private void FinishDialogWorkspaceScenario(Exception? error, bool requestExit = true)
     {
         headlessDone = true;
+        if (menuPanels != null) menuPanels.EquipmentFixtureForHarness = null;
+        if (centeredEquipmentEvidence != null) SetRowHeadYaw(0);
         menuPanels?.RestorePauseSliderHarness();
         if (fixture != null)
         {

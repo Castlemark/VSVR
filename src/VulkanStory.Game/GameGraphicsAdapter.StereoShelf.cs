@@ -13,6 +13,7 @@ internal sealed partial class GameGraphicsAdapter
     private readonly List<FrameBufferRef> stereoShelfTargets = [];
     private readonly HashSet<int> reportedStereoShelfRefusals = [];
     private int stereoShelfCount, stereoShelfSource, stereoShelfTarget, stereoItemProgram, stereoProjectionLocation;
+    private int stereoItemModelLocation = -1;
     private FrameBufferRef? stereoGridChrome, stereoGridItems;
     private bool stereoGridDecoration, stereoGridHasMesh, stereoGridExpandClip;
     private bool stereoShelfComplete;
@@ -23,6 +24,7 @@ internal sealed partial class GameGraphicsAdapter
     private Vector3 stereoLeftEye, stereoRightEye;
     private readonly float[] shelfOriginalProjection = new float[16], shelfLeftProjection = new float[16],
         shelfRightProjection = new float[16];
+    private readonly float[] shelfOriginalModel = new float[16], shelfTurnedModel = new float[16];
 
     internal readonly record struct StereoShelfImages(int RightEye, int Chrome = 0, int Items = 0);
 
@@ -83,7 +85,8 @@ internal sealed partial class GameGraphicsAdapter
         stereoShelfTargets.Clear();
     }
 
-    internal bool BeginStereoItem(float[] projection, Vector3 pivot, VrShelfItemDepth? itemDepth = null)
+    internal bool BeginStereoItem(float[] projection, Vector3 pivot, VrShelfItemDepth? itemDepth = null,
+        Matrix4x4? itemTurn = null, Matrix4x4 stockView = default)
     {
         if (stereoItemProgram != 0 || !CapturesStereoShelf(CurrentTargetId))
             return false;
@@ -113,18 +116,39 @@ internal sealed partial class GameGraphicsAdapter
             !TryShelfProjection(original, pivot, rightEye, midpoint, normal, tangent,
                 metersPerPixelX, metersPerPixelY, lift, out var right, itemDepth, supportRadius, equipmentAdjustment)) return false;
 
-        int location = RequireDevice().GetUniformLocation(StatedProgram, "projectionMatrix");
+        var renderer = RequireDevice();
+        int location = renderer.GetUniformLocation(StatedProgram, "projectionMatrix");
         if (location < 0) return false;
+        int modelLocation = -1;
+        // Only the isolated stereo draws use the turn; the stock capture keeps its original projection.
+        if (itemTurn is { } turn)
+        {
+            modelLocation = renderer.GetUniformLocation(StatedProgram, "modelMatrix");
+            if (modelLocation < 0 || !Matrix4x4.Invert(stockView, out var inverseView) ||
+                !renderer.TryCopyClientMatrixUniform(StatedProgram, "modelMatrix", shelfOriginalModel)) return false;
+            var model = MemoryMarshal.Read<Matrix4x4>(MemoryMarshal.AsBytes(shelfOriginalModel.AsSpan()));
+            // The GUI shader lights with the model matrix, before the stock view transform.
+            var normalTurn = turn;
+            normalTurn.Translation = Vector3.Zero;
+            var turnedModel = model * stockView * normalTurn * inverseView;
+            MemoryMarshal.Write(MemoryMarshal.AsBytes(shelfTurnedModel.AsSpan()), in turnedModel);
+            left = turn * left;
+            right = turn * right;
+        }
         projection.AsSpan(0, 16).CopyTo(shelfOriginalProjection);
         MemoryMarshal.Write(MemoryMarshal.AsBytes(shelfLeftProjection.AsSpan()), in left);
         MemoryMarshal.Write(MemoryMarshal.AsBytes(shelfRightProjection.AsSpan()), in right);
         stereoItemProgram = StatedProgram;
         stereoProjectionLocation = location;
+        stereoItemModelLocation = modelLocation;
         stereoGridExpandClip = stereoShelfRaised && lift + equipmentAdjustment.GetValueOrDefault() > 0;
         return true;
     }
 
     internal bool SeparatesGridItems => stereoGridItems != null && CapturesStereoShelf(CurrentTargetId);
+    internal bool ProjectsEquipmentItems => stereoEquipmentSurfaceDepth.HasValue;
+    internal bool SupportsEquipmentTurn => ShelfCaptureSeconds != 0 && RequireDevice().IsNativeGuiProgram(StatedProgram);
+    internal const float EquipmentLiftScale = 2.5f;
     internal bool StereoGridDecoration { get => stereoGridDecoration; set => stereoGridDecoration = value; }
     internal bool InsideGridItemCall { get; set; }
     internal void RefuseGridItemProjection() =>
@@ -148,14 +172,12 @@ internal sealed partial class GameGraphicsAdapter
             float frontZ = depth.CenterZ + depth.HalfSpan;
             if (equipmentAdjustment is { } adjustment)
             {
-                // The viewer sees the near face, not the midpoint of the
-                // volume. Limit the depth behind that face only for equipment.
-                const float maxEquipmentHalfThickness = .01f;
                 pivot.Z = frontZ;
-                lift += adjustment;
+                lift = lift * EquipmentLiftScale + adjustment;
                 nearest = lift;
-                if (depth.HalfSpan * depthScale > maxEquipmentHalfThickness)
-                    depthScale = maxEquipmentHalfThickness / depth.HalfSpan;
+                // Preserve volume behind the aligned front without crossing the supporting shelf.
+                if (depth.HalfSpan > 0)
+                    depthScale = Math.Min(depthScale, Math.Max(0, lift) / (2 * depth.HalfSpan));
             }
             else
             {
@@ -173,10 +195,11 @@ internal sealed partial class GameGraphicsAdapter
         float liftFraction = lift / distance;
         float midpointFraction = lift / midpointDistance;
         float eyeX = Vector3.Dot(eye, tangent), eyeY = eye.Y;
-        // Put the raised pivot on the midpoint-to-slot ray. Both real eyes
-        // intersect that same lifted point, but the center view stays anchored.
-        float pivotX = Vector3.Dot(midpoint, tangent) * midpointFraction;
-        float pivotY = midpoint.Y * midpointFraction;
+        // Equipment stays fixed along the slot normal as the viewer moves.
+        // Other GUI objects retain their stock alignment in the center view.
+        bool equipment = equipmentAdjustment.HasValue && itemDepth.HasValue;
+        float pivotX = equipment ? 0 : Vector3.Dot(midpoint, tangent) * midpointFraction;
+        float pivotY = equipment ? 0 : midpoint.Y * midpointFraction;
         float pivotW = 1 - liftFraction;
         Matrix4x4 parallax = Matrix4x4.Identity;
         parallax.M31 = -eyeX * depthPerPixel / metersPerPixelX;
@@ -197,7 +220,7 @@ internal sealed partial class GameGraphicsAdapter
             // tangent plane. Align the anchor with the true support ray.
             var face = new Vector3(arc / metersPerPixelX, -hit.Y / metersPerPixelY, 0);
             var plane = new Vector3(parallax.M41 / pivotW, parallax.M42 / pivotW, 0);
-            if (equipmentAdjustment.HasValue && itemDepth.HasValue)
+            if (equipment)
             {
                 // Match the cylinder's local slope on the front plane too.
                 // Without this, wide items at an oblique angle only align at the slot center.
@@ -275,7 +298,12 @@ internal sealed partial class GameGraphicsAdapter
                 Stated.ScissorEnabled = stereoShelfClip.HasValue;
                 if (stereoShelfClip is { } clip) Stated.Scissor = clip;
             }
-            if (item) SetShelfItemProjection(renderer, shelfLeftProjection);
+            if (item)
+            {
+                if (stereoItemModelLocation >= 0)
+                    renderer.SetUniformMatrix(program, stereoItemModelLocation, shelfTurnedModel);
+                SetShelfItemProjection(renderer, shelfLeftProjection);
+            }
             if (!Record(stereoGridItems!.FboId)) return;
             if (item) SetShelfItemProjection(renderer, shelfRightProjection);
             if (Record(stereoShelfTarget) && item) stereoGridHasMesh = true;
@@ -284,7 +312,12 @@ internal sealed partial class GameGraphicsAdapter
         {
             Stated.ScissorEnabled = previousClipEnabled;
             Stated.Scissor = previousClip;
-            if (item) SetShelfItemProjection(renderer, shelfOriginalProjection);
+            if (item)
+            {
+                SetShelfItemProjection(renderer, shelfOriginalProjection);
+                if (stereoItemModelLocation >= 0)
+                    renderer.SetUniformMatrix(program, stereoItemModelLocation, shelfOriginalModel);
+            }
         }
 
         bool Record(int target)

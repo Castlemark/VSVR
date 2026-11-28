@@ -62,7 +62,7 @@ internal sealed partial class GameRenderSession
             MenuPanels.StartWorldFrame(client is { disposed: false } && renderEyes && worldGuiReady &&
                 composition?.Holding != true ? (client.api.Gui as GuiAPI)?.guimgr : null, delta,
                 DialogWorkspaceHarness.Enabled ? WorkspaceBakedArtworkEnabled || WorkspaceInventoryShelfScenario ||
-                    MapReliefHarness || CreativeShelfHarness || CharacterPreviewHarness
+                    MapReliefHarness || CreativeShelfHarness || CharacterPreviewHarness || CharacterEquipmentHarness
                     : services.RendererSettings.Settings.VrControlDepth);
             if (!renderEyes) return false;
             if (!ReferenceEquals(screen, ActiveScreen(manager)) ||
@@ -240,6 +240,7 @@ internal sealed partial class GameRenderSession
                                 WorkspaceScenario.DepthFixtureHover or WorkspaceScenario.DepthFixturePress,
                                 WorkspaceStockMotionScenario);
                         RecordInventoryShelf(dialogVisuals);
+                        RecordCharacterEquipment(dialogVisuals);
                         if (CreativeShelfHarness && workspaceStage == WorkspaceScenario.Inventory && inventoryShelfEvidence == null &&
                             workspaceInventory is { } inventory)
                             foreach (var section in inventory.Composers.Values)
@@ -264,11 +265,13 @@ internal sealed partial class GameRenderSession
                     else
                     {
                         var beforeDialog = CaptureCharacterEyeBeforePanel();
+                        var equipmentEye = CaptureEquipmentEyeReferences(eye, dialogVisuals);
                         if (!MenuPanels.TryComposeWorldEye(eye, dialogVisuals, dialogPanel))
                         {
                             if (dialogMirror != 0) openXrMirrorTexture = dialogMirror;
                             return false;
                         }
+                        VerifyEquipmentComposedEye(eye, equipmentEye);
                         if (MapReliefHarness) DialogWorkspaceMapTrace.RecordEye(eye, dialogVisuals.Panels);
                         if (beforeDialog != null) CaptureCharacterEyeAfterPanel(eye, beforeDialog);
                     }

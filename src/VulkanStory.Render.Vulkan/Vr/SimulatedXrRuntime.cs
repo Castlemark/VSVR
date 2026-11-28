@@ -25,13 +25,15 @@ internal sealed class SimulatedXrRuntime : XrRuntime
     internal override (Vector3 Position, Quaternion Heading) MenuAnchor => (Vector3.Zero, Quaternion.Identity);
     internal override OpenXrEyeView MenuEye(int eye) => eyes[eye];
 
-    internal void SetHeadYaw(float yaw)
+    internal void SetHeadYaw(float yaw) => SetHeadPose(default, yaw);
+
+    internal void SetHeadPose(Vector3 position, float yaw)
     {
         var heading = Quaternion.CreateFromAxisAngle(Vector3.UnitY, yaw);
         for (int eye = 0; eye < eyes.Length; eye++)
             eyes[eye] = eyes[eye] with
             {
-                Position = Vector3.Transform(new(eye == 0 ? -.032f : .032f, 0, 0), heading),
+                Position = position + Vector3.Transform(new(eye == 0 ? -.032f : .032f, 0, 0), heading),
                 Orientation = heading
             };
     }

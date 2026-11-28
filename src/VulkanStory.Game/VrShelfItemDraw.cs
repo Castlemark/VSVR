@@ -89,11 +89,29 @@ internal static class VrShelfItemDraw
         var pivot = Vector3.Transform(new Vector3((float)x, (float)y, (float)z), modelView);
         // By this call stock has already left-multiplied its GUI model matrix by the view.
         var itemModelView = MemoryMarshal.Read<Matrix4x4>(MemoryMarshal.AsBytes(model.Values.AsSpan()));
-        var depth = VrShelfItemBounds.ViewDepth(mesh, itemModelView);
-        bool projected = capture.BeginStereoItem(game.CurrentProjectionMatrix, pivot, depth);
+        bool equipment = capture.ProjectsEquipmentItems;
+        var depth = VrShelfItemBounds.ViewDepth(mesh, itemModelView, equipment);
+        Matrix4x4? turn = null;
+        if (equipment && depth is { } stockDepth && capture.SupportsEquipmentTurn)
+        {
+            var rotation = EquipmentTurn(pivot with { Z = stockDepth.CenterZ }, capture.ShelfCaptureSeconds);
+            if (VrShelfItemBounds.ViewDepth(mesh, itemModelView * rotation, equipment, cache: false) is { } rotatedDepth)
+            {
+                turn = rotation;
+                depth = rotatedDepth;
+            }
+        }
+        bool projected = capture.BeginStereoItem(game.CurrentProjectionMatrix, pivot, depth, turn, modelView);
         if (!projected) capture.RefuseGridItemProjection();
         try { render.RenderMultiTextureMesh(mesh, sampler, unit); }
         finally { if (projected) capture.EndStereoItem(); }
+    }
+
+    internal static Matrix4x4 EquipmentTurn(Vector3 center, double seconds)
+    {
+        const double turnSeconds = 60;
+        float angle = (float)(seconds % turnSeconds * (Math.Tau / turnSeconds));
+        return Matrix4x4.CreateRotationY(angle, center);
     }
 
     internal readonly struct DecorationScope : IDisposable

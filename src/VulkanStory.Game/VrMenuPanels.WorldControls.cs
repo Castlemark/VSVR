@@ -16,6 +16,7 @@ internal sealed partial class VrMenuPanels
     {
         if (worldControlDepthEnabled && workspace.GeometryFor(dialog) is { } geometry)
         {
+            using var fixture = EquipmentFixtureForHarness?.OverrideSlots(dialog);
             OptionsSettingsOwner.RenderHost(dialog);
             RenderShelfLayers(dialog, geometry, render);
             return;

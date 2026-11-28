@@ -143,23 +143,26 @@ public sealed class VrStereoShelfProjectionTests
     }
 
     [Fact]
-    public void ObliqueEquipmentFrontConvergesAcrossTheVisibleWidth()
+    public void EquipmentFrontStaysAnchoredAcrossItsWidthWhenTheViewerLeans()
     {
         var pivot = new Vector3(320, 240, -19600);
         var original = Matrix4x4.CreateOrthographicOffCenter(0, 800, 600, 0, .4f, 20001);
-        var left = new Vector3(.488f, .08f, .24f);
-        var right = new Vector3(.552f, .09f, .24f);
-        var midpoint = (left + right) * .5f;
+        var left = new Vector3(.488f, .08f, .26f);
+        var right = new Vector3(.552f, .09f, .26f);
         const float metersPerPixel = .001f, lift = .02f, adjustment = .045f, radius = .94f;
-        float frontDistance = lift + adjustment;
-        var expectedAnchor = midpoint * (frontDistance / midpoint.Z);
+        const float frontDistance = .095f;
+        var expectedAnchor = Vector3.UnitZ * frontDistance;
         var originalAnchor = Ndc(pivot, original);
         var depth = new VrShelfItemDepth(pivot.Z + 17, 15);
 
-        CheckEye(left);
-        CheckEye(right);
+        foreach (var motion in new[] { Vector3.Zero, new Vector3(-.25f, -.06f, .12f) })
+        {
+            var midpoint = (left + right) * .5f + motion;
+            CheckEye(left + motion, midpoint);
+            CheckEye(right + motion, midpoint);
+        }
 
-        void CheckEye(Vector3 eye)
+        void CheckEye(Vector3 eye, Vector3 midpoint)
         {
             Assert.True(GameGraphicsAdapter.TryShelfProjection(original, pivot, eye, midpoint, Vector3.UnitZ,
                 Vector3.UnitX, metersPerPixel, metersPerPixel, lift, out var matrix, depth, radius, adjustment));
@@ -175,6 +178,25 @@ public sealed class VrStereoShelfProjectionTests
                 Assert.InRange(Vector3.Distance(atFront, expected), 0, .0015f);
             }
         }
+    }
+
+    [Fact]
+    public void EquipmentQuarterTurnKeepsItsPivotAndUpdatesTheFrontFromIndexedGeometry()
+    {
+        var center = new Vector3(320, 240, -18559);
+        var turn = VrShelfItemDraw.EquipmentTurn(center, 15);
+        var mesh = new MeshData(false)
+        {
+            xyz = [-2, 0, -7, 6, 0, 7, 1, 3, 0],
+            Indices = [0, 1, 2],
+            VerticesCount = 3,
+            IndicesCount = 3,
+        };
+        var bounds = Assert.IsType<VrShelfItemBounds>(VrShelfItemBounds.FromMesh(mesh));
+        Assert.InRange(Vector3.Distance(Vector3.Transform(center, turn), center), 0, .003f);
+        Assert.InRange(Vector3.Distance(Vector3.Transform(center + Vector3.UnitX, turn), center - Vector3.UnitZ), 0, .003f);
+        Assert.True(bounds.TryViewDepth(Matrix4x4.CreateTranslation(center) * turn, out var rotated, cache: false));
+        Assert.InRange(rotated.CenterZ + rotated.HalfSpan - center.Z, 1.997f, 2.003f);
     }
 
     [Theory]
@@ -207,10 +229,11 @@ public sealed class VrStereoShelfProjectionTests
         const float metersPerPixel = .001f, lift = .02f;
         const float commonShelf = .026f, baseline = .064f;
 
-        CheckMesh(24, 28, commonShelf);
-        CheckMesh(-18, 5, -.008f);
+        CheckMesh(24, 28, commonShelf, .050f);
+        CheckMesh(24, 28, -.008f, .056f);
+        CheckMesh(-18, 5, -.008f, .010f);
 
-        void CheckMesh(float offset, float halfSpan, float support)
+        void CheckMesh(float offset, float halfSpan, float support, float expectedRelief)
         {
             // Local X becomes view Z after the stock GUI rotation, translation and scale.
             var modelView = Matrix4x4.CreateScale(halfSpan) * Matrix4x4.CreateRotationY(-MathF.PI / 2) *
@@ -231,8 +254,8 @@ public sealed class VrStereoShelfProjectionTests
             var inventory = Project(null);
             float frontEquipment = AbsoluteDepth(front, equipment);
             float rearEquipment = AbsoluteDepth(rear, equipment);
-            Assert.InRange(MathF.Abs(frontEquipment - (commonShelf + lift)), 0, .00003f);
-            Assert.InRange(MathF.Abs(frontEquipment - rearEquipment - Math.Min(halfSpan * .002f, .02f)), 0, .00003f);
+            Assert.InRange(MathF.Abs(frontEquipment - (commonShelf + .050f)), 0, .00003f);
+            Assert.InRange(MathF.Abs(frontEquipment - rearEquipment - expectedRelief), 0, .00003f);
             Assert.InRange(MathF.Abs(AbsoluteDepth(front, inventory) - AbsoluteDepth(rear, inventory) -
                 halfSpan * .002f), 0, .00003f);
             Assert.InRange(MathF.Abs(AbsoluteDepth(front, inventory) -

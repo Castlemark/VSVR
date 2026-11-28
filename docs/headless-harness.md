@@ -72,6 +72,28 @@ panel and requires that the tagged stack did not drop into the world. The
 final return is also verified on the integrated server. The result is recorded
 in `dialog-workspace-result.json`.
 
+Use `-CharacterEquipmentOnly` separately to check stock Character equipment
+without opening a chest or placing anything in the world. The focused run
+holds the equipment turn at its stock orientation so the two poses compare
+the same silhouettes. It
+temporarily supplies stock heavy leather gloves, a bronze plate helmet and
+a copper lamellar cuirass only during client GUI capture; it sends no
+inventory changes or settings writes. It requires a positive panel raise and
+at least 1.5 cm of item lift in the existing settings. Both centered and
+off-axis stereo pairs must have visible item pixels in each eye. The oracle
+matches rendered pixel neighborhoods and triangulates their depth. It checks
+front alignment across all three slots separately from the visible near-to-far
+depth of the cuirass and gloves, which must each exceed 5 mm and their
+measurement uncertainty. The absolute lift comparison is inconclusive if the error measured by imposing known
+subpixel shifts on the same captured silhouettes is too large to resolve the
+requested lift. A forced mono comparison must recover the shelf surface, and
+a deliberately shifted item must fail the same cross-slot depth comparison.
+Actual composed eye pixels must match the correct slot contribution rather
+than an omitted item or, in the right eye, a reused left capture. The JSON
+report records both checks by item and pose. The game can still autosave or
+save the designated disposable world during normal shutdown; the scenario
+does not disable world persistence or write equipment to that save.
+
 ## Capture options
 
 | Parameter | Default | Meaning |

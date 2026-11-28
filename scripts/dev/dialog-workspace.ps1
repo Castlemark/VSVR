@@ -12,6 +12,7 @@ Pass -MapReliefOnly to check stock zoom, stereo alignment, and world-anchored re
 Add -HighResolutionMapMesh to check the experimental 192 x 192 mesh without changing saved settings.
 Pass -CreativeShelfOnly to check the stock clipped Creative Inventory shelf.
 Pass -CharacterPreviewOnly to check the stock Character preview in stereo.
+Pass -CharacterEquipmentOnly to check per-slot rendered depth on stock Character armor.
 #>
 [CmdletBinding()]
 param(
@@ -25,12 +26,15 @@ param(
     [switch]$MapReliefOnly,
     [switch]$HighResolutionMapMesh,
     [switch]$CreativeShelfOnly,
-    [switch]$CharacterPreviewOnly
+    [switch]$CharacterPreviewOnly,
+    [switch]$CharacterEquipmentOnly
 )
 $ErrorActionPreference = 'Stop'
 if ($HighResolutionMapMesh -and -not $MapReliefOnly) { throw 'Use -HighResolutionMapMesh with -MapReliefOnly.' }
-if ($CharacterPreviewOnly -and ($CreativeShelfOnly -or $InventoryShelf -or $ControlDepthOnly -or $PauseSlider -or $MapReliefOnly)) {
-    throw 'Run -CharacterPreviewOnly separately from the other focused routes.'
+if (($CharacterPreviewOnly -or $CharacterEquipmentOnly) -and
+    ($CreativeShelfOnly -or $InventoryShelf -or $ControlDepthOnly -or $PauseSlider -or $MapReliefOnly -or
+        ($CharacterPreviewOnly -and $CharacterEquipmentOnly))) {
+    throw 'Run the Character preview and equipment checks separately from each other and the other focused routes.'
 }
 if ($InventoryShelf -and ($ControlDepthOnly -or $PauseSlider)) {
     throw 'Run -InventoryShelf separately from -ControlDepthOnly and -PauseSlider.'
@@ -81,11 +85,11 @@ foreach ($assembly in @($hook, $integration)) {
         -not [Text.Encoding]::Unicode.GetString($bytes, 1, $bytes.Length - 1).Contains($mode)) {
         throw "Stage a candidate with Dialog Workspace harness support: $assembly"
     }
-    if ($InventoryShelf -and $assembly -eq $integration) {
-        $marker = 'VULKANSTORY_INVENTORY_SHELF_HARNESS'
+    if (($InventoryShelf -or $CharacterEquipmentOnly) -and $assembly -eq $integration) {
+        $marker = if ($CharacterEquipmentOnly) { 'VULKANSTORY_CHARACTER_EQUIPMENT_HARNESS' } else { 'VULKANSTORY_INVENTORY_SHELF_HARNESS' }
         if (-not [Text.Encoding]::Unicode.GetString($bytes).Contains($marker) -and
             -not [Text.Encoding]::Unicode.GetString($bytes, 1, $bytes.Length - 1).Contains($marker)) {
-            throw "Stage a candidate with Inventory Shelf harness support: $integration"
+            throw "Stage a candidate with $marker support: $integration"
         }
     }
 }
@@ -144,6 +148,7 @@ try {
     }
     if ($CreativeShelfOnly) { $info.EnvironmentVariables['VULKANSTORY_CREATIVE_SHELF_HARNESS'] = '1' }
     if ($CharacterPreviewOnly) { $info.EnvironmentVariables['VULKANSTORY_CHARACTER_PREVIEW_HARNESS'] = '1' }
+    if ($CharacterEquipmentOnly) { $info.EnvironmentVariables['VULKANSTORY_CHARACTER_EQUIPMENT_HARNESS'] = '1' }
     if ($ControlDepthOnly) { $info.EnvironmentVariables['VULKANSTORY_DIALOG_CONTROL_DEPTH_ONLY'] = '1' }
     if ($InventoryShelf) { $info.EnvironmentVariables['VULKANSTORY_INVENTORY_SHELF_HARNESS'] = '1' }
     $info.EnvironmentVariables['VULKANSTORY_HEADLESS'] = '1'
@@ -183,6 +188,41 @@ try {
                 $check[0].detail.shelf.disparity -le 0 -or
                 ($stage -eq 'Return' -and -not $check[0].detail.serverReturnVerified)) {
                 throw "Inventory Shelf evidence missing for $stage; see $receipt."
+            }
+        }
+    }
+    if ($CharacterEquipmentOnly) {
+        $check = @($result.checks | Where-Object { $_.scenario -eq 'Character' -and $_.status -eq 'pass' })
+        if ($check.Count -ne 1 -or $check[0].detail.kind -ne 'equipment-stereo') {
+            throw "Rendered Character Equipment evidence missing; see $receipt."
+        }
+        $detail = $check[0].detail
+        $fixture = [ordered]@{
+            armorSlotsHead = 'armor-head-plate-tinbronze'
+            armorSlotsBody = 'armor-body-lamellar-copper'
+            rightSlots = 'clothes-hand-heavy-leather-gloves'
+        }
+        if ($detail.centered.frameId -le 0 -or $detail.oblique.frameId -le $detail.centered.frameId -or
+            $detail.obliqueOffset -lt 0.20 -or $detail.obliqueYaw -lt 0.20) {
+            throw "Distinct Character Equipment poses missing; see $receipt."
+        }
+        foreach ($poseName in @('centered', 'oblique')) {
+            $pose = $detail.$poseName
+            if ($pose.pose -ne $poseName -or @($pose.source.slots).Count -ne $fixture.Count -or
+                -not $pose.source.precisionSufficient -or -not $pose.source.monoControlRejected -or
+                -not $pose.source.unequalControlRejected -or @($pose.composedEyes).Count -ne 2) {
+                throw "Character Equipment source/eyes missing at $poseName; see $receipt."
+            }
+            foreach ($slot in $fixture.Keys) {
+                $source = @($pose.source.slots | Where-Object { $_.Slot -eq $slot -and $_.Item -eq $fixture[$slot] })
+                if ($source.Count -ne 1) { throw "Character Equipment source missing for $poseName/$slot; see $receipt." }
+                foreach ($eye in @(0, 1)) {
+                    $composed = @($pose.composedEyes[$eye].slots | Where-Object { $_.Slot -eq $slot -and $_.Item -eq $fixture[$slot] })
+                    if ($pose.composedEyes[$eye].eye -ne $eye -or $composed.Count -ne 1 -or -not $composed[0].omitted.Pass -or
+                        ($eye -eq 1 -and -not $composed[0].duplicate.Pass)) {
+                        throw "Composed Character Equipment missing for $poseName/$slot eye $eye; see $receipt."
+                    }
+                }
             }
         }
     }

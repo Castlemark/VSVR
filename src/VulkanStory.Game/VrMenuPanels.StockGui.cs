@@ -299,7 +299,7 @@ internal sealed partial class VrMenuPanels
             relief.Prepared = false;
             relief.Shelves.Clear();
         }
-        graphics.BeginShelfLayers(workspace.Extent);
+        graphics.BeginShelfLayers(workspace.Extent, freezeEquipmentTurn: EquipmentFixtureForHarness != null);
         graphics.BeginStockControlLayers(workspace.Extent);
     }
 

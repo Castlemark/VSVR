@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using Vintagestory.API.Client;
 using VulkanStory.Contracts;
 
@@ -7,11 +8,13 @@ internal sealed partial class GameGraphicsAdapter
 {
     private readonly List<FrameBufferRef> shelfLayers = [];
     private int shelfLayerCount;
+    internal double ShelfCaptureSeconds { get; private set; }
 
-    internal void BeginShelfLayers((int Width, int Height) extent)
+    internal void BeginShelfLayers((int Width, int Height) extent, bool freezeEquipmentTurn)
     {
         shelfLayerCount = 0;
         stereoShelfCount = 0;
+        ShelfCaptureSeconds = freezeEquipmentTurn ? 0 : (double)Stopwatch.GetTimestamp() / Stopwatch.Frequency;
         if (shelfLayers.Count > 0 && (shelfLayers[0].Width, shelfLayers[0].Height) != extent)
             ReleaseShelfLayers();
     }
