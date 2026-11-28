@@ -13,19 +13,24 @@ internal sealed partial class VrMenuPanels
     private void SampleMenuPointer(GameInputBridge.MenuTarget target, VrMenuPanelGeometry panel, XrRuntime xr, float delta = 0)
     {
         var sample = xr.SampleMenuPointer();
-        menuRay = input.UpdateMenuPointer(target, sample.Aim is { } pose ? (pose.Position, pose.Orientation) : null,
+        menuRay = UpdateMenuPointer(target, sample.Aim is { } pose ? (pose.Position, pose.Orientation) : null,
             panel, sample.Trigger, sample.Bumper, sample.Scroll, delta);
     }
 
     private int BuildMenuPointerSurfaces(Span<VulkanDevice.MenuSurface> surfaces, VrMenuPanelGeometry geometry,
-        Vector3 localHead)
+        Vector3 localHead, RaisedControl? control)
     {
         if (menuRay is not { } ray) return 0;
         int count = 0;
         if (menuPointerMesh == 0) UploadMenuPointerMeshes();
         var forward = ray.Direction;
         var up = MathF.Abs(forward.Y) < .98f ? Vector3.UnitY : Vector3.UnitX;
-        float length = ray.Hit is { } hit ? Vector3.Distance(hit, ray.Origin) : 2.5f;
+        var raised = control is { } candidate && ReferenceEquals(ray.Dialog, candidate.Dialog) &&
+            (!candidate.Pose.PreserveForeground || ray.PanelUv is not { } uv ||
+             ReferenceEquals(VrControlCapture.TopAt(candidate.Owner, MenuGuiPointer.RasterPoint(uv, geometry.Extent)), candidate.Widget))
+            ? HitRaised(candidate, geometry, ray.Origin, forward) : null;
+        var endpoint = raised?.Position ?? ray.FlatHit;
+        float length = endpoint is { } hit ? Vector3.Distance(hit, ray.Origin) : 2.5f;
         if (length > 0)
         {
             // Scaling only the axis spreads the opacity fade over the entire hit distance.
@@ -33,12 +38,12 @@ internal sealed partial class VrMenuPanels
                 Matrix4x4.CreateWorld(ray.Origin, -forward, up);
             surfaces[count++] = new(menuPointerMesh, menuPointerTexture, model, BlendVertexAlpha: true);
         }
-        if (ray.Hit is { } marker)
+        if (endpoint is { } marker)
         {
-            var normal = ray.Dialog is { } dialog && workspace.GeometryFor(dialog) is { } animated
+            var normal = raised?.Normal ?? (ray.Dialog is { } dialog && workspace.GeometryFor(dialog) is { } animated
                 ? Vector3.TransformNormal(animated.InwardNormal(Vector3.Transform(marker, animated.TransformFrom(geometry))),
                     geometry.TransformFrom(animated))
-                : geometry.InwardNormal(marker);
+                : geometry.InwardNormal(marker));
             var toHead = localHead - marker;
             float distance = toHead.Length();
             if (distance <= .001f) return count;

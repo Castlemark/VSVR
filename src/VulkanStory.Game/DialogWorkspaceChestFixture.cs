@@ -20,11 +20,12 @@ internal sealed class DialogWorkspaceChestFixture
 
     internal DialogWorkspaceChestFixture(ClientMain world) => playerId = world.player.Entity.EntityId;
 
-    internal void PrepareInventory() => OnServer((_, player) =>
+    internal void PrepareInventory(bool creative = false) => OnServer((_, player) =>
     {
-        if (player!.WorldData.CurrentGameMode is EnumGameMode.Survival or EnumGameMode.Guest) return;
+        if (creative ? player!.WorldData.CurrentGameMode == EnumGameMode.Creative :
+            player!.WorldData.CurrentGameMode is EnumGameMode.Survival or EnumGameMode.Guest) return;
         originalMode = player.WorldData.CurrentGameMode;
-        SetMode(player, EnumGameMode.Survival);
+        SetMode(player, creative ? EnumGameMode.Creative : EnumGameMode.Survival);
     });
 
     private static void SetMode(IPlayer player, EnumGameMode mode)

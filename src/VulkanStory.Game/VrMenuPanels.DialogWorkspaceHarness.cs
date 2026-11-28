@@ -196,6 +196,14 @@ internal sealed partial class VrMenuPanels
     private GameInputBridge.MenuRay Sample(GuiManager manager, VrMenuPanelGeometry panel, Vector2 pixel, float trigger, float scroll) =>
         UpdateSample(manager, panel, PixelAim(panel, pixel), trigger, scroll);
 
+    private static Vector3 RaisedPointForHarness(RaisedControl raised, Vector2 pixel)
+    {
+        var panel = raised.Geometry;
+        var point = raised.Face.Support.ControlPoint(pixel.X / panel.Extent.Width, pixel.Y / panel.Extent.Height,
+            raised.Pose.Depth, raised.Shelf);
+        return Vector3.Transform(point, raised.Face.Model(panel.PanelTransform));
+    }
+
     private static (Vector3 Position, Quaternion Orientation) PixelAim(VrMenuPanelGeometry panel, Vector2 pixel)
     {
         Vector3 surface = Vector3.Transform(
@@ -211,7 +219,7 @@ internal sealed partial class VrMenuPanels
     {
         var target = new GameInputBridge.MenuTarget(workspace, null, World: new(manager, workspace));
         input.ObserveMenuXrFocus(true);
-        return input.UpdateMenuPointer(target, pose, workspace.ViewGeometry ?? panel, trigger, false, scroll, 1f / 90)
+        return UpdateMenuPointer(target, pose, workspace.ViewGeometry ?? panel, trigger, false, scroll, 1f / 90)
             ?? throw new InvalidOperationException("Simulated Dialog Workspace ray was not accepted.");
     }
 }

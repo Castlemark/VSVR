@@ -23,6 +23,35 @@ internal sealed partial class GameGraphicsAdapter
     private FrameBufferRef? separatedControl, controlForeground;
     private bool capturingControl;
     private int controlParentFramebuffer, controlDepthAttachment;
+    private readonly List<FrameBufferRef> stockControlLayers = [];
+    private int stockControlLayerCount;
+
+    internal int NativeStockControlFramebuffer => NativeDefaultTarget;
+
+    internal void BeginStockControlLayers((int Width, int Height) extent)
+    {
+        stockControlLayerCount = 0;
+        if (stockControlLayers.Count > 0 && (stockControlLayers[0].Width, stockControlLayers[0].Height) != extent)
+            ReleaseStockControlLayers();
+    }
+
+    internal bool CanSplitStockControlLayer => stockControlLayerCount == 0;
+
+    internal int BindStockControlLayer((int Width, int Height) extent, int parent)
+    {
+        if (stockControlLayerCount == stockControlLayers.Count)
+            stockControlLayers.Add(CreateOwnedTarget(extent.Width, extent.Height, withDepth: false));
+        var target = stockControlLayers[stockControlLayerCount++];
+        BindShelfLayer(target, parent);
+        return target.ColorTextureIds[0];
+    }
+
+    internal void ReleaseStockControlLayers()
+    {
+        foreach (var target in stockControlLayers)
+            DisposeFramebufferCore(RequireLifecycleDevice(), target, disposeTextures: true);
+        stockControlLayers.Clear();
+    }
 
     internal bool CanBeginControlCapture((int Width, int Height) extent, bool world = false, bool allowScissor = false)
     {
@@ -36,9 +65,9 @@ internal sealed partial class GameGraphicsAdapter
             UiComposeProgram() > 0 && RequireDevice().NativeFramebufferDepthTexture(NativeDefaultTarget) != 0;
     }
 
-    internal bool TryBeginControlCapture((int Width, int Height) extent, bool world = false)
+    internal bool TryBeginControlCapture((int Width, int Height) extent, bool world = false, bool allowScissor = false)
     {
-        if (!CanBeginControlCapture(extent, world)) return false;
+        if (!CanBeginControlCapture(extent, world, allowScissor)) return false;
         int parent = Stated.UiImageFramebuffer;
         var renderer = RequireDevice();
         int depth = renderer.NativeFramebufferDepthTexture(NativeDefaultTarget);
@@ -90,19 +119,6 @@ internal sealed partial class GameGraphicsAdapter
             DisposeFramebufferCore(RequireLifecycleDevice(), controlForeground, disposeTextures: true);
         separatedControl = controlForeground = null;
         controlDepthAttachment = 0;
-    }
-
-    internal void FlattenWorldControlCapture(int index, (int Width, int Height) extent)
-    {
-        int previous = Stated.UiImageFramebuffer;
-        SelectWorldDialogFramebuffer(worldDialogTargets[index].FboId);
-        try
-        {
-            var (control, foreground) = ControlImages;
-            ComposeUiImage(control, extent.Width, extent.Height);
-            ComposeUiImage(foreground, extent.Width, extent.Height);
-        }
-        finally { SelectWorldDialogFramebuffer(previous); }
     }
 
     internal void BeginWorldDialogCapture(int index, (int Width, int Height) extent)

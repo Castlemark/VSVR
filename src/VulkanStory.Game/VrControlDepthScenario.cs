@@ -76,16 +76,18 @@ internal sealed partial class VrMenuPanels
         if (controlScenarioStage == 1) scenarioButton.Enabled = false;
         if (controlScenarioStage == 2) scenarioButton.Enabled = true;
         Vector2 pixel = controlScenarioStage == 4 ? scenarioPixel with { X = (float)(bounds.renderX + bounds.OuterWidth + 8) } : scenarioPixel;
+        if (controlScenarioStage is 7 or 8)
+            pixel.Y = (float)(bounds.renderY + bounds.OuterHeight + 1);
         if (Xr is SimulatedXrRuntime simulated)
         {
             var center = panel.SurfacePoint(scenarioPixel.X / panel.Extent.Width, .5f) + panel.Offset;
             simulated.SetHeadYaw(MathF.Atan2(-center.X, -center.Z));
         }
         input.ObserveMenuXrFocus(true);
-        menuRay = input.UpdateMenuPointer(target, controlScenarioStage == 5 ? null : PixelAim(panel, pixel),
+        menuRay = UpdateMenuPointer(target, controlScenarioStage == 5 ? null : PixelAim(panel, pixel),
             panel, controlScenarioStage is 3 or 4 or 5 or 7 ? 1f : 0f);
         if (controlScenarioStage == 0) scenarioMarker = menuRay?.Hit;
-        if (controlScenarioStage is 1 or 2 or 3 or 6 or 7 &&
+        if (controlScenarioStage == 1 &&
             (scenarioMarker == null || menuRay?.Hit is not { } marker || Vector3.Distance(marker, scenarioMarker.Value) > .0001f))
             throw new InvalidOperationException("The Menu Pointer moved at the same stock raster target.");
         if (controlScenarioStage == 8 && (stockActions != 1 || new GameGuiBindings().CurrentScreen?.GetType().Name != "GuiScreenSettings"))
@@ -119,11 +121,36 @@ internal sealed partial class VrMenuPanels
         if (!HeadlessHarnessOptions.WriteFrame(path, image.Width, image.Height, image.Bytes!, bgra: false))
             throw new InvalidOperationException("Could not write " + path);
 
-        // Measure the actual projected layer's silhouette against the same stock
-        // draw on the panel mesh. Render to scratch; do not touch the submitted eyes.
-        scenarioEyeShift[eye] = separated
-            ? AlphaCenter(visuals.Panels[1]) - AlphaCenter(visuals.Panels[1] with { Mesh = visuals.Panels[0].Mesh })
+        var artwork = separated ? visuals.Panels[frontEndControlPose.PreserveForeground ? 1 : 2] : default;
+        // Walls stay attached to the panel, so only the face measures hover and press travel.
+        var face = separated ? artwork with
+        {
+            Mesh = GetMesh(ref controlScenarioFaceMesh, frontEndGeometry.ForControl(frontEndControlPose.Pivot),
+                controlDepth),
+            WallSupport = null
+        } : default;
+        byte[]? facePixels = separated ? ReadControl(face) : null;
+        scenarioEyeShift[eye] = facePixels != null
+            ? AlphaCenter(facePixels, image.Width) -
+                AlphaCenter(ReadControl(face with { Mesh = visuals.Panels[0].Mesh, Model = visuals.Panels[0].Model }),
+                    image.Width)
             : 0;
+        if (controlScenarioStage == 2)
+        {
+            // A face scaled up toward the viewer can hide its own walls from both eyes.
+            var wallProbe = frontEndControlPose with { HoverGrowth = 0, Yaw = .25f };
+            var model = wallProbe.Transform(frontEndGeometry) * frontEndGeometry.PanelTransform;
+            var walled = ReadControl(artwork with { Model = model });
+            var unwalled = ReadControl(face with { Model = model });
+            int wallPixels = 0;
+            for (int i = 3; i < walled.Length; i += 4)
+                if (walled[i] > 127 && unwalled[i] == 0) wallPixels++;
+            if (wallPixels < 10)
+                throw new InvalidOperationException($"Eye {eye}: expected visible control walls, got {wallPixels} pixels.");
+            VerifyRaisedPointer(visuals.Pointer);
+            VerifyShadow(artwork);
+            VerifyControlOverlapsFlatNeighbor(visuals.Panels);
+        }
         if (eye == 0) return;
         double disparity = scenarioEyeShift[0] - scenarioEyeShift[1];
         if (expected == VrControlDepth.Hover)
@@ -146,25 +173,121 @@ internal sealed partial class VrMenuPanels
         controlScenarioStage++;
         return;
 
-        double AlphaCenter(VulkanDevice.MenuSurface surface)
+        void VerifyRaisedPointer(ReadOnlySpan<VulkanDevice.MenuSurface> pointer)
+        {
+            if (pointer.Length != 2 || pointer[0].Model is not { } beam || pointer[1].Model is not { } marker ||
+                menuRay?.FlatHit is not { } flat)
+                throw new InvalidOperationException("The hovered control must show both the ray and its marker.");
+            var tip = Vector3.Transform(Vector3.UnitZ, beam);
+            float raisedDistance = Vector3.Distance(tip, flat);
+            if (raisedDistance < .025f || Vector3.Distance(marker.Translation, tip) > .012f)
+                throw new InvalidOperationException($"Eye {eye}: the pointer did not land on the visibly lifted button.");
+            var clip = Vector4.Transform(new Vector4(marker.Translation, 1),
+                VulkanDevice.MenuViewProjection(Xr.MenuEye(eye), frontEndGeometry.Anchor));
+            int x = (int)((clip.X / clip.W + 1) * .5f * image.Width);
+            int y = (int)((clip.Y / clip.W + 1) * .5f * image.Height);
+            var core = VulkanDevice.OpenXrMarkerCore;
+            for (int dy = -2; dy <= 2; dy++)
+            for (int dx = -2; dx <= 2; dx++)
+            {
+                if (x + dx < 0 || x + dx >= image.Width || y + dy < 0 || y + dy >= image.Height) continue;
+                int i = ((y + dy) * image.Width + x + dx) * 4;
+                if (image.Bytes![i] == core.R && image.Bytes[i + 1] == core.G && image.Bytes[i + 2] == core.B) return;
+            }
+            throw new InvalidOperationException($"Eye {eye}: the marker was not visible at the projected ray tip.");
+        }
+
+        void VerifyControlOverlapsFlatNeighbor(ReadOnlySpan<VulkanDevice.MenuSurface> layers)
+        {
+            int raisedIndex = layers[1].Shadow != null ? 1 : 2;
+            var raised = layers[raisedIndex];
+            // An opaque flat neighbor covers the raised button's projected area.
+            var neighbor = layers[3 - raisedIndex] with { Texture = raised.Texture, Opaque = true };
+            var pair = raisedIndex == 1 ? new[] { raised, neighbor } : new[] { neighbor, raised };
+            Device.SelectOpenXrCompositionScratch(eye);
+            try
+            {
+                var button = Read([raised]);
+                var flat = Read([neighbor]);
+                var overlap = Read(pair);
+                int coveredPixels = 0;
+                for (int i = 0; i < button.Length; i += 4)
+                {
+                    if (button[i + 3] != 255 || button[i] == flat[i] && button[i + 1] == flat[i + 1] &&
+                        button[i + 2] == flat[i + 2]) continue;
+                    coveredPixels++;
+                    if (button[i] != overlap[i] || button[i + 1] != overlap[i + 1] || button[i + 2] != overlap[i + 2])
+                        throw new InvalidOperationException($"Eye {eye}: the flat neighbor covers raised button artwork.");
+                }
+                if (coveredPixels < 8) throw new InvalidOperationException($"Eye {eye}: invalid overlap fixture.");
+            }
+            finally { Device.SelectOpenXrCompositionScratch(null); }
+
+            byte[] Read(VulkanDevice.MenuSurface[] surfaces)
+            {
+                Device.DrawMenuProjection(eye, surfaces, Vector4.Zero, frontEndGeometry.Anchor);
+                return Device.ReadTextureForParity(Device.DefaultColorTextureId)?.Bytes
+                    ?? throw new InvalidOperationException("Could not read the control overlap probe.");
+            }
+        }
+
+        void VerifyShadow(VulkanDevice.MenuSurface surface)
+        {
+            if (surface.Shadow == null) throw new InvalidOperationException("The hovered control has no shadow.");
+            Device.SelectOpenXrCompositionScratch(eye);
+            try
+            {
+                var unshadowed = ReadControl(drawShadows: false);
+                var shadowed = ReadControl(drawShadows: true);
+                int darkened = 0, feathered = 0, unchangedInk = 0;
+                for (int i = 0; i < unshadowed.Length; i += 4)
+                {
+                    if (unshadowed[i] == 255 && unshadowed[i + 1] == 255 && unshadowed[i + 2] == 255)
+                    {
+                        int darkness = 255 - shadowed[i];
+                        if (darkness >= 20) darkened++;
+                        else if (darkness >= 2) feathered++;
+                    }
+                    else if (unshadowed[i] == shadowed[i] && unshadowed[i + 1] == shadowed[i + 1] &&
+                        unshadowed[i + 2] == shadowed[i + 2])
+                        unchangedInk++;
+                }
+                if (darkened < 8 || feathered < 8 || unchangedInk < 8)
+                    throw new InvalidOperationException($"Eye {eye}: expected a soft shadow behind the control; " +
+                        $"darkened={darkened}, feathered={feathered}, unchangedInk={unchangedInk}.");
+            }
+            finally { Device.SelectOpenXrCompositionScratch(null); }
+
+            byte[] ReadControl(bool drawShadows)
+            {
+                Device.DrawMenuProjection(eye, [surface], Vector4.One, frontEndGeometry.Anchor, drawShadows);
+                return Device.ReadTextureForParity(Device.DefaultColorTextureId)?.Bytes
+                    ?? throw new InvalidOperationException("Could not read the shadow probe.");
+            }
+        }
+
+        byte[] ReadControl(VulkanDevice.MenuSurface surface)
         {
             Device.SelectOpenXrCompositionScratch(eye);
             try
             {
                 Device.DrawMenuProjection(eye, [surface], Vector4.Zero, frontEndGeometry.Anchor);
-                var capture = Device.ReadTextureForParity(Device.DefaultColorTextureId)
+                return Device.ReadTextureForParity(Device.DefaultColorTextureId)?.Bytes
                     ?? throw new InvalidOperationException("Could not read the projected control.");
-                var bytes = capture.Bytes!;
-                long xSum = 0, alphaSum = 0;
-                for (int i = 3, pixel = 0; i < bytes.Length; i += 4, pixel++)
-                {
-                    alphaSum += bytes[i];
-                    xSum += (long)bytes[i] * (pixel % capture.Width);
-                }
-                if (alphaSum == 0) throw new InvalidOperationException("The stock button draw was empty.");
-                return (double)xSum / alphaSum / capture.Width;
             }
             finally { Device.SelectOpenXrCompositionScratch(null); }
+        }
+
+        static double AlphaCenter(byte[] bytes, int width)
+        {
+            long xSum = 0, alphaSum = 0;
+            for (int i = 3, pixel = 0; i < bytes.Length; i += 4, pixel++)
+            {
+                alphaSum += bytes[i];
+                xSum += (long)bytes[i] * (pixel % width);
+            }
+            if (alphaSum == 0) throw new InvalidOperationException("The stock button draw was empty.");
+            return (double)xSum / alphaSum / width;
         }
     }
 }

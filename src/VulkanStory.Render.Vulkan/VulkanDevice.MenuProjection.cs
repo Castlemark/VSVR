@@ -10,9 +10,26 @@ namespace VulkanStory.Render.Vulkan;
 
 public sealed unsafe partial class VulkanDevice
 {
+    internal const float MapEdgeFade = .005f;
+    internal readonly record struct MenuShadow(int Mesh, Matrix4x4? Model, Vector4 Bounds, float Opacity, float Aspect,
+        bool OutsideOnly = false, int ReceiverTexture = 0);
+    internal readonly record struct MenuHeightField(Vector4 Bounds, float Height, bool Curved, int Texture,
+        Vector4? ProbeTextureBounds = null, Vector4 ProbeGridShift = default, int ProbeGridSegments = 0);
+    // ArtworkOpacityCorrection is normalized, with vertex alpha as its mask on premultiplied surfaces.
     internal readonly record struct MenuSurface(int Mesh, int Texture, Matrix4x4? Model = null, bool Opaque = false,
-        bool BlendVertexAlpha = false, bool Premultiplied = false, bool PanelDepth = false);
-    private int menuProjectionProgram;
+        bool BlendVertexAlpha = false, bool Premultiplied = false, bool PanelDepth = false, MenuShadow? Shadow = null,
+        MenuShadow[]? SurfaceShadows = null, MenuHeightField? HeightField = null, int RightEyeTexture = 0,
+        float ArtworkOpacityCorrection = 0, bool WritePanelDepth = true, Matrix4x4? WallSupport = null,
+        Vector4? StraightAlphaTint = null)
+    {
+        internal int TextureForEye(int eye) => eye == 1 && RightEyeTexture != 0 ? RightEyeTexture : Texture;
+    }
+    private static readonly SamplerState mapHeightLinearSampling = SamplerState.Default with
+    {
+        AddressU = SamplerAddressMode.ClampToEdge, AddressV = SamplerAddressMode.ClampToEdge,
+        MinFilter = Filter.Linear, MagFilter = Filter.Linear,
+    };
+    private int menuProjectionProgram, mapDepthProbeProgram;
 
     internal static Matrix4x4 MenuViewProjection(OpenXrEyeView view, (Vector3 Position, Quaternion Heading) anchor)
     {
@@ -33,7 +50,8 @@ public sealed unsafe partial class VulkanDevice
     }
 
     internal void DrawMenuProjection(int eye, ReadOnlySpan<MenuSurface> surfaces, Vector4? clear,
-        (Vector3 Position, Quaternion Heading)? anchor = null)
+        (Vector3 Position, Quaternion Heading)? anchor = null, bool drawShadows = false, bool mapDepthProbe = false,
+        bool timeMapDraw = false)
     {
         var (width, height) = OpenXr!.EyeExtent(eye);
         const int target = PassDeclaration.DefaultFramebuffer;
@@ -45,15 +63,33 @@ public sealed unsafe partial class VulkanDevice
         if (surfaces.IsEmpty) return;
         var xr = OpenXr!;
         Matrix4x4 matrix = MenuViewProjection(xr.MenuEye(eye), anchor ?? xr.MenuAnchor);
-        if (menuProjectionProgram == 0) menuProjectionProgram = LinkMenuProjection();
-        int program = menuProjectionProgram;
+        ref int cachedProgram = ref (mapDepthProbe ? ref mapDepthProbeProgram : ref menuProjectionProgram);
+        int program = cachedProgram == 0 ? cachedProgram = LinkMenuProjection(mapDepthProbe) : cachedProgram;
         var formats = NativeTargetFormats(target, 1) ?? throw new XrCompositionException("Menu targets unavailable");
         int[] reads = new int[surfaces.Length];
-        for (int i = 0; i < surfaces.Length; i++) reads[i] = surfaces[i].Texture;
+        for (int i = 0; i < surfaces.Length; i++) reads[i] = surfaces[i].TextureForEye(eye);
+        foreach (var surface in surfaces)
+            if (surface.HeightField is { Texture: > 0 } field && !reads.Contains(field.Texture))
+                reads = [.. reads, field.Texture];
+        if (drawShadows)
+            foreach (var surface in surfaces)
+                if (surface.Shadow is { ReceiverTexture: > 0 } shadow && !reads.Contains(shadow.ReceiverTexture))
+                    reads = [.. reads, shadow.ReceiverTexture];
         int opaqueLocation = GetUniformLocation(program, "opaqueTexture");
         int vertexAlphaLocation = GetUniformLocation(program, "blendVertexAlpha");
         int premultipliedLocation = GetUniformLocation(program, "premultiplied");
+        int artworkOpacityLocation = GetUniformLocation(program, "artworkOpacityCorrection");
+        int iconTint = GetUniformLocation(program, "iconTint");
         int projectionLocation = GetUniformLocation(program, "viewProjection");
+        int wallProjection = GetUniformLocation(program, "supportProjection");
+        int wallEnabled = GetUniformLocation(program, "anchorWalls");
+        int shadowBounds = GetUniformLocation(program, "shadowBounds");
+        int shadowStyle = GetUniformLocation(program, "shadowStyle");
+        int heightBounds = GetUniformLocation(program, "heightBounds");
+        int heightStyle = GetUniformLocation(program, "heightStyle");
+        int probeTextureBounds = GetUniformLocation(program, "probeTextureBounds");
+        int probeGridShift = GetUniformLocation(program, "probeGridShift");
+        int probeGridSegments = GetUniformLocation(program, "probeGridSegments");
         try
         {
             if (!BeginNativePass(new NativePassDescription
@@ -62,12 +98,17 @@ public sealed unsafe partial class VulkanDevice
                     Reads = reads, ViewportWidth = width, ViewportHeight = height,
                 }))
                 throw new XrCompositionException("Menu pass: " + NativeDrawRefusal);
-            Span<NativeTexture> texture = stackalloc NativeTexture[1];
+            Span<NativeTexture> texture = stackalloc NativeTexture[2];
             foreach (var surface in surfaces)
             {
+                int image = surface.TextureForEye(eye);
                 SetUniform(program, opaqueLocation, surface.Opaque ? 1f : 0f);
                 SetUniform(program, vertexAlphaLocation, surface.BlendVertexAlpha ? 1f : 0f);
                 SetUniform(program, premultipliedLocation, surface.Premultiplied ? 1f : 0f);
+                SetUniform(program, artworkOpacityLocation, surface.ArtworkOpacityCorrection);
+                var tint = surface.StraightAlphaTint ?? new Vector4(0, 0, 0, -1);
+                SetUniform(program, iconTint, tint.X, tint.Y, tint.Z, tint.W);
+                SetUniform(program, shadowStyle, 0f, 0f, 0f);
                 Matrix4x4 transform = surface.Model is { } model ? model * matrix : matrix;
                 SetUniformMatrix(program, projectionLocation,
                     MemoryMarshal.Cast<Matrix4x4, float>(MemoryMarshal.CreateReadOnlySpan(ref transform, 1)).ToArray());
@@ -83,56 +124,246 @@ public sealed unsafe partial class VulkanDevice
                 {
                     ProgramId = program, Targets = formats, VertexLayoutId = NativeMeshLayoutId(surface.Mesh),
                     Blend = [blend], DepthTest = surface.PanelDepth || !surface.Premultiplied,
-                    DepthWrite = surface.PanelDepth || (!surface.BlendVertexAlpha && !surface.Premultiplied),
+                    DepthWrite = (surface.PanelDepth && surface.WritePanelDepth) ||
+                        (!surface.BlendVertexAlpha && !surface.Premultiplied),
+                    DepthCompare = surface.PanelDepth ? CompareOp.LessOrEqual : CompareOp.Less,
                     Cull = surface.BlendVertexAlpha ? CullModeFlags.BackBit : CullModeFlags.None,
                 }, out string reason) ?? throw new XrCompositionException($"Menu pipeline ({formats}): {reason}");
-                texture[0] = new(pipeline.Sampler("albedo"), surface.Texture);
-                if (!DrawNativeMesh(pipeline, surface.Mesh, texture, requirePipeline: true))
-                    throw new XrCompositionException("Menu draw: " + NativeDrawRefusal);
+                texture[0] = new(pipeline.Sampler("albedo"), image);
+                if (drawShadows && surface.Shadow is { } shadow)
+                {
+                    DrawShadow(shadow, surface.PanelDepth, image);
+                    SetUniform(program, shadowStyle, 0f, 0f, 0f);
+                    SetUniformMatrix(program, projectionLocation,
+                        MemoryMarshal.Cast<Matrix4x4, float>(MemoryMarshal.CreateReadOnlySpan(ref transform, 1)).ToArray());
+                }
+                if (surface.HeightField is { } field)
+                {
+                    var b = field.Bounds;
+                    SetUniform(program, heightBounds, b.X, b.Y, b.Z, b.W);
+                    SetUniform(program, heightStyle, field.Height, field.Curved ? 1f : 0f);
+                    var t = field.ProbeTextureBounds ?? new Vector4(0, 0, 1, 1);
+                    SetUniform(program, probeTextureBounds, t.X, t.Y, t.Z, t.W);
+                    var shift = field.ProbeGridShift;
+                    SetUniform(program, probeGridShift, shift.X, shift.Y, shift.Z, shift.W);
+                    SetUniform(program, probeGridSegments, (float)field.ProbeGridSegments);
+                }
+                else SetUniform(program, heightStyle, 0f, 0f);
+                SetUniform(program, wallEnabled, surface.WallSupport.HasValue ? 1f : 0f);
+                if (surface.WallSupport is { } support)
+                {
+                    Matrix4x4 anchorProjection = support * matrix;
+                    SetUniformMatrix(program, wallProjection,
+                        MemoryMarshal.Cast<Matrix4x4, float>(MemoryMarshal.CreateReadOnlySpan(ref anchorProjection, 1)).ToArray());
+                }
+                texture[1] = new(pipeline.Sampler("elevation"), surface.HeightField?.Texture ?? image,
+                    surface.HeightField.HasValue ? mapHeightLinearSampling : null);
+                using (timeMapDraw && surface.HeightField.HasValue ? BeginGpuSection("XR/MapWorldGrid") : default)
+                {
+                    if (!DrawNativeMesh(pipeline, surface.Mesh, texture, requirePipeline: true))
+                        throw new XrCompositionException("Menu draw: " + NativeDrawRefusal);
+                }
+                if (drawShadows && surface.SurfaceShadows is { } shadows)
+                    foreach (var restingShadow in shadows)
+                        DrawShadow(restingShadow, surface.PanelDepth, image);
             }
         }
         finally { EndNativePass(); }
+
+        void DrawShadow(MenuShadow shadow, bool depthTest, int source)
+        {
+            SetUniform(program, heightStyle, 0f, 0f);
+            SetUniform(program, wallEnabled, 0f);
+            var pipeline = RequestNativePipeline(new NativePipelineDescription
+            {
+                ProgramId = program, Targets = formats, VertexLayoutId = NativeMeshLayoutId(shadow.Mesh),
+                Blend = [AttachmentBlend.For(true, RenderBlendMode.PremultipliedAlpha)],
+                DepthTest = depthTest, DepthWrite = false, DepthCompare = CompareOp.LessOrEqual, Cull = CullModeFlags.None,
+            }, out string reason) ?? throw new XrCompositionException($"Menu shadow pipeline ({formats}): {reason}");
+            var shadowTransform = shadow.Model is { } model ? model * matrix : matrix;
+            SetUniformMatrix(program, projectionLocation,
+                MemoryMarshal.Cast<Matrix4x4, float>(MemoryMarshal.CreateReadOnlySpan(ref shadowTransform, 1)).ToArray());
+            var bounds = shadow.Bounds;
+            SetUniform(program, shadowBounds, bounds.X, bounds.Y, bounds.Z, bounds.W);
+            SetUniform(program, shadowStyle, shadow.Opacity, shadow.OutsideOnly ? -shadow.Aspect : shadow.Aspect,
+                shadow.ReceiverTexture != 0 ? 1f : 0f);
+            Span<NativeTexture> shadowTexture = stackalloc NativeTexture[2];
+            shadowTexture[0] = new(pipeline.Sampler("albedo"), shadow.ReceiverTexture != 0 ? shadow.ReceiverTexture : source);
+            shadowTexture[1] = new(pipeline.Sampler("elevation"), source);
+            if (!DrawNativeMesh(pipeline, shadow.Mesh, shadowTexture, requirePipeline: true))
+                throw new XrCompositionException($"Menu shadow draw: {NativeDrawRefusal}");
+        }
     }
 
-    private int LinkMenuProjection()
+    // Rasterize signed displacement along the panel normal in UV space, independent of eye angle.
+    internal float[] ReadMapDepthProbe(int eye, MenuSurface surface, (Vector3 Position, Quaternion Heading) anchor,
+        ReadOnlySpan<float> probeU, float probeV)
     {
-        ShaderStageDefinition vertex = new() { Type = ShaderStageType.VertexShader, Code = """
+        var (width, height) = OpenXr!.EyeExtent(eye);
+        int left = width, right = 0;
+        foreach (float u in probeU)
+        {
+            int x = (int)MathF.Floor(u * width - .5f);
+            left = Math.Min(x, left);
+            right = Math.Max(x + 1, right);
+        }
+        float y = probeV * height - .5f;
+        int top = (int)MathF.Floor(y);
+        int length = right - left + 1;
+        SelectOpenXrCompositionScratch(eye);
+        try
+        {
+            var probe = surface with
+            {
+                Opaque = true, Premultiplied = false, BlendVertexAlpha = false,
+                PanelDepth = true, WritePanelDepth = true, WallSupport = null
+            };
+            DrawMenuProjection(eye, [probe], Vector4.Zero, anchor, mapDepthProbe: true);
+            var depth = ReadTextureForParity(_defaultDepth, left, top, length, 2)?.Floats
+                ?? throw new XrCompositionException("Could not read the map diagnostic depth.");
+            var result = new float[probeU.Length];
+            for (int i = 0; i < result.Length; i++)
+            {
+                float x = probeU[i] * width - .5f - left;
+                int j = (int)MathF.Floor(x);
+                if (!Valid(depth[j]) || !Valid(depth[j + 1]) ||
+                    !Valid(depth[j + length]) || !Valid(depth[j + length + 1]))
+                    throw new XrCompositionException("The map diagnostic probe missed the displaced mesh.");
+                result[i] = float.Lerp(float.Lerp(depth[j], depth[j + 1], x - j),
+                    float.Lerp(depth[j + length], depth[j + length + 1], x - j), y - top) - .5f;
+            }
+            return result;
+        }
+        finally { SelectOpenXrCompositionScratch(null); }
+
+        static bool Valid(float z) => z is > 0 and < 1;
+    }
+
+    private int LinkMenuProjection(bool mapDepthProbe)
+    {
+        ShaderStageDefinition vertex = new() { Type = ShaderStageType.VertexShader, Code = FormattableString.Invariant($$"""
             #version 330
             layout(location=0) in vec3 position;
             layout(location=1) in vec2 uv;
             layout(location=2) in vec4 tint;
             uniform mat4 viewProjection;
+            uniform mat4 supportProjection;
+            uniform float anchorWalls;
+            uniform sampler2D albedo;
+            uniform sampler2D elevation;
+            uniform vec4 heightBounds;
+            uniform vec2 heightStyle;
+            uniform vec4 probeTextureBounds;
+            uniform vec4 probeGridShift;
+            uniform float probeGridSegments;
             out vec2 texCoord;
             out vec4 lightColor;
+            flat out float controlWall;
+            const float edgeFade = {{MapEdgeFade}};
             void main() {
-                texCoord = uv;
-                lightColor = tint;
-                gl_Position = viewProjection * vec4(position, 1.0);
+                vec2 mappedUv = uv;
+                bool anchored = anchorWalls > 0.5 && tint.a == 0.0;
+                lightColor = anchorWalls > 0.5 ? vec4(tint.rgb, 1.0) : tint;
+                controlWall = anchorWalls > 0.5 && tint.r < 1.0 ? 1.0 : 0.0;
+                vec3 rest = position;
+                if (heightStyle.x > 0.0 && probeGridSegments > 0.0 && tint.r == 1.0 &&
+                    all(greaterThanEqual(uv, heightBounds.xy)) && all(lessThanEqual(uv, heightBounds.zw))) {
+                    vec2 size = heightBounds.zw - heightBounds.xy;
+                    vec2 cell = (uv - heightBounds.xy) / size * probeGridSegments;
+                    // Only the half-cell reference cuts move; viewport edges and UI cuts stay fixed.
+                    vec2 offset = vec2(0.0);
+                    if (abs(fract(cell.x) - 0.5) < 0.001 && cell.x > 0.0 && cell.x < probeGridSegments)
+                        offset.x = probeGridShift.x * size.x;
+                    if (abs(fract(cell.y) - 0.5) < 0.001 && cell.y > 0.0 && cell.y < probeGridSegments)
+                        offset.y = probeGridShift.y * size.y;
+                    mappedUv += offset;
+                    float dx = offset.x * probeGridShift.z;
+                    if (heightStyle.y > 0.5 && dx != 0.0) {
+                        float s = sin(dx), c = cos(dx);
+                        rest.xz = vec2(c * position.x - s * position.z, s * position.x + c * position.z);
+                    } else if (heightStyle.y <= 0.5) {
+                        rest.x += dx;
+                    }
+                    rest.y += offset.y * probeGridShift.w;
+                }
+                texCoord = mappedUv;
+                vec3 p = rest;
+                float meters = 0.0;
+                if (heightStyle.x > 0.0 && tint.r == 1.0 &&
+                    all(greaterThan(mappedUv, heightBounds.xy)) && all(lessThan(mappedUv, heightBounds.zw))) {
+                    vec2 size = heightBounds.zw - heightBounds.xy;
+                    vec2 mapUv = (mappedUv - heightBounds.xy) / size;
+                    vec2 sampleUv = mix(probeTextureBounds.xy, probeTextureBounds.zw, mapUv);
+                    vec2 elevationOffsets = textureLod(elevation, sampleUv, 0.0).rg;
+                    vec2 edge = min(mapUv, 1.0 - mapUv);
+                    float taper = smoothstep(0.0, edgeFade, min(edge.x, edge.y));
+                    meters = (elevationOffsets.r - elevationOffsets.g) * taper * heightStyle.x;
+                    vec3 normal = heightStyle.y > 0.5 ? normalize(vec3(-p.x, 0, -p.z)) : vec3(0, 0, 1);
+                    p += normal * meters;
+                }
+                #ifdef MAP_DEPTH_PROBE
+                gl_Position = tint.r == 1.0 ? vec4(mappedUv * 2.0 - 1.0, meters * 2.0, 1.0) : vec4(0.0, 0.0, 0.0, 1.0);
+                #else
+                gl_Position = anchored ? supportProjection * vec4(p, 1.0) : viewProjection * vec4(p, 1.0);
+                #endif
             }
-            """ };
+            """) };
         ShaderStageDefinition fragment = new() { Type = ShaderStageType.FragmentShader, Code = """
             #version 330
             in vec2 texCoord;
             in vec4 lightColor;
+            flat in float controlWall;
             uniform sampler2D albedo;
             uniform float opaqueTexture;
             uniform float blendVertexAlpha;
             uniform float premultiplied;
+            uniform float artworkOpacityCorrection;
+            uniform vec4 iconTint;
+            uniform vec4 shadowBounds;
+            uniform vec3 shadowStyle;
             layout(location=0) out vec4 outColor;
             void main() {
+                if (shadowStyle.x > 0.0) {
+                    vec2 distanceFromEdge = abs(texCoord - shadowBounds.xy) - shadowBounds.zw;
+                    distanceFromEdge.x *= abs(shadowStyle.y);
+                    float distance = length(max(distanceFromEdge, vec2(0.0))) + min(max(distanceFromEdge.x, distanceFromEdge.y), 0.0);
+                    if (shadowStyle.y < 0.0 && distance <= 0.0) discard;
+                    float alpha = shadowStyle.x * (1.0 - smoothstep(-0.004, 0.012, distance));
+                    if (shadowStyle.z > 0.5) alpha *= texture(albedo, texCoord).a;
+                    if (alpha <= 0.0) discard;
+                    outColor = vec4(0.0, 0.0, 0.0, alpha);
+                    return;
+                }
                 vec4 texel = texture(albedo, texCoord);
-                if (premultiplied > 0.5) {
+                if (iconTint.a >= 0.0) {
+                    texel *= iconTint;
                     if (texel.a == 0.0) discard;
-                    outColor = texel;
+                    outColor = vec4(texel.rgb * texel.a, texel.a);
+                    return;
+                }
+                if (premultiplied > 0.5) {
+                    // The silhouette should not extrude the faint antialias fringe into a solid strip.
+                    if (texel.a == 0.0 || (controlWall > 0.5 && texel.a < 0.5)) discard;
+                    float correction = artworkOpacityCorrection * lightColor.a;
+                    if (correction > 0.0 && texel.a < 1.0) {
+                        float alpha = mix(texel.a, 1.0, correction);
+                        outColor = vec4(texel.rgb * (alpha / texel.a), alpha);
+                    } else {
+                        outColor = texel;
+                    }
+                    outColor.rgb *= lightColor.rgb;
                     return;
                 }
                 if (opaqueTexture < 0.5 && texel.a < 0.5) discard;
                 outColor = vec4(texel.rgb * lightColor.rgb, blendVertexAlpha > 0.5 ? lightColor.a : 1.0);
             }
             """ };
+        if (mapDepthProbe)
+            vertex.Code = vertex.Code.Replace("#version 330", "#version 330\n#define MAP_DEPTH_PROBE", StringComparison.Ordinal);
         if (CompileShader(vertex) && CompileShader(fragment))
         {
-            int id = LinkProgram(new ShaderProgramDefinition("xr-menu-projection", vertex, fragment, null, null));
+            int id = LinkProgram(new ShaderProgramDefinition(mapDepthProbe ? "xr-map-depth-probe" : "xr-menu-projection",
+                vertex, fragment, null, null));
             if (id != 0) return id;
         }
         throw new XrCompositionException($"Menu projection shader link failed: {GetError()}");

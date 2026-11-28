@@ -64,6 +64,17 @@ Keyboard, mouse and ordinary controllers remain the gameplay input devices.
 Supported VR menus also accept pointing and clicking with the tracked left controller. Both RGBA and
 BGRA sRGB runtimes are supported.
 
+The **VR** tab groups settings under **Headset**, **World map**, **Panels and
+controls**, and **Items and previews**. **Panel thickness** sets the depth of
+the shaded edges behind the panel artwork; it does not move the pointer
+surface. **3D map and elevation cache** turns relief and capture on or off
+together without deleting recorded heights. **Terrain relief** sets the vertical
+scale from 10 to 40 cm (default 10 cm). Existing settings below 10 cm clamp to
+10 cm; use the 3D map and elevation cache switch to turn relief off.
+**High resolution map mesh (experimental)** uses a 192×192 mesh instead of
+96×96 where the panel layout allows it. It is off by default and does not
+change the height texture resolution.
+
 FXAA remains available in VR. TAA, temporal upscaling, frame generation and
 vendor latency pacing are inactive in VR; their saved desktop requests are
 retained. The OpenXR runtime owns headset frame pacing; no primary desktop
@@ -129,6 +140,7 @@ feature without restarting. Save retains it and Cancel restores the previous hin
 | Property | Range | Default | Unit |
 | --- | --- | --- | --- |
 | `RenderScale` | 0.25–1 | 1 | Fraction of each output dimension |
+| `VrMapHeightCm` | 10–40 | 10 | Centimeters of terrain relief scale |
 | `TaaSharpness` | 0–1 | 0.2 | Sharpen strength |
 | `TaaMipBias` | -2–0 | -0.5 | Extra terrain mip bias |
 | `UpscalerLodBiasOffset` | 0–1 | 1 | Strength of provider LOD bias |
@@ -178,6 +190,9 @@ choice and range definitions live in
 | `OpenXr` | bool | `false` | Enables the initial OpenXR headset stereo path on the next launch. |
 | `OpenXrFoveation` | bool | `true` | Enables OpenXR foveation on the next launch; uses fixed rings when eye tracking is unavailable. |
 | `OpenXrFoveatedGodRays` | bool | `true` | Reduces god-ray taps in the outer ring while OpenXR foveation is active. |
+| `VrMapRelief` | bool | `true` | Enables the 3D world map and elevation capture in OpenXR. |
+| `VrHighResolutionMapMesh` | bool | `false` | Uses the experimental 192×192 world-anchored mesh instead of 96×96. |
+| `VrMapHeightCm` | float | `10f` | Terrain relief scale in centimeters, clamped to 10 through 40. |
 | `RenderScale` | float | `1f` | Requested ordinary render fraction, normalized to 0.25 through 1; an active SR plan supplies its own scale. |
 | `Taa` | bool | `false` | Requests native TAA when SR does not replace it and session readiness permits it. |
 | `TaaSharpness` | float | `.2f` | Native TAA sharpening strength, normalized to zero through one. |

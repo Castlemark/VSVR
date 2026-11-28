@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Numerics;
+using VulkanStory.Render.Vulkan;
 using System.Text.Json;
 using HarmonyLib;
 using Vintagestory.API.Client;
@@ -36,7 +37,8 @@ internal sealed partial class GameRenderSession
         Chest, BeforeModal, Pause, Settings, PauseSlider, DismissModal, RestoredRow, Take,
         GesturePanel, HoldDuringReflow, InterruptedRelease, FreshPress, ClearGesturePanels,
         MoveToInventory, Retake, Return, OpenFourPanelMap, OpenFourPanelCharacter, PrepareFourPanelProspecting,
-        FourPanelProspecting, CloseFourPanelProspecting, RestoreFourPanelProspecting, Restore, Closed, LeavePause, SaveAndLeave, Done
+        FourPanelProspecting, CloseFourPanelProspecting, RestoreFourPanelProspecting, Restore, Closed, LeavePause, SaveAndLeave, Done,
+        MapPan
     }
     private WorkspaceScenario workspaceStage;
     private static readonly bool workspaceDepthOnly =
@@ -66,6 +68,68 @@ internal sealed partial class GameRenderSession
     private float? mapProspectingFirstX;
     private float? mapProspectingPreviousX;
     private (float Left, float Map, float Right) prospectingRowStart;
+    private static readonly bool MapReliefHarness = DialogWorkspaceHarness.Enabled &&
+        Environment.GetEnvironmentVariable("VULKANSTORY_MAP_RELIEF_HARNESS") == "1";
+    private static readonly bool HighResolutionMapMeshHarness = MapReliefHarness &&
+        Environment.GetEnvironmentVariable("VULKANSTORY_HIGH_RESOLUTION_MAP_MESH_HARNESS") == "1";
+    private static readonly bool CreativeShelfHarness = DialogWorkspaceHarness.Enabled &&
+        Environment.GetEnvironmentVariable("VULKANSTORY_CREATIVE_SHELF_HARNESS") == "1";
+    private static readonly bool CharacterPreviewHarness = DialogWorkspaceHarness.Enabled &&
+        Environment.GetEnvironmentVariable("VULKANSTORY_CHARACTER_PREVIEW_HARNESS") == "1";
+    private (int Left, int Right)? mapReliefPixels;
+    private int mapPanFramesWithoutRelief;
+    private GuiElementMap? panMap;
+    private readonly List<object> mapPanSamples = [];
+    private (double X, double Z)? previousPanView;
+
+    private void AdvanceMapPan(ICoreClientAPI api)
+    {
+        var map = MapElement();
+        int x = (int)(map.Bounds.renderX + map.Bounds.InnerWidth / 2);
+        int y = (int)(map.Bounds.renderY + map.Bounds.InnerHeight / 2);
+        if (!ReferenceEquals(panMap, map))
+        {
+            panMap?.OnMouseUp(api, new MouseEvent(x, y, EnumMouseButton.Left, 0));
+            panMap = map;
+            map.OnMouseDownOnElement(api, new MouseEvent(x, y, EnumMouseButton.Left, 0));
+            mapPanOrigin = mapPanSamples.Count;
+        }
+        int offset = mapPanSamples.Count - mapPanOrigin + 1;
+        map.OnMouseMove(api, new MouseEvent(x + offset * 3, y + offset * 2, 3, 2));
+        DialogWorkspaceMapTrace.Begin(map);
+    }
+    private int mapPanOrigin;
+
+    private (int Left, int Right)? MeasureMapRelief(VrMenuPanels.Visuals visuals)
+    {
+        foreach (var panel in visuals.Panels)
+            if (panel.HeightField != null)
+                return (Measure(0, panel, visuals.Anchor), Measure(1, panel, visuals.Anchor));
+        return null;
+
+        int Measure(int eye, VulkanDevice.MenuSurface surface, (Vector3 Position, Quaternion Heading) anchor)
+        {
+            Device.SelectOpenXrCompositionScratch(eye);
+            try
+            {
+                var flat = Read(surface with { HeightField = null });
+                var raised = Read(surface);
+                int changed = 0;
+                for (int i = 0; i < flat.Length; i += 4)
+                    if (Math.Abs(flat[i] - raised[i]) > 8 || Math.Abs(flat[i + 1] - raised[i + 1]) > 8 ||
+                        Math.Abs(flat[i + 2] - raised[i + 2]) > 8) changed++;
+                return changed;
+            }
+            finally { Device.SelectOpenXrCompositionScratch(null); }
+
+            byte[] Read(VulkanDevice.MenuSurface sample)
+            {
+                Device.DrawMenuProjection(eye, [sample], Vector4.Zero, anchor);
+                return Device.ReadTextureForParity(Device.DefaultColorTextureId)?.Bytes
+                    ?? throw new InvalidOperationException("Could not read the projected stock map.");
+            }
+        }
+    }
     private bool prospectingRowObserved;
     private Vector3[] fourPanelStart = [];
     private float fourPanelInventoryTravel;
@@ -216,7 +280,7 @@ internal sealed partial class GameRenderSession
                 case WorkspaceScenario.PrepareInventory:
                     originalGameMode = world.player.WorldData.CurrentGameMode;
                     fixture = new(world);
-                    fixture.PrepareInventory();
+                    fixture.PrepareInventory(CreativeShelfHarness);
                     break;
                 case WorkspaceScenario.Chest:
                     fixture!.Open();
@@ -277,12 +341,12 @@ internal sealed partial class GameRenderSession
                     if (MapProspectingEnabled() != mapProspectingWasEnabled) QueueProspectingTabClick();
                     break;
                 case WorkspaceScenario.Restore:
-                    if (!DialogWorkspaceHarness.InventoryShelf)
+                    if (!DialogWorkspaceHarness.InventoryShelf && !CreativeShelfHarness)
                     {
                         workspaceMap!.ToggleMap(EnumDialogType.Dialog);
                         workspaceCharacter!.TryClose();
                     }
-                    workspaceChest!.TryClose();
+                    workspaceChest?.TryClose();
                     workspaceInventory!.TryClose();
                     fixture!.Restore();
                     fixture = null;
@@ -293,6 +357,10 @@ internal sealed partial class GameRenderSession
                     MenuPanels.ScrollDialogWorkspaceForHarness(world, map);
                     workspaceMapZoom.After = map.ZoomLevel;
                     mapZoomStart = Stopwatch.GetTimestamp();
+                    break;
+                case WorkspaceScenario.MapPan:
+                    DialogWorkspaceMapTrace.Install();
+                    AdvanceMapPan(world.api);
                     break;
                 case WorkspaceScenario.MapTab:
                     mapTabClicked = ClickMapTab(world);
@@ -383,6 +451,13 @@ internal sealed partial class GameRenderSession
                     break;
                 case WorkspaceScenario.Character:
                     RequireCaptured(workspaceCharacter!);
+                    if (CharacterPreviewHarness)
+                    {
+                        int previewPixels = MenuPanels.MeasureStereoPreviewPixels(workspaceCharacter!);
+                        Require(previewPixels >= 16, "Stock character preview lacked distinct per-eye model pixels.");
+                        detail = new { previewPixels };
+                        break;
+                    }
                     CaptureWorkspaceDiagnostic(CharacterComposer());
                     detail = VerifyCenteredCharacterEyes();
                     break;
@@ -474,6 +549,8 @@ internal sealed partial class GameRenderSession
                     break;
                 case WorkspaceScenario.Inventory:
                     RequireCaptured(workspaceInventory!);
+                    if (CreativeShelfHarness)
+                        detail = RequireCreativeShelfEvidence();
                     break;
                 case WorkspaceScenario.BeforeModal:
                     RequireCaptured(workspaceInventory!);
@@ -501,8 +578,9 @@ internal sealed partial class GameRenderSession
                     detail = MenuPanels.PauseSliderChecks;
                     break;
                 case WorkspaceScenario.PrepareInventory:
-                    if (HeadlessGameBindings.CurrentRunningClient()!.player.WorldData.CurrentGameMode
-                        is not (EnumGameMode.Survival or EnumGameMode.Guest)) return;
+                    var mode = HeadlessGameBindings.CurrentRunningClient()!.player.WorldData.CurrentGameMode;
+                    if (CreativeShelfHarness ? mode != EnumGameMode.Creative :
+                        mode is not (EnumGameMode.Survival or EnumGameMode.Guest)) return;
                     break;
                 case WorkspaceScenario.Chest:
                     var world = HeadlessGameBindings.CurrentRunningClient()!;
@@ -619,6 +697,10 @@ internal sealed partial class GameRenderSession
                     break;
                 case WorkspaceScenario.Map:
                     RequireCaptured(workspaceMap!.worldMapDlg);
+                    if (MapReliefHarness && mapReliefPixels == null && workspaceStageFrames < 15)
+                        return;
+                    if (MapReliefHarness)
+                        Require(mapReliefPixels is { Left: > 64, Right: > 64 }, "Map height did not change both projected eyes.");
                     detail = MapElement().ZoomLevel;
                     break;
                 case WorkspaceScenario.MapZoom:
@@ -633,6 +715,32 @@ internal sealed partial class GameRenderSession
                         before = workspaceMapZoom.Before, afterInput = workspaceMapZoom.After,
                         afterRender = renderedMap.ZoomLevel, renderedFrames = mapZoomFrames
                     };
+                    break;
+                case WorkspaceScenario.MapPan:
+                    RequireCaptured(workspaceMap!.worldMapDlg);
+                    if (pendingMapDepthFrame == null && ++mapPanFramesWithoutRelief <= 12)
+                        return;
+                    var panClient = HeadlessGameBindings.CurrentRunningClient()
+                        ?? throw new InvalidOperationException("The map pan lost its client.");
+                    var trace = DialogWorkspaceMapTrace.Finish(MenuPanels.DialogWorkspace.Extent);
+                    var currentView = (trace.X, trace.Z);
+                    Require(previousPanView != currentView, "[DEBUG-map-pan] Drag did not move the terrain view.");
+                    previousPanView = currentView;
+                    Require(trace.WorldError < .001 && trace.PixelError < .01 && trace.SameEyes,
+                        $"[DEBUG-map-pan] Misaligned sample {mapPanSamples.Count + 1}: world error {trace.WorldError:G6} blocks, " +
+                        $"rectangle error {trace.PixelError:G6} pixels, shared eye inputs {trace.SameEyes}.");
+                    mapDepthPairs.Add(pendingMapDepthFrame
+                        ?? throw new InvalidOperationException("The scripted pan frame is missing its paired depth samples."));
+                    pendingMapDepthFrame = null;
+                    mapPanSamples.Add(new { trace.X, trace.Z, trace.WorldError, trace.PixelError, SharedEyeInputs = trace.SameEyes });
+                    if (mapPanSamples.Count < 12)
+                    {
+                        AdvanceMapPan(panClient.api);
+                        return;
+                    }
+                    panMap!.OnMouseUp(panClient.api, new MouseEvent(0, 0, EnumMouseButton.Left, 0));
+                    Require(mapDepthPairs.Count == mapPanSamples.Count, "A scripted pan frame is missing its paired depth samples.");
+                    detail = new { alignment = mapPanSamples, depth = SummarizeMapPanDepth() };
                     break;
                 case WorkspaceScenario.MapTab:
                     detail = new { clicked = mapTabClicked };
@@ -714,6 +822,14 @@ internal sealed partial class GameRenderSession
             inventoryShelfEvidence = null;
             workspaceStage = (DialogWorkspaceHarness.InventoryShelf, workspaceDepthOnly, workspaceStage) switch
             {
+                (_, _, WorkspaceScenario.World) when MapReliefHarness => WorkspaceScenario.Map,
+                (_, _, WorkspaceScenario.MapZoom) when MapReliefHarness => WorkspaceScenario.MapPan,
+                (_, _, WorkspaceScenario.MapPan) => WorkspaceScenario.Done,
+                (_, _, WorkspaceScenario.World) when CreativeShelfHarness => WorkspaceScenario.PrepareInventory,
+                (_, _, WorkspaceScenario.World) when CharacterPreviewHarness => WorkspaceScenario.Character,
+                (_, _, WorkspaceScenario.Character) when CharacterPreviewHarness => WorkspaceScenario.Done,
+                (_, _, WorkspaceScenario.Inventory) when CreativeShelfHarness => WorkspaceScenario.Restore,
+                (_, _, WorkspaceScenario.Restore) when CreativeShelfHarness => WorkspaceScenario.Done,
                 (true, _, WorkspaceScenario.World) => WorkspaceScenario.PrepareInventory,
                 (true, _, WorkspaceScenario.Chest) => WorkspaceScenario.Take,
                 (true, _, WorkspaceScenario.Take) => WorkspaceScenario.MoveToInventory,

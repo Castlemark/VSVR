@@ -17,7 +17,8 @@ internal sealed class VrStockControlMotion
         }
 
         float target = control != null && pressed ? (on ? .13f : -.13f) : 0;
-        float step = float.IsFinite(seconds) ? Math.Clamp(seconds, 0, .1f) * 6 : 0;
-        return pitch += Math.Clamp(target - pitch, -step, step);
+        float dt = float.IsFinite(seconds) ? Math.Clamp(seconds, 0, .1f) : 0;
+        pitch += (target - pitch) * (1 - MathF.Exp(-dt / .025f));
+        return MathF.Abs(target - pitch) < .0001f ? pitch = target : pitch;
     }
 }

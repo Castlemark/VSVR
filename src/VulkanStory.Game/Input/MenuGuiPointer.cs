@@ -311,9 +311,14 @@ internal static class MenuGuiPointer
         if (sample is { Cancel: true }) ___didChangeValue = false;
     }
 
-    private static void ClaimMenuCellPress(MouseEvent __0)
+    private static void ClaimMenuCellPress(GuiElementMainMenuCell __instance, MouseEvent __0)
     {
         // Stock list rows act on release but leave the press unhandled.
-        if (sample is { Cancel: false }) __0.Handled = true;
+        if (sample is { Cancel: false } point)
+        {
+            __0.Handled = true;
+            if (frontEndDown && VrMenuCellCapture.At(__instance, (point.X, point.Y)) != null)
+                ObserveControlPress(__instance, true, __0);
+        }
     }
 }

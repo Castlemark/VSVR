@@ -91,7 +91,7 @@ internal sealed partial class GameRenderSession
 
     private object? ObserveWorkspaceStockMotion()
     {
-        var (widget, yaw, pitch, held, leftMotion, rightMotion, raster, hit) = MenuPanels.StockMotionForHarness;
+        var (widget, yaw, pitch, held, leftMotion, rightMotion, raster, hit, flatReference) = MenuPanels.StockMotionForHarness;
         if (workspaceStage == WorkspaceScenario.StockClear)
         {
             Require(widget == null && !MenuPanels.HasWorldPanel, "Stock motion survived dialog closure.");
@@ -106,8 +106,8 @@ internal sealed partial class GameRenderSession
         var (_, depth, leftShift, rightShift) = MenuPanels.WorldControlDepthForHarness;
         double disparity = leftShift - rightShift;
         if (workspaceStage is >= WorkspaceScenario.StockSwitchHover and <= WorkspaceScenario.StockSwitchOff)
-            Require(stockSwitchFlatHit is { } flatHit && hit is { } switchHit && Vector3.Distance(flatHit, switchHit) < .0001f,
-                "Switch motion displaced the Menu Pointer's panel hit.");
+            Require(stockSwitchFlatHit is { } flatHit && flatReference is { } switchHit && Vector3.Distance(flatHit, switchHit) < .0001f,
+                "The switch fixture moved its reference aim.");
         switch (workspaceStage)
         {
             case WorkspaceScenario.StockFlat:
@@ -162,9 +162,9 @@ internal sealed partial class GameRenderSession
                 break;
             case WorkspaceScenario.StockDropdownOpen:
             case WorkspaceScenario.StockDropdownAim:
-                Require(ReferenceEquals(widget, dropdown) && dropdown.listMenu.IsOpened && depth == VrControlDepth.Hover &&
-                    leftMotion > 0 && rightMotion > 0 && MenuPanels.WorldDropdownRowAlphaForHarness(dropdown) > 32,
-                    $"The dropdown row did not tilt with the face in both eyes: pixels={leftMotion}/{rightMotion}.");
+                Require(widget == null && dropdown.listMenu.IsOpened && depth == VrControlDepth.Flat &&
+                    MenuPanels.WorldDropdownRowAlphaForHarness(fixture, dropdown) > 32,
+                    "The open dropdown did not restore its popup to the stock panel.");
                 break;
             case WorkspaceScenario.StockDropdownSelect:
             case WorkspaceScenario.StockDropdownRelease:
@@ -203,16 +203,16 @@ internal sealed partial class VrMenuPanels
             (float)(list.Bounds.renderY + list.Bounds.InnerHeight + (row + .5) * line));
     }
 
-    internal int WorldDropdownRowAlphaForHarness(GuiElementDropDown dropdown)
+    internal int WorldDropdownRowAlphaForHarness(GuiDialog dialog, GuiElementDropDown dropdown)
     {
-        var image = Device.ReadTextureForParity(graphics.ControlImages.Control)
-            ?? throw new InvalidOperationException("Could not read the separated world dropdown.");
+        var image = Device.ReadTextureForParity(CapturedDialogTexture(dialog))
+            ?? throw new InvalidOperationException("Could not read the stock world dropdown.");
         var point = DropdownRowCenter(dropdown.listMenu, 1);
         return image.Bytes![4 * ((image.Height - 1 - (int)point.Y) * image.Width + (int)point.X) + 3];
     }
 
     internal (GuiElement? Widget, float Yaw, float Pitch, bool Held, int LeftMotion, int RightMotion,
-        (int X, int Y)? Raster, Vector3? Hit)
+        (int X, int Y)? Raster, Vector3? Hit, Vector3? FlatHit)
         StockMotionForHarness
     {
         get
@@ -220,8 +220,8 @@ internal sealed partial class VrMenuPanels
             var raster = menuRay?.PanelUv is { } uv ? MenuGuiPointer.RasterPoint(uv, workspace.Extent) : ((int, int)?)null;
             return worldControl is WorldWidgetCapture capture
                 ? (capture.Widget, capture.Pose.Yaw, capture.Pose.Pitch, capture.Held,
-                    stockMotionEyePixels[0], stockMotionEyePixels[1], raster, menuRay?.Hit)
-                : (null, 0, 0, false, 0, 0, raster, menuRay?.Hit);
+                    stockMotionEyePixels[0], stockMotionEyePixels[1], raster, menuRay?.Hit, menuRay?.FlatHit)
+                : (null, 0, 0, false, 0, 0, raster, menuRay?.Hit, menuRay?.FlatHit);
         }
     }
 }

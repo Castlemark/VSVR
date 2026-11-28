@@ -15,6 +15,7 @@ public static class RuntimeBootstrap
     private static ProcessRuntime? current;
     public static string Status => current?.Status ?? "not-loaded";
     public static bool IsActive => current?.IsActive == true;
+    internal static bool CapturesVrGuiMeshBounds => current?.CapturesVrGuiMeshBounds == true;
     internal static ProcessRuntime Current => current ?? throw new InvalidOperationException("The early runtime is not loaded.");
 
     /// <summary>Installs the process runtime and complete official startup routing before the game entry point executes.</summary>
@@ -61,6 +62,7 @@ internal sealed partial class ProcessRuntime(Action<string, string> trace)
     internal bool HasCommitted { get; private set; }
     internal string Status { get; private set; } = "loading";
     internal bool IsActive => routing?.RoutingEnabled == true && session is { Stopping: false };
+    internal bool CapturesVrGuiMeshBounds => session?.CapturesVrGuiMeshBounds == true;
     internal bool CanCreateWindow => routing?.State == StartupRoutingState.Prepared;
     internal GameRenderSession Session => session ?? throw new InvalidOperationException("No SDL/Vulkan session exists.");
     internal StartupRoutingTransaction Routing => routing ?? throw new InvalidOperationException("A complete startup profile is not prepared.");

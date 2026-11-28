@@ -356,7 +356,7 @@ internal static class StatedDraw
     /// </summary>
     internal static bool Record(VulkanDevice device, StatedRenderState stated, int programId, int framebufferId,
         int meshId, int instances, int[]? starts, int[]? sizes, int groupCount, out string? refusal,
-        PassDeclaration? declared = null, bool requirePipeline = false, FrontFace? frontFace = null)
+        PassDeclaration? declared = null, bool requirePipeline = false, FrontFace? frontFace = null, int? blendTarget = null)
     {
         refusal = null;
         RenderTargetFormats? all = device.NativeTargetFormats(framebufferId, uint.MaxValue, !stated.FramebufferSrgb);
@@ -407,7 +407,7 @@ internal static class StatedDraw
         var description = stated.DrawPipelineRequest;
         description.ProgramId = programId;
         description.FrontFace = frontFace ?? RenderLimits.FrontFace;
-        description.Blend = stated.BlendFor(framebufferId, Math.Max(formats.ColorFormats.Length, 1));
+        description.Blend = stated.BlendFor(blendTarget ?? framebufferId, Math.Max(formats.ColorFormats.Length, 1));
         description.DepthTest = stated.DepthTest;
         description.DepthWrite = stated.DepthWrite && !samplesBoundDepth;
         description.DepthCompare = stated.DepthCompare;

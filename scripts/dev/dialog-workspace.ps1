@@ -8,6 +8,10 @@ Pass -PreflightOnly to validate inputs without creating a run or starting the ga
 Pass -PauseSlider to include the stock Graphics gamma slider drag scenario.
 Pass -ControlDepthOnly to skip unrelated workspace geometry and inventory checks.
 Pass -InventoryShelf by itself to run only the stock inventory shelf transfer checks.
+Pass -MapReliefOnly to check stock zoom, stereo alignment, and world-anchored relief during a scripted pan.
+Add -HighResolutionMapMesh to check the experimental 192 x 192 mesh without changing saved settings.
+Pass -CreativeShelfOnly to check the stock clipped Creative Inventory shelf.
+Pass -CharacterPreviewOnly to check the stock Character preview in stereo.
 #>
 [CmdletBinding()]
 param(
@@ -17,11 +21,25 @@ param(
     [switch]$PreflightOnly,
     [switch]$PauseSlider,
     [switch]$ControlDepthOnly,
-    [switch]$InventoryShelf
+    [switch]$InventoryShelf,
+    [switch]$MapReliefOnly,
+    [switch]$HighResolutionMapMesh,
+    [switch]$CreativeShelfOnly,
+    [switch]$CharacterPreviewOnly
 )
 $ErrorActionPreference = 'Stop'
+if ($HighResolutionMapMesh -and -not $MapReliefOnly) { throw 'Use -HighResolutionMapMesh with -MapReliefOnly.' }
+if ($CharacterPreviewOnly -and ($CreativeShelfOnly -or $InventoryShelf -or $ControlDepthOnly -or $PauseSlider -or $MapReliefOnly)) {
+    throw 'Run -CharacterPreviewOnly separately from the other focused routes.'
+}
 if ($InventoryShelf -and ($ControlDepthOnly -or $PauseSlider)) {
     throw 'Run -InventoryShelf separately from -ControlDepthOnly and -PauseSlider.'
+}
+if ($MapReliefOnly -and ($InventoryShelf -or $ControlDepthOnly -or $PauseSlider)) {
+    throw 'Run -MapReliefOnly separately from the other focused routes.'
+}
+if ($CreativeShelfOnly -and ($InventoryShelf -or $ControlDepthOnly -or $PauseSlider -or $MapReliefOnly)) {
+    throw 'Run -CreativeShelfOnly separately from the other focused routes.'
 }
 $save = 'PCVR_Disposable_Test_2026-11-06'
 $game = Join-Path $env:APPDATA 'Vintagestory'
@@ -119,6 +137,13 @@ try {
     $info.EnvironmentVariables['DOTNET_STARTUP_HOOKS'] = $hook
     $info.EnvironmentVariables[$mode] = '1'
     if ($PauseSlider) { $info.EnvironmentVariables['VULKANSTORY_PAUSE_SLIDER_HARNESS'] = '1' }
+    if ($MapReliefOnly) {
+        $info.EnvironmentVariables['VULKANSTORY_MAP_RELIEF_HARNESS'] = '1'
+        $info.EnvironmentVariables['VULKANSTORY_VULKAN_STATS'] = Join-Path $output 'map-vulkan-stats.log'
+        if ($HighResolutionMapMesh) { $info.EnvironmentVariables['VULKANSTORY_HIGH_RESOLUTION_MAP_MESH_HARNESS'] = '1' }
+    }
+    if ($CreativeShelfOnly) { $info.EnvironmentVariables['VULKANSTORY_CREATIVE_SHELF_HARNESS'] = '1' }
+    if ($CharacterPreviewOnly) { $info.EnvironmentVariables['VULKANSTORY_CHARACTER_PREVIEW_HARNESS'] = '1' }
     if ($ControlDepthOnly) { $info.EnvironmentVariables['VULKANSTORY_DIALOG_CONTROL_DEPTH_ONLY'] = '1' }
     if ($InventoryShelf) { $info.EnvironmentVariables['VULKANSTORY_INVENTORY_SHELF_HARNESS'] = '1' }
     $info.EnvironmentVariables['VULKANSTORY_HEADLESS'] = '1'

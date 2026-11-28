@@ -17,9 +17,11 @@ internal sealed class VrPanelComposer(Action<string> logError, VrPanelComposer.D
             if (!visuals.Panels.IsEmpty)
             {
                 device.ClearNativeDepth(PassDeclaration.DefaultFramebuffer, 1f);
-                device.DrawMenuProjection(eye, visuals.Panels, null, visuals.Anchor);
+                device.DrawMenuProjection(eye, visuals.Panels, null, visuals.Anchor, drawShadows: true,
+                    timeMapDraw: DialogWorkspaceMapTrace.Active);
             }
-            else if (visuals.Panel.Mesh != 0) device.DrawMenuProjection(eye, [visuals.Panel], null, visuals.Anchor);
+            else if (visuals.Panel.Mesh != 0)
+                device.DrawMenuProjection(eye, [visuals.Panel], null, visuals.Anchor, drawShadows: true);
             // World depth must not occlude the tracked controllers or ray.
             if (background == null && (!visuals.Controllers.IsEmpty || !visuals.Pointer.IsEmpty))
                 device.ClearNativeDepth(PassDeclaration.DefaultFramebuffer, 1f);

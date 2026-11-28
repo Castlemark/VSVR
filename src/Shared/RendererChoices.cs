@@ -85,6 +85,13 @@ internal static class RendererChoices
         "ParticleQuantityPercent" => ParticleQuantityPercent,
         "ParticleSpawnLimit" => ParticleSpawnLimit,
         "ParticlePoolLimit" => ParticlePoolLimit,
+        "VrPanelRaiseCm" or "VrPanelRecessCm" => new(0, 5, 2.6f, 1, 10),
+        "VrPanelThicknessCm" => new(0, 5, 1, 1, 10),
+        "VrControlLiftCm" => new(0, 9, 5.2f, 1, 10),
+        "VrItemLiftCm" => new(0, 5, 2, 1, 10),
+        "VrPreviewLiftCm" => new(0, 10, 4, 1, 10),
+        "VrRaisedArtworkOpacityPercent" => new(0, 100, 100, 1, 1),
+        "VrMapHeightCm" => new(10, 40, 10, 1, 10),
         _ => throw new ArgumentException("Unknown renderer range: " + key),
     };
 }

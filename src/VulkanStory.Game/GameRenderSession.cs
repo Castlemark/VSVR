@@ -60,6 +60,7 @@ internal sealed partial class GameRenderSession : IDisposable
     internal SdlWindowHost Window => window ?? throw new ObjectDisposedException(nameof(GameRenderSession));
     internal VulkanDevice Device => device ?? throw new ObjectDisposedException(nameof(GameRenderSession));
     internal bool OpenXrRunning => device?.OpenXr?.Running == true;
+    internal bool CapturesVrGuiMeshBounds => device?.OpenXrEnabled == true;
     internal GameGraphicsAdapter Graphics => graphics ?? throw new ObjectDisposedException(nameof(GameRenderSession));
     internal GamePlatformAdapter Input => input ?? throw new ObjectDisposedException(nameof(GameRenderSession));
     internal GameTemporalOwner Temporal => temporal ?? throw new ObjectDisposedException(nameof(GameRenderSession));
@@ -427,6 +428,16 @@ internal sealed partial class GameRenderSession : IDisposable
             Enabled = next.Enabled,
             OpenXr = next.OpenXr,
             VrControlDepth = next.VrControlDepth,
+            VrMapRelief = next.VrMapRelief,
+            VrHighResolutionMapMesh = next.VrHighResolutionMapMesh,
+            VrPanelThicknessCm = next.VrPanelThicknessCm,
+            VrPanelRaiseCm = next.VrPanelRaiseCm,
+            VrPanelRecessCm = next.VrPanelRecessCm,
+            VrControlLiftCm = next.VrControlLiftCm,
+            VrItemLiftCm = next.VrItemLiftCm,
+            VrPreviewLiftCm = next.VrPreviewLiftCm,
+            VrRaisedArtworkOpacityPercent = next.VrRaisedArtworkOpacityPercent,
+            VrMapHeightCm = next.VrMapHeightCm,
             OpenXrFoveation = next.OpenXrFoveation,
             OpenXrFoveatedGodRays = next.OpenXrFoveatedGodRays,
             NativeShaders = next.NativeShaders,
@@ -434,10 +445,12 @@ internal sealed partial class GameRenderSession : IDisposable
         }) == next)
         {
             services.RendererSettings.Apply(next);
+            RefreshMapHeightCapture(next);
             return;
         }
         frameGeneration!.Reset();
         services.RendererSettings.Apply(next);
+        RefreshMapHeightCapture(next);
         upscalers!.ApplySettings();
         Temporal.RequestReset();
         ApplyTerrainLodBias(services.RendererSettings.EffectiveTaa ?
@@ -506,6 +519,7 @@ internal sealed partial class GameRenderSession : IDisposable
         RequireOwner();
         Performance.TerrainOcclusionCull.Attach(null, null, null, null);
         var failures = new List<Exception>();
+        try { ReleaseMapHeightCapture(); } catch (Exception error) { failures.Add(error); }
         try { StopAndDrain(); } catch (Exception error) { failures.Add(error); }
         // A failed GPU drain retains SDL. Other cleanup failures must not prevent
         // input detachment/window release once device disposal has completed.

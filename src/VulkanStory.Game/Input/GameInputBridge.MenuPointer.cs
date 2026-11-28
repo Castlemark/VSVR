@@ -7,9 +7,13 @@ namespace VulkanStory.Game.Input;
 
 internal sealed partial class GameInputBridge
 {
-    internal readonly record struct MenuRay(Vector3 Origin, Vector3 Direction, Vector3? Hit, Vector2? PanelUv, GuiDialog? Dialog = null);
+    internal readonly record struct MenuRay(Vector3 Origin, Vector3 Direction, Vector3? Hit, Vector2? PanelUv,
+        GuiDialog? Dialog = null, Vector3? FlatHit = null, GuiElement? Widget = null);
+    internal readonly record struct RaisedMenuHit(Vector3 Position, Vector2 Uv, GuiDialog? Dialog, Vector3 Normal,
+        GuiElementSlider? Slider = null, GuiElement? Widget = null, bool BlocksFlat = false);
+    internal delegate RaisedMenuHit? RaisedMenuProbe(Vector3 origin, Vector3 direction, Vector2? flatUv, GuiDialog? dialog);
     internal readonly record struct MenuTarget(object Owner, GuiComposer? Primary, GuiComposer? Secondary = null,
-        Action<MouseEvent>? PrimaryPress = null, MenuGuiPointer.WorldTarget? World = null);
+        Action<MouseEvent>? PrimaryPress = null, MenuGuiPointer.WorldTarget? World = null, bool MenuCellDepth = false);
 
     private MenuTarget? menuTarget;
     private object? menuPointerScreen => menuTarget?.Owner;
@@ -18,17 +22,27 @@ internal sealed partial class GameInputBridge
     internal GuiElement? PressedMenuControl => pressedComposer is { } owner && pressedMenuControl is { } control &&
         VrControlCapture.Contains(owner, control) ? control : null;
     internal object? MenuPressToken { get; private set; }
+    internal (GuiElementMainMenuCell Cell, bool Edit)? PressedMenuCell { get; private set; }
     private MenuGuiPointer.WorldGesture? pressedWorld;
     internal GuiElement? HeldWorldControl(GuiDialog dialog) => pressedWorld?.HeldControl(dialog);
     internal object? WorldPressToken => pressedWorld;
-    internal int? MenuDragY => pointerHover?.Y;
+    internal int? MenuDragY => flatDragPoint?.Y;
     internal bool WorldPointerPressed => pressedWorld != null;
-    internal bool MenuGestureActive => PointerPressed;
+    // The stock main-menu input API does not implement its MouseButton getter.
+    internal bool MenuGestureActive => PointerPressed || OtherMouseGestureActive;
+    private bool OtherMouseGestureActive =>
+        physicalMouseButtons?.Count > 0 || controllerMouseButtons?.Count > 0 || touchMouseButtons?.Count > 0;
     internal MenuGuiPointer.WorldGesture? HeldWorldSlider =>
         pressedWorld is { Cancelled: false, Slider: not null } ? pressedWorld : null;
-    internal int? WorldDragX => pointerHover?.X;
+    internal int? WorldDragX => flatDragPoint?.X;
+    internal float SliderOverpull { get; private set; }
     private bool PointerPressed => pressedComposer != null || pressedWorld != null;
     private (int X, int Y)? pointerHover;
+    private (int X, int Y)? flatDragPoint;
+    private (int X, int Y)? dragOffset;
+    private GuiElementSlider? raisedDragSlider;
+    private (Vector3 Origin, Vector3 Direction)? sliderDragRay;
+    private int sliderDragX;
     private GuiDialog? pointerHoverDialog;
     private bool traditionalCursor, triggerArmed, bumperArmed, scrollArmed;
     private bool? menuXrFocused;
@@ -51,8 +65,10 @@ internal sealed partial class GameInputBridge
     }
 
     internal MenuRay? UpdateMenuPointer(MenuTarget target, (Vector3 Position, Quaternion Orientation)? aim,
-        VrMenuPanelGeometry panel, float? leftTrigger, bool? bumper = null, float? scroll = null, float delta = 0)
+        VrMenuPanelGeometry panel, float? leftTrigger, bool? bumper = null, float? scroll = null, float delta = 0,
+        RaisedMenuProbe? probe = null, System.Func<GuiElementSlider, Vector3, Vector3, float?>? sliderProbe = null)
     {
+        flatDragPoint = null;
         if (menuTarget != target)
         {
             CancelMenuPress();
@@ -127,9 +143,69 @@ internal sealed partial class GameInputBridge
             hit = (worldHit.Position, worldHit.Uv);
             worldPoint = MenuGuiPointer.RasterPoint(worldHit.Uv, panel.Extent);
         }
-        lastPanelHit = hit?.Position;
+        var flatHit = hit?.Position;
+        flatDragPoint = hit is { } flat ? MenuGuiPointer.RasterPoint(flat.Uv, panel.Extent) : null;
+        GuiElementSlider? pressedRaisedSlider = null;
+        GuiElement? raisedWidget = null;
+        if (!traditionalCursor && probe?.Invoke(origin, direction, hit?.Uv, hitDialog) is { } raised)
+        {
+            if (raised.BlocksFlat)
+            {
+                hit = null;
+                hitDialog = null;
+                worldPoint = null;
+            }
+            else
+            {
+                hit = (raised.Position, raised.Uv);
+                hitDialog = raised.Dialog;
+                worldPoint = MenuGuiPointer.RasterPoint(raised.Uv, panel.Extent);
+                raisedWidget = raised.Widget;
+                if (squeeze || secondaryPress) pressedRaisedSlider = raised.Slider;
+            }
+        }
+        (int X, int Y) StableDragPoint((int X, int Y) point) =>
+            dragOffset is { } offset ? (point.X + offset.X, point.Y + offset.Y) : point;
+
+        void StartDrag(GuiElement? widget, int x, int y)
+        {
+            if (widget is GuiElementSlider slider)
+            {
+                raisedDragSlider = slider;
+                sliderDragRay = (origin, direction);
+                sliderDragX = x;
+            }
+            else if (widget is GuiElementScrollbar && flatDragPoint is { } start)
+                dragOffset = (x - start.X, y - start.Y);
+        }
+
+        (int X, int Y)? SliderDragPoint()
+        {
+            if (raisedDragSlider is not { } slider) return null;
+            // Only pointer motion, not changes to the animated surface, moves the stock thumb.
+            if (sliderProbe == null) return null;
+            if (sliderDragRay != (origin, direction))
+            {
+                if (sliderProbe.Invoke(slider, origin, direction) is not { } projectedX) return null;
+                var (min, max, centerOffset) = VrSliderMotion.Rail(slider);
+                if (max <= min) return null;
+                sliderDragRay = (origin, direction);
+                float x = projectedX - centerOffset;
+                sliderDragX = (int)MathF.Round(x);
+                SliderOverpull = (x - Math.Clamp(x, min, max)) / (max - min);
+            }
+            return (sliderDragX, (int)(slider.Bounds.renderY + slider.Bounds.InnerHeight * .5));
+        }
+
+        int PressX(int x)
+        {
+            if (pressedRaisedSlider is not { } slider) return x;
+            var (min, max, centerOffset) = VrSliderMotion.Rail(slider);
+            return max > min ? Math.Max((int)Math.Ceiling(slider.Bounds.renderX), (int)MathF.Round(x - centerOffset)) : x;
+        }
+        lastPanelHit = flatHit;
         int scrollStep = target.World != null ? SampleScroll(scroll, hit.HasValue, delta) : 0;
-        if (physicalMouseButtons?.Count > 0 || controllerMouseButtons?.Count > 0 || touchMouseButtons?.Count > 0)
+        if (OtherMouseGestureActive)
         {
             CancelMenuPress();
             takeoverHit = lastPanelHit ?? takeoverHit;
@@ -156,15 +232,18 @@ internal sealed partial class GameInputBridge
 
         if (target.World is { } worldTarget)
         {
+            if (worldPoint is { } point && !PointerPressed) worldPoint = (PressX(point.X), point.Y);
             // Stock drags can derive movement from absolute coordinates. Keep
             // their last position on a canvas miss; only button events use the
             // outside point, so a deliberate outside press still reaches stock.
             bool crossesPanels = PointerPressed && !ReferenceEquals(hitDialog, pressedWorld?.Dialog);
-            if (!PointerPressed || (worldPoint.HasValue && !crossesPanels))
-                MoveMenuHover(worldPoint, hitDialog);
+            if (SliderDragPoint() is { } sliderPoint && pressedWorld?.Dialog is { } sliderDialog)
+                MoveMenuHover(sliderPoint, sliderDialog);
+            else if (!PointerPressed || (worldPoint.HasValue && !crossesPanels))
+                MoveMenuHover(dragOffset != null && flatDragPoint is { } drag ? StableDragPoint(drag) : worldPoint, hitDialog);
             else if (!release && hitDialog == null && pressedWorld?.Dialog is { } dragging &&
                 worldTarget.Workspace.HitPanel(dragging, origin, direction) is { } dragHit)
-                MoveMenuHover(MenuGuiPointer.RasterPoint(dragHit.Uv, panel.Extent), dragging);
+                MoveMenuHover(StableDragPoint(MenuGuiPointer.RasterPoint(dragHit.Uv, panel.Extent)), dragging);
             var (x, y) = worldPoint ?? (-1, -1);
             if (release && menuTarget == target)
             {
@@ -180,6 +259,7 @@ internal sealed partial class GameInputBridge
                     squeeze ? EnumMouseButton.Left : EnumMouseButton.Right, hitDialog);
                 pressedWorld = gesture;
                 gesture.Press(x, y);
+                if (hitDialog != null && ReferenceEquals(pressedWorld, gesture)) StartDrag(gesture.HeldControl(hitDialog), x, y);
             }
             if (menuTarget == target && scrollStep != 0 && !worldTarget.HasUncapturedDialog())
                 worldTarget.Scroll(hitDialog!, x, y, scrollStep);
@@ -187,20 +267,22 @@ internal sealed partial class GameInputBridge
         else if (hit is { Uv: var uv })
         {
             var (x, y) = MenuGuiPointer.RasterPoint(uv, panel.Extent);
-            MoveMenuHover((x, y));
+            if (!PointerPressed) x = PressX(x);
+            MoveMenuHover(SliderDragPoint() ?? (dragOffset != null && flatDragPoint is { } drag ? StableDragPoint(drag) : (x, y)));
             if (menuTarget == target && squeeze)
             {
                 Press(target.Primary, x, y, target.PrimaryPress);
                 if (menuTarget == target && pressedComposer == null) Press(target.Secondary, x, y);
+                StartDrag(PressedMenuControl, x, y);
             }
             else if (release) Release(x, y, cancel: false);
         }
         else
         {
-            MoveMenuHover(null);
+            MoveMenuHover(SliderDragPoint());
             if (release) Release(-1, -1, cancel: false);
         }
-        return new(origin, direction, hit?.Position, hit?.Uv, hitDialog);
+        return new(origin, direction, hit?.Position, hit?.Uv, hitDialog, flatHit, raisedWidget);
     }
 
     internal void EndMenuPointer(bool enteringGameplay = false)
@@ -264,6 +346,10 @@ internal sealed partial class GameInputBridge
         {
             pressedMenuControl = button;
             MenuPressToken = button == null ? null : new object();
+            if (menuTarget is { MenuCellDepth: true } &&
+                button is GuiElementMainMenuCell cell && VrMenuCellCapture.At(composer, (x, y)) is { } part &&
+                ReferenceEquals(part.Cell, cell))
+                PressedMenuCell = (cell, part.Edit);
         }
     }
 
@@ -290,10 +376,22 @@ internal sealed partial class GameInputBridge
     {
         var composer = pressedComposer;
         var world = pressedWorld;
+        if (composer != null && PressedMenuCell is { } held &&
+            (VrMenuCellCapture.At(composer, (x, y)) is not { } part || (part.Cell, part.Edit) != held))
+        {
+            // Press motion can uncover an adjacent action under the same ray.
+            (x, y) = (-1, -1);
+            cancel = true;
+        }
         pressedComposer = null;
         pressedMenuControl = null;
         MenuPressToken = null;
+        PressedMenuCell = null;
         pressedWorld = null;
+        dragOffset = null;
+        raisedDragSlider = null;
+        sliderDragRay = null;
+        SliderOverpull = 0;
         world?.Release(x, y, cancel, releaseDialog);
         if (composer != null) MenuGuiPointer.Button(composer, x, y, down: false, cancel);
     }

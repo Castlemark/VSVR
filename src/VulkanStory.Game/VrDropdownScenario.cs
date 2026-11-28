@@ -83,7 +83,8 @@ internal sealed partial class VrMenuPanels
                 simulated.SetHeadYaw(dropdownScenarioYaw);
             }
             input.ObserveMenuXrFocus(true);
-            menuRay = input.UpdateMenuPointer(target, PixelAim(panel, pixel), panel, click ? 1 : 0);
+            var aim = PixelAim(panel, pixel);
+            menuRay = UpdateMenuPointer(target, aim, panel, click ? 1 : 0);
         }
     }
 
@@ -106,9 +107,9 @@ internal sealed partial class VrMenuPanels
         string name = DropdownStages[stage];
         bool open = scenarioDropdown?.listMenu.IsOpened == true;
         bool separated = visuals.Panels.Length == 3;
-        bool expectedSeparation = stage is not (0 or 4);
-        if (expectedSeparation && !separated || (dropdownHinge != null) != open)
-            throw new InvalidOperationException($"The stock dropdown was not separated as one unit at {name}.");
+        bool expectedSeparation = stage == 1;
+        if (expectedSeparation && !separated || open && separated)
+            throw new InvalidOperationException($"Unexpected stock dropdown separation at {name}.");
 
         var image = Device.ReadTextureForParity(Device.DefaultColorTextureId)
             ?? throw new InvalidOperationException("Could not read the composed dropdown eye.");
@@ -120,16 +121,17 @@ internal sealed partial class VrMenuPanels
         {
             if (eye == 0)
             {
-                var layer = Device.ReadTextureForParity(visuals.Panels[1].Texture)
+                var layer = Device.ReadTextureForParity(visuals.Panels[frontEndControlPose.PreserveForeground ? 1 : 2].Texture)
                     ?? throw new InvalidOperationException("Could not read the separated dropdown.");
                 var b = scenarioDropdown!.Bounds;
                 int x = (int)(b.renderX + b.InnerWidth * .5), y = layer.Height - 1 - (int)DropdownRowY(scenarioDropdown.listMenu);
                 int alpha = layer.Bytes![4 * (y * layer.Width + x) + 3];
-                if (open ? alpha < 32 : alpha != 0)
-                    throw new InvalidOperationException($"Dropdown popup artwork did not follow the stock gesture at {name}: row alpha={alpha}.");
+                if (alpha != 0)
+                    throw new InvalidOperationException($"Closed dropdown drew popup artwork at {name}: row alpha={alpha}.");
             }
-            var flatSurface = visuals.Panels[1] with { Mesh = visuals.Panels[0].Mesh };
-            dropdownEyeShifts[eye] = ReadCenter(visuals.Panels[1]) - ReadCenter(flatSurface);
+            var artwork = visuals.Panels[frontEndControlPose.PreserveForeground ? 1 : 2];
+            var flatSurface = artwork with { Mesh = visuals.Panels[0].Mesh };
+            dropdownEyeShifts[eye] = ReadCenter(artwork) - ReadCenter(flatSurface);
             // Thin antialiased artwork can change its centroid with subpixel raster phase.
             // Measure across symmetric nearby viewpoints, retaining stock IPD and eye size.
             if (Xr is SimulatedXrRuntime simulated)
@@ -140,7 +142,7 @@ internal sealed partial class VrMenuPanels
                     {
                         if (step == 0) continue;
                         simulated.SetHeadYaw(dropdownScenarioYaw + step * .00017f);
-                        dropdownEyeShifts[eye] += ReadCenter(visuals.Panels[1]) - ReadCenter(flatSurface);
+                        dropdownEyeShifts[eye] += ReadCenter(artwork) - ReadCenter(flatSurface);
                     }
                     dropdownEyeShifts[eye] /= 9;
                 }

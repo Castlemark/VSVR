@@ -40,8 +40,8 @@ It drives the stock Settings button with simulated Menu Pointer samples,
 measures projected button disparity against its owning panel, and requires one
 stock action after the successful release and none on tracking loss.
 It then visits the stock Mouse settings tab, selects a different item collection
-mode through the dropdown, and checks that both eyes show the lifted face and
-the list when open. It verifies one stock selection, followed by reopening and
+mode through the dropdown, and checks for stereo lift on the closed face and
+stock panel drawing while the list is open. It verifies one stock selection, followed by reopening and
 dismissing without a second selection. Settings saves remain suppressed.
 
 Pass `-PauseSlider` to `scripts/dev/dialog-workspace.ps1` to
@@ -60,8 +60,8 @@ Control Depth off and compares the flat and lifted switch after live opt-in
 with the same pointer hit, checks opposite switch motion for on and off in
 both eyes, drags the scrollbar down and back up outside its hit area, checks
 that scrolling stops on release, and requires one stock toggle selection that
-persists after release. The dropdown checks require the list to tilt with the
-face in both eyes and the stock selection to happen once before closing.
+persists after release. The dropdown checks require the open list to draw on the
+stock panel and the stock selection to happen once before closing.
 These checks are the `Stock*` stages in the same JSON report.
 
 Run `-InventoryShelf` separately from `-ControlDepthOnly` and `-PauseSlider`.

@@ -12,6 +12,16 @@ internal sealed record RendererSettings
     /// <summary>Creates an OpenXR stereo session on the next launch. The first VR path uses ordinary raster rendering.</summary>
     public bool OpenXr { get; init; }
     public bool VrControlDepth { get; init; }
+    public bool VrMapRelief { get; init; } = true;
+    public bool VrHighResolutionMapMesh { get; init; }
+    public float VrPanelThicknessCm { get; init; } = RendererChoices.Range(nameof(VrPanelThicknessCm)).Fallback;
+    public float VrPanelRaiseCm { get; init; } = RendererChoices.Range(nameof(VrPanelRaiseCm)).Fallback;
+    public float VrPanelRecessCm { get; init; } = RendererChoices.Range(nameof(VrPanelRecessCm)).Fallback;
+    public float VrControlLiftCm { get; init; } = 5.2f;
+    public float VrItemLiftCm { get; init; } = RendererChoices.Range(nameof(VrItemLiftCm)).Fallback;
+    public float VrPreviewLiftCm { get; init; } = RendererChoices.Range(nameof(VrPreviewLiftCm)).Fallback;
+    public float VrRaisedArtworkOpacityPercent { get; init; } = RendererChoices.Range(nameof(VrRaisedArtworkOpacityPercent)).Fallback;
+    public float VrMapHeightCm { get; init; } = RendererChoices.Range(nameof(VrMapHeightCm)).Fallback;
     /// <summary>Enables eye-tracked or fixed foveation when starting an OpenXR renderer.</summary>
     public bool OpenXrFoveation { get; init; } = true;
     /// <summary>Reduces god-ray taps in the outer ring when OpenXR foveation is active.</summary>
@@ -221,6 +231,14 @@ internal sealed record RendererSettings
         return this with
         {
             RenderScale = RendererChoices.Range(nameof(RenderScale)).Clamp(RenderScale),
+            VrPanelRaiseCm = RendererChoices.Range(nameof(VrPanelRaiseCm)).Clamp(VrPanelRaiseCm),
+            VrPanelRecessCm = RendererChoices.Range(nameof(VrPanelRecessCm)).Clamp(VrPanelRecessCm),
+            VrPanelThicknessCm = RendererChoices.Range(nameof(VrPanelThicknessCm)).Clamp(VrPanelThicknessCm),
+            VrControlLiftCm = RendererChoices.Range(nameof(VrControlLiftCm)).Clamp(VrControlLiftCm),
+            VrItemLiftCm = RendererChoices.Range(nameof(VrItemLiftCm)).Clamp(VrItemLiftCm),
+            VrPreviewLiftCm = RendererChoices.Range(nameof(VrPreviewLiftCm)).Clamp(VrPreviewLiftCm),
+            VrRaisedArtworkOpacityPercent = RendererChoices.Range(nameof(VrRaisedArtworkOpacityPercent)).Clamp(VrRaisedArtworkOpacityPercent),
+            VrMapHeightCm = RendererChoices.Range(nameof(VrMapHeightCm)).Clamp(VrMapHeightCm),
             TaaSharpness = RendererChoices.Range(nameof(TaaSharpness)).Clamp(TaaSharpness),
             TaaMipBias = RendererChoices.Range(nameof(TaaMipBias)).Clamp(TaaMipBias),
             Upscaler = provider, UpscalerQuality = quality,

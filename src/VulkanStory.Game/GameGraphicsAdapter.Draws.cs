@@ -22,8 +22,24 @@ internal sealed partial class GameGraphicsAdapter
         int id = mesh is null ? 0 : MeshHandle(mesh);
         RuntimeStats.drawCallsCount++;
         PassDeclaration? declaration = StatedPass?.FramebufferId == CurrentTargetId ? StatedPass : StageDrawDeclaration();
+        bool splitItems = SeparatesGridItems;
+        bool stereoShelf = MirrorsStereoShelf(CurrentTargetId);
+        if (stereoShelf)
+            SetShelfItemProjection(renderer, shelfLeftProjection);
         bool drawn = StatedDraw.Record(renderer, Stated, StatedProgram, CurrentTargetId,
             id, instances, starts, sizes, groups, out string? refusal, declaration, requirePipeline);
+        if (splitItems && drawn)
+            RecordSeparatedShelfDraw(renderer, id, instances, starts, sizes, groups, requirePipeline);
+        else if (stereoShelf && drawn)
+        {
+            SetShelfItemProjection(renderer, shelfRightProjection);
+            bool mirrorDrawn = StatedDraw.Record(renderer, Stated, StatedProgram, stereoShelfTarget,
+                id, instances, starts, sizes, groups, out string? mirrorRefusal, requirePipeline: requirePipeline,
+                blendTarget: CurrentTargetId);
+            if (mirrorDrawn) { StatedDraws++; RuntimeStats.drawCallsCount++; }
+            else RefuseStereoShelf(StatedProgram, mirrorRefusal ?? "alternate draw did not record");
+        }
+        else if (stereoShelf || splitItems) RefuseStereoShelf(StatedProgram, refusal ?? "primary draw did not record");
         lastStatedDrawRefusal = refusal;
         if (drawn) { StatedDraws++; return true; }
         RuntimeStats.drawCallsCount--;
@@ -34,12 +50,13 @@ internal sealed partial class GameGraphicsAdapter
     }
     internal void RenderMesh(MeshRef mesh)
     {
-        RequireDevice();
+        var renderer = RequireDevice();
         RuntimeStats.drawCallsCount++;
         var vao = (VAO)mesh;
         if (vao.VaoId == 0 || vao.Disposed)
             throw new ArgumentException(vao.VaoId == 0 ? "Fatal: Trying to render an uninitialized mesh" : "Fatal: Trying to render a disposed mesh");
         RuntimeStats.drawCallsCount--; // Retained stated helper counts only draws it records.
+        if (VrMapAnnotationCapture.TryRecord(this, renderer)) return;
         bool motion = BeginAnimatedMotionWrite() || BeginRigidEntityMotionWrite(mesh);
         try { RecordStatedDraw(vao, 1, null, null, 0); }
         finally { if (motion) EndMotionWrite(); }

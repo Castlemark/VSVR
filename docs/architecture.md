@@ -131,22 +131,133 @@ Lifetimes:
   and draw boundaries, including stock widgets used by mods. Switches and
   toggleable buttons lean toward the resulting state, vertical scrollbars
   pitch along the drag, and editable fields lift farther when the VR press
-  gives them stock focus. The Menu Pointer keeps using the original surface.
+  gives them stock focus. Idle controls sit flush on their support.
+  At the default setting, hover adds 5.2 cm of settled travel with 150% visual scale;
+  a soft shadow stays on the surface beneath the actively lifted artwork.
+  Opacity correction applies to painted artwork only, not transparent gaps.
+  Raised artwork draws above flat neighbors on its own panel, without
+  changing the order of separate panels or modal precedence. Later non-control
+  overlays that already overlap the control at rest retain their stock order.
+  Press depth eases inward, sliders yaw with horizontal drag, and scrollbars
+  pitch about the panel's local horizontal tangent with vertical drag.
+  The Menu Pointer tests the same curved or flat face strips used to draw
+  the presented control, and maps its hits back
+  to stock input coordinates. An already hovered control also retains hover
+  while the pointer still hits its original stock area, so an oblique ray can
+  cross the gap between the resting and lifted faces without flicker.
+  Disabled, unsupported, or clipped controls
+  stay flat and use ordinary stock hit testing.
+  Slider drags follow the projected track without changing the value on
+  stationary aim. The pulled end tips away from the viewer and stays tilted while the
+  pointer pulls past either end; the stock value remains clamped.
   The stock widget still owns every input event and callback.
+  Singleplayer world and Multiplayer server rows lift their main area and
+  Edit action independently, using the stock click boundary and callbacks.
+  Partially clipped rows stay flat at the edge of the scroll viewport.
+
+  VulkanStory's settings body hosts stock controls in its own clipped composer.
+  Control Depth can capture fully visible widgets there without removing the
+  viewport scissor. The selected VulkanStory tab keeps its stock selected
+  styling, without idle lift. Only the active control can use the control
+  capture pair; no other control competes with it. When a list is open,
+  the panel's widgets stay on their stock surfaces and the list keeps its
+  stock clipping, input and draw order.
+
+  VR settings group headset, world map, panels and controls, and items and
+  previews. Panel thickness (0-5 cm, default 1 cm) adds shaded edges behind the
+  artwork without moving the face or its hit targets. Each stock dialog
+  composer gets walls around its painted frame, not the larger bounds of
+  attached controls. Separate depth settings
+  expose panel protrusion and recession (0-5 cm each, default
+  2.6 cm), control hover lift
+  (0-9 cm, default 5.2 cm), item lift (0-5 cm, default 2 cm), character preview
+  lift (0-10 cm, default 4 cm), transparency removal for raised artwork
+  (0-100%, default 100%), and map height (10-40 cm, default 10 cm).
+  Stock dialog title bars rest at the raised depth, while borders stay flush
+  with the panel body. The relief mesh connects adjacent face depths and
+  closes exposed painted edges to the backing. Body and title share this rule,
+  so their joint does not get an interior backing wall. Exposed edges sample
+  inside the painted raster.
+  Relief reprojects the composed region, including
+  its contents and clipping. Panels and separable controls share shaded side
+  walls. A control's walls are anchored at the resting panel surface and follow
+  the moving face as it lifts, presses, or tilts. Transparent artwork edges
+  do not generate opaque sides. Only the faces are pointer targets. Hover
+  lift starts from that face. Stock tab backings can be recognized by their
+  authored rounded rectangle enclosing a group of tab toggles; unrelated
+  custom artwork is not assigned depth. Raised regions, inventory shelves,
+  and animated controls use the same feathered shadow pass.
+  World capture and stereo composition share a resolved panel relief;
+  shelves and previews use it to place their specialized per-eye artwork.
+  Menu projection can restore opacity on raised buttons and panels without
+  changing their color or filling fully transparent pixels. The correction is
+  masked by the projected mesh's vertex alpha. Sliders, scrollbars, dropdowns
+  and toggles keep their stock opacity when captured separately.
+  An inventory grid inside a recessed scroll viewport can lift off the well,
+  retaining the stock clip and never rising past the panel face.
+  Raised stock grids rasterize their existing item meshes from each eye's
+  position. Character equipment with captured mesh bounds aligns its front
+  geometry at the configured lift above the highest equipment shelf. Ordinary
+  inventory keeps its stock slot anchor and uncapped mesh relief.
+  Models without captured bounds retain their slot-origin projection. The stock
+  GUI runs once, recording the original grid for the
+  desktop mirror and as a fallback. VR captures slot chrome separately from the
+  eye-specific item meshes and their stock counts and unavailable marks.
+  Only elevated mesh draws can extend past the individual slot clip; all
+  captures retain the enclosing scroll clip. The item images compose above
+  dialog bodies and previews, before the tracked controllers and pointer. Custom item draw callbacks
+  do not receive the stereo projection.
+  GUI entity previews use the same per-eye projection, including the stock
+  Character menu and character creator. The projection preserves clip depth
+  ordering and aligns the lifted anchor with each eye ray on curved panels.
+  Wide previews still approximate the panel's curvature away from that anchor.
+  Animation and interaction still run once through the stock preview renderer.
+
+  The map viewport samples the client map chunks' rain height field over the
+  stock map's current view bounds. This is the elevation source the stock map
+  uses before applying colors and shading, and includes the water surface
+  rather than the lake bed. Relief interpolates between block centers, including
+  across chunk boundaries, so a fractional pan does not snap to whole-block
+  heights. A world-anchored 96-by-96 relief mesh samples a padded, world-anchored
+  192-by-192 height texture. The panel shader shifts the mesh grid as the view
+  moves, filters the height texture linearly, and clamps its edges, without
+  changing how it samples the map artwork. Height tapers to zero in the outer
+  0.5% of the viewport, sampled on the existing mesh without extra subdivisions.
+  The experimental mesh option uses 192-by-192 subdivisions with the same
+  height texture. Player and waypoint icons are rigid badges on stems
+  anchored to the relief; the coordinate tooltip is a flat overlay positioned
+  2 cm above the highest terrain in its own footprint on the map.
+  During OpenXR play, newly loaded and changed
+  columns feed a separate per-world elevation cache even with the map closed.
+  Sampling prefers live heights and uses cached heights for unloaded columns.
+  The 3D map and elevation cache switch controls both relief and capture
+  independently of Control Depth. Off preserves recorded heights on disk.
+  Cache reads, compression, and writes run off the render thread. Old tiles
+  with only cached imagery stay flat until their elevation is captured. Map
+  picking stays on its resting surface so stock interactions retain their
+  original coordinates.
+
+  The game thread captures height columns, the worker interpolates and encodes
+  pixels, and Vulkan uploads remain on the render thread. A padded texture
+  can serve subsequent pans at the same sampling pitch; views outside its
+  valid footprint render flat until a matching texture is ready. Layouts whose
+  panel cuts cannot safely support the moving grid also stay flat.
 
   Control Depth keeps the following artwork flat:
   - Disabled or hidden controls, ambiguous composer overlaps, controls behind a
     modal, and controls whose drawing is constrained by an outer scissor.
     Moving that artwork could expose clipped or covered pixels.
-  - Custom drawing and subclasses, virtualized cells, config lists, and title
-    bars: their draw can combine child controls, overlays, popup content, or
+    The VulkanStory settings body can lift fully visible controls under its
+    own scroll scissor, including closed renderer choices that use stock
+    drawing. Open lists and controls cut by scrolling stay flat.
+  - Custom drawing and subclasses, other virtualized cells, and config lists:
+    their draw can combine child controls, overlays, popup content, or
     mod-owned drawing without an isolated stock control surface.
-  - Tab strips and skill grids: the stock draw batches several hit targets
-    together. Raising the batch would also raise untargeted neighbors.
+  - Individual tabs in batched tab strips and individual cells in skill grids:
+    their stock draw does not isolate a single hit target for hover animation.
   - Color/icon pickers and independently embedded list menus: their draw can
     include tooltips or popup/selection artwork outside the widget's surface.
-    Stock dropdowns on the Menu Panel, Pause and Dialog Workspace lift their
-    face and attached list together when the Menu Pointer opens them.
+    Closed stock dropdowns can lift; expanded lists use stock panel drawing.
   - Legacy sliders, rich-text links and composite text controls such as chat:
     their baked frame, text, or nested content has no verified isolated
     artwork path. Static labels, decorations, and passive HUD aren't controls.

@@ -16,6 +16,8 @@ internal sealed class VrDialogWorkspace
     // Stock composers expose named lookup, but not enumeration of the elements they draw.
     private static readonly AccessTools.FieldRef<GuiComposer, List<GuiElement>> DrawnControls =
         AccessTools.FieldRefAccess<GuiComposer, List<GuiElement>>("interactiveElementsInDrawOrder");
+    private static readonly AccessTools.FieldRef<GuiComposer, LoadedTexture> StaticTexture =
+        AccessTools.FieldRefAccess<GuiComposer, LoadedTexture>("staticElementsTexture");
     // Stock bounds are expressed in scaled pixels; give them a consistent layout area in GUI units.
     internal (int Width, int Height) Extent { get; private set; } = ScaledExtent();
 
@@ -55,6 +57,7 @@ internal sealed class VrDialogWorkspace
             Math.Min(Right, other.Right), Math.Min(Bottom, other.Bottom));
     }
     internal IReadOnlyList<Panel> Panels => visiblePanels;
+    internal bool IsSliding => slideStartPoses.Count != 0;
     internal bool SharesCylinder(VrMenuPanelGeometry basis)
     {
         var up = Vector3.Transform(Vector3.UnitY, basis.Anchor.Heading);
@@ -137,7 +140,7 @@ internal sealed class VrDialogWorkspace
         (Vector3 Position, Vector2 Uv)? HitSection(GuiDialog dialog, VrMenuPanelGeometry geometry, out GuiComposer? matched)
         {
             matched = null;
-            if (!Includes(dialog) || HitPanel(basis, geometry, origin, direction) is not { } hit) return null;
+            if (!Includes(dialog) || HitPanel(dialog, basis, geometry, origin, direction) is not { } hit) return null;
             var (x, y) = Input.MenuGuiPointer.RasterPoint(hit.Uv, Extent);
             foreach (var section in dialog.Composers.Values)
                 if (SectionContains(section, x, y))
@@ -161,19 +164,23 @@ internal sealed class VrDialogWorkspace
 
     // Unknown coverage keeps rectangle priority instead of clicking through possibly visible artwork.
     internal Func<GuiDialog, GuiComposer, Vector2, bool?>? ProbeCoverage { get; set; }
+    internal Func<GuiDialog, VrMenuPanelGeometry, Vector3, Vector3, (Vector3 Position, Vector2 Uv)?>? HitSurface { get; set; }
 
     internal (Vector3 Position, Vector2 Uv)? HitPanel(GuiDialog dialog, Vector3 origin, Vector3 direction) =>
         ViewGeometry is { } basis && GeometryFor(dialog) is { } geometry
-            ? HitPanel(basis, geometry, origin, direction) : null;
+            ? HitPanel(dialog, basis, geometry, origin, direction) : null;
 
-    private static (Vector3 Position, Vector2 Uv)? HitPanel(VrMenuPanelGeometry basis, VrMenuPanelGeometry panel,
+    private (Vector3 Position, Vector2 Uv)? HitPanel(GuiDialog dialog, VrMenuPanelGeometry basis, VrMenuPanelGeometry panel,
         Vector3 origin, Vector3 direction)
     {
-        if (basis.Anchor == panel.Anchor) return panel.Hit(origin, direction);
+        if (basis.Anchor == panel.Anchor) return Hit(origin, direction);
         var toPanel = panel.TransformFrom(basis);
-        var hit = panel.Hit(Vector3.Transform(origin, toPanel), Vector3.TransformNormal(direction, toPanel));
+        var hit = Hit(Vector3.Transform(origin, toPanel), Vector3.TransformNormal(direction, toPanel));
         if (hit is not { } point) return null;
         return (Vector3.Transform(point.Position, basis.TransformFrom(panel)), point.Uv);
+
+        (Vector3 Position, Vector2 Uv)? Hit(Vector3 start, Vector3 aim) =>
+            HitSurface is { } probe ? probe(dialog, panel, start, aim) : panel.Hit(start, aim);
     }
 
     internal VrMenuPanelGeometry? GeometryFor(GuiDialog dialog)
@@ -411,7 +418,7 @@ internal sealed class VrDialogWorkspace
         };
     }
 
-    private static RasterBounds? PanelBounds(GuiDialog dialog)
+    internal static RasterBounds? PanelBounds(GuiDialog dialog)
     {
         RasterBounds? panel = null;
         foreach (GuiComposer section in dialog.Composers.Values)
@@ -437,6 +444,31 @@ internal sealed class VrDialogWorkspace
 
     private static RasterBounds Rectangle(ElementBounds bounds) =>
         new(bounds.absX, bounds.absY, bounds.absX + bounds.OuterWidth, bounds.absY + bounds.OuterHeight);
+
+    internal static RasterBounds StaticArtworkBounds(GuiComposer section, ElementBounds element,
+        (int Width, int Height) extent, double topInset = 0, double bottomInset = 0)
+    {
+        // GuiComposer.Render blits the Cairo texture at an integer origin and can retain a larger raster.
+        var bounds = section.Bounds;
+        var texture = StaticTexture(section);
+        int x = (int)bounds.renderX, y = (int)bounds.renderY;
+        int width = Math.Max(bounds.OuterWidthInt, texture?.Width ?? 0);
+        int height = Math.Max(bounds.OuterHeightInt, texture?.Height ?? 0);
+        double left = x + element.bgDrawX, top = y + element.bgDrawY;
+        return new RasterBounds(left, top + topInset, left + element.OuterWidth, top + element.OuterHeight - bottomInset)
+            .Intersect(new(x, y, x + width, y + height)).Intersect(new(0, 0, extent.Width, extent.Height));
+    }
+
+    internal static Vector4? PanelSlabFallback(GuiDialog dialog, (int Width, int Height) extent)
+    {
+        var slab = PanelBounds(dialog)?.Intersect(new(0, 0, extent.Width, extent.Height));
+        return slab is { HasArea: true } r
+            ? Normalize(r, extent) : null;
+    }
+
+    internal static Vector4 Normalize(RasterBounds rect, (int Width, int Height) extent) =>
+        new((float)(rect.Left / extent.Width), (float)(rect.Top / extent.Height),
+            (float)(rect.Right / extent.Width), (float)(rect.Bottom / extent.Height));
 
     internal void Capture(GuiDialog dialog, OpenXrEyeView left, OpenXrEyeView right, Quaternion rotation)
     {

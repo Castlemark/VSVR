@@ -182,7 +182,8 @@ internal static class WorldMapPageCache
             if (state.ArrayActive) { state.ArrayActive = false; state.TransitionToOriginal = true; state.QueueVisible(); }
             return true;
         }
-        if (!state.Warm) return true;
+        // After taking ownership, stock textures are gone. Keep drawing resident pages while a pan loads new ones.
+        if (!state.ArrayActive && !state.Warm) return true;
         if (ScreenManager.Platform is not ClientPlatformWindows platform || !GameGraphicsAdapter.TryGet(platform, out var graphics)) return true;
         try
         {

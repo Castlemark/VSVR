@@ -308,15 +308,34 @@ internal sealed class RendererSettingsPanel
                 y += 52;
                 break;
             case "VR":
+                Section("Headset");
                 Switch("Enable VR (restart)", "OpenXr",
                     "Render in your OpenXR headset. Connect the headset before restarting the game.");
-                SecondColumn();
-                Switch("VR control depth (experimental)", "VrControlDepth",
-                    "Lift compatible stock buttons on Menu Pointer hover and depress them on press.");
                 Switch("Foveated rendering (restart)", "OpenXrFoveation",
                     "Shade less detail away from where you look. Uses the center of each eye view when eye tracking is unavailable.");
                 Switch("Reduce peripheral god-ray samples", "OpenXrFoveatedGodRays",
                     "Use fewer god-ray samples in the outer foveation ring. Applies immediately while foveation is active.");
+                Section("World map");
+                Switch("3D map and elevation cache", "VrMapRelief",
+                    "Show terrain relief and remember elevations in visited areas. Turning this off stops capture and leaves existing cache data on disk.");
+                Slider("Terrain relief", "VrMapHeightCm", " cm",
+                    "Vertical scale of the terrain, from 10 to 40 cm. Use the 3D map and elevation cache switch to turn relief off.");
+                Switch("High resolution map mesh (experimental)", "VrHighResolutionMapMesh",
+                    "Use a 192 x 192 terrain mesh instead of 96 x 96. This does not change the height texture resolution.");
+                SecondColumn();
+                Section("Panels and controls");
+                Slider("Panel thickness", "VrPanelThicknessCm", " cm",
+                    "Depth of the panel edges behind the artwork. Zero makes the panels thin again.");
+                Switch("VR control depth (experimental)", "VrControlDepth",
+                    "Enable raised and recessed areas, animated controls and 3D inventory previews.");
+                Slider("Panel protrusion", "VrPanelRaiseCm", " cm", "How far raised areas such as title bars project from the panel.");
+                Slider("Panel recession", "VrPanelRecessCm", " cm", "How far inset areas sit behind the panel.");
+                Slider("Control hover lift", "VrControlLiftCm", " cm", "How far a control lifts from its panel when pointed at.");
+                Slider("Raised artwork opacity", "VrRaisedArtworkOpacityPercent", "%",
+                    "How much to remove transparency from raised buttons and panels. Clear pixels stay clear. Sliders, dropdowns and toggles keep their original opacity.");
+                Section("Items and previews");
+                Slider("Inventory item lift", "VrItemLiftCm", " cm", "How far the 3D item sits above its slot.");
+                Slider("Character preview lift", "VrPreviewLiftCm", " cm", "How far character models move toward the panel face.");
                 break;
             case "Performance":
                 Switch("Chunk visibility walk", "ChunkVisibilityWalk");
@@ -408,6 +427,13 @@ internal sealed class RendererSettingsPanel
                 elementKey ?? "vulkanstory-text-" + textSequence++);
             y += lastLabelHeight + gap;
         }
+        void Section(string title)
+        {
+            if (y != top) y += 12;
+            Label(title, CairoFont.WhiteMediumText(),
+                ElementBounds.Fixed(columnX, y, columnWidth, 26));
+            y += lastLabelHeight + 10;
+        }
         GuiComposer Label(string text, CairoFont font, ElementBounds bounds, string? elementKey = null)
         {
             lastLabelHeight = bounds.fixedHeight;
@@ -437,24 +463,26 @@ internal sealed class RendererSettingsPanel
             bool value = draft[key]?.GetValue<bool>() ?? false;
             Label(label, CairoFont.WhiteSmallishText(), ElementBounds.Fixed(columnX, y, labelWidth, labelHeight))
                 .AddSwitch(next => { if (Editable()) { draft[key] = next; Preview(); } }, ElementBounds.Fixed(columnX + controlOffset, controlY, 35, 26), key);
-            if (tooltip != null)
-            {
-                var hover = new GuiElementHoverText(composer.Api, tooltip, CairoFont.WhiteSmallText(), 250,
-                    ElementBounds.Fixed(columnX, y, labelWidth, lastLabelHeight));
-                composer.AddInteractiveElement(hover, key + "-hint");
-                hover.InsideClipBounds = hoverClip;
-            }
+            Hint(key, tooltip);
             initialize.Add(() => composer.GetSwitch(key).SetValue(value)); NextRow();
         }
-        void Slider(string label, string key)
+        void Hint(string key, string? tooltip)
+        {
+            if (tooltip == null) return;
+            var hover = new GuiElementHoverText(composer.Api, tooltip, CairoFont.WhiteSmallText(), 250,
+                ElementBounds.Fixed(columnX, y, labelWidth, lastLabelHeight));
+            composer.AddInteractiveElement(hover, key + "-hint");
+            hover.InsideClipBounds = hoverClip;
+        }
+        void Slider(string label, string key, string? units = null, string? tooltip = null)
         {
             // Normalization, the chat command and this slider share one range.
             RendererRange range = RendererChoices.Range(key);
             int min = range.SliderMin, max = range.SliderMax, step = range.Step;
             float scale = range.Scale;
             int value = (int)MathF.Round((draft[key]?.Deserialize<float>() ?? 0f) * scale);
-            string? valueKey = key == "FrameGenerationMultiplier" ? "vulkanstory-multiplier-value" : null;
-            string Caption(int current) => valueKey == null ? label : label + " (" + current + "x)";
+            string? valueKey = units != null ? key + "-value" : key == "FrameGenerationMultiplier" ? "vulkanstory-multiplier-value" : null;
+            string Caption(int current) => valueKey == null ? label : $"{label} ({current / scale:0.#}{units ?? "x"})";
             Label(Caption(Math.Clamp(value, min, max)), CairoFont.WhiteSmallishText(),
                 ElementBounds.Fixed(columnX, y, labelWidth, labelHeight), valueKey)
                 .AddSlider(next =>
@@ -466,6 +494,7 @@ internal sealed class RendererSettingsPanel
                         composer.GetDynamicText(valueKey).SetNewText(Caption(next), false, true, false);
                     return true;
                 }, ElementBounds.Fixed(columnX + controlOffset, controlY, split ? Math.Min(160, controlWidth) : controlWidth, 26), key);
+            Hint(key, tooltip);
             initialize.Add(() => composer.GetSlider(key).SetValues(Math.Clamp(value, min, max), min, max, step)); NextRow();
         }
         void Choice(string label, string key, string[] values, string[] labels)
@@ -545,8 +574,10 @@ internal sealed class RendererSettingsPanel
             hint.AutoHeight();
             bounds.fixedY += Math.Max(0, (rowHeight - bounds.fixedHeight) / 2);
         }
-        return composer.AddButton(cancel, () => Live() ? Cancel() : true, cancelBounds, key: "vulkanstory-cancel")
+        composer.AddButton(cancel, () => Live() ? Cancel() : true, cancelBounds, key: "vulkanstory-cancel")
             .AddButton(saveLabel, () => Live() && !controllerPending ? Save() : true, saveBounds, key: "vulkanstory-save");
+        if (controllerPending) composer.GetButton("vulkanstory-save").Enabled = false;
+        return composer;
     }
 }
 

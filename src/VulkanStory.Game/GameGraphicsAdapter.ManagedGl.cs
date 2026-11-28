@@ -29,6 +29,7 @@ internal sealed partial class GameGraphicsAdapter
         if (!StatedDraw.Record(renderer, state, program, target, mesh, 1, null, null, 0,
             out string? refusal, declaration, requirePipeline: true))
             throw new InvalidOperationException("Managed GL draw refused: " + refusal);
+        if (CapturesStereoShelf(target)) RefuseStereoShelf(program, "direct GL shelf draw");
         StatedDraws++;
         RuntimeStats.drawCallsCount++;
     }

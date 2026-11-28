@@ -36,6 +36,7 @@ internal static class PerformanceFeatures
         PhysicsCollections.Create(),
         ChiselMeshLod.Create(survival),
         WorldMapPageCache.Create(),
+        VrMapHeightCapture.PacketObserver(),
         PerformanceTrace.Create(),
         TranslationLookupCache.Create(),
         AudioDecodeBuffers.Create(),

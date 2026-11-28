@@ -11,6 +11,7 @@ internal sealed partial class GameGraphicsAdapter
     internal void BeginShelfLayers((int Width, int Height) extent)
     {
         shelfLayerCount = 0;
+        stereoShelfCount = 0;
         if (shelfLayers.Count > 0 && (shelfLayers[0].Width, shelfLayers[0].Height) != extent)
             ReleaseShelfLayers();
     }
@@ -20,6 +21,7 @@ internal sealed partial class GameGraphicsAdapter
         foreach (var target in shelfLayers)
             DisposeFramebufferCore(RequireLifecycleDevice(), target, disposeTextures: true);
         shelfLayers.Clear();
+        ReleaseStereoShelves();
     }
 
     internal void EndShelfLayers()
@@ -27,6 +29,7 @@ internal sealed partial class GameGraphicsAdapter
         // Keep the small bounded pool while shelves are active; hovering a
         // child should not allocate and retire two targets on every crossing.
         if (shelfLayerCount == 0) ReleaseShelfLayers();
+        else if (stereoShelfCount == 0) ReleaseStereoShelves();
     }
 
     internal bool CanSplitShelfLayers => shelfLayerCount < 16;

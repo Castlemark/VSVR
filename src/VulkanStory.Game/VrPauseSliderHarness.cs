@@ -63,22 +63,28 @@ internal sealed partial class VrMenuPanels
         if (!ReferenceEquals(workspace.Modal, pauseSliderOwner)) throw new InvalidOperationException("Pause slider host changed.");
         var b = slider.Bounds;
         int stage = pauseSliderStage;
-        float fraction = stage switch { 3 or 14 => .75f, >= 4 and <= 8 => .25f, 9 or 10 => 1.02f, _ => .5f };
+        float fraction = stage switch { 3 or 14 => .75f, >= 4 and <= 8 => .25f, 9 => 1.28f, 10 => 1.45f, _ => .5f };
         Vector2 pixel = ControlCenter(slider) + new Vector2((float)(b.InnerWidth * (fraction - .5f)), 0);
         if (stage is 9 or 10 && slider.IsPositionInside((int)pixel.X, (int)pixel.Y))
             throw new InvalidOperationException("Outside slider stage still targets the slider.");
         var target = workspace.GeometryFor(pauseSliderOwner!)
             ?? throw new InvalidOperationException("Pause slider host has no captured geometry.");
         var pose = stage == 13 ? ((Vector3, Quaternion)?)null : PixelAim(target, pixel);
+        if (stage == 3 && pose is { } aim && worldRaised is { } raised)
+        {
+            var flatPoint = target.SurfacePoint(pixel.X / target.Extent.Width, pixel.Y / target.Extent.Height) + target.Offset;
+            pose = (aim.Item1 + Vector3.Transform(RaisedPointForHarness(raised, pixel) - flatPoint, target.Anchor.Heading),
+                aim.Item2);
+        }
         pauseSliderBeforeValue = slider.GetValue();
         pauseSliderBeforeCallbacks = pauseSliderCallbacks;
         input.ObserveMenuXrFocus(true);
-        menuRay = input.UpdateMenuPointer(new(workspace, null, World: new(manager, workspace)), pose, panel,
+        menuRay = UpdateMenuPointer(new(workspace, null, World: new(manager, workspace)), pose, panel,
             stage is >= 2 and <= 9 or 12 or 13 ? 1f : 0f, false, 0, .05f);
-        if (stage == 0) pauseSliderMarker = menuRay?.Hit;
+        if (stage == 0) pauseSliderMarker = menuRay?.FlatHit;
         if (stage is 1 or 2 or 11 or 12 &&
-            (pauseSliderMarker is not { } flat || menuRay?.Hit is not { } hit || Vector3.Distance(flat, hit) > .0001f))
-            throw new InvalidOperationException("Slider presentation displaced the Menu Pointer marker.");
+            (pauseSliderMarker is not { } flat || menuRay?.FlatHit is not { } hit || Vector3.Distance(flat, hit) > .0001f))
+            throw new InvalidOperationException("The Pause slider fixture moved its reference aim.");
         return true;
     }
 
@@ -90,6 +96,12 @@ internal sealed partial class VrMenuPanels
         int stage = pauseSliderStage;
         string name = PauseSliderStages[stage];
         var anchor = visuals.Anchor;
+        if (stage == 1 && (visuals.Panels[0].SurfaceShadows is not { Length: > 0 } ||
+            !dialogReliefs.TryGetValue(pauseSliderOwner!, out var relief) || relief.Layout == null ||
+            !VrControlCapture.InteractiveElements(pauseSliderOwner!.SingleComposer).OfType<GuiElementToggleButton>()
+                .Any(tab => relief.Layout.DepthAt(ControlCenter(tab).X / workspace.Extent.Width,
+                    ControlCenter(tab).Y / workspace.Extent.Height) > 0)))
+            throw new InvalidOperationException("The Pause Settings tab backing did not project at raised depth with a shadow.");
         bool expected = stage is >= 1 and <= 9 or 11 or 12 or 14;
         bool held = stage is >= 2 and <= 9 or 12;
         if ((sliderCapture != null) != expected || (input.HeldWorldSlider != null) != held ||
@@ -109,13 +121,16 @@ internal sealed partial class VrMenuPanels
         pauseSliderTiltPixels[eye] = 0;
         if (sliderCapture is { } motion)
         {
-            if (visuals.Panels.Length != 3 || workspace.ViewGeometry is not { } panel)
+            int sliderLayer = -1;
+            for (int i = 1; i < visuals.Panels.Length; i++)
+                if (visuals.Panels[i].Texture == worldControl!.Texture) { sliderLayer = i; break; }
+            if (sliderLayer < 0 || workspace.ViewGeometry is not { } panel)
                 throw new InvalidOperationException("Pause stock slider, base and foreground were not composed.");
             float tilt = motion.Yaw;
-            if (stage is 3 or 9 ? tilt <= 0 : stage == 4 ? tilt >= 0 :
-                stage is 5 or 6 or 7 ? tilt > 0 : tilt != 0)
+            if (stage is 3 or 9 ? tilt >= 0 : stage is >= 4 and <= 8 ? tilt <= 0 :
+                stage == 11 ? tilt >= 0 || tilt <= -.18f : stage == 14 ? Math.Abs(tilt) > .12f : tilt != 0)
                 throw new InvalidOperationException($"Unexpected slider tilt {tilt} at {name}.");
-            var layer = visuals.Panels[1];
+            var layer = visuals.Panels[sliderLayer];
             var flat = visuals.Panels[0];
             if (stage == 4 && eye == 0) RequireTrackAndThumb(layer.Texture, slider);
             var projected = Project(layer);
@@ -128,9 +143,10 @@ internal sealed partial class VrMenuPanels
                 if (pauseSliderTiltPixels[eye] < 8)
                     throw new InvalidOperationException($"Eye {eye} did not render the slider tilt at {name}.");
                 var axis = panel.ControlPoint(motion.Pivot.X + .03f, motion.Pivot.Y, VrControlDepth.Hover);
-                var angled = Vector3.Transform(axis, panel.SliderTransform(motion.Pivot, tilt));
-                if (Math.Sign(Vector3.Dot(angled - axis, panel.InwardNormal(axis + panel.Offset))) != Math.Sign(tilt))
-                    throw new InvalidOperationException("Slider geometry tilted away from its drag direction.");
+                var angled = Vector3.Transform(axis, motion.Transform(panel));
+                var unturned = Vector3.Transform(axis, (motion with { Yaw = 0 }).Transform(panel));
+                if (Math.Sign(Vector3.Dot(angled - unturned, panel.InwardNormal(axis + panel.Offset))) != Math.Sign(tilt))
+                    throw new InvalidOperationException("Slider geometry did not tip the pulled end away from the viewer.");
             }
         }
 
@@ -138,6 +154,14 @@ internal sealed partial class VrMenuPanels
         int value = slider.GetValue();
         int calls = pauseSliderCallbacks - pauseSliderBeforeCallbacks;
         int before = pauseSliderBeforeValue;
+        if (stage == 3)
+        {
+            var (min, max, offset) = VrSliderMotion.Rail(slider);
+            float aimX = (float)(slider.Bounds.renderX + .75 * slider.Bounds.InnerWidth);
+            float expectedValue = 30 + 270 * (aimX - offset - min) / (max - min);
+            if (Math.Abs(value - expectedValue) > 3)
+                throw new InvalidOperationException($"Slider thumb missed the pointer at three quarters: {value}, expected {expectedValue:F1}.");
+        }
         if (expected && pauseSliderShift[0] - pauseSliderShift[1] <= .00005 ||
             stage is 3 or 9 && value <= before || stage == 4 && value >= before || stage == 9 && value != 300 ||
             (stage is 0 or 1 or >= 5 and <= 8 or 10 or 11 or 13 or 14) && value != before ||
@@ -189,7 +213,8 @@ internal sealed partial class VrMenuPanels
         // After the left drag, the right side is unfilled. Its visible alpha
         // must be the stock trough, not the fill, thumb, or tooltip.
         int right = (int)(bounds.absX + bounds.InnerWidth * .85);
-        int thumb = (int)(bounds.absX + bounds.InnerWidth * .25);
+        var (min, max, centerOffset) = VrSliderMotion.Rail(slider);
+        int thumb = (int)(min + (max - min) * (slider.GetValue() - 30) / 270 + centerOffset);
         int mid = (int)(bounds.absY + bounds.InnerHeight / 2);
         int above = (int)bounds.absY - 2;
         int troughAlpha = Alpha(right, mid), thumbAlpha = Alpha(thumb, above);

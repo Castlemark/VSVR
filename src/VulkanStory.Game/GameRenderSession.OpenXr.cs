@@ -51,6 +51,9 @@ internal sealed partial class GameRenderSession
     {
         GuiScreen screen = ActiveScreen(manager);
         var xr = Device.OpenXr!;
+        MenuPanels.DepthSettings = services.RendererSettings.Settings;
+        if (MapReliefHarness && MenuPanels.DepthSettings.VrHighResolutionMapMesh != HighResolutionMapMeshHarness)
+            MenuPanels.DepthSettings = MenuPanels.DepthSettings with { VrHighResolutionMapMesh = HighResolutionMapMeshHarness };
         if (screen is GuiScreenRunningGame running)
         {
             ClientMain? client = RunningClient(running);
@@ -58,7 +61,8 @@ internal sealed partial class GameRenderSession
                 (DialogWorkspaceHarness.Enabled ? WorkspaceBakedArtworkEnabled : services.RendererSettings.Settings.VrControlDepth));
             MenuPanels.StartWorldFrame(client is { disposed: false } && renderEyes && worldGuiReady &&
                 composition?.Holding != true ? (client.api.Gui as GuiAPI)?.guimgr : null, delta,
-                DialogWorkspaceHarness.Enabled ? WorkspaceBakedArtworkEnabled || WorkspaceInventoryShelfScenario
+                DialogWorkspaceHarness.Enabled ? WorkspaceBakedArtworkEnabled || WorkspaceInventoryShelfScenario ||
+                    MapReliefHarness || CreativeShelfHarness || CharacterPreviewHarness
                     : services.RendererSettings.Settings.VrControlDepth);
             if (!renderEyes) return false;
             if (!ReferenceEquals(screen, ActiveScreen(manager)) ||
@@ -163,6 +167,7 @@ internal sealed partial class GameRenderSession
     {
         eyeClient = null;
         MenuPanels.BeginWorldCaptureFrame();
+        if (MapReliefHarness && workspaceStage == WorkspaceScenario.MapPan) pendingMapDepthFrame = null;
         bool drawDesktopMirror = !Device.SuppressOpenXrDesktopMirror && !Window.RelativeMouseMode;
         int dialogMirror = 0;
         VrMenuPanels.Visuals dialogVisuals = default;
@@ -227,12 +232,32 @@ internal sealed partial class GameRenderSession
                     if (eye == 0 && MenuPanels.HasWorldPanel)
                     {
                         dialogPanel = VrMenuPanels.WorldPanelName;
-                        if (!MenuPanels.TryPrepareWorldVisuals(out dialogVisuals, out var dialogTextures)) return false;
+                        bool probeAnchoredMap = MapReliefHarness && workspaceStage == WorkspaceScenario.MapPan;
+                        if (!MenuPanels.TryPrepareWorldVisuals(eyeClient, mapHeightCapture, out dialogVisuals, out var dialogTextures,
+                                probeAnchoredMap)) return false;
                         if (DialogWorkspaceHarness.Enabled && (WorkspaceControlDepthScenario || WorkspaceStockMotionScenario))
                             MenuPanels.RecordWorldControlDepth(dialogVisuals, workspaceStage is
                                 WorkspaceScenario.DepthFixtureHover or WorkspaceScenario.DepthFixturePress,
                                 WorkspaceStockMotionScenario);
                         RecordInventoryShelf(dialogVisuals);
+                        if (CreativeShelfHarness && workspaceStage == WorkspaceScenario.Inventory && inventoryShelfEvidence == null &&
+                            workspaceInventory is { } inventory)
+                            foreach (var section in inventory.Composers.Values)
+                                if (section.GetElement("slotgrid") is GuiElementItemSlotGridBase { InsideClipBounds: not null } grid &&
+                                    MenuPanels.MeasureInventoryShelf(dialogVisuals, inventory, grid) is { } evidence)
+                                {
+                                    inventoryShelfEvidence = evidence;
+                                    stereoItemPixels = MenuPanels.MeasureStereoItemPixels(inventory, grid);
+                                    break;
+                                }
+                        if (MapReliefHarness && workspaceStage == WorkspaceScenario.Map && mapReliefPixels == null)
+                        {
+                            Require(MenuPanels.HasMapAnnotationsForHarness(dialogVisuals.Panels),
+                                "The stock player marker and coordinate tooltip were not separated from the terrain.");
+                            mapReliefPixels = MeasureMapRelief(dialogVisuals);
+                        }
+                        if (probeAnchoredMap && dialogVisuals.MapReferenceMesh != 0)
+                            MeasureMapPanDepth(dialogVisuals);
                         if (drawDesktopMirror) dialogMirror = DrawWorldDialogMirror(dialogTextures);
                     }
                     if (dialogPanel == null) Device.CopyOpenXrEye(eye);
@@ -244,6 +269,7 @@ internal sealed partial class GameRenderSession
                             if (dialogMirror != 0) openXrMirrorTexture = dialogMirror;
                             return false;
                         }
+                        if (MapReliefHarness) DialogWorkspaceMapTrace.RecordEye(eye, dialogVisuals.Panels);
                         if (beforeDialog != null) CaptureCharacterEyeAfterPanel(eye, beforeDialog);
                     }
                 }

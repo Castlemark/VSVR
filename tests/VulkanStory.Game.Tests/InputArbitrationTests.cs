@@ -464,15 +464,26 @@ public sealed class InputArbitrationTests
 
     public class WorldListApiStub : DispatchProxy
     {
+        internal int X = 800;
+        internal int Y = 450;
+
         protected override object? Invoke(MethodInfo? method, object?[]? args) => method?.Name switch
         {
-            "get_Input" => Create<IInputAPI, WorldListApiStub>(),
+            "get_Input" => Input(),
             "get_Gui" => Create<IGuiAPI, WorldListApiStub>(),
-            "get_MouseX" => 800,
-            "get_MouseY" => 450,
+            "get_MouseX" => X,
+            "get_MouseY" => Y,
             "PlaySound" => null,
             _ => throw new NotSupportedException(method?.Name),
         };
+
+        private IInputAPI Input()
+        {
+            var input = Create<IInputAPI, WorldListApiStub>();
+            var stub = (WorldListApiStub)(object)input;
+            (stub.X, stub.Y) = (X, Y);
+            return input;
+        }
     }
 
     public class WorkspaceApi : DispatchProxy
@@ -537,6 +548,81 @@ public sealed class InputArbitrationTests
             Assert.Empty(fixture.Probe.Buttons);
         }
         finally { harmony.UnpatchAll(harmony.Id); }
+    }
+
+    [Fact]
+    public void StockMenuRowKeepsItsMainAndEditPressesSeparate()
+    {
+        var fixture = new Fixture();
+        var api = DispatchProxy.Create<ICoreClientAPI, WorldListApiStub>();
+        var cursor = (WorldListApiStub)(object)api;
+        var root = new ElementBounds { ParentBounds = ElementBounds.Empty, absInnerWidth = 1600, absInnerHeight = 900 };
+        var bounds = new ElementBounds
+        {
+            ParentBounds = root, absFixedX = 600, absFixedY = 400, absInnerWidth = 400, absInnerHeight = 100,
+        };
+        var cell = (GuiElementMainMenuCell)RuntimeHelpers.GetUninitializedObject(typeof(GuiElementMainMenuCell));
+        cell.Bounds = bounds;
+        cell.ShowModifyIcons = true;
+        AccessTools.Field(typeof(GuiElement), "api").SetValue(cell, api);
+        var activations = new List<string>();
+        cell.OnMouseDownOnCellLeft = index => activations.Add($"Main {index}");
+        cell.OnMouseDownOnCellRight = index => activations.Add($"Edit {index}");
+        var list = new GuiElementCellList<SavegameCellEntry>(api, bounds, (_, _) => cell);
+        list.elementCells.Add(cell);
+        var visible = new List<IGuiElementCell> { cell };
+        AccessTools.Field(typeof(GuiElementCellList<SavegameCellEntry>), "visibleCells").SetValue(list, visible);
+        var tooltip = (GuiElementHoverText)RuntimeHelpers.GetUninitializedObject(typeof(GuiElementHoverText));
+        tooltip.Bounds = bounds;
+        var target = GuiTarget(list, api) with { MenuCellDepth = true };
+        AccessTools.Field(typeof(GuiComposer), "interactiveElementsInDrawOrder")
+            .SetValue(target.Primary, new List<GuiElement> { list, tooltip });
+        VrMenuPanelGeometry panel = new((Vector3.Zero, Quaternion.Identity), (1600, 900), Shape: VrMenuPanelShape.Flat);
+        var harmony = new Harmony("vulkanstory.tests.world-list-actions");
+        float scale = RuntimeEnv.GUIScale;
+        try
+        {
+            RuntimeEnv.GUIScale = 1;
+            foreach (var (method, prefix) in MenuGuiPointer.Bindings())
+                harmony.Patch(method, prefix: new HarmonyMethod(typeof(MenuGuiPointer), prefix));
+
+            Sample(960, 0);
+            Sample(960, 1);
+            Assert.Equal((cell, false), fixture.Input.PressedMenuCell);
+            Sample(960, 0);
+            Sample(961, 1);
+            Assert.Equal((cell, true), fixture.Input.PressedMenuCell);
+            Sample(961, 0);
+            Assert.Equal(["Main 0", "Edit 0"], activations);
+
+            Sample(960, 1);
+            Sample(961, 0); // Moving over Edit cannot turn a Main press into an Edit click.
+            Sample(961, 1);
+            visible.Clear(); // Filtering while held must not leave a stale active row.
+            Sample(961, 0);
+            Assert.Equal(["Main 0", "Edit 0"], activations);
+            Assert.Null(fixture.Input.PressedMenuCell);
+
+            visible.Add(cell);
+            target = target with { MenuCellDepth = false };
+            Sample(960, 0);
+            Sample(960, 1);
+            Assert.Null(fixture.Input.PressedMenuCell);
+            Sample(961, 0);
+            Assert.Equal(["Main 0", "Edit 0", "Edit 0"], activations);
+        }
+        finally
+        {
+            harmony.UnpatchAll(harmony.Id);
+            RuntimeEnv.GUIScale = scale;
+        }
+
+        void Sample(int x, float trigger)
+        {
+            cursor.X = x;
+            var position = panel.SurfacePoint((x + .5f) / 1600, (cursor.Y + .5f) / 900);
+            fixture.Input.UpdateMenuPointer(target, (position with { Z = 0 }, Quaternion.Identity), panel, trigger);
+        }
     }
 
     [Fact]

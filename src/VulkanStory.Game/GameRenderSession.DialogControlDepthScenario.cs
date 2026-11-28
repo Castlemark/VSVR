@@ -168,7 +168,20 @@ internal sealed partial class VrMenuPanels
 
     internal (int Count, int Left, int Top, int Right, int Bottom) WorkspaceCustomArtworkMarkerForHarness(GuiDialog dialog)
     {
-        var image = Device.ReadTextureForParity(CapturedDialogTexture(dialog))
+        var marker = Scan(CapturedDialogTexture(dialog));
+        if (marker.Count > 0 || !dialogShelfLayers.TryGetValue(dialog, out var draw)) return marker;
+        foreach (var layer in draw.Layers)
+        {
+            if (layer.Widget != null || layer.Grid != null) continue;
+            marker = Scan(layer.Texture);
+            if (marker.Count > 0) return marker;
+        }
+        return marker;
+    }
+
+    private (int Count, int Left, int Top, int Right, int Bottom) Scan(int texture)
+    {
+        var image = Device.ReadTextureForParity(texture)
             ?? throw new InvalidOperationException("Could not read the flat dialog capture.");
         var bytes = image.Bytes!;
         int pixels = 0, left = image.Width, top = image.Height, right = -1, bottom = -1;
@@ -186,7 +199,6 @@ internal sealed partial class VrMenuPanels
     }
 
     private readonly int[] stockMotionEyePixels = new int[2];
-    private MeshCache worldDropdownNeutralMesh;
 
     internal void RecordWorldControlDepth(Visuals visuals, bool verifyForeground, bool verifyMotion = false)
     {
@@ -195,27 +207,25 @@ internal sealed partial class VrMenuPanels
         for (int i = 1; i < visuals.Panels.Length; i++)
         {
             var control = visuals.Panels[i];
-            if (control.Texture != graphics.ControlImages.Control) continue;
+            if (control.Texture != widget.Texture) continue;
             for (int eye = 0; eye < 2; eye++)
             {
                 worldControlEyeShift[eye] = AlphaCenter(eye, control) -
-                    AlphaCenter(eye, control with { Mesh = visuals.Panels[i - 1].Mesh, Model = visuals.Panels[i - 1].Model });
+                    AlphaCenter(eye, control with { Mesh = visuals.Panels[i - 1].Mesh, Model = visuals.Panels[i - 1].Model,
+                        WallSupport = null });
                 if (verifyMotion)
                 {
                     stockMotionEyePixels[eye] = 0;
-                    if (widget.DropdownHinge != null || widget.Pose is { Pitch: not 0 } or { Yaw: not 0 })
+                    if (widget.Pose is { Pitch: not 0 } or { Yaw: not 0 })
                     {
                         var animated = Project(eye, [control]).Bytes!;
-                        int neutralMesh = widget.DropdownHinge != null
-                            ? GetMesh(ref worldDropdownNeutralMesh, workspace.GeometryFor(widget.Dialog)!.Value, widget.Pose.Depth)
-                            : control.Mesh;
-                        var neutral = Project(eye, [control with { Mesh = neutralMesh, Model = visuals.Panels[i - 1].Model }]).Bytes!;
+                        var neutral = Project(eye, [control with { Model = visuals.Panels[i - 1].Model }]).Bytes!;
                         for (int p = 3; p < animated.Length; p += 4)
                             if (Math.Abs(animated[p] - neutral[p]) > 4) stockMotionEyePixels[eye]++;
                     }
                 }
                 if (!verifyForeground) continue;
-                var foreground = visuals.Panels[i + 1];
+                var foreground = visuals.Panels[widget.Pose.PreserveForeground ? i + 1 : i - 1];
                 int expected = GreenPixels(Project(eye, [foreground]));
                 int composed = GreenPixels(Project(eye, visuals.Panels));
                 if (expected < 10 || composed != expected)

@@ -4,6 +4,28 @@ namespace VulkanStory.Game;
 
 internal sealed partial class GameRenderSession
 {
+    private VrMapHeightCapture? mapHeightCapture;
+    private ClientMain? mapHeightClient;
+
+    private void RefreshMapHeightCapture(RendererSettings settings)
+    {
+        if (!settings.VrMapRelief || mapHeightClient is not { } client || Device.OpenXr == null ||
+            DialogWorkspaceHarness.Enabled || client.Api is not Vintagestory.API.Client.ICoreClientAPI api ||
+            string.IsNullOrEmpty(api.World.SavegameIdentifier))
+        {
+            ReleaseMapHeightCapture(waitForDisk: false);
+            return;
+        }
+        mapHeightCapture ??= new(client, api);
+    }
+
+    private void ReleaseMapHeightCapture(bool waitForDisk = true)
+    {
+        var capture = mapHeightCapture;
+        mapHeightCapture = null;
+        capture?.Stop(waitForDisk);
+    }
+
     /// <summary>Resets analog state, diagnostic world counters and temporal readiness for a client belonging to this platform.</summary>
     /// <param name="client">Original world client associated with this platform.</param>
     internal void NoteWorldReady(ClientMain client)
@@ -21,7 +43,13 @@ internal sealed partial class GameRenderSession
         Temporal.PublishMotionCoverage(false);
         // Usually already armed by the client's first scene; a no-op for the armed client.
         if (composition!.Arm(client)) Graphics.PrepareTemporalPipelines(platform.FrameBuffers, worldLoaded: true);
-        if (client.Api is Vintagestory.API.Client.ICoreClientAPI api) Performance.PerformancePatchSet.NotifyWorldReady(api);
+        if (client.Api is Vintagestory.API.Client.ICoreClientAPI api)
+        {
+            Performance.PerformancePatchSet.NotifyWorldReady(api);
+            ReleaseMapHeightCapture();
+            mapHeightClient = client;
+            RefreshMapHeightCapture(services.RendererSettings.Settings);
+        }
     }
     /// <summary>Releases matching world controller/temporal state and output readiness while the process window/device survive.</summary>
     /// <param name="client">Departing original client identity.</param>
@@ -43,6 +71,8 @@ internal sealed partial class GameRenderSession
         Graphics.TaaHistoryValid = false;
         Graphics.SceneNoHudCaptured = false;
         ClearPresentation();
+        mapHeightClient = null;
+        ReleaseMapHeightCapture();
         Performance.PerformancePatchSet.NotifyWorldLeft();
     }
     /// <summary>Arms the composition gate for a new world client and applies its hold to this frame's default image.</summary>

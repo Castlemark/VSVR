@@ -5,6 +5,7 @@ using Cairo;
 using HarmonyLib;
 using Vintagestory.API.Client;
 using Vintagestory.API.Common;
+using VulkanStory.Settings;
 
 namespace VulkanStory.Game;
 
@@ -55,12 +56,10 @@ internal static class VrControlArtwork
             VrDropdownCapture.HasOpenPopup(composer!))
             return;
 
-        var mouse = composer!.Api?.Input?.MouseButton;
-        if (mouse is { Left: true } or { Middle: true } or { Right: true }) return;
         // Stock ReCompose keeps the elements and calls Compose(false), so it
         // neither changes focus nor replays a gesture. A recorded composition
         // counts even if overlap or clipping prevents usable artwork.
-        composer.ReCompose();
+        composer!.ReCompose();
     }
 
     private static bool CanRecord(GuiComposer composer) => Premultiplied(composer) && !DynamicOnly(composer);
@@ -83,7 +82,8 @@ internal static class VrControlArtwork
         Patch<GuiComposer>(nameof(GuiComposer.Dispose), nameof(DisposeArtwork));
         foreach (var method in BakedMethods(nameof(GuiElement.ComposeElements)))
             harmony.Patch(method, prefix: Hook(nameof(BeforeTrack)), finalizer: Hook(nameof(AfterTrack)));
-        foreach (var method in BakedMethods(nameof(GuiElement.RenderInteractiveElements)))
+        foreach (var method in BakedMethods(nameof(GuiElement.RenderInteractiveElements)).Append(
+            AccessTools.DeclaredMethod(typeof(GuiElementDropDown), nameof(GuiElement.RenderInteractiveElements))))
             harmony.Patch(method, prefix: Hook(nameof(BeforeControlDraw)), finalizer: Hook(nameof(AfterControlDraw)));
         Patch<GuiElementSlider>(nameof(GuiElementSlider.OnMouseDownOnElement), postfix: nameof(ObservePress));
 
@@ -96,10 +96,11 @@ internal static class VrControlArtwork
     internal static bool CanSeparate(GuiComposer composer, GuiElement element) =>
         ArtworkByComposer.TryGetValue(composer, out var artwork) && artwork.Tracks.ContainsKey(element);
 
-    internal static void Render(Action draw, GuiComposer composer, GuiElement element, Func<bool> begin, Action end)
+    internal static void Render(Action draw, GuiComposer composer, GuiElement element, Func<bool> begin, Action end,
+        SettingsScrollContent? viewport = null)
     {
         var old = capture;
-        capture = new(composer, element, begin, end);
+        capture = new(composer, element, viewport, begin, end);
         try { draw(); }
         finally { capture = old; }
     }
@@ -111,7 +112,7 @@ internal static class VrControlArtwork
         if (__instance.Composed) return;
         DisposeArtwork(__instance);
         if (Record && CanRecord(__instance) && StaticElements(__instance).Values.Any(e =>
-                HasBakedArtwork(e.GetType()) || e.GetType() == typeof(GuiElementDropDown)))
+                HasBakedArtwork(e.GetType()) || VrDropdownCapture.HasStockArtwork(e.GetType())))
             composing = ArtworkByComposer.GetOrCreateValue(__instance);
     }
 
@@ -136,17 +137,33 @@ internal static class VrControlArtwork
             return;
         var b = __instance.Bounds;
         // Include the stock embossed edge and its antialiased fringe.
-        int x = (int)Math.Floor(b.drawX) - 4, y = (int)Math.Floor(b.drawY) - 4;
-        int w = (int)Math.Ceiling(b.drawX + (__instance is GuiElementSlider ? b.InnerWidth : b.OuterWidth)) + 4 - x;
-        int h = (int)Math.Ceiling(b.drawY + (__instance is GuiElementSlider ? b.InnerHeight : b.OuterHeight)) + 4 - y;
-        if (w <= 8 || h <= 8 || x < 0 || y < 0 || x + w > __1.Width || y + h > __1.Height) return;
-        var region = new Region(x, y, w, h);
-        var layer = new ImageSurface(Format.Argb32, w, h);
+        var bounds = ArtworkRegion(b.drawX, b.drawY,
+            __instance is GuiElementSlider ? b.InnerWidth : b.OuterWidth,
+            __instance is GuiElementSlider ? b.InnerHeight : b.OuterHeight,
+            __1.Width, __1.Height, fringe: 4);
+        if (bounds is not { } region) return;
+        var layer = new ImageSurface(Format.Argb32, region.Width, region.Height);
         var current = new Context(layer) { Antialias = __0.Antialias };
-        current.Translate(-x, -y);
+        current.Translate(-region.X, -region.Y);
         __state = new(composing, __instance, __0, __1, layer, current, region, region.Read(__1));
         composingTrack = __instance;
         __0 = current;
+    }
+
+    internal static Region? ArtworkRegion(double drawX, double drawY, double width, double height,
+        int surfaceWidth, int surfaceHeight, int fringe)
+    {
+        int x = (int)Math.Floor(drawX), y = (int)Math.Floor(drawY);
+        int right = (int)Math.Ceiling(drawX + width), bottom = (int)Math.Ceiling(drawY + height);
+        // Cairo already clips at the composer's surface edge. Trim only the
+        // fringe (and subpixel rounding of the canvas), not an incomplete face.
+        if (x < 0 || y < 0 || (int)(drawX + width) > surfaceWidth || (int)(drawY + height) > surfaceHeight ||
+            right <= x || bottom <= y) return null;
+        x = Math.Max(0, x - fringe);
+        y = Math.Max(0, y - fringe);
+        right = Math.Min(surfaceWidth, right + fringe);
+        bottom = Math.Min(surfaceHeight, bottom + fringe);
+        return right > x && bottom > y ? new(x, y, right - x, bottom - y) : null;
     }
 
     private static void AfterTrack(TrackDraw? __state, Exception? __exception)
@@ -187,13 +204,21 @@ internal static class VrControlArtwork
 
     private static void Upload(IGuiAPI api, ImageSurface surface, bool linearMag, ref LoadedTexture texture)
     {
-        if (composing is { } artwork && artwork.Tracks.Count != 0)
+        if (composing is { } artwork)
         {
             // A later static element might cover the track. Only remove it if
             // the authored footprint is still unchanged in the finished image.
             foreach (var (slider, track) in artwork.Tracks.ToArray())
                 if (!track.After.AsSpan().SequenceEqual(track.Region.Read(surface)))
                     artwork.Tracks.Remove(slider);
+            VrDropdownCapture.RecordStaticArtwork(surface, (widget, x, y, width, height, before, layer) =>
+                artwork.Tracks.Add(widget, new(new(x, y, width, height), before, [], layer)));
+            // Removing multiple overlapping underlays is not equivalent to
+            // removing each from the original image independently.
+            var tracks = artwork.Tracks.ToArray();
+            foreach (var (element, track) in tracks)
+                if (tracks.Any(other => !ReferenceEquals(other.Key, element) && track.Region.Overlaps(other.Value.Region)))
+                    artwork.Tracks.Remove(element);
             if (artwork.Tracks.Count != 0)
             {
                 surface.Flush();
@@ -202,44 +227,53 @@ internal static class VrControlArtwork
                 artwork.Height = surface.Height;
             }
         }
-        // Both readers see the finished composer surface before the single stock upload.
-        VrDropdownCapture.RecordStaticArtwork(surface);
         api.LoadOrUpdateCairoTexture(surface, linearMag, ref texture);
     }
 
-    private static void BeforeComposerDraw(GuiComposer __instance, bool ___recomposeOnRender,
+    private static void BeforeComposerDraw(GuiComposer __instance, bool ___recomposeOnRender, bool ___renderFocusHighlight,
         ref LoadedTexture ___staticElementsTexture, out LoadedTexture? __state)
     {
         __state = null;
-        if (capture is not { } c || !ReferenceEquals(c.Composer, __instance) || ___recomposeOnRender ||
-            !ArtworkByComposer.TryGetValue(__instance, out var artwork) ||
-            !artwork.Tracks.TryGetValue(c.Element, out var track)) return;
+        if (capture is not { } c || ___recomposeOnRender || !__instance.Enabled || !__instance.Composed ||
+            !ReferenceEquals(c.Owner, __instance) || !ArtworkByComposer.TryGetValue(__instance, out var artwork) ||
+            !artwork.Tracks.TryGetValue(c.Element, out var track) ||
+            (__instance.Api.Render.ScissorStack.Count != 0 && !VrControlCapture.AllowsSettingsScissor(c.Viewport, c.Element)) ||
+            (c.Element is GuiElementDropDown && ___renderFocusHighlight)) return;
         artwork.Prepare(__instance.Api, c.Element, track);
         __state = ___staticElementsTexture;
         ___staticElementsTexture = artwork.Base!;
-        c.Track = (artwork.Track!, track.Region);
+        float sx = Math.Max(__instance.Bounds.OuterWidthInt, __state.Width) / (float)artwork.Width;
+        float sy = Math.Max(__instance.Bounds.OuterHeightInt, __state.Height) / (float)artwork.Height;
+        c.Pending = (artwork.Textures[c.Element], track.Region, sx, sy);
     }
 
-    private static void AfterComposerDraw(ref LoadedTexture ___staticElementsTexture, LoadedTexture? __state)
+    private static void AfterComposerDraw(GuiComposer __instance, ref LoadedTexture ___staticElementsTexture, LoadedTexture? __state)
     {
         if (__state == null) return;
         ___staticElementsTexture = __state;
-        if (capture is { } c) c.Track = null;
+        if (capture is { } c && ReferenceEquals(c.Owner, __instance)) c.Pending = null;
     }
 
     private static void BeforeControlDraw(GuiElement __instance, ICoreClientAPI ___api, out bool __state)
     {
         __state = false;
-        if (capture is not { Track: { } track } c || !ReferenceEquals(c.Element, __instance)) return;
-        c.Track = null; // Number inputs also call the hooked base text-input draw.
-        __state = c.Begin();
+        // Number inputs also call the hooked base text-input draw.
+        if (capture is not { Pending: { } track } c || !ReferenceEquals(c.Element, __instance)) return;
+        c.Pending = null;
+        __state = !VrControlCapture.IsDisabled(__instance) && c.Begin();
         try
         {
             // Also restore the flat track if framebuffer or scissor eligibility
             // changes between the static and interactive portions of this draw.
-            var (texture, r) = track;
-            ___api.Render.Render2DTexturePremultipliedAlpha(texture.TextureId,
-                (int)c.Composer.Bounds.renderX + r.X, (int)c.Composer.Bounds.renderY + r.Y, r.Width, r.Height);
+            var (texture, r, sx, sy) = track;
+            var owner = c.Owner;
+            if (__instance is GuiElementDropDown)
+                ___api.Render.Render2DTexture(texture.TextureId,
+                    (int)owner.Bounds.renderX + r.X * sx, (int)owner.Bounds.renderY + r.Y * sy,
+                    r.Width * sx, r.Height * sy, owner.zDepth, owner.Color);
+            else
+                ___api.Render.Render2DTexturePremultipliedAlpha(texture.TextureId,
+                    (int)owner.Bounds.renderX + r.X, (int)owner.Bounds.renderY + r.Y, r.Width, r.Height);
         }
         catch
         {
@@ -255,19 +289,23 @@ internal static class VrControlArtwork
     }
 
     private static void ObservePress(GuiElementSlider __instance, MouseEvent __1, bool ___mouseDownOnSlider) =>
-        Input.MenuGuiPointer.ObserveControlPress(__instance, ___mouseDownOnSlider, __1);
+        Input.MenuGuiPointer.ObserveControlPress(__instance, __instance.Enabled && ___mouseDownOnSlider, __1);
 
-    private sealed class Capture(GuiComposer composer, GuiElement element, Func<bool> begin, Action end)
+    private sealed class Capture(GuiComposer owner, GuiElement element, SettingsScrollContent? viewport, Func<bool> begin, Action end)
     {
-        internal GuiComposer Composer { get; } = composer;
+        internal GuiComposer Owner { get; } = owner;
         internal GuiElement Element { get; } = element;
+        internal SettingsScrollContent? Viewport { get; } = viewport;
         internal Func<bool> Begin { get; } = begin;
         internal Action End { get; } = end;
-        internal (LoadedTexture Texture, Region Region)? Track;
+        internal (LoadedTexture Texture, Region Region, float ScaleX, float ScaleY)? Pending;
     }
 
-    private readonly record struct Region(int X, int Y, int Width, int Height)
+    internal readonly record struct Region(int X, int Y, int Width, int Height)
     {
+        internal bool Overlaps(Region other) => X < other.X + other.Width && other.X < X + Width &&
+            Y < other.Y + other.Height && other.Y < Y + Height;
+
         internal unsafe byte[] Read(ImageSurface surface)
         {
             surface.Flush();
@@ -294,17 +332,19 @@ internal static class VrControlArtwork
         internal readonly Dictionary<GuiElement, Track> Tracks = new(ReferenceEqualityComparer.Instance);
         internal byte[] Static = [];
         internal int Width, Height;
-        internal LoadedTexture? Base, Track;
-        private GuiElement? selected;
+        internal LoadedTexture? Base;
+        internal readonly Dictionary<GuiElement, LoadedTexture> Textures = new(ReferenceEqualityComparer.Instance);
+        private GuiElement? selection;
 
-        internal unsafe void Prepare(ICoreClientAPI api, GuiElement element, Track track)
+        internal unsafe void Prepare(ICoreClientAPI api, GuiElement selected, Track track)
         {
-            if (ReferenceEquals(selected, element)) return;
+            if (ReferenceEquals(selection, selected)) return;
             var alternate = (byte[])Static.Clone();
             track.Region.Restore(track.Before, alternate, Width * 4);
+            if (!Textures.ContainsKey(selected))
+                Textures.Add(selected, UploadPixels(null, track.Layer, track.Region.Width, track.Region.Height));
             Base = UploadPixels(Base, alternate, Width, Height);
-            Track = UploadPixels(Track, track.Layer, track.Region.Width, track.Region.Height);
-            selected = element;
+            selection = selected;
 
             LoadedTexture UploadPixels(LoadedTexture? current, byte[] pixels, int width, int height)
             {
@@ -321,7 +361,7 @@ internal static class VrControlArtwork
         public void Dispose()
         {
             Base?.Dispose();
-            Track?.Dispose();
+            foreach (var texture in Textures.Values) texture.Dispose();
         }
     }
 }

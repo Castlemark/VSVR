@@ -57,7 +57,12 @@ internal sealed partial class GameGraphicsAdapter
         var renderer = RequireDevice();
         if (target == 0) target = PassDeclaration.DefaultFramebuffer;
         if (((Stated.DrawBuffers(target) >> slot) & 1) == 0 || Stated.SlotColorMask(slot) == 0) return;
-        renderer.ClearGlColor(target, slot, Stated.SlotColorMask(slot), [r, g, b, a], Stated.ScissorEnabled ? Stated.Scissor : null, Stated.FramebufferSrgb);
+        float[] color = [r, g, b, a];
+        var clip = Stated.ScissorEnabled ? (Rect2D?)Stated.Scissor : null;
+        renderer.ClearGlColor(target, slot, Stated.SlotColorMask(slot), color, clip, Stated.FramebufferSrgb);
+        if (MirrorsStereoShelf(target))
+            renderer.ClearGlColor(stereoShelfTarget, slot, Stated.SlotColorMask(slot), color, clip, Stated.FramebufferSrgb);
+        else if (CapturesStereoShelf(target)) RefuseStereoShelf(StatedProgram, "color clear within stock grid");
     }
 
     private void ClearTargetDepth(int target, float depth)
@@ -66,6 +71,9 @@ internal sealed partial class GameGraphicsAdapter
         if (target == 0) target = PassDeclaration.DefaultFramebuffer;
         if (!Stated.DepthWrite) return;
         renderer.ClearGlDepth(target, depth, Stated.ScissorEnabled ? Stated.Scissor : null);
+        if (MirrorsStereoShelf(target))
+            renderer.ClearGlDepth(stereoShelfTarget, depth, Stated.ScissorEnabled ? Stated.Scissor : null);
+        else if (CapturesStereoShelf(target)) RefuseStereoShelf(StatedProgram, "depth clear within stock grid");
     }
 
     private static void RequireClearColor(float[] color)
