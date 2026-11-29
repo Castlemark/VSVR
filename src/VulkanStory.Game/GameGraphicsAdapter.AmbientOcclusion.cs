@@ -346,7 +346,8 @@ internal sealed partial class GameGraphicsAdapter
     /// </summary>
     private void NativeSceneSsaoPass()
     {
-        using VulkanDevice.GpuSection gpuSection = RequireDevice().BeginGpuSection("ao_scene_composite");
+        VulkanDevice renderer = RequireDevice();
+        using VulkanDevice.GpuSection gpuSection = renderer.BeginGpuSection("ao_scene_composite");
         int composite = SceneSsaoProgram();
         if (composite <= 0) return;
 
@@ -376,30 +377,32 @@ internal sealed partial class GameGraphicsAdapter
         // viewport back at full render resolution for the steps that follow.
         LoadFramebuffer(EnumFrameBuffer.Primary);
 
-        var reads = new List<int> { aoTexture };
-        if (gtao)
-        {
-            reads.Add(gPosition);
-            reads.Add(revealage);
-        }
-
+        int bindingCount = gtao ? 3 : 1;
+        ReadOnlySpan<int> reads = stackalloc int[] { aoTexture, gPosition, revealage };
         bool drawn = false;
-        if (BeginNativeAoPass("SceneSsao/" + primary.FboId, primary.FboId, primary.Width, primary.Height,
-                reads.ToArray(), clearWhite: false))
+        if (renderer.BeginNativePass(new NativePassDescription
         {
-            var textures = new List<NativeTexture> { new(nativeSceneSsao.Samplers[0], aoTexture) };
+            Name = "SceneSsao/" + primary.FboId,
+            FramebufferId = primary.FboId,
+            ColorSlots = 1u,
+            ViewportWidth = primary.Width,
+            ViewportHeight = primary.Height,
+        }, reads[..bindingCount]))
+        {
+            Span<NativeTexture> textures = stackalloc NativeTexture[3];
+            textures[0] = new NativeTexture(nativeSceneSsao.Samplers[0], aoTexture);
             if (gtao)
             {
-                textures.Add(new NativeTexture(nativeSceneSsao.Samplers[1], gPosition));
-                textures.Add(new NativeTexture(nativeSceneSsao.Samplers[2], revealage));
-                RequireDevice().WriteNative(pipeline, nativeSceneSsao.Uniforms[1],
+                textures[1] = new NativeTexture(nativeSceneSsao.Samplers[1], gPosition);
+                textures[2] = new NativeTexture(nativeSceneSsao.Samplers[2], revealage);
+                renderer.WriteNative(pipeline, nativeSceneSsao.Uniforms[1],
                     AmbientOcclusionTexture != 0 ? 1 : 0);
             }
-            RequireDevice().WriteNative(pipeline, nativeSceneSsao.Uniforms[0], 1f / primary.Height);
-            RequireDevice().WriteNative(pipeline, nativeSceneSsao.Uniforms[2], debugInScene ? 1 : 0);
-            drawn = RequireDevice().DrawNativeFullscreen(pipeline, textures.ToArray());
+            renderer.WriteNative(pipeline, nativeSceneSsao.Uniforms[0], 1f / primary.Height);
+            renderer.WriteNative(pipeline, nativeSceneSsao.Uniforms[2], debugInScene ? 1 : 0);
+            drawn = renderer.DrawNativeFullscreen(pipeline, textures[..bindingCount]);
         }
-        RequireDevice().EndNativePass();
+        renderer.EndNativePass();
 
         // The net GL-shaped state the body's composite leaves: blending back on in the standard
         // mode and the depth test back on. The draw-buffer mask is not restored because it was
