@@ -16,6 +16,8 @@ body{margin:0;background:#111720;color:#e2e8f0;font:14px system-ui}main{max-widt
 <h2>Monitor contention</h2><p>CLR contention events identify waiting threads, lock owners where available, and elapsed waits. Wait duration is not CPU time. Raw lock identifiers are process-local.</p>
 <table><thead><tr><th>Time ms</th><th>Thread</th><th>Event</th><th>Runtime payload</th><th>Stack</th></tr></thead><tbody id="contention"></tbody></table>
 <h2>Allocation samples</h2><table><thead><tr><th>Type</th><th>Estimated bytes</th><th>Ticks</th></tr></thead><tbody id="allocations"></tbody></table>
+<section id="managed-gl" hidden><h2>Managed GL overload counts</h2><p id="managed-gl-window"></p>
+<table><thead><tr><th>Managed prefix and overload</th><th>Calls</th></tr></thead><tbody id="managed-gl-overloads"></tbody></table></section>
 <details><summary>Captured settings</summary><pre id="settings"></pre></details></main>
 <script>
 const data=/*REPORT_DATA*/null;
@@ -26,6 +28,10 @@ el('to').value=Math.ceil(data.DurationMs);
 for(const id of [...new Set([...data.Samples,...data.Spans].map(s=>s.Thread))].sort((a,b)=>a-b)){let o=document.createElement('option');o.value=id;o.textContent=id;el('thread').append(o)}
 function selected(s){return(el('thread').value==='all'||s.Thread===+el('thread').value)&&s.TimeMs>=+el('from').value&&s.TimeMs<=+el('to').value}
 function row(target,values){let tr=document.createElement('tr');for(let value of values){let td=document.createElement('td');td.textContent=value;tr.append(td)}target.append(tr)}
+if(data.ManagedGl){const gl=data.ManagedGl;el('managed-gl').hidden=false;
+el('managed-gl-window').textContent=gl.CompleteSnapshots<2?'Fewer than two complete snapshots; no measured call interval.':
+`Snapshot interval: ${gl.StartMs.toFixed(1)}–${gl.EndMs.toFixed(1)} ms (${gl.CompleteSnapshots} snapshots). Counts include all threads and do not follow the filters above.`;
+for(const overload of gl.Overloads)row(el('managed-gl-overloads'),[overload.Overload,overload.Calls.toLocaleString()]);}
 function percentile(values,p){return values.length?values[Math.max(0,Math.ceil(values.length*p)-1)]:0}
 function draw(){
 let samples=data.Samples.filter(s=>selected(s)&&(el('kind').value==='all'||s.Kind===el('kind').value)),query=el('search').value.toLowerCase();

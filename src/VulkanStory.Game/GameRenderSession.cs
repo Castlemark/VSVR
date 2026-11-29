@@ -280,6 +280,7 @@ internal sealed partial class GameRenderSession : IDisposable
             if (device != null) device.CaptureUpscalerConstants = false;
             rendering = false;
             Performance.PerformanceTrace.Log.End("Frame", performanceStamp);
+            ManagedGlCallPatches.CaptureCounts();
         }
     }
     private void PrepareFramePacing()

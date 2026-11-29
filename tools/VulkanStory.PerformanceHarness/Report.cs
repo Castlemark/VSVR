@@ -10,6 +10,7 @@ internal static class Report
     private sealed record Sample(double TimeMs, int Thread, string Kind, string[] Stack);
     private sealed record Span(double TimeMs, int Thread, string Name, double DurationMs, long AllocatedBytes);
     private sealed record Allocation(double TimeMs, int Thread, string Type, long Bytes, string[] Stack);
+    private sealed record GlSnapshot(double TimeMs, Dictionary<string, long> Totals);
 
     internal static void Write(string trace, string output)
     {
@@ -21,6 +22,10 @@ internal static class Report
         var settings = new List<object>();
         var gc = new List<object>();
         var contention = new List<object>();
+        var glTotals = new Dictionary<string, long>(StringComparer.Ordinal);
+        GlSnapshot? firstGl = null, lastGl = null;
+        long pendingGlId = 0, closedGlId = 0;
+        int completeGlSnapshots = 0, pendingGlEntries = 0;
         int missingStacks = 0;
         foreach (var data in log.Events)
         {
@@ -49,6 +54,34 @@ internal static class Report
                 else if ((int)data.ID == 2)
                     settings.Add(new { TimeMs = data.TimeStampRelativeMSec, Json = Convert.ToString(data.PayloadByName("json")) });
             }
+            else if (data.ProviderName == "VulkanStory-ManagedGL" && (int)data.ID is 1 or 2)
+            {
+                long snapshotId = Convert.ToInt64(data.PayloadByName("snapshotId"));
+                if (snapshotId <= closedGlId || snapshotId < pendingGlId) continue;
+                if (snapshotId != pendingGlId)
+                {
+                    glTotals.Clear();
+                    pendingGlEntries = 0;
+                    pendingGlId = snapshotId;
+                }
+                if ((int)data.ID == 1)
+                {
+                    if (data.PayloadByName("overload") is string overload)
+                        glTotals[overload] = Convert.ToInt64(data.PayloadByName("total"));
+                    pendingGlEntries++;
+                }
+                else
+                {
+                    if (glTotals.Count == pendingGlEntries && pendingGlEntries == Convert.ToInt64(data.PayloadByName("entries")))
+                    {
+                        lastGl = new(data.TimeStampRelativeMSec, glTotals);
+                        firstGl ??= lastGl;
+                        completeGlSnapshots++;
+                        glTotals = new(StringComparer.Ordinal);
+                    }
+                    closedGlId = snapshotId;
+                }
+            }
         }
         string capturedDirectory = Path.GetDirectoryName(trace)!;
         JsonElement? ReadJson(string name) => File.Exists(Path.Combine(capturedDirectory, name))
@@ -60,6 +93,13 @@ internal static class Report
             Notes = "Managed samples identify managed execution hotspots. External samples include native execution and waiting; they are not CPU time. Allocation ticks are sampled byte estimates, not exact object counts. Span bytes count only allocations on the measured thread; nested spans overlap. GPU execution time is not measured.",
             Samples = samples, Spans = spans, Allocations = allocations, Settings = settings, GarbageCollections = gc,
             Contention = contention,
+            ManagedGl = firstGl is { } first && lastGl is { } last ? new
+            {
+                StartMs = first.TimeMs, EndMs = last.TimeMs, CompleteSnapshots = completeGlSnapshots,
+                Overloads = last.Totals.Select(pair => new { Overload = pair.Key, Calls = pair.Value - first.Totals.GetValueOrDefault(pair.Key) })
+                    .Where(overload => overload.Calls > 0).OrderByDescending(overload => overload.Calls)
+                    .ThenBy(overload => overload.Overload, StringComparer.Ordinal).ToArray(),
+            } : null,
             Target = ReadJson("target.json"), ProcessMetrics = ReadJson("process-metrics.json"), TraceStartUtc = log.SessionStartTime.ToUniversalTime(),
         };
         string json = JsonSerializer.Serialize(report);

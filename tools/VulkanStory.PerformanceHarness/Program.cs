@@ -17,17 +17,18 @@ internal static class Program
         {
             if (args.Length == 3 && args[0] == "report")
             { Report.Write(Path.GetFullPath(args[1]), Path.GetFullPath(args[2])); return 0; }
-            if (args.Length != 4 || args[0] != "capture" || !int.TryParse(args[1], out int pid) ||
+            bool managedGl = args.Length == 5 && args[4] == "--managed-gl";
+            if ((!managedGl && args.Length != 4) || args[0] != "capture" || !int.TryParse(args[1], out int pid) ||
                 !int.TryParse(args[2], out int seconds) || seconds is < 1 or > 300)
             {
-                Console.Error.WriteLine("capture <pid> <seconds:1-300> <fresh-output-directory> | report <trace.nettrace> <output-directory>");
+                Console.Error.WriteLine("capture <pid> <seconds:1-300> <fresh-output-directory> [--managed-gl] | report <trace.nettrace> <output-directory>");
                 return 2;
             }
             output = Path.GetFullPath(args[3]);
             if (Directory.Exists(output)) throw new IOException("Choose a fresh capture output directory.");
             Directory.CreateDirectory(output);
             string trace = Path.Combine(output, "capture.nettrace");
-            var providers = new[]
+            var providers = new List<EventPipeProvider>
             {
                 new EventPipeProvider(SampleProfilerTraceEventParser.ProviderName, EventLevel.Informational),
                 new EventPipeProvider(ClrTraceEventParser.ProviderName, EventLevel.Verbose,
@@ -35,6 +36,7 @@ internal static class Program
                         ClrTraceEventParser.Keywords.Contention)),
                 new EventPipeProvider("VulkanStory-Performance", EventLevel.Informational),
             };
+            if (managedGl) providers.Add(new EventPipeProvider("VulkanStory-ManagedGL", EventLevel.Informational));
             var client = new DiagnosticsClient(pid);
             using var session = client.StartEventPipeSession(providers, requestRundown: true, circularBufferMB: 128);
             using var metricsStop = new CancellationTokenSource();

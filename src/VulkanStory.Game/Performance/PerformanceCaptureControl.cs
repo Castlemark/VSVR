@@ -21,10 +21,13 @@ internal static class PerformanceCaptureControl
                 collector.StandardInput.WriteLine("stop"); collector.StandardInput.Flush();
                 return $"Stopping capture and generating report: {output}";
             }
-            if (action != "start") return "Use .vulkanstory profile start [seconds], stop, or status.";
+            if (action != "start") return "Use .vulkanstory profile start [seconds] [gl], stop, or status.";
             if (collector != null && !collector.HasExited) return "A performance capture is already running.";
+            bool managedGl = words.Length > 1 && words[^1].Equals("gl", StringComparison.OrdinalIgnoreCase);
+            int argumentCount = words.Length - (managedGl ? 1 : 0);
+            if (argumentCount > 2) return "Use .vulkanstory profile start [seconds] [gl].";
             int seconds = 30;
-            if (words.Length > 1 && !int.TryParse(words[1], out seconds)) return "Capture duration must be an integer from 1 to 300 seconds.";
+            if (argumentCount == 2 && !int.TryParse(words[1], out seconds)) return "Capture duration must be an integer from 1 to 300 seconds.";
             if (seconds < 1 || seconds > 300) return "Capture duration must be 1–300 seconds.";
             string tool = Path.GetFullPath(Path.Combine(Path.GetDirectoryName(typeof(PerformanceCaptureControl).Assembly.Location)!,
                 "../tools/performance/VulkanStory.PerformanceHarness.dll"));
@@ -33,6 +36,7 @@ internal static class PerformanceCaptureControl
                 DateTime.UtcNow.ToString("yyyyMMdd-HHmmss") + "-" + Guid.NewGuid().ToString("N")[..8]);
             var start = new ProcessStartInfo("dotnet") { UseShellExecute = false, CreateNoWindow = true, RedirectStandardInput = true };
             foreach (string argument in new[] { tool, "capture", Environment.ProcessId.ToString(), seconds.ToString(), output }) start.ArgumentList.Add(argument);
+            if (managedGl) start.ArgumentList.Add("--managed-gl");
             collector?.Dispose();
             collector = Process.Start(start) ?? throw new InvalidOperationException("Collector did not start.");
             return $"Capturing for {seconds}s. Report will be saved to {output}. Use profile status for completion.";

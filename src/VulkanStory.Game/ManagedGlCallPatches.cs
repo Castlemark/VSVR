@@ -1,8 +1,10 @@
+using System.Diagnostics;
 using System.Reflection;
 using System.Reflection.Emit;
 using HarmonyLib;
 using Mono.Cecil;
 using OpenTK.Graphics.OpenGL4;
+using VulkanStory.Game.Performance;
 
 namespace VulkanStory.Game;
 
@@ -49,6 +51,38 @@ public static partial class ManagedGlCallPatches
     private static readonly MethodInfo[] SupportedMethods = Bindings.SelectMany(binding => binding.GetMethods(BindingFlags.Public | BindingFlags.Static))
         .Where(method => Names.Contains(method.Name) && !method.IsGenericMethodDefinition && !method.ContainsGenericParameters &&
             method.GetMethodBody() is not null && SupportedSignature(method)).OrderBy(method => method.MetadataToken).ToArray();
+    private static long[]? capturedCalls;
+    private static string[]? captureSignatures;
+    private static long lastCountSnapshot;
+    private static long countSnapshotId;
+
+    internal static void CaptureCounts()
+    {
+        var trace = ManagedGlTrace.Log;
+        if (!trace.IsEnabled()) { lastCountSnapshot = 0; return; }
+        long now = Stopwatch.GetTimestamp();
+        if (lastCountSnapshot != 0 && now - lastCountSnapshot < Stopwatch.Frequency / 4) return;
+        lastCountSnapshot = now;
+        // Emit cumulative totals so the reader can subtract two complete snapshots,
+        // even if the capture started after a previous collection.
+        long snapshotId = ++countSnapshotId;
+        int entries = 0;
+        if (Volatile.Read(ref capturedCalls) is { } counts)
+        {
+            captureSignatures ??= SupportedMethods.Select((method, index) =>
+                $"GlPrefix{index + 1}: {method.DeclaringType!.FullName}.{method.Name}(" +
+                string.Join(", ", method.GetParameters().Select(parameter => TypeName(parameter.ParameterType))) +
+                $") -> {TypeName(method.ReturnType)}").ToArray();
+            for (int i = 0; i < counts.Length; i++)
+            {
+                long total = Volatile.Read(ref counts[i]);
+                if (total == 0) continue;
+                trace.Count(snapshotId, captureSignatures[i], total);
+                entries++;
+            }
+        }
+        trace.SnapshotEnd(snapshotId, entries);
+    }
 
     internal static bool SupportsManagedCall(MethodReference reference)
     {
@@ -174,9 +208,10 @@ public static partial class ManagedGlCallPatches
         {
             if (runtime is not null) throw new InvalidOperationException("Managed GL routing already has an owner.");
             runtime = owner; attempted = true;
-            foreach (MethodInfo target in targets)
+            for (int index = 0; index < targets.Length; index++)
             {
-                int key = Calls.Count + 1; Calls.Add(key, target);
+                MethodInfo target = targets[index];
+                int key = index + 1; Calls.Add(key, target);
                 MethodInfo prefix = EmitPrefix(target, key);
                 harmony.Patch(target, prefix: new HarmonyMethod(prefix) { priority = Priority.First });
             }
@@ -218,6 +253,12 @@ public static partial class ManagedGlCallPatches
         result = null;
         if (runtime?.HasCommitted != true)
         { missingContextObserved = false; missingContextError = 0; return true; }
+        // Native callbacks use the same dispatcher, but their keys follow the managed range.
+        if ((uint)(key - 1) < (uint)SupportedMethods.Length && ManagedGlTrace.Log.IsEnabled())
+        {
+            long[] counts = LazyInitializer.EnsureInitialized(ref capturedCalls, static () => new long[SupportedMethods.Length]);
+            Interlocked.Increment(ref counts[key - 1]);
+        }
         if (Calls[key].Name == "LoadBindings")
         {
             if (args[0] is null) throw new ArgumentNullException("context");

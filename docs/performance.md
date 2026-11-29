@@ -201,6 +201,7 @@ last 1–300 seconds and are written under
 | Output | Use |
 | --- | --- |
 | `report.html` | Offline frame/system timing, stack and allocation inspection |
+| `report.json` | Structured report, including sampled allocation stacks |
 | `capture.nettrace` | Retained EventPipe events for later analysis |
 | `capture.speedscope.json` | Flame graphs in other compatible viewers |
 
@@ -213,6 +214,23 @@ flowchart LR
     Trace --> Report[Offline HTML report]
     Trace --> Speedscope[Speedscope data]
 ```
+
+Use `.vulkanstory profile start 30 gl` to include counts for the generated
+managed OpenTK prefixes on an active Vulkan runtime. With the standalone
+collector, append `--managed-gl` to `capture <pid> <seconds> <output>`.
+This counts calls by full overload signature in both OpenTK GL namespaces;
+native GL callbacks and generic native wrappers are not counted. Only the
+dedicated `VulkanStory-ManagedGL` provider enables call counters. Ordinary
+captures still collect allocation stacks and do not subscribe to that provider.
+
+The report ranks calls between the first and last complete counter snapshots,
+taken at frame end at most four times per second. It excludes unsnapshotted
+calls at the capture edges; counters are read individually, so calls on other
+threads can straddle a snapshot. Use a steady capture with at least two
+snapshots and no lost events. In `report.json`, inspect the `Allocations` stacks
+in the same window for the generated `GlPrefix` types listed in `ManagedGl`,
+where the runtime resolved those frames. The call counts are not allocation
+counts, and the allocation samples are estimates.
 
 ## Read the evidence
 

@@ -24,7 +24,7 @@ public sealed class VulkanStoryModSystem : ModSystem
         api.Event.LeaveWorld += WorldLeft;
         var commandOwner = new WeakReference<VulkanStoryModSystem>(this);
         api.ChatCommands.GetOrCreate("vulkanstory")
-            .WithDescription("VulkanStory settings, controller panel, status, profile start [seconds], profile stop/status and set <setting> <value>")
+            .WithDescription("VulkanStory settings, controller panel, status, profile start [seconds] [gl], profile stop/status and set <setting> <value>")
             .WithArgs(api.ChatCommands.Parsers.OptionalWord("settings|controller|status|reload|set|profile"),
                 api.ChatCommands.Parsers.OptionalWord("setting"), api.ChatCommands.Parsers.OptionalAll("value"))
             // The public API has no unregister operation. Keep the registry
