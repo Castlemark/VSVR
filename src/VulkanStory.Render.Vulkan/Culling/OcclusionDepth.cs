@@ -26,7 +26,7 @@ internal sealed class OcclusionDepth : IDisposable
     public const int Block = 8;
     private const string ResourcePrefix = "shaders-vk/occlusion/";
 
-    private sealed record Pending(int Width, int Height, OcclusionCamera Camera, OcclusionProjection Projection);
+    private readonly record struct Pending(int Width, int Height, OcclusionCamera Camera, OcclusionProjection Projection);
 
     private readonly VulkanDevice _device;
     private readonly bool _preferRawDepth;
@@ -34,6 +34,7 @@ internal sealed class OcclusionDepth : IDisposable
     // One mapped buffer per frame slot, owned here: the shared readback arena can be replaced (and retired) within a frame.
     private readonly VulkanBuffer?[] _readbacks;
     private readonly byte[] _push = new byte[16];
+    private readonly ComputePassDeclaration _reducePass;
     private int _program, _target;
     private Format _programFormat;
     private int _width, _height;
@@ -49,6 +50,12 @@ internal sealed class OcclusionDepth : IDisposable
         _preferRawDepth = preferRawDepth;
         _pending = new Pending?[framesInFlight];
         _readbacks = new VulkanBuffer?[framesInFlight];
+        _reducePass = new()
+        {
+            Name = "occlusion-reduce",
+            Bindings = new ComputeBinding[2],
+            Dispatches = [ComputeDispatch.Covering(1, _push)],
+        };
         Test = new LatestView(this);
     }
 
@@ -61,7 +68,7 @@ internal sealed class OcclusionDepth : IDisposable
     /// <summary>Pyramids published since creation (diagnostics).</summary>
     public long Published { get; private set; }
     internal OcclusionCollectTiming? LastCollectTiming { get; private set; }
-    internal bool HasPendingCapture(int slotIndex) => _pending[slotIndex] != null;
+    internal bool HasPendingCapture(int slotIndex) => _pending[slotIndex].HasValue;
     internal ReadOnlySpan<VulkanBuffer?> ReadbackBuffers => _readbacks;
 
     /// <summary>
@@ -79,20 +86,14 @@ internal sealed class OcclusionDepth : IDisposable
         if (!EnsureTarget(width, height)) return Fail("occlusion target could not be created");
         if (!EnsureProgram()) return false;
 
+        // The recorder consumes the declaration and pushes these bytes before returning.
         BitConverter.TryWriteBytes(_push.AsSpan(0), (int)depth.Width);
         BitConverter.TryWriteBytes(_push.AsSpan(4), (int)depth.Height);
         BitConverter.TryWriteBytes(_push.AsSpan(8), Block);
-        if (!_device.RecordComputePass(new ComputePassDeclaration
-        {
-            Name = "occlusion-reduce",
-            ProgramId = _program,
-            Bindings = new[]
-            {
-                new ComputeBinding(0, depthTexture, ComputeAccess.Sampled),
-                new ComputeBinding(1, _target, ComputeAccess.StorageWrite),
-            },
-            Dispatches = new[] { ComputeDispatch.Covering(1, (byte[])_push.Clone()) },
-        })) return Fail(_device.GetError());
+        _reducePass.ProgramId = _program;
+        _reducePass.Bindings[0] = new ComputeBinding(0, depthTexture, ComputeAccess.Sampled);
+        _reducePass.Bindings[1] = new ComputeBinding(1, _target, ComputeAccess.StorageWrite);
+        if (!_device.RecordComputePass(_reducePass)) return Fail(_device.GetError());
 
         int slot = _device.CurrentFrameSlot;
         ulong bytes = (ulong)width * (ulong)height * sizeof(float);

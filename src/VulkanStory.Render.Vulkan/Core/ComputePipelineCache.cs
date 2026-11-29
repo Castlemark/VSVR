@@ -120,7 +120,8 @@ internal sealed unsafe class ComputeProgram : IDisposable
     public const uint MaxPushConstantBytes = 128;
 
     private readonly VulkanContext _context;
-    private readonly Dictionary<SpecializationKey, Pipeline> _pipelines = new();
+    private readonly Dictionary<uint[], Pipeline> _pipelines = new(SpecializationComparer.Instance);
+    private readonly Dictionary<uint[], Pipeline>.AlternateLookup<ReadOnlySpan<uint>> _pipelinesByValues;
     private bool _disposed;
 
     /// <summary>Renderer compute-program identity.</summary>
@@ -153,6 +154,7 @@ internal sealed unsafe class ComputeProgram : IDisposable
             throw new ArgumentException("compute program '" + description.Name + "' pushes more than " + MaxPushConstantBytes + " bytes");
 
         _context = context;
+        _pipelinesByValues = _pipelines.GetAlternateLookup<ReadOnlySpan<uint>>();
         Id = id;
         Name = description.Name;
         Slots = (ComputeSlot[])description.Slots.Clone();
@@ -258,31 +260,30 @@ internal sealed unsafe class ComputeProgram : IDisposable
     /// <summary>The pipeline for these specialization values, compiled through the driver cache on first use.</summary>
     internal Pipeline PipelineFor(ReadOnlySpan<uint> specialization, PipelineCache driverCache, out bool compiled)
     {
-        var probe = new SpecializationKey(specialization.ToArray());
-        if (_pipelines.TryGetValue(probe, out Pipeline existing))
+        if (_pipelinesByValues.TryGetValue(specialization, out Pipeline existing))
         {
             compiled = false;
             return existing;
         }
 
-        Pipeline pipeline = Compile(specialization, driverCache);
-        _pipelines[probe] = pipeline;
+        // The caller can reuse its values after recording; only the cache owns this copy.
+        uint[] values = specialization.ToArray();
+        Pipeline pipeline = Compile(values, driverCache);
+        _pipelines[values] = pipeline;
         compiled = true;
         return pipeline;
     }
 
-    private Pipeline Compile(ReadOnlySpan<uint> specialization, PipelineCache driverCache)
+    private Pipeline Compile(uint[] values, PipelineCache driverCache)
     {
         byte* entry = (byte*)SilkMarshal.StringToPtr("main");
         try
         {
-            var entries = new SpecializationMapEntry[specialization.Length];
+            var entries = new SpecializationMapEntry[values.Length];
             for (int i = 0; i < entries.Length; i++)
             {
                 entries[i] = new SpecializationMapEntry((uint)i, (uint)(i * sizeof(uint)), sizeof(uint));
             }
-            uint[] values = specialization.ToArray();
-
             fixed (SpecializationMapEntry* entriesPtr = entries)
             fixed (uint* valuesPtr = values)
             {
@@ -334,28 +335,27 @@ internal sealed unsafe class ComputeProgram : IDisposable
         if (Module.Handle != 0) api.DestroyShaderModule(_context.Device, Module, null);
     }
 
-    /// <summary>Specialization values compared element by element.</summary>
-    private readonly struct SpecializationKey : IEquatable<SpecializationKey>
+    /// <summary>Compare specialization values in order, borrowing the caller's span on lookup.</summary>
+    private sealed class SpecializationComparer :
+        IEqualityComparer<uint[]>, IAlternateEqualityComparer<ReadOnlySpan<uint>, uint[]>
     {
-        private readonly uint[] _values;
-        private readonly int _hash;
+        public static readonly SpecializationComparer Instance = new();
 
-        public SpecializationKey(uint[] values)
+        public bool Equals(uint[]? x, uint[]? y) =>
+            ReferenceEquals(x, y) || (x != null && y != null && x.AsSpan().SequenceEqual(y));
+
+        public bool Equals(ReadOnlySpan<uint> values, uint[] other) => values.SequenceEqual(other);
+
+        public int GetHashCode(uint[] values) => GetHashCode(values.AsSpan());
+
+        public int GetHashCode(ReadOnlySpan<uint> values)
         {
-            _values = values;
             var hash = new HashCode();
             foreach (uint value in values) hash.Add(value);
-            _hash = hash.ToHashCode();
+            return hash.ToHashCode();
         }
 
-        /// <inheritdoc/>
-        public bool Equals(SpecializationKey other) =>
-            _hash == other._hash && _values.AsSpan().SequenceEqual(other._values);
-
-        /// <inheritdoc/>
-        public override bool Equals(object? obj) => obj is SpecializationKey other && Equals(other);
-        /// <inheritdoc/>
-        public override int GetHashCode() => _hash;
+        public uint[] Create(ReadOnlySpan<uint> values) => values.ToArray();
     }
 }
 

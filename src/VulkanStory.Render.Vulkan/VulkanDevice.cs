@@ -1218,8 +1218,7 @@ public sealed unsafe partial class VulkanDevice : IDisposable, ILatencyStageList
             _targets.FlushPendingClears(commandBuffer, _textures.Get(binding.TextureId)!);
         }
 
-        _graph.OpenComputePass(Graph.ComputePassPlanner.Signature(_graph.NameId(ComputePassGraphName(pass.Name)), pass,
-            ComputeImageInfoLookup));
+        _graph.OpenComputePass(_graph.NameId(ComputePassGraphName(pass.Name)), pass, ComputeImageInfoLookup);
 
         foreach (Graph.ComputeBinding binding in pass.Bindings)
         {

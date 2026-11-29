@@ -46,6 +46,12 @@ prepares terrain pool ranges, entity poses, materials and visibility; the adapte
 records Vulkan commands in the same pass order. Native replacements and translated
 shaders share this submission path, with entity skinning and warps in vertex shaders.
 
+Native bloom, bilateral AO blur, transparency, particles, and volumetric clouds
+use bounded scratch for common texture bindings. Compute passes reuse recording
+and frame-signature storage where possible; cached frame plans still own their
+snapshots. These changes reduce CPU allocation pressure without reducing the
+number of draws or compute dispatches.
+
 Headless scenario observations expose these cumulative counters:
 
 | Field | Meaning |

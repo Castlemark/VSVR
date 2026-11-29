@@ -94,6 +94,8 @@ internal readonly record struct ComputeImageInfo(uint Width, uint Height, uint M
 /// </summary>
 internal static class ComputePassPlanner
 {
+    private const int SmallBindingLimit = 16;
+
     /// <summary>Maps declared compute image access to the renderer synchronization usage.</summary>
     public static ResourceUsage UsageOf(ComputeAccess access) => access switch
     {
@@ -129,11 +131,19 @@ internal static class ComputePassPlanner
     {
         if (pass.Dispatches.Length == 0) return "compute pass '" + pass.Name + "' has no dispatch";
 
-        var numbers = new HashSet<uint>();
+        HashSet<uint>? numbers = null;
+        Span<uint> smallNumbers = stackalloc uint[SmallBindingLimit];
         for (int i = 0; i < pass.Bindings.Length; i++)
         {
             ComputeBinding binding = pass.Bindings[i];
-            if (!numbers.Add(binding.Binding)) return "binding " + binding.Binding + " is bound twice";
+            if (i == SmallBindingLimit)
+            {
+                numbers = new HashSet<uint>(SmallBindingLimit + 1);
+                foreach (uint number in smallNumbers) numbers.Add(number);
+            }
+            if (numbers != null ? !numbers.Add(binding.Binding) : smallNumbers[..i].Contains(binding.Binding))
+                return "binding " + binding.Binding + " is bound twice";
+            if (numbers == null) smallNumbers[i] = binding.Binding;
 
             ComputeImageInfo? info = image(binding.TextureId);
             if (info == null) return "binding " + binding.Binding + " names no texture (" + binding.TextureId + ")";
@@ -183,10 +193,11 @@ internal static class ComputePassPlanner
     /// over the dispatch's result) and every read texture in <see cref="PassSignature.Reads" />.
     /// The extent is the first written level's, or the first binding's.
     /// </summary>
-    public static PassSignature Signature(int nameId, ComputePassDeclaration pass, Func<int, ComputeImageInfo?> image)
+    public static void FillSignature(PassSignature signature, int nameId, ComputePassDeclaration pass,
+        Func<int, ComputeImageInfo?> image, List<AttachmentUse> uses, List<int> reads)
     {
-        var uses = new List<AttachmentUse>();
-        var reads = new List<int>();
+        uses.Clear();
+        reads.Clear();
         uint width = 0, height = 0;
         foreach (ComputeBinding binding in pass.Bindings)
         {
@@ -211,14 +222,15 @@ internal static class ComputePassPlanner
             height = LevelExtent(first.Height, pass.Bindings[0].BaseMip);
         }
 
-        return new PassSignature
-        {
-            NameId = nameId,
-            Attachments = uses.ToArray(),
-            Reads = reads.ToArray(),
-            Width = (int)width,
-            Height = (int)height,
-            FormatsId = -1,
-        };
+        signature.NameId = nameId;
+        signature.Width = (int)width;
+        signature.Height = (int)height;
+        signature.FormatsId = -1;
+        if (signature.Attachments.Length != uses.Count)
+            signature.Attachments = uses.Count == 0 ? Array.Empty<AttachmentUse>() : new AttachmentUse[uses.Count];
+        uses.CopyTo(signature.Attachments);
+        if (signature.Reads.Length != reads.Count)
+            signature.Reads = reads.Count == 0 ? Array.Empty<int>() : new int[reads.Count];
+        reads.CopyTo(signature.Reads);
     }
 }

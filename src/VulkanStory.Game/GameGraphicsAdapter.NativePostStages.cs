@@ -82,12 +82,12 @@ internal sealed partial class GameGraphicsAdapter
         // The block's blend state, left where the OpenGL body leaves it, outside the passes.
         ToggleBlend(false, EnumBlendMode.Standard);
 
-        if (BeginNativePostPass("Post/" + FindBrightIndex, findBrightTarget.FboId, new[] { scene, glow },
+        if (BeginNativePostPass("Post/" + FindBrightIndex, findBrightTarget.FboId, stackalloc int[] { scene, glow },
                 transient: true))
         {
             RequireDevice().WriteNative(bright, nativeFindBright.Uniforms[0], NativeAmbientBloomLevel());
             RequireDevice().WriteNative(bright, nativeFindBright.Uniforms[1], PostUniforms.ExtraBloom);
-            RequireDevice().DrawNativeFullscreen(bright, new[]
+            RequireDevice().DrawNativeFullscreen(bright, stackalloc NativeTexture[]
             {
                 new NativeTexture(nativeFindBright.Samplers[0], scene),
                 new NativeTexture(nativeFindBright.Samplers[1], glow),
@@ -117,11 +117,11 @@ internal sealed partial class GameGraphicsAdapter
     private void NativeBlurStep(NativePipeline pipeline, NativeFullscreenPass pass, string name,
         int framebufferId, int input, int vertical, float frameWidth, float frameHeight)
     {
-        if (BeginNativePostPass(name, framebufferId, new[] { input }, transient: true))
+        if (BeginNativePostPass(name, framebufferId, stackalloc int[] { input }, transient: true))
         {
             RequireDevice().WriteNative(pipeline, pass.Uniforms[0], frameWidth, frameHeight);
             RequireDevice().WriteNative(pipeline, pass.Uniforms[1], vertical);
-            RequireDevice().DrawNativeFullscreen(pipeline, new[] { new NativeTexture(pass.Samplers[0], input) });
+            RequireDevice().DrawNativeFullscreen(pipeline, stackalloc NativeTexture[] { new(pass.Samplers[0], input) });
         }
         RequireDevice().EndNativePass();
     }

@@ -92,8 +92,11 @@ internal sealed class FrameGraph
 
     private readonly Dictionary<string, int> _names = new(StringComparer.Ordinal);
     private readonly List<PassSignature> _frame = new();
-    private const int RasterScratchLimit = 1024;
+    private const int SignatureScratchLimit = 1024;
     private readonly List<PassSignature?> _rasterScratch = new();
+    private readonly List<PassSignature?> _computeScratch = new();
+    private readonly List<AttachmentUse> _computeUses = new();
+    private readonly List<int> _computeReads = new();
     private readonly List<PendingClear> _pending = new();
 
     // The plans of the last two frames: the TAA history ping-pong makes every frame's
@@ -143,16 +146,7 @@ internal sealed class FrameGraph
     public int OpenRasterPass(int nameId, List<AttachmentUse> attachments, int[]? reads, int width, int height,
         int formatsId, bool declared)
     {
-        // The frame owns the row until EndFrame. FramePlan.Build clones rows it retains.
-        int index = _frame.Count;
-        PassSignature signature;
-        if (index < RasterScratchLimit)
-        {
-            while (_rasterScratch.Count <= index) _rasterScratch.Add(null);
-            signature = _rasterScratch[index] ??= new PassSignature();
-        }
-        else signature = new PassSignature();
-
+        PassSignature signature = GetScratchSignature(_rasterScratch);
         signature.NameId = nameId;
         signature.Width = width;
         signature.Height = height;
@@ -188,12 +182,14 @@ internal sealed class FrameGraph
     /// sees the dispatch's writes and reads between the raster passes around it. It opens
     /// no scope, so it is not one of <see cref="Passes" />.
     /// </summary>
-    public int OpenComputePass(PassSignature signature)
+    public int OpenComputePass(int nameId, ComputePassDeclaration pass, Func<int, ComputeImageInfo?> image)
     {
         ComputePasses++;
         VulkanStats.NoteComputePass();
         if (!Enabled) return -1;
 
+        PassSignature signature = GetScratchSignature(_computeScratch);
+        ComputePassPlanner.FillSignature(signature, nameId, pass, image, _computeUses, _computeReads);
         int index = RecordPass(signature);
         if (RenderTrace.Enabled)
         {
@@ -202,6 +198,15 @@ internal sealed class FrameGraph
                 signature.Height + " plan=" + (PrefixMatchesPlan ? "match" : "conservative"));
         }
         return index;
+    }
+
+    private PassSignature GetScratchSignature(List<PassSignature?> scratch)
+    {
+        // The frame owns the row until EndFrame. FramePlan.Build clones rows it retains.
+        int index = _frame.Count;
+        if (index >= SignatureScratchLimit) return new PassSignature();
+        while (scratch.Count <= index) scratch.Add(null);
+        return scratch[index] ??= new PassSignature();
     }
 
     private int RecordPass(PassSignature signature)

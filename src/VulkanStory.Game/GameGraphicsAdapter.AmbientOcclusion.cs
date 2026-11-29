@@ -315,7 +315,7 @@ internal sealed partial class GameGraphicsAdapter
         FrameBufferRef frameSizeSource, int isVertical)
     {
         if (!BeginNativeAoPass("SSAOBlur/" + target.FboId, target.FboId, target.Width, target.Height,
-                new[] { source, depth }, clearWhite: false))
+                stackalloc int[] { source, depth }, clearWhite: false))
         {
             RequireDevice().EndNativePass();
             return;
@@ -324,7 +324,7 @@ internal sealed partial class GameGraphicsAdapter
         RequireDevice().WriteNative(pipeline, nativeBilateralBlur.Uniforms[0],
             (float)frameSizeSource.Width, (float)frameSizeSource.Height);
         RequireDevice().WriteNative(pipeline, nativeBilateralBlur.Uniforms[1], isVertical);
-        RequireDevice().DrawNativeFullscreen(pipeline, new[]
+        RequireDevice().DrawNativeFullscreen(pipeline, stackalloc NativeTexture[]
         {
             new NativeTexture(nativeBilateralBlur.Samplers[0], source),
             new NativeTexture(nativeBilateralBlur.Samplers[1], depth),
@@ -439,19 +439,21 @@ internal sealed partial class GameGraphicsAdapter
     /// at its own size, which is what the body's LoadFrameBuffer cases set), its reads, and the
     /// white clear the SSAO target starts from.
     /// </summary>
-    private bool BeginNativeAoPass(string name, int framebufferId, int width, int height, int[] reads, bool clearWhite) =>
-        RequireDevice().BeginNativePass(new NativePassDescription
+    private bool BeginNativeAoPass(string name, int framebufferId, int width, int height, ReadOnlySpan<int> reads, bool clearWhite)
+    {
+        var pass = new NativePassDescription
         {
             Name = name,
             FramebufferId = framebufferId,
             ColorSlots = 1u,
-            Reads = reads,
             Flags = PassFlags.None,
             ClearSlots = clearWhite ? 1u : 0u,
-            ClearValue = new[] { 1f, 1f, 1f, 1f },
             ViewportWidth = width,
             ViewportHeight = height,
-        });
+        };
+        if (clearWhite) pass.ClearValue = [1f, 1f, 1f, 1f];
+        return RequireDevice().BeginNativePass(pass, reads);
+    }
 
 }
 

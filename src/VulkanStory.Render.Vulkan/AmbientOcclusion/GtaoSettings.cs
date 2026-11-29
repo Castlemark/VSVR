@@ -1,5 +1,6 @@
 using System;
 using System.Globalization;
+using System.Runtime.InteropServices;
 
 namespace VulkanStory.Render.Vulkan.AmbientOcclusion;
 
@@ -219,9 +220,8 @@ internal sealed record GtaoSettings
     }
 
     /// <summary>The main pass's specialization values, indexed by <see cref="GtaoSpecialization" /> id.</summary>
-    public uint[] MainSpecialization()
+    public void WriteMainSpecialization(Span<uint> values)
     {
-        var values = new uint[GtaoSpecialization.Count];
         values[GtaoSpecialization.Integration] = (uint)Integration;
         values[GtaoSpecialization.SliceCount] = Math.Max(1, SliceCount);
         values[GtaoSpecialization.StepsPerSlice] = Math.Max(1, StepsPerSlice);
@@ -230,53 +230,31 @@ internal sealed record GtaoSettings
         values[GtaoSpecialization.NoiseCycle] = Math.Max(1, NoiseCycle);
         values[GtaoSpecialization.NormalEdges] = NormalEdges ? 1u : 0u;
         values[GtaoSpecialization.FinalApply] = 1u;
-        return values;
-    }
-
-    /// <summary>A denoise pass's specialization values: only FINAL_APPLY varies.</summary>
-    public static uint[] DenoiseSpecialization(bool finalApply)
-    {
-        var values = new uint[GtaoSpecialization.Count];
-        values[GtaoSpecialization.FinalApply] = finalApply ? 1u : 0u;
-        return values;
     }
 
     /// <summary>The 80-byte push block of <c>common.glsl</c>, in declaration order.</summary>
-    public byte[] PushConstants(GtaoProjection projection, uint noiseIndex)
+    public void WritePushConstants(Span<byte> destination, GtaoProjection projection, uint noiseIndex)
     {
-        var bytes = new byte[PushConstantBytes];
-        int offset = 0;
-        void Float(float value)
-        {
-            BitConverter.TryWriteBytes(bytes.AsSpan(offset, 4), value);
-            offset += 4;
-        }
-        void UInt(uint value)
-        {
-            BitConverter.TryWriteBytes(bytes.AsSpan(offset, 4), value);
-            offset += 4;
-        }
-
-        Float(projection.DepthUnpackMul);
-        Float(projection.DepthUnpackAdd);
-        Float(projection.NdcToViewMulX);
-        Float(projection.NdcToViewMulY);
-        Float(projection.NdcToViewAddX);
-        Float(projection.NdcToViewAddY);
-        Float(EffectRadius);
-        Float(FalloffRange);
-        Float(RadiusMultiplier);
-        Float(FinalValuePower);
-        Float(SampleDistributionPower);
-        Float(DepthMipSamplingOffset);
-        Float(ThicknessSolid);
-        Float(ThicknessThin);
-        Float(ThicknessDistanceScale);
-        Float(FarFadeBias);
-        Float(1f / FarFadeDistance);
-        UInt(noiseIndex);
-        Float(DenoiseBlurBeta);
-        UInt(0);
-        return bytes;
+        Span<uint> words = MemoryMarshal.Cast<byte, uint>(destination);
+        words[0] = BitConverter.SingleToUInt32Bits(projection.DepthUnpackMul);
+        words[1] = BitConverter.SingleToUInt32Bits(projection.DepthUnpackAdd);
+        words[2] = BitConverter.SingleToUInt32Bits(projection.NdcToViewMulX);
+        words[3] = BitConverter.SingleToUInt32Bits(projection.NdcToViewMulY);
+        words[4] = BitConverter.SingleToUInt32Bits(projection.NdcToViewAddX);
+        words[5] = BitConverter.SingleToUInt32Bits(projection.NdcToViewAddY);
+        words[6] = BitConverter.SingleToUInt32Bits(EffectRadius);
+        words[7] = BitConverter.SingleToUInt32Bits(FalloffRange);
+        words[8] = BitConverter.SingleToUInt32Bits(RadiusMultiplier);
+        words[9] = BitConverter.SingleToUInt32Bits(FinalValuePower);
+        words[10] = BitConverter.SingleToUInt32Bits(SampleDistributionPower);
+        words[11] = BitConverter.SingleToUInt32Bits(DepthMipSamplingOffset);
+        words[12] = BitConverter.SingleToUInt32Bits(ThicknessSolid);
+        words[13] = BitConverter.SingleToUInt32Bits(ThicknessThin);
+        words[14] = BitConverter.SingleToUInt32Bits(ThicknessDistanceScale);
+        words[15] = BitConverter.SingleToUInt32Bits(FarFadeBias);
+        words[16] = BitConverter.SingleToUInt32Bits(1f / FarFadeDistance);
+        words[17] = noiseIndex;
+        words[18] = BitConverter.SingleToUInt32Bits(DenoiseBlurBeta);
+        words[19] = 0;
     }
 }

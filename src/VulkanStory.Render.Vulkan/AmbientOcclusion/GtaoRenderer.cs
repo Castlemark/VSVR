@@ -30,6 +30,11 @@ internal sealed class GtaoRenderer : IDisposable
     public const int MinimumExtent = 16;
 
     private readonly VulkanDevice _device;
+    // RecordComputePass consumes these inputs synchronously; none are queued for later recording.
+    private readonly byte[] _push = new byte[GtaoSettings.PushConstantBytes];
+    private readonly ComputePassDeclaration _prefilterPass;
+    private readonly ComputePassDeclaration _mainPass;
+    private readonly ComputePassDeclaration _denoisePass;
     private int _hilbert;
     private int _workingDepth;
     private int _workingTerm;
@@ -46,7 +51,30 @@ internal sealed class GtaoRenderer : IDisposable
     private Format _programTermFormat;
 
     /// <summary>Borrows the Vulkan renderer that owns AO compute programs and target textures.</summary>
-    public GtaoRenderer(VulkanDevice device) => _device = device;
+    public GtaoRenderer(VulkanDevice device)
+    {
+        _device = device;
+        // One 8x8 group per 16x16 block of level 0 (prefilter.comp).
+        _prefilterPass = new()
+        {
+            Name = "gtao-prefilter",
+            Bindings = new ComputeBinding[1 + DepthLevels],
+            Dispatches = [ComputeDispatch.Explicit(1, 1, pushConstants: _push)],
+        };
+        _mainPass = new()
+        {
+            Name = "gtao-main",
+            Specialization = new uint[GtaoSpecialization.Count],
+            Bindings = new ComputeBinding[6],
+            Dispatches = [ComputeDispatch.Covering(4, _push)],
+        };
+        _denoisePass = new()
+        {
+            Specialization = new uint[GtaoSpecialization.Count],
+            Bindings = new ComputeBinding[5],
+            Dispatches = [ComputeDispatch.Covering(4, _push)],
+        };
+    }
 
     /// <summary>Why the last <see cref="Render" /> returned 0.</summary>
     public string? LastError { get; private set; }
@@ -119,63 +147,47 @@ internal sealed class GtaoRenderer : IDisposable
         if (!EnsureTargets(depth.Width, depth.Height)) return Fail("storage targets could not be created");
         if (!EnsurePrograms()) return 0;
 
-        byte[] push = settings.PushConstants(reconstruction.Value, noiseIndex);
+        settings.WritePushConstants(_push, reconstruction.Value, noiseIndex);
 
-        uint blocksX = (depth.Width + 15) / 16;
-        uint blocksY = (depth.Height + 15) / 16;
-        var prefilterBindings = new ComputeBinding[1 + DepthLevels];
+        _prefilterPass.ProgramId = _prefilter;
+        _prefilterPass.Dispatches[0].GroupsX = (depth.Width + 15) / 16;
+        _prefilterPass.Dispatches[0].GroupsY = (depth.Height + 15) / 16;
+        ComputeBinding[] prefilterBindings = _prefilterPass.Bindings;
         prefilterBindings[0] = new ComputeBinding(0, depthTexture, ComputeAccess.Sampled);
         for (uint level = 0; level < DepthLevels; level++)
         {
             prefilterBindings[1 + level] = new ComputeBinding(1 + level, _workingDepth, ComputeAccess.StorageWrite, BaseMip: level);
         }
-        if (!_device.RecordComputePass(new ComputePassDeclaration
-        {
-            Name = "gtao-prefilter",
-            ProgramId = _prefilter,
-            Bindings = prefilterBindings,
-            // One 8x8 group per 16x16 block of level 0 (prefilter.comp).
-            Dispatches = new[] { ComputeDispatch.Explicit(blocksX, blocksY, 1, push) },
-        })) return Fail(_device.GetError());
+        if (!_device.RecordComputePass(_prefilterPass)) return Fail(_device.GetError());
 
-        if (!_device.RecordComputePass(new ComputePassDeclaration
-        {
-            Name = "gtao-main",
-            ProgramId = _main,
-            Specialization = settings.MainSpecialization(),
-            Bindings = new[]
-            {
-                new ComputeBinding(0, _workingDepth, ComputeAccess.Sampled, 0, DepthLevels),
-                new ComputeBinding(1, depthTexture, ComputeAccess.Sampled),
-                new ComputeBinding(2, normalTexture, ComputeAccess.Sampled),
-                new ComputeBinding(3, _hilbert, ComputeAccess.Sampled),
-                new ComputeBinding(4, _workingTerm, ComputeAccess.StorageWrite),
-                new ComputeBinding(5, _edges, ComputeAccess.StorageWrite),
-            },
-            Dispatches = new[] { ComputeDispatch.Covering(4, push) },
-        })) return Fail(_device.GetError());
+        _mainPass.ProgramId = _main;
+        settings.WriteMainSpecialization(_mainPass.Specialization);
+        ComputeBinding[] mainBindings = _mainPass.Bindings;
+        mainBindings[0] = new ComputeBinding(0, _workingDepth, ComputeAccess.Sampled, 0, DepthLevels);
+        mainBindings[1] = new ComputeBinding(1, depthTexture, ComputeAccess.Sampled);
+        mainBindings[2] = new ComputeBinding(2, normalTexture, ComputeAccess.Sampled);
+        mainBindings[3] = new ComputeBinding(3, _hilbert, ComputeAccess.Sampled);
+        mainBindings[4] = new ComputeBinding(4, _workingTerm, ComputeAccess.StorageWrite);
+        mainBindings[5] = new ComputeBinding(5, _edges, ComputeAccess.StorageWrite);
+        if (!_device.RecordComputePass(_mainPass)) return Fail(_device.GetError());
 
         uint passes = Math.Clamp(settings.DenoisePasses, 1, 3);
         int source = _workingTerm;
+        _denoisePass.ProgramId = _denoise;
+        ComputeBinding[] denoiseBindings = _denoisePass.Bindings;
+        denoiseBindings[1] = new ComputeBinding(1, _edges, ComputeAccess.Sampled);
+        denoiseBindings[2] = new ComputeBinding(2, depthTexture, ComputeAccess.Sampled);
+        denoiseBindings[3] = new ComputeBinding(3, normalTexture, ComputeAccess.Sampled);
         for (uint pass = 0; pass < passes; pass++)
         {
             bool final = pass + 1 == passes;
             int destination = final ? _output : pass % 2 == 0 ? _scratchA : _scratchB;
-            if (!_device.RecordComputePass(new ComputePassDeclaration
-            {
-                Name = final ? "gtao-denoise" : "gtao-denoise-pre",
-                ProgramId = _denoise,
-                Specialization = GtaoSettings.DenoiseSpecialization(final),
-                Bindings = new[]
-                {
-                    new ComputeBinding(0, source, ComputeAccess.Sampled),
-                    new ComputeBinding(1, _edges, ComputeAccess.Sampled),
-                    new ComputeBinding(2, depthTexture, ComputeAccess.Sampled),
-                    new ComputeBinding(3, normalTexture, ComputeAccess.Sampled),
-                    new ComputeBinding(4, destination, ComputeAccess.StorageWrite),
-                },
-                Dispatches = new[] { ComputeDispatch.Covering(4, push) },
-            })) return Fail(_device.GetError());
+            _denoisePass.Name = final ? "gtao-denoise" : "gtao-denoise-pre";
+            // Only FINAL_APPLY varies; all other denoise specialization words stay zero.
+            _denoisePass.Specialization[GtaoSpecialization.FinalApply] = final ? 1u : 0u;
+            denoiseBindings[0] = new ComputeBinding(0, source, ComputeAccess.Sampled);
+            denoiseBindings[4] = new ComputeBinding(4, destination, ComputeAccess.StorageWrite);
+            if (!_device.RecordComputePass(_denoisePass)) return Fail(_device.GetError());
             source = destination;
         }
         return _output;

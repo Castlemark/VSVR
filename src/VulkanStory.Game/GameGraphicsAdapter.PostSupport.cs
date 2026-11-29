@@ -43,12 +43,12 @@ internal sealed partial class GameGraphicsAdapter
         var renderer = RequireDevice();
         return renderer.OpenXr != null ? renderer.BeginGpuSection(label) : default;
     }
-    private bool BeginNativePostPass(string name, int framebuffer, int[] reads, bool transient) =>
+    private bool BeginNativePostPass(string name, int framebuffer, ReadOnlySpan<int> reads, bool transient) =>
         RequireDevice().BeginNativePass(new NativePassDescription
         {
             Name = name, FramebufferId = framebuffer, ColorSlots = 1u,
-            Reads = reads, TransientSlots = transient ? 1u : 0u, Flags = PassFlags.None,
-        });
+            TransientSlots = transient ? 1u : 0u, Flags = PassFlags.None,
+        }, reads);
     private static AttachmentBlend[] NativeStandardBlend()
     {
         AttachmentBlend blend = AttachmentBlend.Default; blend.Enabled = true;

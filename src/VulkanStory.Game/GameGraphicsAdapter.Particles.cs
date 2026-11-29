@@ -13,6 +13,7 @@ internal sealed partial class GameGraphicsAdapter
 {
     private readonly NativeMeshPass nativeParticlesCube = new("particlescube", [], []);
     private readonly NativeMeshPass nativeParticlesQuad = new("particlesquad", [], []);
+    private readonly NativePassDescription nativeParticlesPassRequest = new();
     /// <summary>Draws particle instances through the compatible native particle pass, otherwise retaining ordinary adapter drawing.</summary>
     /// <param name="mesh">Owned particle instance mesh.</param>
     /// <param name="quantity">Requested particle instance count.</param>
@@ -69,17 +70,23 @@ internal sealed partial class GameGraphicsAdapter
             });
         if (pipeline == null) { RenderMeshInstanced(mesh, quantity); return; }
         string[] names = quad ? pipeline.SamplerNames : [];
-        var textures = new NativeTexture[names.Length]; var reads = new List<int>();
+        Span<NativeTexture> textures = names.Length <= RenderLimits.MaxTextureUnits
+            ? stackalloc NativeTexture[names.Length] : new NativeTexture[names.Length];
+        Span<int> reads = names.Length <= RenderLimits.MaxTextureUnits
+            ? stackalloc int[names.Length] : new int[names.Length];
+        int readCount = 0;
         for (int index = 0; index < names.Length; index++)
         {
             int texture = programTextures.GetValueOrDefault((program.ProgramId, names[index]));
             textures[index] = new NativeTexture(pipeline.Sampler(names[index]), texture);
-            if (texture > 0 && !reads.Contains(texture)) reads.Add(texture);
+            if (texture > 0 && !reads[..readCount].Contains(texture)) reads[readCount++] = texture;
         }
         try
         {
-            if (renderer.BeginNativePass(StatedViewportPass((quad ? "ParticlesOit/" : "Particles/") + CurrentTargetId,
-                    CurrentTargetId, slots, reads.ToArray(), PassFlags.AllowSplit)) &&
+            int target = CurrentTargetId;
+            var request = StatedViewportPass(NativeTargetPassName(quad ? "ParticlesOit" : "Particles", target),
+                target, slots, Array.Empty<int>(), PassFlags.AllowSplit, nativeParticlesPassRequest);
+            if (renderer.BeginNativePass(request, reads[..readCount]) &&
                 renderer.DrawNativeMeshInstanced(pipeline, handle, quantity, textures)) RuntimeStats.drawCallsCount++;
             else RejectSceneDraw("particle native pass/instanced draw rejected");
         }

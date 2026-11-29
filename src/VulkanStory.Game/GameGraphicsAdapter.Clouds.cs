@@ -11,6 +11,7 @@ namespace VulkanStory.Game;
 internal sealed partial class GameGraphicsAdapter
 {
     private readonly NativeMeshPass nativeCloudVolumetric = new("cloudvolumetric", [], []);
+    private readonly NativePassDescription nativeCloudVolumetricPassRequest = new();
     /// <summary>Draws the cloud volume using the active original program and compatible native target/layout when available.</summary>
     /// <param name="mesh">Original cloud-volume mesh associated with this adapter.</param>
     internal void RenderCloudVolumetric(MeshRef mesh)
@@ -47,7 +48,10 @@ internal sealed partial class GameGraphicsAdapter
             });
         if (pipeline == null) { RenderMesh(mesh); return; }
         string[] names = pipeline.SamplerNames;
-        var textures = new NativeTexture[names.Length]; var reads = new int[names.Length];
+        Span<NativeTexture> textures = names.Length <= RenderLimits.MaxTextureUnits
+            ? stackalloc NativeTexture[names.Length] : new NativeTexture[names.Length];
+        Span<int> reads = names.Length <= RenderLimits.MaxTextureUnits
+            ? stackalloc int[names.Length] : new int[names.Length];
         for (int index = 0; index < names.Length; index++)
         {
             int texture = programTextures.GetValueOrDefault((program.ProgramId, names[index]));
@@ -62,8 +66,10 @@ internal sealed partial class GameGraphicsAdapter
         }
         try
         {
-            if (renderer.BeginNativePass(StatedViewportPass("CloudVolumetric/" + CurrentTargetId, CurrentTargetId, slots,
-                    reads, PassFlags.AllowSplit)) &&
+            int target = CurrentTargetId;
+            var request = StatedViewportPass(NativeTargetPassName("CloudVolumetric", target), target, slots,
+                Array.Empty<int>(), PassFlags.AllowSplit, nativeCloudVolumetricPassRequest);
+            if (renderer.BeginNativePass(request, reads) &&
                 renderer.DrawNativeMesh(pipeline, handle, textures)) RuntimeStats.drawCallsCount++;
         }
         finally { renderer.EndNativePass(); }

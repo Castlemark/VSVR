@@ -25,6 +25,7 @@ internal sealed partial class GameGraphicsAdapter
     private ICoreClientAPI? oitApi;
     private readonly NativeFullscreenPass nativeOitMerge = new("transparentcompose", ["taaCompositionReactive"],
         ["accumulation", "revealage", "inGlow", "OITreveal", "OITaccumulation"]);
+    private readonly NativePassDescription nativeOitMergePassRequest = new();
     /// <summary>Allocates or selects weighted-transparency targets for the current original client API and scene size.</summary>
     /// <param name="api">Original client API used to bind and draw the transparency path.</param>
     internal void BeginOit(ICoreClientAPI api)
@@ -131,18 +132,24 @@ internal sealed partial class GameGraphicsAdapter
             if (writable && index == motion)
             { blend[index].SrcColor = blend[index].DstColor = blend[index].SrcAlpha = blend[index].DstAlpha = BlendFactor.One; }
         }
-        int[] inputs = [transparent.ColorTextureIds[0], transparent.ColorTextureIds[1], transparent.ColorTextureIds[2],
-            oitDisabled ? 0 : oitReveal, oitDisabled ? 0 : oitAccumulation];
+        ReadOnlySpan<int> inputs = stackalloc int[]
+            { transparent.ColorTextureIds[0], transparent.ColorTextureIds[1], transparent.ColorTextureIds[2],
+                oitDisabled ? 0 : oitReveal, oitDisabled ? 0 : oitAccumulation };
         NativePipeline? pipeline = NativePostPipeline(nativeOitMerge, compose, primary.FboId, slots, blend, false, false, CompareOp.Less);
         if (pipeline != null)
         {
             try
             {
-                if (renderer.BeginNativePass(StatedViewportPass("MergeTransparent/0", primary.FboId, slots,
-                        inputs.Where(value => value > 0).ToArray(), PassFlags.None)))
+                Span<int> reads = stackalloc int[inputs.Length];
+                int readCount = 0;
+                foreach (int texture in inputs)
+                    if (texture > 0) reads[readCount++] = texture;
+                var request = StatedViewportPass("MergeTransparent/0", primary.FboId, slots,
+                    Array.Empty<int>(), PassFlags.None, nativeOitMergePassRequest);
+                if (renderer.BeginNativePass(request, reads[..readCount]))
                 {
                     renderer.WriteNative(pipeline, nativeOitMerge.Uniforms[0], UsesFsr3Inputs ? 0 : 1);
-                    var textures = new NativeTexture[inputs.Length];
+                    Span<NativeTexture> textures = stackalloc NativeTexture[inputs.Length];
                     for (int index = 0; index < inputs.Length; index++) textures[index] = new NativeTexture(nativeOitMerge.Samplers[index], inputs[index]);
                     renderer.DrawNativeFullscreen(pipeline, textures);
                 }
