@@ -4,6 +4,7 @@
     <Compile Include="../Shared/RendererSettingsPanel.cs" Link="Settings/RendererSettingsPanel.cs" />
     <Compile Include="../Shared/SettingsScrollContent.cs" Link="Settings/SettingsScrollContent.cs" />
     <Compile Include="../Shared/RendererChoices.cs" Link="Settings/RendererChoices.cs" />
+    <Compile Include="../Shared/RuntimeControl.cs" Link="RuntimeControl.cs" />
     <ProjectReference Include="../VulkanStory.Platform.Sdl/VulkanStory.Platform.Sdl.csproj" />
     <ProjectReference Include="../VulkanStory.Contracts/VulkanStory.Contracts.csproj" />
     <ProjectReference Include="../VulkanStory.Input/VulkanStory.Input.csproj" />

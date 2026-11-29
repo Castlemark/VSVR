@@ -8,39 +8,48 @@ namespace VulkanStory.Game;
 // Only framework delegates and JSON cross into the ordinary mod. It never loads
 // game integration/renderer/native assemblies to create a second session.
 /// <summary>Publishes process-local delegates through AppContext so the ordinary mod entry can reach the early runtime without creating a second owner.</summary>
-internal static class RuntimeControlBridge
+internal sealed class RuntimeControlBridge
 {
+    private readonly List<Action> withdrawals = [];
+
+    private void Register<T>(RuntimeControl.Key<T> key, T value) where T : Delegate
+    {
+        withdrawals.Add(() => key.Withdraw(value));
+        key.Publish(value);
+    }
+
     /// <summary>Publishes framework-only delegate entry points for the ordinary mod/UI to reach this runtime.</summary>
     /// <param name="runtime">Existing early process runtime; no additional graphics owner is created.</param>
-    internal static void Install(ProcessRuntime runtime)
+    internal void Install(ProcessRuntime runtime)
     {
-        AppContext.SetData("VulkanStory.Runtime.ReadSettings", (Func<string>)runtime.ReadSettings);
-        AppContext.SetData("VulkanStory.Runtime.SettingsAvailability", (Func<string>)(() =>
-            runtime.IsActive ? runtime.Session.SettingsAvailability : "{}"));
-        AppContext.SetData("VulkanStory.Runtime.PerformanceCapture", (Func<string, string>)Performance.PerformanceCaptureControl.Command);
-        AppContext.SetData("VulkanStory.Runtime.FpsText", (Func<string>)(() => runtime.IsActive ? runtime.Session.FpsText : "Renderer inactive"));
-        AppContext.SetData("VulkanStory.Runtime.ShowFpsCounter", (Func<bool>)(() => runtime.IsActive && runtime.Session.ShowFpsCounter));
-        AppContext.SetData("VulkanStory.Runtime.Presentation", (Func<string>)(() =>
+        Register(RuntimeControl.ReadSettings, runtime.ReadSettings);
+        Register(RuntimeControl.SettingsAvailability, () => runtime.IsActive ? runtime.Session.SettingsAvailability : "{}");
+        Register(RuntimeControl.PerformanceCapture, Performance.PerformanceCaptureControl.Command);
+        Register(RuntimeControl.FpsText, () => runtime.IsActive ? runtime.Session.FpsText : "Renderer inactive");
+        Register(RuntimeControl.ShowFpsCounter, () => runtime.IsActive && runtime.Session.ShowFpsCounter);
+        Register(RuntimeControl.Presentation, () =>
             (runtime.IsActive ? runtime.Session.Presentation : "Renderer inactive: " + runtime.Status) +
-            "\n" + ModCompatibilityConsumerPatches.Status + "\n" + Performance.PerformancePatchSet.Status));
-        AppContext.SetData("VulkanStory.Runtime.ApplySettings", (Func<string, string?>)runtime.SaveSettings);
-        AppContext.SetData("VulkanStory.Runtime.PreviewSettings", (Func<string, string?>)runtime.PreviewSettings);
-        AppContext.SetData("VulkanStory.Runtime.ReloadSettings", (Func<string?>)runtime.ReloadSettings);
-        AppContext.SetData("VulkanStory.Runtime.WorldReady", (Action<object>)runtime.QueueWorldReady);
-        AppContext.SetData("VulkanStory.Runtime.WorldLeft", (Action<object>)runtime.QueueWorldLeft);
-        AppContext.SetData("VulkanStory.Runtime.ControllerSettings", (Func<string?>)runtime.RequestControllerSettings);
-        AppContext.SetData("VulkanStory.Runtime.ControllerSettingsAfterSave",
-            (Func<string, Func<bool>, Action<string?>, string?>)runtime.RequestControllerSettingsAfterSave);
+            "\n" + ModCompatibilityConsumerPatches.Status + "\n" + Performance.PerformancePatchSet.Status);
+        Register(RuntimeControl.ApplySettings, runtime.SaveSettings);
+        Register(RuntimeControl.PreviewSettings, runtime.PreviewSettings);
+        Register(RuntimeControl.ReloadSettings, runtime.ReloadSettings);
+        Register(RuntimeControl.WorldReady, runtime.QueueWorldReady);
+        Register(RuntimeControl.WorldLeft, runtime.QueueWorldLeft);
+        Register(RuntimeControl.ControllerSettings, runtime.RequestControllerSettings);
+        Register(RuntimeControl.ControllerSettingsAfterSave, runtime.RequestControllerSettingsAfterSave);
         if (HeadlessHarnessOptions.Enabled)
-            AppContext.SetData("VulkanStory.Runtime.DiagnosticOptions", (Func<string, string?>)runtime.RequestDiagnosticOptions);
+            Register(RuntimeControl.DiagnosticOptions, runtime.RequestDiagnosticOptions);
     }
     /// <summary>Clears all VulkanStory-owned AppContext control delegates during runtime shutdown.</summary>
-    internal static void Remove()
+    internal void Remove()
     {
-        Performance.PerformanceCaptureControl.Stop();
-        AppContext.SetData("VulkanStory.Runtime.PerformanceCapture", null);
-        foreach (string key in new[] { "ReadSettings", "SettingsAvailability", "FpsText", "ShowFpsCounter", "Presentation", "ApplySettings", "PreviewSettings", "ReloadSettings", "WorldReady", "WorldLeft", "ControllerSettings", "ControllerSettingsAfterSave", "DiagnosticOptions" })
-            AppContext.SetData("VulkanStory.Runtime." + key, null);
+        if (withdrawals.Count == 0) return;
+        try { Performance.PerformanceCaptureControl.Stop(); }
+        finally
+        {
+            foreach (var withdraw in withdrawals) withdraw();
+            withdrawals.Clear();
+        }
     }
 }
 

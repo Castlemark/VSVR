@@ -159,13 +159,10 @@ public sealed unsafe partial class VulkanDevice
         if (!PrepareUpscalerMotion(sourceMotion, motion, color.Width, color.Height, commands)) return -4;
         VulkanTexture composition = PrepareFsr3Composition(frame, color);
         commands = Commands;
-        _textures.Require(_barriers, commands, color, ResourceUsage.SampleExternal);
-        _textures.Require(_barriers, commands, depth, ResourceUsage.SampleExternal);
-        _textures.Require(_barriers, commands, motion, ResourceUsage.SampleExternal);
+        RequireUpscalerInputs(commands, color, depth, motion);
         _textures.Require(_barriers, commands, reactive, ResourceUsage.SampleExternal);
         _textures.Require(_barriers, commands, composition, ResourceUsage.SampleExternal);
-        _textures.Require(_barriers, commands, output, ResourceUsage.StorageWriteExternal);
-        _barriers.Flush(commands);
+        FlushUpscalerOutput(commands, output);
         var args = new Fsr3Frame
         {
             Commands = (nint)commands.Handle,
@@ -179,7 +176,7 @@ public sealed unsafe partial class VulkanDevice
             FovRadians = frame.Temporal.FovRadians,
             Reset = firstFrame || frame.Temporal.Reset ? 1u : 0u,
         };
-        _lastUpscalerInputTextures = (LatencyFrameId, motionRg, _fsr3ReactiveTexture);
+        RecordUpscalerInputs(motionRg, _fsr3ReactiveTexture);
         int result = api.Evaluate(context, &args);
         _dynamicState.Invalidate();
         return result;

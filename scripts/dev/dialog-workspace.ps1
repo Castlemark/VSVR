@@ -30,6 +30,7 @@ param(
     [switch]$CharacterEquipmentOnly
 )
 $ErrorActionPreference = 'Stop'
+. "$PSScriptRoot\stereo-harness-common.ps1"
 if ($HighResolutionMapMesh -and -not $MapReliefOnly) { throw 'Use -HighResolutionMapMesh with -MapReliefOnly.' }
 if (($CharacterPreviewOnly -or $CharacterEquipmentOnly) -and
     ($CreativeShelfOnly -or $InventoryShelf -or $ControlDepthOnly -or $PauseSlider -or $MapReliefOnly -or
@@ -55,24 +56,8 @@ $hook = Join-Path $managed 'VulkanStory.Bootstrap.dll'
 $integration = Join-Path $managed 'VulkanStory.Game.dll'
 $mode = 'VULKANSTORY_DIALOG_WORKSPACE_HARNESS'
 
-function Assert-NoGame {
-    $running = @(Get-CimInstance Win32_Process -Filter "Name='Vintagestory.exe' OR Name='VintagestoryServer.exe' OR Name='dotnet.exe'" |
-        Where-Object { $_.Name -ne 'dotnet.exe' -or -not $_.CommandLine -or $_.CommandLine -match '(?i)vintagestory(?:server)?\.dll' })
-    if ($running.Count) {
-        throw "Vintage Story may already be running (PID $($running.ProcessId -join ', ')); no client launched."
-    }
-}
-
 if (-not [Environment]::Is64BitProcess) { throw 'Use 64-bit PowerShell.' }
-if (-not $output.StartsWith(($artifacts + '\'), [StringComparison]::OrdinalIgnoreCase) -or
-    (Test-Path -LiteralPath $output)) {
-    throw 'OutputDirectory must be a fresh directory beneath this worktree''s artifacts directory.'
-}
-for ($parent = [IO.DirectoryInfo]::new($output).Parent; $parent; $parent = $parent.Parent) {
-    if ($parent.Exists -and ($parent.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
-        throw 'OutputDirectory cannot traverse a reparse point.'
-    }
-}
+Assert-FreshStereoHarnessOutput $artifacts $output
 foreach ($file in @($hook, $integration, (Join-Path $managed 'profiles\vs-1.22.7-win-x64.json'),
         (Join-Path $game 'Vintagestory.dll'), (Join-Path $game 'Vintagestory.runtimeconfig.json'),
         (Join-Path $game 'Vintagestory.deps.json'), (Join-Path $profile "Saves\$save.vcdbs"))) {
@@ -100,7 +85,7 @@ if (($database.Attributes -band [IO.FileAttributes]::ReparsePoint) -or
     throw 'Disposable save and profile must not be reparse points.'
 }
 $dotnet = (Get-Command dotnet.exe -CommandType Application).Source
-Assert-NoGame
+Assert-NoStereoHarnessGame
 if ($PreflightOnly) {
     [ordered]@{ pass = $true; childStarted = $false; world = $save; eyeSize = '3504x3504'; input = 'simulated' } |
         ConvertTo-Json -Compress
@@ -114,7 +99,7 @@ $locks = [Collections.Generic.List[IO.FileStream]]::new()
 try {
     $ownsMutex = $mutex.WaitOne(0)
     if (-not $ownsMutex) { throw 'Another Dialog Workspace harness owns the normal profile.' }
-    Assert-NoGame
+    Assert-NoStereoHarnessGame
     # Do not read settings contents. Hold read-sharing handles against direct writes/replacements
     # of existing settings, mod config, and unrelated world databases.
     $protected = @(Get-ChildItem -LiteralPath $profile -File | Where-Object { $_.Extension -in '.json','.bkp' })
@@ -159,7 +144,7 @@ try {
     $info.EnvironmentVariables['VULKANSTORY_HEADLESS_EXIT_WHEN_DONE'] = '1'
     $info.EnvironmentVariables['VULKANSTORY_BOOTSTRAP_LOG'] = Join-Path $output 'bootstrap.jsonl'
     $info.EnvironmentVariables['VULKANSTORY_CRASH_DIRECTORY'] = Join-Path $output 'crash'
-    Assert-NoGame
+    Assert-NoStereoHarnessGame
     $child = [Diagnostics.Process]::Start($info)
     $stdout = $child.StandardOutput.ReadToEndAsync()
     $stderr = $child.StandardError.ReadToEndAsync()
@@ -176,11 +161,7 @@ try {
     }
     if ($child.ExitCode -ne 0) { throw "Owned game exited $($child.ExitCode); see $output." }
     $receipt = Join-Path $output 'dialog-workspace-result.json'
-    if (-not (Test-Path -LiteralPath $receipt)) { throw "Dialog Workspace result missing; see $output." }
-    $result = Get-Content -LiteralPath $receipt -Raw | ConvertFrom-Json
-    if (-not $result.pass) {
-        throw "Dialog Workspace did not pass; see $receipt."
-    }
+    $result = Read-StereoHarnessResult $receipt 'Dialog Workspace'
     if ($InventoryShelf) {
         foreach ($stage in @('Take', 'MoveToInventory', 'Retake', 'Return')) {
             $check = @($result.checks | Where-Object { $_.scenario -eq $stage -and $_.status -eq 'pass' })

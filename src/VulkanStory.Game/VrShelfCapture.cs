@@ -9,9 +9,6 @@ namespace VulkanStory.Game;
 
 internal static class VrShelfCapture
 {
-    [ThreadStatic] private static Func<GuiElementItemSlotGridBase, bool>? begin;
-    [ThreadStatic] private static Action? end;
-
     internal static bool IsGrid(GuiElement element) =>
         element.GetType() == typeof(GuiElementItemSlotGrid) ||
         element.GetType() == typeof(GuiElementItemSlotGridExcl);
@@ -26,13 +23,8 @@ internal static class VrShelfCapture
         return false;
     }
 
-    internal static void Render(Action draw, Func<GuiElementItemSlotGridBase, bool> start, Action finish)
-    {
-        var previous = (begin, end);
-        (begin, end) = (start, finish);
-        try { draw(); }
-        finally { (begin, end) = previous; }
-    }
+    internal static void Render(Action draw, Func<GuiElementItemSlotGridBase, bool> start, Action finish) =>
+        VrDrawCapture<GuiElementItemSlotGridBase>.Render(draw, start, finish);
 
     private static MethodInfo Draw => AccessTools.DeclaredMethod(typeof(GuiElementItemSlotGridBase),
         nameof(GuiElement.RenderInteractiveElements), [typeof(float)]);
@@ -122,10 +114,10 @@ internal static class VrShelfCapture
     }
 
     private static void BeforeDraw(GuiElementItemSlotGridBase __instance, out bool __state) =>
-        __state = begin != null && IsGrid(__instance) && begin(__instance);
+        __state = VrDrawCapture<GuiElementItemSlotGridBase>.Begin is { } begin && IsGrid(__instance) && begin(__instance);
 
     private static void AfterDraw(bool __state)
     {
-        if (__state) end!();
+        if (__state) VrDrawCapture<GuiElementItemSlotGridBase>.End!();
     }
 }

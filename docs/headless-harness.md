@@ -1,10 +1,11 @@
 # Headless renderer harness
 
-The routine renderer capture script (`scripts/dev/headless-capture.ps1`) uses
-an isolated profile. Follow [AGENTS.md](../AGENTS.md#workflow) for game validation.
+For automated stereo validation, use the normal-client routes below and follow
+[AGENTS.md](../AGENTS.md#workflow). The legacy `scripts/dev/headless-capture.ps1`
+requires an isolated profile and is not a supported route for this workflow.
 
-For Dialog Workspace only, use `scripts/dev/dialog-workspace.ps1` with a
-fresh `-OutputDirectory` under `artifacts` and a compatible staged
+For in-world stereo scenarios, use `scripts/dev/dialog-workspace.ps1` with a
+fresh `-OutputDirectory` under `artifacts/runs` and a compatible staged
 `-PackageDirectory`. `-PreflightOnly` does not start the game. This separate
 entry point always uses the normal client, profile, and installed mods, and
 opens only the designated `PCVR_Disposable_Test_2026-11-06` save. It may
@@ -94,7 +95,12 @@ report records both checks by item and pose. The game can still autosave or
 save the designated disposable world during normal shutdown; the scenario
 does not disable world persistence or write equipment to that save.
 
-## Capture options
+## Legacy isolated capture reference
+
+The remaining sections describe the historical isolated launcher, not options
+for `dialog-workspace.ps1`. Do not use that launcher for current validation.
+
+### Capture options
 
 | Parameter | Default | Meaning |
 | --- | --- | --- |
@@ -156,7 +162,7 @@ on the same platform before the remaining actions resume.
 The launcher validates inputs before starting a child. Controller/touch enable
 flags require the deferred child-owned input profile and are refused when it is absent.
 
-## Capture inputs
+### Capture inputs
 
 - **World:** `snapshot-world.py` copies the save with SQLite's backup API, opening
   the source read-only. The copy includes committed WAL content but not unsaved
@@ -178,7 +184,7 @@ flags require the deferred child-owned input profile and are refused when it is 
   renderer or a window failure ends the run with an error. The client never falls
   back to a visible OpenGL window or the crash-reporter GUI.
 
-## Window modes
+### Window modes
 
 - **Hidden (default):** the window stays hidden. Show, raise, fullscreen,
   minimize/restore, mouse capture and warp, cursor changes and IME are suppressed.
@@ -186,7 +192,7 @@ flags require the deferred child-owned input profile and are refused when it is 
 - **`-Visible`:** the window is shown and focused, with no throttling. DLSS frame
   generation presents generated frames only to a visible, focused window.
 
-## Simulated stereo
+### Simulated stereo
 
 `-Stereo` runs the two-eye render path against a simulated XR runtime with fixed
 eye poses and asymmetric FOVs. No headset is needed and nothing is displayed on a
@@ -218,7 +224,7 @@ include both eye passes. Stereo uses raster rendering with desktop temporal
 providers, frame generation and vendor latency pacing inactive. The game's `MaxFps`/`FrameSleep` frame
 cap is not applied while XR is running; the hidden harness's 33ms throttle remains.
 
-### God-ray residual coverage probe
+#### God-ray residual coverage probe
 
 The throwaway `-GodRayCoverageFrame <n>` probe is off by default and requires
 hidden `-Stereo`, native masked god rays, and fragment subgroup basic and ballot
@@ -253,7 +259,7 @@ change interpolation rounding or lane membership relative to the stock draw.
 The grid also does not target border pixels, so use separate edge cases in
 same-input, both-eye attachment parity checks before timing a candidate.
 
-## Outputs
+### Outputs
 
 | Path | Contents |
 | --- | --- |
@@ -277,7 +283,7 @@ frames show the world after chunk streaming has finished.
 compares two attachment dumps by SSIM and mean absolute difference (requires
 numpy).
 
-## Scene draw observations
+### Scene draw observations
 
 The game drives all scene content through VulkanStory's per-draw path.
 `NativeShaders=false` selects translated shaders at launch on that same path.
@@ -297,7 +303,7 @@ attachment dump switches `-ParityDump`/`-ParityFrame` capture framebuffer images
 for comparison. See [performance](performance.md#scene-submission) for submission
 and occlusion behavior.
 
-## Performance captures
+### Performance captures
 
 Command scripts can use the packaged collector without adding a separate game launcher:
 

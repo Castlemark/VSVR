@@ -30,46 +30,14 @@ foreach ($root in @($gameRoot,$packageRoot)) {
         throw 'Backups must be outside the game and package directories.'
     }
 }
-<#
-.SYNOPSIS
-Resolves a payload path without traversal or reparse points.
-.DESCRIPTION
-Rejects rooted/parent paths, verifies lexical containment, and inspects existing ancestry for reparse points. Returns an absolute path without writing.
-.PARAMETER root
-Absolute package/game/backup root.
-.PARAMETER relative
-Relative inventory path beneath the root.
-#>
-function Resolve-Child([string]$root, [string]$relative) {
-    if ([IO.Path]::IsPathRooted($relative) -or $relative.Replace('\','/').Split('/') -contains '..') { throw "Invalid payload path: $relative" }
-    $path = [IO.Path]::GetFullPath((Join-Path $root $relative))
-    if (-not $path.StartsWith($root.TrimEnd('\','/') + [IO.Path]::DirectorySeparatorChar, [StringComparison]::OrdinalIgnoreCase)) {
-        throw "Payload path escapes directory: $relative"
-    }
-    $node = $path
-    while ($node) {
-        if (Test-Path -LiteralPath $node) {
-            if (((Get-Item -LiteralPath $node -Force).Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0) {
-                throw "Payload path traverses a reparse point: $node"
-            }
-        }
-        $parent = Split-Path $node -Parent
-        if ($parent -eq $node) { break }
-        $node = $parent
-    }
-    return $path
-}
-function Is-OwnedPath([string]$relative) {
-    return $relative -eq 'hostfxr.dll' -or $relative.StartsWith('VulkanStory/', [StringComparison]::Ordinal) -or
-        $relative.StartsWith('Mods/vulkanstory/', [StringComparison]::Ordinal) -or
-        $relative.StartsWith('Mods/vulkanstoryinput/', [StringComparison]::Ordinal)
-}
+. "$PSScriptRoot\runtime-payload-policy.ps1"
+Assert-PayloadAncestry $backupRoot
 $package = Get-Content -LiteralPath (Join-Path $packageRoot 'VulkanStory/package.json') -Raw | ConvertFrom-Json
 if ($package.schema -ne 1 -or $package.product -ne 'VulkanStory' -or $package.profile -ne 'vs-1.22.7-win-x64') { throw 'Unsupported runtime package.' }
 $sources = [ordered]@{}
 foreach ($entry in $package.files.PSObject.Properties) {
     if ($entry.Name.StartsWith('optional-server/', [StringComparison]::Ordinal)) { continue }
-    if (-not (Is-OwnedPath $entry.Name)) { throw "Unexpected client payload path: $($entry.Name)" }
+    if (-not (Test-OwnedPayloadEntry $entry)) { throw "Invalid client payload entry: $($entry.Name)" }
     $source = Resolve-Child $packageRoot $entry.Name
     if ((Get-FileHash -LiteralPath $source -Algorithm SHA256).Hash -ine $entry.Value) { throw "Package hash mismatch: $($entry.Name)" }
     $sources[$entry.Name] = $source
@@ -111,7 +79,7 @@ if ($previousReceipt) {
     $previous = Get-Content -LiteralPath $previousReceipt -Raw | ConvertFrom-Json
     if ($previous.schema -ne 1 -or $previous.product -notin @('VulkanStory','VulkanStory-B0')) { throw 'Unknown existing installation receipt.' }
     foreach ($entry in $previous.files.PSObject.Properties) {
-        if (-not (Is-OwnedPath $entry.Name)) { throw "Invalid installation ownership: $($entry.Name)" }
+        if (-not (Test-OwnedPayloadEntry $entry)) { throw "Invalid installation ownership: $($entry.Name)" }
         $owned[$entry.Name] = $entry.Value
     }
 } elseif (Test-Path -LiteralPath (Join-Path $gameRoot 'VulkanStory/package.json') -PathType Leaf) {
@@ -126,7 +94,7 @@ if ($previousReceipt) {
     }
     foreach ($entry in $installedPackage.files.PSObject.Properties) {
         if ($entry.Name.StartsWith('optional-server/', [StringComparison]::Ordinal)) { continue }
-        if (-not (Is-OwnedPath $entry.Name)) { throw "Invalid extracted installation path: $($entry.Name)" }
+        if (-not (Test-OwnedPayloadEntry $entry)) { throw "Invalid extracted installation entry: $($entry.Name)" }
         $installedFile = Resolve-Child $gameRoot $entry.Name
         if (-not (Test-Path -LiteralPath $installedFile -PathType Leaf)) { throw "Extracted installation file is missing: $($entry.Name)" }
         $actual = (Get-FileHash -LiteralPath $installedFile -Algorithm SHA256).Hash

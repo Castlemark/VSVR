@@ -24,40 +24,8 @@ if ($backupRoot.Equals($gameRoot, [StringComparison]::OrdinalIgnoreCase) -or
     $backupRoot.StartsWith($gameRoot.TrimEnd('\','/') + [IO.Path]::DirectorySeparatorChar, [StringComparison]::OrdinalIgnoreCase)) {
     throw 'The removal backup must be outside the game directory.'
 }
-<#
-.SYNOPSIS
-Resolves an ownership path without traversing a junction.
-.DESCRIPTION
-Rejects rooted/drive-qualified/parent paths, verifies lexical containment, and checks existing ancestry through the selected root. Returns an absolute path without moving files.
-.PARAMETER root
-Absolute installation or backup root.
-.PARAMETER relative
-Relative ownership path beneath the root.
-#>
-function Resolve-Child([string]$root, [string]$relative) {
-    if ([IO.Path]::IsPathRooted($relative) -or $relative.Contains(':') -or $relative.Replace('\','/').Split('/') -contains '..') { throw "Invalid ownership path: $relative" }
-    $path = [IO.Path]::GetFullPath((Join-Path $root $relative))
-    if (-not $path.StartsWith($root.TrimEnd('\','/') + [IO.Path]::DirectorySeparatorChar, [StringComparison]::OrdinalIgnoreCase)) {
-        throw "Ownership path escapes directory: $relative"
-    }
-    # Lexical containment alone cannot authorize a move through a junction.
-    $node = $path
-    while ($node -and $node.Length -ge $root.Length) {
-        if (Test-Path -LiteralPath $node) {
-            if (((Get-Item -LiteralPath $node -Force).Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0) {
-                throw "Ownership path traverses a reparse point: $node"
-            }
-        }
-        if ($node.Equals($root, [StringComparison]::OrdinalIgnoreCase)) { break }
-        $node = Split-Path $node -Parent
-    }
-    return $path
-}
-function Is-OwnedPath([string]$relative) {
-    return $relative -eq 'hostfxr.dll' -or $relative.StartsWith('VulkanStory/', [StringComparison]::Ordinal) -or
-        $relative.StartsWith('Mods/vulkanstory/', [StringComparison]::Ordinal) -or
-        $relative.StartsWith('Mods/vulkanstoryinput/', [StringComparison]::Ordinal)
-}
+. "$PSScriptRoot\runtime-payload-policy.ps1"
+Assert-PayloadAncestry $backupRoot
 $inventoryRelative = if (Test-Path -LiteralPath (Join-Path $gameRoot 'VulkanStory/install.json') -PathType Leaf) {
     'VulkanStory/install.json'
 } else { 'VulkanStory/package.json' }
@@ -69,7 +37,7 @@ if ($inventory.schema -ne 1 -or $inventory.product -ne 'VulkanStory' -or $invent
 $owned = [ordered]@{}
 foreach ($entry in $inventory.files.PSObject.Properties) {
     if ($entry.Name.StartsWith('optional-server/', [StringComparison]::Ordinal)) { continue }
-    if (-not (Is-OwnedPath $entry.Name) -or $entry.Value -notmatch '^[0-9a-fA-F]{64}$') { throw "Invalid ownership entry: $($entry.Name)" }
+    if (-not (Test-OwnedPayloadEntry $entry)) { throw "Invalid ownership entry: $($entry.Name)" }
     $owned[$entry.Name] = $entry.Value
 }
 foreach ($required in @('hostfxr.dll','VulkanStory/managed/VulkanStory.Bootstrap.dll','VulkanStory/managed/VulkanStory.Game.dll','Mods/vulkanstory/modinfo.json')) {

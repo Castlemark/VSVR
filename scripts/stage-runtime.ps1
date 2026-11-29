@@ -86,6 +86,7 @@ Add-Tree 'VulkanStory/tools/performance' (Join-Path $projectRoot "tools/VulkanSt
 if ($RuntimeIdentifier -eq 'win-x64') {
     Add-Payload 'VulkanStory/tools/deploy-runtime.ps1' (Join-Path $projectRoot 'scripts/deploy-runtime.ps1')
     Add-Payload 'VulkanStory/tools/remove-runtime.ps1' (Join-Path $projectRoot 'scripts/remove-runtime.ps1')
+    Add-Payload 'VulkanStory/tools/runtime-payload-policy.ps1' (Join-Path $projectRoot 'scripts/runtime-payload-policy.ps1')
 } else {
     Add-Payload 'VulkanStory/tools/install-linux-runtime.sh' (Join-Path $projectRoot 'scripts/install-linux-runtime.sh')
     Add-Payload 'VulkanStory/tools/remove-linux-runtime.sh' (Join-Path $projectRoot 'scripts/remove-linux-runtime.sh')

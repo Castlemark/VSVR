@@ -164,22 +164,12 @@ public static partial class ManagedGlCallPatches
     {
         var harmony = new Harmony(Owner);
         MethodInfo[] targets = SupportedMethods;
-        var prefixes = new List<(MethodInfo Target, MethodInfo Prefix)>();
         bool attempted = false;
         return new StartupPatchGroup("graphics-managed-gl", () =>
         {
             _ = NativePlans.Value;
             NativeGlLibraryRouting.Prepare();
-            foreach (string name in Names)
-                if (!targets.Any(target => target.Name == name)) throw new MissingMethodException("OpenTK managed GL entry point is absent: " + name);
-            foreach (MethodInfo target in targets)
-            {
-                if (target.ReturnType.IsByRef || target.ReturnType.IsPointer)
-                    throw new NotSupportedException("Managed GL cannot return a borrowed pointer: " + target);
-                foreach (ParameterInfo parameter in target.GetParameters())
-                    if (parameter.ParameterType.IsByRefLike || parameter.ParameterType.IsByRef && parameter.ParameterType.GetElementType()!.IsByRefLike)
-                        throw new NotSupportedException("Managed GL overload cannot box its call arguments: " + target);
-            }
+            ValidateManagedBindings(targets);
         }, () =>
         {
             if (runtime is not null) throw new InvalidOperationException("Managed GL routing already has an owner.");
@@ -188,7 +178,6 @@ public static partial class ManagedGlCallPatches
             {
                 int key = Calls.Count + 1; Calls.Add(key, target);
                 MethodInfo prefix = EmitPrefix(target, key);
-                prefixes.Add((target, prefix));
                 harmony.Patch(target, prefix: new HarmonyMethod(prefix) { priority = Priority.First });
             }
             InstallNativeEntries();
@@ -201,8 +190,22 @@ public static partial class ManagedGlCallPatches
             RestoreNativeEntries();
             harmony.UnpatchAll(Owner);
             if (ReferenceEquals(runtime, owner)) runtime = null;
-            Calls.Clear(); prefixes.Clear(); PrefixOwners.Clear(); attempted = false;
+            Calls.Clear(); PrefixOwners.Clear(); attempted = false;
         });
+    }
+
+    private static void ValidateManagedBindings(MethodInfo[] targets)
+    {
+        foreach (string name in Names)
+            if (!targets.Any(target => target.Name == name)) throw new MissingMethodException("OpenTK managed GL entry point is absent: " + name);
+        foreach (MethodInfo target in targets)
+        {
+            if (target.ReturnType.IsByRef || target.ReturnType.IsPointer)
+                throw new NotSupportedException("Managed GL cannot return a borrowed pointer: " + target);
+            foreach (ParameterInfo parameter in target.GetParameters())
+                if (parameter.ParameterType.IsByRefLike || parameter.ParameterType.IsByRef && parameter.ParameterType.GetElementType()!.IsByRefLike)
+                    throw new NotSupportedException("Managed GL overload cannot box its call arguments: " + target);
+        }
     }
 
     /// <summary>Dispatches an exact-signature prefix; original GL is available only before Vulkan ownership commits.</summary>

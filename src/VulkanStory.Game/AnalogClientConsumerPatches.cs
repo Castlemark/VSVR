@@ -46,8 +46,7 @@ internal static class AnalogClientConsumerPatches
     /// <remarks>Binding or IL-anchor mismatches reject the group. Creating the group does not enable graphics routing.</remarks>
     internal static StartupPatchGroup CreateGroup(ProcessRuntime owner)
     {
-        var harmony = new Harmony(Owner); bool attempted = false;
-        return new StartupPatchGroup("graphics-controller-analog-client", () =>
+        return OwnedHarmonyGroup.Create("graphics-controller-analog-client", Owner, () =>
         {
             foreach (var method in new[] { Tick, Send, Receive })
                 if (method == null || method.ReturnType != typeof(void) || method.GetMethodBody() == null)
@@ -56,14 +55,14 @@ internal static class AnalogClientConsumerPatches
         }, () =>
         {
             if (runtime != null) throw new InvalidOperationException("Analog client already has a routing owner.");
-            runtime = owner; attempted = true;
+            runtime = owner;
+        }, harmony =>
+        {
             harmony.Patch(Tick, transpiler: new HarmonyMethod(typeof(AnalogClientConsumerPatches), nameof(Transpiler)) { priority = Priority.First });
             harmony.Patch(Receive, prefix: new HarmonyMethod(typeof(AnalogClientConsumerPatches), nameof(Acknowledge)) { priority = Priority.First });
         }, () =>
         {
-            if (!attempted) return;
-            harmony.UnpatchAll(Owner); if (ReferenceEquals(runtime, owner)) { runtime = null; states = new(); }
-            attempted = false;
+            if (ReferenceEquals(runtime, owner)) { runtime = null; states = new(); }
         });
     }
     private static IEnumerable<CodeInstruction> Transpiler(IEnumerable<CodeInstruction> instructions)

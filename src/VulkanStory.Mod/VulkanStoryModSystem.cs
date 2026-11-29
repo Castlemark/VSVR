@@ -32,7 +32,7 @@ public sealed class VulkanStoryModSystem : ModSystem
             .HandleWith(args => commandOwner.TryGetTarget(out var owner)
                 ? owner.Command(args)
                 : TextCommandResult.Error("VulkanStory client mod is unavailable."));
-        string? status = AppContext.GetData("VulkanStory.Runtime.Status") as string;
+        string? status = RuntimeControl.Status.Read();
         if (status == "active")
             api.Logger.Notification("VulkanStory: Vulkan renderer and SDL runtime active.");
         else if (status is null)
@@ -44,14 +44,14 @@ public sealed class VulkanStoryModSystem : ModSystem
     private void WorldReady()
     {
         if (client != null) { fpsHud ??= new RendererFpsHud(client); fpsHud.TryOpen(); }
-        if (client != null && AppContext.GetData("VulkanStory.Runtime.WorldReady") is Action<object> callback)
+        if (client != null && RuntimeControl.WorldReady.Read() is { } callback)
             callback(client.World);
     }
     /// <summary>Closes owned GUI/HUD objects and forwards departure to the early runtime.</summary>
     private void WorldLeft()
     {
         CloseOwnedGui();
-        if (client != null && AppContext.GetData("VulkanStory.Runtime.WorldLeft") is Action<object> callback)
+        if (client != null && RuntimeControl.WorldLeft.Read() is { } callback)
             callback(client.World);
     }
     /// <summary>Closes and disposes the owned settings dialog and FPS HUD.</summary>
@@ -64,8 +64,8 @@ public sealed class VulkanStoryModSystem : ModSystem
     private static bool TryGetSettingsCallbacks(out System.Func<string> read, out System.Func<string, string?> apply)
     {
         read = null!; apply = null!;
-        if (AppContext.GetData("VulkanStory.Runtime.ReadSettings") is not System.Func<string> reader ||
-            AppContext.GetData("VulkanStory.Runtime.ApplySettings") is not System.Func<string, string?> applier)
+        if (RuntimeControl.ReadSettings.Read() is not { } reader ||
+            RuntimeControl.ApplySettings.Read() is not { } applier)
             return false;
         read = reader; apply = applier;
         return true;
@@ -77,20 +77,20 @@ public sealed class VulkanStoryModSystem : ModSystem
         string action = (args[0] as string ?? "settings").ToLowerInvariant();
         if (action == "profile")
         {
-            if (AppContext.GetData("VulkanStory.Runtime.PerformanceCapture") is not System.Func<string, string> capture)
+            if (RuntimeControl.PerformanceCapture.Read() is not { } capture)
                 return TextCommandResult.Error("VulkanStory performance capture is unavailable.");
             return TextCommandResult.Success(capture((args[1] as string ?? "status") + " " + (args[2] as string ?? "")));
         }
         if (action == "diagnostic-options")
         {
-            if (AppContext.GetData("VulkanStory.Runtime.DiagnosticOptions") is not System.Func<string, string?> inspect)
+            if (RuntimeControl.DiagnosticOptions.Read() is not { } inspect)
                 return TextCommandResult.Error("Options diagnostics are available only in an isolated harness client.");
             string? error = inspect(args[1] as string ?? "open");
             return error == null ? TextCommandResult.Success("Options diagnostic queued.") : TextCommandResult.Error(error);
         }
         if (action == "controller")
         {
-            if (AppContext.GetData("VulkanStory.Runtime.ControllerSettings") is not System.Func<string?> open)
+            if (RuntimeControl.ControllerSettings.Read() is not { } open)
                 return TextCommandResult.Error("VulkanStory controller settings are unavailable.");
             string? error = open();
             return error == null ? TextCommandResult.Success("Controller settings requested.") : TextCommandResult.Error(error);
@@ -122,7 +122,7 @@ public sealed class VulkanStoryModSystem : ModSystem
         }
         if (action == "reload")
         {
-            if (AppContext.GetData("VulkanStory.Runtime.ReloadSettings") is not System.Func<string?> reload)
+            if (RuntimeControl.ReloadSettings.Read() is not { } reload)
             { return TextCommandResult.Error("VulkanStory runtime is unavailable. Restart after installing or enabling it."); }
             string? error = reload();
             return error == null
@@ -130,8 +130,8 @@ public sealed class VulkanStoryModSystem : ModSystem
                 : TextCommandResult.Error("VulkanStory settings could not be reloaded: " + error);
         }
         return action == "status"
-            ? TextCommandResult.Success(AppContext.GetData("VulkanStory.Runtime.Presentation") is System.Func<string> presentation
-                ? presentation() : "VulkanStory: " + (AppContext.GetData("VulkanStory.Runtime.Status") as string ?? "not loaded"))
+            ? TextCommandResult.Success(RuntimeControl.Presentation.Read() is { } presentation
+                ? presentation() : "VulkanStory: " + (RuntimeControl.Status.Read() ?? "not loaded"))
             : TextCommandResult.Error("Use .vulkanstory [settings|controller|status|reload|set <setting> <value>].");
     }
     /// <inheritdoc />

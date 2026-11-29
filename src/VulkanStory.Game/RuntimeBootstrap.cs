@@ -34,14 +34,18 @@ public static class RuntimeBootstrap
             StartupObservation.StageEntering += runtime.NoteStartup;
             StartupObservation.Install(gameDirectory, trace);
             VersionProfile1227.Prepare(runtime, gameDirectory);
-            RuntimeControlBridge.Install(runtime);
+            runtime.Controls.Install(runtime);
             runtime.Notify("runtime.installed", "Original 1.22.7 routing prepared before Main; settings resolve at the first window request.");
         }
         catch (Exception failure)
         {
             StartupObservation.StageEntering -= runtime.NoteStartup;
             runtime.Publish("failed");
-            try { runtime.RemoveStartupRouting(); }
+            try
+            {
+                try { runtime.Controls.Remove(); }
+                finally { runtime.RemoveStartupRouting(); }
+            }
             catch (Exception rollback) { throw new AggregateException("Runtime installation and rollback failed.", failure, rollback); }
             throw;
         }
@@ -53,6 +57,7 @@ public static class RuntimeBootstrap
 internal sealed partial class ProcessRuntime(Action<string, string> trace)
 {
     private readonly int ownerThread = Environment.CurrentManagedThreadId;
+    internal RuntimeControlBridge Controls { get; } = new();
     private GameStartupPlan? plan;
     private GameSessionServices? selectedServices;
     private StartupRoutingTransaction? routing;
@@ -74,7 +79,7 @@ internal sealed partial class ProcessRuntime(Action<string, string> trace)
     internal void Publish(string status)
     {
         Status = status;
-        AppContext.SetData("VulkanStory.Runtime.Status", status);
+        RuntimeControl.Status.Publish(status);
     }
     /// <summary>Sends a runtime diagnostic without allowing a sink exception to change graphics ownership.</summary>
     /// <param name="name">Diagnostic event name.</param>
@@ -206,9 +211,20 @@ internal sealed partial class ProcessRuntime(Action<string, string> trace)
         // Optional patches never block routing removal.
         try { Performance.PerformancePatchSet.Remove(); }
         catch (Exception error) { Notify("runtime.performance.remove-failed", error.Message); }
-        routing?.Dispose();
-        ClearPendingControls();
-        RuntimeControlBridge.Remove();
+        try
+        {
+            try { routing?.Dispose(); }
+            finally
+            {
+                Controls.Remove();
+                ClearPendingControls();
+            }
+        }
+        catch
+        {
+            Publish("failed");
+            throw;
+        }
         Publish("stopped");
         Notify("runtime.stopped", "Device drained before SDL window teardown and patch removal.");
     }

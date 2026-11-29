@@ -161,8 +161,8 @@ internal sealed class OptionsSettingsOwner
 
     private void Open(GuiComposer stock, object owner)
     {
-        if (AppContext.GetData("VulkanStory.Runtime.ReadSettings") is not Func<string> read ||
-            AppContext.GetData("VulkanStory.Runtime.ApplySettings") is not Func<string, string?> save) return;
+        if (RuntimeControl.ReadSettings.Read() is not { } read ||
+            RuntimeControl.ApplySettings.Read() is not { } save) return;
         var (pixelsWide, _, scale) = Geometry();
         if (!double.IsFinite(scale) || scale <= 0)
         {

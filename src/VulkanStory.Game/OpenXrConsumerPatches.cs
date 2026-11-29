@@ -14,7 +14,6 @@ namespace VulkanStory.Game;
 internal static class OpenXrConsumerPatches
 {
     private const string Owner = "vulkanstory.routing.openxr";
-    private static ProcessRuntime? runtime;
     private static readonly MethodInfo Render = AccessTools.Method(typeof(ScreenManager), "Render", [typeof(float)]);
     private static readonly MethodInfo WorldRender = AccessTools.Method(typeof(ClientMain), nameof(ClientMain.MainRenderLoop), [typeof(float)]);
     private static readonly MethodInfo Stage = AccessTools.Method(typeof(ClientMain), nameof(ClientMain.TriggerRenderStage), [typeof(EnumRenderStage), typeof(float)]);
@@ -59,9 +58,7 @@ internal static class OpenXrConsumerPatches
 
     internal static StartupPatchGroup CreateGroup(ProcessRuntime owner)
     {
-        var harmony = new Harmony(Owner);
-        bool installed = false;
-        return new("openxr", () =>
+        return OwnedHarmonyGroup.Create("openxr", Owner, () =>
         {
             if (Render?.ReturnType != typeof(void) || CameraClient == null || Perspective == null)
                 throw new InvalidOperationException("Official stereo render/camera bindings changed.");
@@ -74,9 +71,8 @@ internal static class OpenXrConsumerPatches
                     throw new InvalidOperationException("Official logical-frame callback changed.");
             foreach (var counter in ViewFrameCounters)
                 CheckFrameCounter(PatchProcessor.GetOriginalInstructions(counter.Method), counter.Field, counter.Count);
-        }, () =>
+        }, () => OpenXrFramePolicy.Bind(owner), harmony =>
         {
-            runtime = owner; installed = true;
             harmony.Patch(Render, prefix: new HarmonyMethod(typeof(OpenXrConsumerPatches), nameof(StereoRender)) { priority = Priority.First });
             harmony.Patch(AccessTools.Method(typeof(ClientMain), nameof(ClientMain.MainGameLoop), [typeof(float)]),
                 prefix: new HarmonyMethod(typeof(OpenXrConsumerPatches), nameof(GameLoop)) { priority = Priority.First });
@@ -92,25 +88,10 @@ internal static class OpenXrConsumerPatches
                 postfix: new HarmonyMethod(typeof(OpenXrConsumerPatches), nameof(CameraUpdated)) { priority = Priority.Last });
             harmony.Patch(AccessTools.Method(typeof(ClientMain), nameof(ClientMain.Set3DProjection), [typeof(float), typeof(float)]),
                 prefix: new HarmonyMethod(typeof(OpenXrConsumerPatches), nameof(Projection)) { priority = Priority.First });
-        }, () =>
-        {
-            if (!installed) return;
-            harmony.UnpatchAll(Owner);
-            if (ReferenceEquals(runtime, owner)) runtime = null;
-            installed = false;
-        });
+        }, () => OpenXrFramePolicy.Unbind(owner));
     }
 
-    private static bool Session(out GameRenderSession session)
-    {
-        session = null!;
-        return runtime?.Routing.RoutingEnabled == true && ScreenManager.Platform is ClientPlatformWindows platform &&
-            runtime.TrySession(platform, out session);
-    }
-    internal static bool OpenXrRunning => Session(out var session) && session.OpenXrRunning;
-    private static bool RightEye() => Session(out var session) && session.OpenXrEye == 1;
-    private static bool LogicalFrameUpdate() => !RightEye();
-    private static int FrameCounterStep() => RightEye() ? 0 : 1;
+    private static bool LogicalFrameUpdate() => OpenXrFramePolicy.AdvanceLogicalFrame();
     private static bool IsFrameCounterStep(IReadOnlyList<CodeInstruction> body, int index, string field) =>
         index > 0 && index + 1 < body.Count && body[index].LoadsConstant(1) && body[index + 1].opcode == OpCodes.Add &&
         body[index - 1].opcode == OpCodes.Ldfld && body[index - 1].operand is FieldInfo { FieldType: var type, Name: var name } &&
@@ -131,25 +112,13 @@ internal static class OpenXrConsumerPatches
             if (IsFrameCounterStep(body, index, counter.Field))
             {
                 instruction.opcode = OpCodes.Call;
-                instruction.operand = AccessTools.Method(typeof(OpenXrConsumerPatches), nameof(FrameCounterStep));
+                instruction.operand = AccessTools.Method(typeof(OpenXrFramePolicy), nameof(OpenXrFramePolicy.FrameCounterStep));
             }
             yield return instruction;
         }
     }
-    private static bool PoolView(MeshDataPoolMasterManager __instance, float __0, float[] __1, float[] __2)
-    {
-        if (!RightEye()) return true;
-        // OnFrame also rotates the delayed-removal queues. Only its view inputs
-        // change for the second eye; geometry must survive the whole frame.
-        __instance.currentDt = __0;
-        __instance.currentModelViewMatrix = __1;
-        __instance.shadowMVPMatrix = __2;
-        return false;
-    }
-    private static void AnimateForFrame(IAnimationManager animator, float dt)
-    {
-        if (!RightEye()) animator.OnClientFrame(dt);
-    }
+    private static bool PoolView(MeshDataPoolMasterManager __instance, float __0, float[] __1, float[] __2) =>
+        OpenXrFramePolicy.UpdatePoolView(__instance, __0, __1, __2);
     private static void CheckEntityBefore(IReadOnlyList<CodeInstruction> body)
     {
         if (body.Count(instruction => instruction.Calls(AnimateEntity)) != 1)
@@ -165,37 +134,22 @@ internal static class OpenXrConsumerPatches
                 // Visibility and renderer preparation remain view-dependent.
                 // Animation callbacks, triggers and sounds advance on the left.
                 instruction.opcode = OpCodes.Call;
-                instruction.operand = AccessTools.Method(typeof(OpenXrConsumerPatches), nameof(AnimateForFrame));
+                instruction.operand = AccessTools.Method(typeof(OpenXrFramePolicy), nameof(OpenXrFramePolicy.Animate));
             }
             yield return instruction;
         }
     }
-    private static bool StereoRender(ScreenManager __instance, float __0)
-    {
-        if (!Session(out var session) || session.OpenXrEye >= 0 || session.OpenXrScreenReplay ||
-            session.Device.OpenXr is not { } xr) return true;
-        // The loading screen draws with MinimalGui until DoGameInitStage2 loads
-        // the regular GUI program. Read its published identity, not ShaderRegistry:
-        // touching the registry here would itself create uncompiled GUI programs.
-        bool worldGuiReady = ShaderPrograms.Gui is { ProgramId: > 0, LoadError: false, Disposed: false };
-        return !session.TryRenderOpenXr(__instance, __0, OriginalRender, worldGuiReady, xr.ShouldRender);
-    }
-    private static bool GameLoop(ClientMain __instance)
-    {
-        // TODO(VR-01): make render-stage producers explicitly view-aware; dt=0
-        // prevents stock time advancement but is not a side-effect contract for arbitrary mods.
-        if (!RightEye()) return true;
-        __instance.MainRenderLoop(0);
-        return false;
-    }
-    private static bool CameraUpdate() => !RightEye();
+    private static bool StereoRender(ScreenManager __instance, float __0) =>
+        OpenXrFramePolicy.RenderStockScreen(__instance, __0, OriginalRender);
+    private static bool GameLoop(ClientMain __instance) => OpenXrFramePolicy.RunStockGameLoop(__instance);
+    private static bool CameraUpdate() => OpenXrFramePolicy.AdvanceLogicalFrame();
     private static void CameraUpdated(PlayerCamera __instance)
     {
-        if (Session(out var session) && session.OpenXrEye >= 0) session.ApplyEyeCamera(CameraClient(__instance));
+        if (OpenXrFramePolicy.TryEyeSession(out var session)) session.ApplyEyeCamera(CameraClient(__instance));
     }
     private static bool Projection(ClientMain __instance, float __0)
     {
-        if (!Session(out var session) || session.OpenXrEye < 0) return true;
+        if (!OpenXrFramePolicy.TryEyeSession(out var session)) return true;
         double[] matrix = Perspective(__instance);
         session.FillEyeProjection(matrix, __instance.MainCamera.ZNear, __0);
         __instance.GlMatrixModeProjection();
@@ -222,7 +176,7 @@ internal static class OpenXrConsumerPatches
         if (shareShadows) CheckShadowStages(body);
         Label renderOnly = generator.DefineLabel();
         body[before].labels.Add(renderOnly);
-        yield return new CodeInstruction(OpCodes.Call, AccessTools.Method(typeof(OpenXrConsumerPatches), nameof(RightEye)));
+        yield return new CodeInstruction(OpCodes.Call, AccessTools.Method(typeof(OpenXrFramePolicy), nameof(OpenXrFramePolicy.IsRightEye)));
         yield return new CodeInstruction(OpCodes.Brtrue, renderOnly);
         for (int index = 0; index < body.Count; index++)
         {
@@ -230,7 +184,7 @@ internal static class OpenXrConsumerPatches
             if (shareShadows && IsShadowStageCall(body, index))
             {
                 instruction.opcode = OpCodes.Call;
-                instruction.operand = AccessTools.Method(typeof(OpenXrConsumerPatches), nameof(RenderShadowStage));
+                instruction.operand = AccessTools.Method(typeof(OpenXrFramePolicy), nameof(OpenXrFramePolicy.RenderShadowStage));
             }
             yield return instruction;
         }
@@ -255,11 +209,4 @@ internal static class OpenXrConsumerPatches
             throw new InvalidOperationException("Official world-loop shadow-stage anchors changed.");
     }
 
-    private static void RenderShadowStage(ClientMain client, EnumRenderStage stage, float delta)
-    {
-        if (Session(out var session) && session.OpenXrEye >= 0)
-            session.RenderOpenXrShadowStage(client, stage, delta);
-        else
-            client.TriggerRenderStage(stage, delta);
-    }
 }

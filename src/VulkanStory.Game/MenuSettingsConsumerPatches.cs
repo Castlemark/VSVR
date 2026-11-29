@@ -116,13 +116,13 @@ internal static class MenuSettingsConsumerPatches
 
     private static void ShowOpenXrMaxFps(GuiComposer ___composer)
     {
-        if (enabled?.Invoke() == true && OpenXrConsumerPatches.OpenXrRunning && ClientSettings.ShowMoreGfxOptions)
+        if (enabled?.Invoke() == true && OpenXrFramePolicy.IsRunning && ClientSettings.ShowMoreGfxOptions)
             SetUnlimited(___composer);
     }
 
     private static bool KeepDesktopMaxFps(GuiComposer ___composer, ref bool __result)
     {
-        if (enabled?.Invoke() != true || !OpenXrConsumerPatches.OpenXrRunning) return true;
+        if (enabled?.Invoke() != true || !OpenXrFramePolicy.IsRunning) return true;
         SetUnlimited(___composer);
         __result = true;
         return false;

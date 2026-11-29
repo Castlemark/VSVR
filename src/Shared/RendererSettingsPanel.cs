@@ -36,7 +36,7 @@ internal sealed class RendererSettingsPanel
     private bool availabilityReady;
     private void ReadAvailability()
     {
-        string json = (AppContext.GetData("VulkanStory.Runtime.SettingsAvailability") as Func<string>)?.Invoke() ?? "{}";
+        string json = RuntimeControl.SettingsAvailability.Read()?.Invoke() ?? "{}";
         availabilityReady = json != "{}";
         if (json == availabilityJson) return;
         availabilityJson = json;
@@ -55,7 +55,7 @@ internal sealed class RendererSettingsPanel
     {
         draft = JsonNode.Parse(json) as JsonObject ?? throw new ArgumentException("Renderer settings are unavailable.");
         committed = json;
-        preview = AppContext.GetData("VulkanStory.Runtime.PreviewSettings") as Func<string, string?>
+        preview = RuntimeControl.PreviewSettings.Read()
             ?? (_ => "Live renderer settings are unavailable.");
         save = apply; this.notify = notify; this.close = close;
         this.editingActive = editingActive; this.controllerOpened = controllerOpened ?? (() => { close(); return null; });
@@ -114,8 +114,7 @@ internal sealed class RendererSettingsPanel
     private bool SaveAndOpenController()
     {
         if (controllerPending) return true;
-        if (AppContext.GetData("VulkanStory.Runtime.ControllerSettingsAfterSave") is not
-            Func<string, Func<bool>, Action<string?>, string?> request)
+        if (RuntimeControl.ControllerSettingsAfterSave.Read() is not { } request)
         { ShowError("Controller settings are unavailable."); return true; }
         var weak = new WeakReference<RendererSettingsPanel>(this);
         controllerPending = true;
@@ -260,10 +259,10 @@ internal sealed class RendererSettingsPanel
                 Slider("TAA mip bias", "TaaMipBias");
                 Slider("Upscaler mip adjustment (%)", "UpscalerLodBiasOffset");
                 const string imageStatusKey = "vulkanstory-image-status";
-                string ImageStatus() => AppContext.GetData("VulkanStory.Runtime.Presentation") is Func<string> read
+                string ImageStatus() => RuntimeControl.Presentation.Read() is { } read
                     ? string.Join("\n", read().Split('\n').Where(line =>
                         line.StartsWith("Upscaler", StringComparison.Ordinal) || line.StartsWith("Render resolution:", StringComparison.Ordinal))) +
-                        "\n" + (AppContext.GetData("VulkanStory.Runtime.FpsText") is Func<string> fps ? fps() : "FPS unavailable")
+                        "\n" + (RuntimeControl.FpsText.Read() is { } fps ? fps() : "FPS unavailable")
                     : "Renderer runtime is unavailable.";
                 Text(ImageStatus(), imageStatusKey);
                 double composedStatusHeight = lastLabelHeight;
@@ -385,14 +384,14 @@ internal sealed class RendererSettingsPanel
                 Slider("Chisel LOD distance (blocks)", "ChiselLodDistance");
                 Switch("Cache fruiting-bush shape parsing", "ShapeParseCache");
                 Switch("Prepare outfit metadata off-thread", "OutfitMetadataPreparation");
-                string unavailable = AppContext.GetData("VulkanStory.Runtime.Presentation") is Func<string> performance
+                string unavailable = RuntimeControl.Presentation.Read() is { } performance
                     ? string.Join("\n", performance().Split('\n').Where(line => line.Contains(": unavailable (", StringComparison.Ordinal)).Select(line => line.Trim()))
                     : "";
                 if (unavailable.Length != 0) Text("Unavailable in this game version:\n" + unavailable);
                 Text("These ports trade small visual differences or none at all for smoother frames. Parallel chunk reads apply at the next world load; the other controls apply live. Worldgen and chunk reads affect singleplayer only. The map cache retains the normal renderer when a view exceeds its resident-page budget.");
                 break;
             default:
-                string status = AppContext.GetData("VulkanStory.Runtime.Presentation") is Func<string> read
+                string status = RuntimeControl.Presentation.Read() is { } read
                     ? read() : "Renderer runtime is unavailable.";
                 foreach (string line in status.Split('\n'))
                     Text(line, gap: 4);

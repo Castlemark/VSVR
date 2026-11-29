@@ -47,11 +47,8 @@ public sealed unsafe partial class VulkanDevice
         if (!PrepareXessUprightInputs(frame, colorId, depthId, motionRg)) return -4;
 
         CommandBuffer commands = Commands;
-        _textures.Require(_barriers, commands, color, ResourceUsage.SampleExternal);
-        _textures.Require(_barriers, commands, depth, ResourceUsage.SampleExternal);
-        _textures.Require(_barriers, commands, motion, ResourceUsage.SampleExternal);
-        _textures.Require(_barriers, commands, output, ResourceUsage.StorageWriteExternal);
-        _barriers.Flush(commands);
+        RequireUpscalerInputs(commands, color, depth, motion);
+        FlushUpscalerOutput(commands, output);
         var args = new XessExecute
         {
             Color = ProviderImages.Xess(color), Depth = ProviderImages.Xess(depth), Velocity = ProviderImages.Xess(motion),
@@ -96,13 +93,29 @@ public sealed unsafe partial class VulkanDevice
                 outputWidth = output.Width, outputHeight = output.Height,
             };
         }
-        _lastUpscalerInputTextures = (LatencyFrameId, motionRg, 0);
+        RecordUpscalerInputs(motionRg, 0);
         LastXessInputTextures = (LatencyFrameId, colorId, depthId, motionRg, outputId);
         int result = api.Execute(context, commands.Handle, &args);
         _dynamicState.Invalidate();
         if (result >= 0 && !RestoreXessRendererOrientation(outputId, frame.Output)) return -5;
         return result;
     }
+
+    private void RequireUpscalerInputs(CommandBuffer commands, VulkanTexture color, VulkanTexture depth, VulkanTexture motion)
+    {
+        _textures.Require(_barriers, commands, color, ResourceUsage.SampleExternal);
+        _textures.Require(_barriers, commands, depth, ResourceUsage.SampleExternal);
+        _textures.Require(_barriers, commands, motion, ResourceUsage.SampleExternal);
+    }
+
+    private void FlushUpscalerOutput(CommandBuffer commands, VulkanTexture output)
+    {
+        _textures.Require(_barriers, commands, output, ResourceUsage.StorageWriteExternal);
+        _barriers.Flush(commands);
+    }
+
+    private void RecordUpscalerInputs(int motion, int reactive) =>
+        _lastUpscalerInputTextures = (LatencyFrameId, motion, reactive);
 
     /// <summary>Uses the retained motion-conversion program to prepare an RG motion texture for the supplied render extent.</summary>
     private bool PrepareUpscalerMotion(VulkanTexture sourceMotion, VulkanTexture motion,

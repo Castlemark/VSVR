@@ -27,13 +27,13 @@ internal sealed class RendererFpsHud : HudElement
     public override bool Focusable => false;
     /// <inheritdoc />
     public override string ToggleKeyCombinationCode => null!;
-    private static bool Enabled => AppContext.GetData("VulkanStory.Runtime.ShowFpsCounter") is Func<bool> show && show();
+    private static bool Enabled => RuntimeControl.ShowFpsCounter.Read()?.Invoke() == true;
     /// <inheritdoc />
     /// <remarks>Updates text synchronously on the GUI render thread only when text, width, or GUI scale changes.</remarks>
     public override void OnRenderGUI(float deltaTime)
     {
         if (!Enabled) return;
-        string current = AppContext.GetData("VulkanStory.Runtime.FpsText") is Func<string> read ? read() : "Renderer inactive";
+        string current = RuntimeControl.FpsText.Read() is { } read ? read() : "Renderer inactive";
         int viewportWidth = capi.Render.FrameWidth;
         float scale = RuntimeEnv.GUIScale;
         if (viewportWidth <= 0 || !float.IsFinite(scale) || scale <= 0) return;

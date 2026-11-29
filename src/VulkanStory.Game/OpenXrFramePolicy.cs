@@ -1,0 +1,76 @@
+using Vintagestory.API.Client;
+using Vintagestory.API.Common;
+using Vintagestory.Client;
+using Vintagestory.Client.NoObf;
+
+namespace VulkanStory.Game;
+
+internal static class OpenXrFramePolicy
+{
+    private static ProcessRuntime? runtime;
+
+    internal static void Bind(ProcessRuntime owner)
+    {
+        if (runtime != null) throw new InvalidOperationException("OpenXR frame routing already has an owner.");
+        runtime = owner;
+    }
+    internal static void Unbind(ProcessRuntime owner)
+    {
+        if (ReferenceEquals(runtime, owner)) runtime = null;
+    }
+
+    private static bool TrySession(out GameRenderSession session)
+    {
+        session = null!;
+        return runtime?.Routing.RoutingEnabled == true && ScreenManager.Platform is ClientPlatformWindows platform &&
+            runtime.TrySession(platform, out session);
+    }
+
+    internal static bool IsRunning => TrySession(out var session) && session.OpenXrRunning;
+    internal static bool IsRightEye() => TrySession(out var session) && session.OpenXrEye == 1;
+    internal static bool AdvanceLogicalFrame() => !IsRightEye();
+    internal static int FrameCounterStep() => IsRightEye() ? 0 : 1;
+
+    internal static bool UpdatePoolView(MeshDataPoolMasterManager pool, float dt, float[] modelView, float[] shadow)
+    {
+        if (!IsRightEye()) return true;
+        // Only the view changes; the delayed-removal queues advance once per frame.
+        pool.currentDt = dt;
+        pool.currentModelViewMatrix = modelView;
+        pool.shadowMVPMatrix = shadow;
+        return false;
+    }
+
+    internal static void Animate(IAnimationManager animator, float dt)
+    {
+        if (AdvanceLogicalFrame()) animator.OnClientFrame(dt);
+    }
+
+    internal static bool RenderStockScreen(ScreenManager screen, float dt, Action<ScreenManager, float> render)
+    {
+        if (!TrySession(out var session) || session.OpenXrEye >= 0 || session.OpenXrScreenReplay ||
+            session.Device.OpenXr is not { } xr) return true;
+        // Loading uses MinimalGui. Looking up the regular program in ShaderRegistry here would create it.
+        bool worldGuiReady = ShaderPrograms.Gui is { ProgramId: > 0, LoadError: false, Disposed: false };
+        return !session.TryRenderOpenXr(screen, dt, render, worldGuiReady, xr.ShouldRender);
+    }
+
+    internal static bool RunStockGameLoop(ClientMain client)
+    {
+        // Zero dt avoids stock time advancement, but is not a side-effect contract for mods.
+        if (!IsRightEye()) return true;
+        client.MainRenderLoop(0);
+        return false;
+    }
+
+    internal static bool TryEyeSession(out GameRenderSession session) =>
+        TrySession(out session) && session.OpenXrEye >= 0;
+
+    internal static void RenderShadowStage(ClientMain client, EnumRenderStage stage, float delta)
+    {
+        if (TrySession(out var session) && session.OpenXrEye >= 0)
+            session.RenderOpenXrShadowStage(client, stage, delta);
+        else
+            client.TriggerRenderStage(stage, delta);
+    }
+}

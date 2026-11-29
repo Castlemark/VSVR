@@ -9,8 +9,6 @@ namespace VulkanStory.Game;
 // Intercept the stock interactive draw, not the finished panel or the action callback.
 internal static class VrControlCapture
 {
-    [ThreadStatic] private static Func<GuiElement, bool>? separate;
-    [ThreadStatic] private static Action? finish;
     private static readonly AccessTools.FieldRef<GuiComposer, List<GuiElement>> DrawOrder =
         AccessTools.FieldRefAccess<GuiComposer, List<GuiElement>>("interactiveElementsInDrawOrder");
 
@@ -165,13 +163,8 @@ internal static class VrControlCapture
         Render(draw, element => ReferenceEquals(element, selected) && begin(element), end);
     }
 
-    internal static void Render(Action draw, Func<GuiElement, bool> begin, Action end)
-    {
-        var (previousBegin, previousEnd) = (separate, finish);
-        (separate, finish) = (begin, end);
-        try { draw(); }
-        finally { (separate, finish) = (previousBegin, previousEnd); }
-    }
+    internal static void Render(Action draw, Func<GuiElement, bool> begin, Action end) =>
+        VrDrawCapture<GuiElement>.Render(draw, begin, end);
 
     private static MethodInfo Draw => AccessTools.DeclaredMethod(typeof(GuiElementTextButton),
         nameof(GuiElementTextButton.RenderInteractiveElements), [typeof(float)]);
@@ -218,12 +211,12 @@ internal static class VrControlCapture
 
     private static void BeforeDraw(GuiElement __instance, out bool __state)
     {
-        __state = separate != null && Eligible(__instance) && separate(__instance);
+        __state = VrDrawCapture<GuiElement>.Begin is { } begin && Eligible(__instance) && begin(__instance);
     }
 
     private static void AfterDraw(bool __state)
     {
-        if (__state) finish!();
+        if (__state) VrDrawCapture<GuiElement>.End!();
     }
 
     private static void AfterPress(GuiElementTextButton __instance, MouseEvent __1, bool ___currentlyMouseDownOnElement) =>
