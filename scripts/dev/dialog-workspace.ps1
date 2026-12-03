@@ -13,6 +13,7 @@ Add -HighResolutionMapMesh to check the experimental 192 x 192 mesh without chan
 Pass -CreativeShelfOnly to check the stock clipped Creative Inventory shelf.
 Pass -CharacterPreviewOnly to check the stock Character preview in stereo.
 Pass -CharacterEquipmentOnly to check per-slot rendered depth on stock Character armor.
+Pass -GameplayHotbarOnly to check the stock Gameplay HUD in the composed stereo eyes.
 #>
 [CmdletBinding()]
 param(
@@ -27,10 +28,15 @@ param(
     [switch]$HighResolutionMapMesh,
     [switch]$CreativeShelfOnly,
     [switch]$CharacterPreviewOnly,
-    [switch]$CharacterEquipmentOnly
+    [switch]$CharacterEquipmentOnly,
+    [switch]$GameplayHotbarOnly
 )
 $ErrorActionPreference = 'Stop'
 . "$PSScriptRoot\stereo-harness-common.ps1"
+if ($GameplayHotbarOnly -and ($PauseSlider -or $ControlDepthOnly -or $InventoryShelf -or
+    $MapReliefOnly -or $CreativeShelfOnly -or $CharacterPreviewOnly -or $CharacterEquipmentOnly)) {
+    throw 'Run -GameplayHotbarOnly separately from the other focused routes.'
+}
 if ($HighResolutionMapMesh -and -not $MapReliefOnly) { throw 'Use -HighResolutionMapMesh with -MapReliefOnly.' }
 if (($CharacterPreviewOnly -or $CharacterEquipmentOnly) -and
     ($CreativeShelfOnly -or $InventoryShelf -or $ControlDepthOnly -or $PauseSlider -or $MapReliefOnly -or
@@ -70,8 +76,10 @@ foreach ($assembly in @($hook, $integration)) {
         -not [Text.Encoding]::Unicode.GetString($bytes, 1, $bytes.Length - 1).Contains($mode)) {
         throw "Stage a candidate with Dialog Workspace harness support: $assembly"
     }
-    if (($InventoryShelf -or $CharacterEquipmentOnly) -and $assembly -eq $integration) {
-        $marker = if ($CharacterEquipmentOnly) { 'VULKANSTORY_CHARACTER_EQUIPMENT_HARNESS' } else { 'VULKANSTORY_INVENTORY_SHELF_HARNESS' }
+    if (($InventoryShelf -or $CharacterEquipmentOnly -or $GameplayHotbarOnly) -and $assembly -eq $integration) {
+        $marker = if ($GameplayHotbarOnly) { 'VULKANSTORY_GAMEPLAY_HOTBAR_HARNESS' }
+            elseif ($CharacterEquipmentOnly) { 'VULKANSTORY_CHARACTER_EQUIPMENT_HARNESS' }
+            else { 'VULKANSTORY_INVENTORY_SHELF_HARNESS' }
         if (-not [Text.Encoding]::Unicode.GetString($bytes).Contains($marker) -and
             -not [Text.Encoding]::Unicode.GetString($bytes, 1, $bytes.Length - 1).Contains($marker)) {
             throw "Stage a candidate with $marker support: $integration"
@@ -134,6 +142,7 @@ try {
     if ($CreativeShelfOnly) { $info.EnvironmentVariables['VULKANSTORY_CREATIVE_SHELF_HARNESS'] = '1' }
     if ($CharacterPreviewOnly) { $info.EnvironmentVariables['VULKANSTORY_CHARACTER_PREVIEW_HARNESS'] = '1' }
     if ($CharacterEquipmentOnly) { $info.EnvironmentVariables['VULKANSTORY_CHARACTER_EQUIPMENT_HARNESS'] = '1' }
+    if ($GameplayHotbarOnly) { $info.EnvironmentVariables['VULKANSTORY_GAMEPLAY_HOTBAR_HARNESS'] = '1' }
     if ($ControlDepthOnly) { $info.EnvironmentVariables['VULKANSTORY_DIALOG_CONTROL_DEPTH_ONLY'] = '1' }
     if ($InventoryShelf) { $info.EnvironmentVariables['VULKANSTORY_INVENTORY_SHELF_HARNESS'] = '1' }
     $info.EnvironmentVariables['VULKANSTORY_HEADLESS'] = '1'

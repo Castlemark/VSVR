@@ -95,6 +95,13 @@ report records both checks by item and pose. The game can still autosave or
 save the designated disposable world during normal shutdown; the scenario
 does not disable world persistence or write equipment to that save.
 
+Use `-GameplayHotbarOnly` to check the stock Gameplay HUD in the final
+composed eye images. The receipt includes both eyes before and after stock
+item, stack count and selection changes, a headset-only turn, a character
+turn at fixed headset yaw, and a nearby stock wall. The scenario restores
+its stock selection and client-side fixtures. It does not change settings or
+measure headset comfort.
+
 ## Legacy isolated capture reference
 
 The remaining sections describe the historical isolated launcher, not options

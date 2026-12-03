@@ -38,7 +38,7 @@ internal sealed partial class GameRenderSession
         GesturePanel, HoldDuringReflow, InterruptedRelease, FreshPress, ClearGesturePanels,
         MoveToInventory, Retake, Return, OpenFourPanelMap, OpenFourPanelCharacter, PrepareFourPanelProspecting,
         FourPanelProspecting, CloseFourPanelProspecting, RestoreFourPanelProspecting, Restore, Closed, LeavePause, SaveAndLeave, Done,
-        MapPan
+        MapPan, GameplayHotbar
     }
     private WorkspaceScenario workspaceStage;
     private static readonly bool workspaceDepthOnly =
@@ -145,6 +145,12 @@ internal sealed partial class GameRenderSession
         {
             scenarioGui ??= new();
             workspaceStageStarted = true;
+            if (GameplayHotbarHarness)
+            {
+                workspaceStage = WorkspaceScenario.GameplayHotbar;
+                PrepareGameplayHotbarScenario(world);
+                return;
+            }
             if (WorkspaceControlDepthScenario)
             {
                 PrepareWorkspaceControlDepth(world);
@@ -448,6 +454,10 @@ internal sealed partial class GameRenderSession
             if (WorkspaceStockMotionScenario) detail = ObserveWorkspaceStockMotion();
             switch (workspaceStage)
             {
+                case WorkspaceScenario.GameplayHotbar:
+                    detail = ObserveGameplayHotbarScenario();
+                    if (detail == null) return;
+                    break;
                 case WorkspaceScenario.World:
                     Require(!MenuPanels.HasWorldPanel, "Unexpected interactive workspace before the scenario.");
                     break;
@@ -831,6 +841,7 @@ internal sealed partial class GameRenderSession
             workspaceStage = (DialogWorkspaceHarness.InventoryShelf, workspaceDepthOnly, workspaceStage) switch
             {
                 (_, _, WorkspaceScenario.World) when MapReliefHarness => WorkspaceScenario.Map,
+                (_, _, WorkspaceScenario.GameplayHotbar) => WorkspaceScenario.Done,
                 (_, _, WorkspaceScenario.MapZoom) when MapReliefHarness => WorkspaceScenario.MapPan,
                 (_, _, WorkspaceScenario.MapPan) => WorkspaceScenario.Done,
                 (_, _, WorkspaceScenario.World) when CreativeShelfHarness => WorkspaceScenario.PrepareInventory,
@@ -1129,6 +1140,9 @@ internal sealed partial class GameRenderSession
     private void FinishDialogWorkspaceScenario(Exception? error, bool requestExit = true)
     {
         headlessDone = true;
+        if (GameplayHotbarHarness)
+            try { RestoreGameplayHotbarScenario(); }
+            catch (Exception cleanup) { error = error == null ? cleanup : new AggregateException(error, cleanup); }
         if (menuPanels != null) menuPanels.EquipmentFixtureForHarness = null;
         if (centeredEquipmentEvidence != null) SetRowHeadYaw(0);
         menuPanels?.RestorePauseSliderHarness();

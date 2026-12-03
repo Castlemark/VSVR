@@ -20,6 +20,7 @@ internal sealed partial class GameGraphicsAdapter
     private bool uiComposeFailed;
     internal bool UiScopeOpen => Stated.UiImageFramebuffer > 0 && !capturingControl;
     private readonly List<FrameBufferRef> worldDialogTargets = [];
+    private FrameBufferRef? gameplayHudTarget;
     private FrameBufferRef? separatedControl, controlForeground;
     private bool capturingControl;
     private int controlParentFramebuffer, controlDepthAttachment;
@@ -131,7 +132,28 @@ internal sealed partial class GameGraphicsAdapter
             var (width, height) = extent;
             worldDialogTargets.Add(CreateOwnedTarget(width, height, withDepth: true));
         }
-        var target = worldDialogTargets[index];
+        BindWorldUiCapture(worldDialogTargets[index]);
+    }
+
+    internal int BeginGameplayHudCapture((int Width, int Height) extent)
+    {
+        if (!UiScopeOpen) throw new InvalidOperationException("Gameplay HUD capture requires the stock UI target.");
+        if (gameplayHudTarget != null && (gameplayHudTarget.Width, gameplayHudTarget.Height) != extent)
+            ReleaseGameplayHudCapture();
+        gameplayHudTarget ??= CreateOwnedTarget(extent.Width, extent.Height, withDepth: true);
+        BindWorldUiCapture(gameplayHudTarget);
+        return gameplayHudTarget.ColorTextureIds[0];
+    }
+
+    internal void ReleaseGameplayHudCapture()
+    {
+        if (gameplayHudTarget == null) return;
+        DisposeFramebufferCore(RequireLifecycleDevice(), gameplayHudTarget, disposeTextures: true);
+        gameplayHudTarget = null;
+    }
+
+    private void BindWorldUiCapture(FrameBufferRef target)
+    {
         var renderer = RequireDevice();
         renderer.ClearNativeColor(target.FboId, 0, 0, 0, 0, 0);
         renderer.ClearNativeDepth(target.FboId, 1);

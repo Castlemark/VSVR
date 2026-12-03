@@ -70,12 +70,14 @@ internal sealed partial class GameRenderSession
             {
                 // Let the stock screen finish the transition once, without stereo replay.
                 MenuPanels.ResetWorldDialog();
+                MenuPanels.ReleaseGameplayHud();
                 xr.SuppressFrame();
                 return false;
             }
             if (!worldGuiReady)
             {
                 MenuPanels.ResetWorldDialog();
+                MenuPanels.ReleaseGameplayHud();
                 // Allow the stock desktop frame to advance without drawing a
                 // premature world image into the retained loading panel.
                 render(manager, delta);
@@ -92,6 +94,7 @@ internal sealed partial class GameRenderSession
         }
 
         MenuPanels.ResetWorldDialog();
+        MenuPanels.ReleaseGameplayHud();
         RenderOpenXrFrontEnd(manager, screen, delta, render);
         return true;
     }
@@ -167,6 +170,7 @@ internal sealed partial class GameRenderSession
     {
         eyeClient = null;
         MenuPanels.BeginWorldCaptureFrame();
+        MenuPanels.BeginGameplayHudFrame();
         if (MapReliefHarness && workspaceStage == WorkspaceScenario.MapPan) pendingMapDepthFrame = null;
         bool drawDesktopMirror = !Device.SuppressOpenXrDesktopMirror && !Window.RelativeMouseMode;
         int dialogMirror = 0;
@@ -229,6 +233,9 @@ internal sealed partial class GameRenderSession
                 }
                 if (composition?.Holding != true)
                 {
+                    var beforeHotbar = CaptureGameplayHotbarEye(eye);
+                    if (eye == 0 && drawDesktopMirror && !MenuPanels.HasWorldPanel && MenuPanels.GameplayHotbarMirror != 0)
+                        dialogMirror = DrawWorldDialogMirror([]);
                     if (eye == 0 && MenuPanels.HasWorldPanel)
                     {
                         dialogPanel = VrMenuPanels.WorldPanelName;
@@ -261,6 +268,11 @@ internal sealed partial class GameRenderSession
                             MeasureMapPanDepth(dialogVisuals);
                         if (drawDesktopMirror) dialogMirror = DrawWorldDialogMirror(dialogTextures);
                     }
+                    // In tracking space the body basis is fixed: the world views already
+                    // apply game mouse yaw on top of each tracked eye pose. Applying game
+                    // yaw again here would keep the hotbar fixed to the world on a turn.
+                    OccludeGameplayHotbarForHarness();
+                    if (!MenuPanels.TryDrawGameplayHudEye(eye, Quaternion.Inverse(referenceRotation))) return false;
                     if (dialogPanel == null) Device.CopyOpenXrEye(eye);
                     else
                     {
@@ -275,6 +287,7 @@ internal sealed partial class GameRenderSession
                         if (MapReliefHarness) DialogWorkspaceMapTrace.RecordEye(eye, dialogVisuals.Panels);
                         if (beforeDialog != null) CaptureCharacterEyeAfterPanel(eye, beforeDialog);
                     }
+                    if (beforeHotbar != null) RecordGameplayHotbarEye(eye, beforeHotbar);
                 }
             }
         }
@@ -323,6 +336,8 @@ internal sealed partial class GameRenderSession
             TextureBlitRectangle bounds = new(0, 0, width, height);
             Device.BlitTextureRectangle(source, 0, 0, mirror, 0, 0, bounds, bounds,
                 width, height, width, height, null, linear: false);
+            if (MenuPanels.GameplayHotbarMirror != 0)
+                Graphics.ComposeUiImage(MenuPanels.GameplayHotbarMirror, width, height);
             foreach (int texture in textures) Graphics.ComposeUiImage(texture, width, height);
             return mirror;
         }

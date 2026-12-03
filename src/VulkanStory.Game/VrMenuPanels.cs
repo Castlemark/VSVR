@@ -161,6 +161,7 @@ internal sealed partial class VrMenuPanels : IDisposable
         if (menuPointerTexture != 0) Device.DeleteTexture(menuPointerTexture);
         if (mapIconMesh != 0) Device.DeleteMesh(mapIconMesh);
         graphics.ReleaseWorldDialogCapture();
+        ReleaseGameplayHud();
         DisposeShelfLayers();
         ReleaseControlMeshes();
         graphics.ReleaseStockControlLayers();

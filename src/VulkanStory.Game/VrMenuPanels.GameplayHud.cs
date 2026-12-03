@@ -1,0 +1,115 @@
+using System.Numerics;
+using Vintagestory.API.Client;
+using Vintagestory.API.Common;
+using Vintagestory.Client.NoObf;
+using VulkanStory.Contracts;
+using VulkanStory.Render.Vulkan;
+using VulkanStory.Render.Vulkan.Graph;
+using VulkanStory.Render.Vulkan.Vr;
+
+namespace VulkanStory.Game;
+
+internal sealed partial class VrMenuPanels
+{
+    private const float HotbarWidth = .66f;
+    private const float HotbarAngle = 20 * MathF.PI / 180;
+    private int gameplayHudMesh;
+    private (int Width, int Height, int Left, int Top, int Right, int Bottom) gameplayHudCrop;
+    private int gameplayHudArt;
+    private bool gameplayHotbarVisible;
+
+    internal int GameplayHotbarMirror => gameplayHudArt;
+
+    internal void BeginGameplayHudFrame()
+    {
+        gameplayHudArt = 0;
+        gameplayHotbarVisible = false;
+    }
+
+    internal void CaptureGameplayHotbar(int eye, (int Width, int Height) extent, ClientMain client,
+        HudHotbar hotbar, float delta)
+    {
+        // Stock dispatch has already applied ShouldReceiveRenderEvents. Render once
+        // on the stock canvas so scale, slot artwork, counts and selection stay stock.
+        if (eye != 0) return;
+        int previous = graphics.Stated.UiImageFramebuffer;
+        var viewport = graphics.Stated.Viewport;
+        var scissor = graphics.Stated.Scissor;
+        bool scissorEnabled = graphics.Stated.ScissorEnabled;
+        try
+        {
+            gameplayHudArt = graphics.BeginGameplayHudCapture(extent);
+            hotbar.OnRenderGUI(delta);
+        }
+        finally
+        {
+            graphics.SelectWorldDialogFramebuffer(previous);
+            graphics.Stated.Viewport = viewport;
+            graphics.Stated.Scissor = scissor;
+            graphics.Stated.ScissorEnabled = scissorEnabled;
+        }
+
+        if (client.player?.WorldData.CurrentGameMode == EnumGameMode.Spectator ||
+            hotbar.Composers["hotbar"] is not { } artwork ||
+            artwork.GetElement("hotbargrid") is not GuiElementItemSlotGridBase { SlotBounds.Length: > 0 } grid)
+            return;
+
+        // Limit the projection to the stock row, omitting item tooltips and
+        // survival art above it. Keep the offhand and backpack slots at the sides.
+        var bounds = artwork.Bounds;
+        var slots = grid.SlotBounds;
+        int left = Math.Clamp((int)Math.Floor(bounds.renderX), 0, extent.Width);
+        int right = Math.Clamp((int)Math.Ceiling(bounds.renderX + bounds.OuterWidth), 0, extent.Width);
+        int top = Math.Clamp((int)Math.Floor(slots[0].renderY - 3), 0, extent.Height);
+        int bottom = Math.Clamp((int)Math.Ceiling(slots[0].renderY + slots[0].OuterHeight + 4), 0, extent.Height);
+        if (right <= left || bottom <= top) return;
+        gameplayHotbarVisible = true;
+        var crop = (extent.Width, extent.Height, left, top, right, bottom);
+        if (gameplayHudMesh != 0 && gameplayHudCrop == crop) return;
+        if (gameplayHudMesh != 0) Device.DeleteMesh(gameplayHudMesh);
+        gameplayHudMesh = 0;
+        float halfWidth = HotbarWidth / 2;
+        float halfHeight = halfWidth * (bottom - top) / (right - left);
+        float u0 = (float)left / extent.Width, u1 = (float)right / extent.Width;
+        float v0 = 1 - (float)bottom / extent.Height, v1 = 1 - (float)top / extent.Height;
+        gameplayHudMesh = Device.CreateMesh(new MeshUploadData
+        {
+            VerticesCount = 4, IndicesCount = 6,
+            xyz = [-halfWidth, -halfHeight, 0, halfWidth, -halfHeight, 0,
+                   -halfWidth, halfHeight, 0, halfWidth, halfHeight, 0],
+            Uv = [u0, v0, u1, v0, u0, v1, u1, v1],
+            Rgba = Enumerable.Repeat(byte.MaxValue, 16).ToArray(),
+            Indices = [0, 1, 2, 1, 3, 2]
+        }, staticDraw: true);
+        gameplayHudCrop = crop;
+    }
+
+    internal bool TryDrawGameplayHudEye(int eye, Quaternion bodyBasis)
+    {
+        if (!gameplayHotbarVisible || gameplayHudMesh == 0) return true;
+        try
+        {
+            // Match the world's rotation-only tracking: view origins keep stereo
+            // separation, but the pair midpoint does not translate the HUD.
+            Vector3 origin = (Xr.MenuEye(0).Position + Xr.MenuEye(1).Position) * .5f;
+            var placement = Matrix4x4.CreateTranslation(0, -MathF.Sin(HotbarAngle), -MathF.Cos(HotbarAngle));
+            Device.ClearNativeDepth(PassDeclaration.DefaultFramebuffer, 1);
+            Device.DrawMenuProjection(eye,
+                [new(gameplayHudMesh, gameplayHudArt, placement, Premultiplied: true, PanelDepth: true)],
+                null, (origin, bodyBasis));
+            return true;
+        }
+        catch (XrCompositionException error)
+        {
+            return composer.Drop(Xr, "Gameplay HUD", eye, "compose hotbar", error);
+        }
+    }
+
+    internal void ReleaseGameplayHud()
+    {
+        BeginGameplayHudFrame();
+        if (gameplayHudMesh != 0) Device.DeleteMesh(gameplayHudMesh);
+        gameplayHudMesh = 0;
+        graphics.ReleaseGameplayHudCapture();
+    }
+}

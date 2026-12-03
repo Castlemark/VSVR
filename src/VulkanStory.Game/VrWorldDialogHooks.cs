@@ -172,7 +172,11 @@ internal static class VrWorldDialogHooks
     private static void RenderDialog(GuiDialog dialog, float delta)
     {
         if (Session is { OpenXrEye: >= 0, WorldGuiClient: { } client } session && session.Graphics.UiScopeOpen)
-            session.MenuPanels.DispatchWorldDialog(session.OpenXrEye, client, dialog, delta);
+        {
+            if (dialog is HudHotbar hotbar)
+                session.MenuPanels.CaptureGameplayHotbar(session.OpenXrEye, session.RenderExtent, client, hotbar, delta);
+            else session.MenuPanels.DispatchWorldDialog(session.OpenXrEye, client, dialog, delta);
+        }
         else dialog.OnRenderGUI(delta);
     }
 
