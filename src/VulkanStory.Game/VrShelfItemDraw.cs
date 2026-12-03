@@ -79,6 +79,17 @@ internal static class VrShelfItemDraw
         ClientMain game, Matrixf model, double x, double y, double z)
     {
         var capture = Capture;
+        if (GameGraphicsAdapter.HotbarItemCapture is { HotbarDrawingSlot: not null } hotbar)
+        {
+            var view = MemoryMarshal.Read<Matrix4x4>(MemoryMarshal.AsBytes(game.CurrentModelViewMatrix.AsSpan()));
+            var position = Vector3.Transform(new Vector3((float)x, (float)y, (float)z), view);
+            var meshView = MemoryMarshal.Read<Matrix4x4>(MemoryMarshal.AsBytes(model.Values.AsSpan()));
+            var bounds = VrShelfItemBounds.ViewDepth(mesh, meshView, equipment: false);
+            bool stereo = hotbar.TryBeginHotbarMesh(game.CurrentProjectionMatrix, position, bounds);
+            try { render.RenderMultiTextureMesh(mesh, sampler, unit); }
+            finally { if (stereo) hotbar.EndHotbarMesh(); }
+            return;
+        }
         if (capture?.SeparatesGridItems != true)
         {
             render.RenderMultiTextureMesh(mesh, sampler, unit);

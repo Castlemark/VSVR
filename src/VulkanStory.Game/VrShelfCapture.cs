@@ -95,10 +95,17 @@ internal static class VrShelfCapture
         int color, float dt, bool shading, bool rotate, bool stackSize)
     {
         var capture = VrShelfItemDraw.Capture;
+        var hotbar = GameGraphicsAdapter.HotbarItemCapture;
+        var previousSlot = hotbar?.HotbarDrawingSlot;
         bool previous = capture?.InsideGridItemCall == true;
         if (capture != null) capture.InsideGridItemCall = true;
-        try { render.RenderItemstackToGui(slot, x, y, z, size, color, dt, shading, rotate, stackSize); }
-        finally { if (capture != null) capture.InsideGridItemCall = previous; }
+        if (hotbar != null) hotbar.HotbarDrawingSlot = slot;
+        try { render.RenderItemstackToGui(slot, x, y, z, size, color, dt, shading, hotbar == null && rotate, stackSize); }
+        finally
+        {
+            if (hotbar != null) hotbar.HotbarDrawingSlot = previousSlot;
+            if (capture != null) capture.InsideGridItemCall = previous;
+        }
     }
 
     private static void DrawCrossedOut(IRenderAPI render, int texture, float x, float y, float width, float height, float z, Vec4f color)

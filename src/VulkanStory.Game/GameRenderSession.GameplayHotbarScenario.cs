@@ -62,9 +62,16 @@ internal sealed partial class GameRenderSession
         hotbarWall.Clear();
     }
 
-    private TextureCaptureData? CaptureGameplayHotbarEye(int eye) =>
-        GameplayHotbarHarness && workspaceStageStarted && !headlessDone && hotbarFrames >= SettleFrames
-            ? ReadGameplayHotbarEye(eye) : null;
+    private TextureCaptureData? CaptureGameplayHotbarEye(int eye)
+    {
+        if (!(GameplayHotbarHarness || GameplayHotbarItemDepthHarness) ||
+            !workspaceStageStarted || headlessDone || hotbarFrames < SettleFrames) return null;
+        // The item fixture tests decoration pixels over a known constant
+        // backdrop, so time-varying scene color cannot pass those assertions.
+        if (GameplayHotbarItemDepthHarness)
+            Device.ClearNativeColor(PassDeclaration.DefaultFramebuffer, 0, .04f, .04f, .04f, 1);
+        return ReadGameplayHotbarEye(eye);
+    }
 
     private TextureCaptureData ReadGameplayHotbarEye(int eye) =>
         Device.ReadTextureForParity(Device.DefaultColorTextureId)

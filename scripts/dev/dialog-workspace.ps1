@@ -15,6 +15,8 @@ Pass -CharacterPreviewOnly to check the stock Character preview in stereo.
 Pass -CharacterEquipmentOnly to check per-slot rendered depth on stock Character armor.
 Pass -GameplayHotbarOnly to check the stock Gameplay HUD in the composed stereo eyes.
 Pass -GameplayHudPriorityOnly to check Gameplay HUD visibility, dialog priority and pointer input.
+Pass -GameplayHotbarItemDepthOnly to check stationary hotbar meshes, fallback and decorations.
+Pass -GameplaySurvivalMetersOnly to check stock survival values, visibility, and stereo relief.
 #>
 [CmdletBinding()]
 param(
@@ -31,17 +33,18 @@ param(
     [switch]$CharacterPreviewOnly,
     [switch]$CharacterEquipmentOnly,
     [switch]$GameplayHotbarOnly,
-    [switch]$GameplayHudPriorityOnly
+    [switch]$GameplayHudPriorityOnly,
+    [switch]$GameplayHotbarItemDepthOnly,
+    [switch]$GameplaySurvivalMetersOnly
 )
 $ErrorActionPreference = 'Stop'
 . "$PSScriptRoot\stereo-harness-common.ps1"
-if ($GameplayHudPriorityOnly -and ($GameplayHotbarOnly -or $PauseSlider -or $ControlDepthOnly -or
-    $InventoryShelf -or $MapReliefOnly -or $CreativeShelfOnly -or $CharacterPreviewOnly -or $CharacterEquipmentOnly)) {
-    throw 'Run -GameplayHudPriorityOnly separately from the other focused routes.'
-}
-if ($GameplayHotbarOnly -and ($PauseSlider -or $ControlDepthOnly -or $InventoryShelf -or
-    $MapReliefOnly -or $CreativeShelfOnly -or $CharacterPreviewOnly -or $CharacterEquipmentOnly)) {
-    throw 'Run -GameplayHotbarOnly separately from the other focused routes.'
+if (($GameplayHotbarOnly -or $GameplayHotbarItemDepthOnly -or $GameplaySurvivalMetersOnly -or $GameplayHudPriorityOnly) -and
+    ($PauseSlider -or $ControlDepthOnly -or $InventoryShelf -or $MapReliefOnly -or $CreativeShelfOnly -or
+     $CharacterPreviewOnly -or $CharacterEquipmentOnly -or
+     (@($GameplayHotbarOnly, $GameplayHotbarItemDepthOnly, $GameplaySurvivalMetersOnly, $GameplayHudPriorityOnly |
+         Where-Object { $_ }).Count -gt 1))) {
+    throw 'Run each Gameplay HUD check separately from the other focused routes.'
 }
 if ($HighResolutionMapMesh -and -not $MapReliefOnly) { throw 'Use -HighResolutionMapMesh with -MapReliefOnly.' }
 if (($CharacterPreviewOnly -or $CharacterEquipmentOnly) -and
@@ -82,8 +85,12 @@ foreach ($assembly in @($hook, $integration)) {
         -not [Text.Encoding]::Unicode.GetString($bytes, 1, $bytes.Length - 1).Contains($mode)) {
         throw "Stage a candidate with Dialog Workspace harness support: $assembly"
     }
-    if (($InventoryShelf -or $CharacterEquipmentOnly -or $GameplayHotbarOnly -or $GameplayHudPriorityOnly) -and $assembly -eq $integration) {
+    if (($InventoryShelf -or $CharacterEquipmentOnly -or $GameplayHotbarOnly -or $GameplayHotbarItemDepthOnly -or
+         $GameplaySurvivalMetersOnly -or $GameplayHudPriorityOnly) -and
+        $assembly -eq $integration) {
         $marker = if ($GameplayHudPriorityOnly) { 'VULKANSTORY_GAMEPLAY_HUD_PRIORITY_HARNESS' }
+            elseif ($GameplayHotbarItemDepthOnly) { 'VULKANSTORY_GAMEPLAY_HOTBAR_ITEM_DEPTH_HARNESS' }
+            elseif ($GameplaySurvivalMetersOnly) { 'VULKANSTORY_GAMEPLAY_SURVIVAL_METER_HARNESS' }
             elseif ($GameplayHotbarOnly) { 'VULKANSTORY_GAMEPLAY_HOTBAR_HARNESS' }
             elseif ($CharacterEquipmentOnly) { 'VULKANSTORY_CHARACTER_EQUIPMENT_HARNESS' }
             else { 'VULKANSTORY_INVENTORY_SHELF_HARNESS' }
@@ -149,8 +156,10 @@ try {
     if ($CreativeShelfOnly) { $info.EnvironmentVariables['VULKANSTORY_CREATIVE_SHELF_HARNESS'] = '1' }
     if ($CharacterPreviewOnly) { $info.EnvironmentVariables['VULKANSTORY_CHARACTER_PREVIEW_HARNESS'] = '1' }
     if ($CharacterEquipmentOnly) { $info.EnvironmentVariables['VULKANSTORY_CHARACTER_EQUIPMENT_HARNESS'] = '1' }
+    if ($GameplaySurvivalMetersOnly) { $info.EnvironmentVariables['VULKANSTORY_GAMEPLAY_SURVIVAL_METER_HARNESS'] = '1' }
     if ($GameplayHotbarOnly) { $info.EnvironmentVariables['VULKANSTORY_GAMEPLAY_HOTBAR_HARNESS'] = '1' }
     if ($GameplayHudPriorityOnly) { $info.EnvironmentVariables['VULKANSTORY_GAMEPLAY_HUD_PRIORITY_HARNESS'] = '1' }
+    if ($GameplayHotbarItemDepthOnly) { $info.EnvironmentVariables['VULKANSTORY_GAMEPLAY_HOTBAR_ITEM_DEPTH_HARNESS'] = '1' }
     if ($ControlDepthOnly) { $info.EnvironmentVariables['VULKANSTORY_DIALOG_CONTROL_DEPTH_ONLY'] = '1' }
     if ($InventoryShelf) { $info.EnvironmentVariables['VULKANSTORY_INVENTORY_SHELF_HARNESS'] = '1' }
     $info.EnvironmentVariables['VULKANSTORY_HEADLESS'] = '1'
@@ -186,6 +195,21 @@ try {
                 $_.scenario -eq "GameplayHudPriority/$stage" -and $_.status -eq 'pass'
             })
             if ($check.Count -ne 1) { throw "Gameplay HUD priority evidence missing for $stage; see $receipt." }
+        }
+    }
+    if ($GameplayHotbarItemDepthOnly) {
+        foreach ($stage in @('Empty', 'Items', 'Stationary', 'Counts', 'SelectMesh', 'MeshSelectedStationary',
+                'SelectFallback', 'FallbackSelectedStationary')) {
+            $check = @($result.checks | Where-Object { $_.scenario -eq "GameplayHotbarItemDepth/$stage" -and $_.status -eq 'pass' })
+            if ($check.Count -ne 1 -or $check[0].detail.left.Eye -ne 0 -or $check[0].detail.right.Eye -ne 1) {
+                throw "Gameplay HUD item-depth evidence missing for $stage; see $receipt."
+            }
+        }
+    }
+    if ($GameplaySurvivalMetersOnly) {
+        $check = @($result.checks | Where-Object { $_.scenario -eq 'GameplaySurvivalMeters' -and $_.status -eq 'pass' })
+        if ($check.Count -ne 1 -or $check[0].detail.low.Count -ne 2 -or $check[0].detail.high.Count -ne 2) {
+            throw "Survival meter evidence missing from the final stereo eyes; see $receipt."
         }
     }
     if ($InventoryShelf) {

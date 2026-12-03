@@ -23,11 +23,13 @@ internal sealed partial class VrMenuPanels
     internal void BeginGameplayHudFrame()
     {
         gameplayHudArt = 0;
+        gameplayHotbarStereo = default;
         gameplayHotbarVisible = false;
+        BeginGameplaySurvivalMeterFrame();
     }
 
     internal void CaptureGameplayHotbar(int eye, (int Width, int Height) extent, ClientMain client,
-        HudHotbar hotbar, float delta)
+        HudHotbar hotbar, float delta, Quaternion bodyBasis)
     {
         // Stock dispatch has already applied ShouldReceiveRenderEvents. Render once
         // on the stock canvas so scale, slot artwork, counts and selection stay stock.
@@ -36,13 +38,16 @@ internal sealed partial class VrMenuPanels
         var viewport = graphics.Stated.Viewport;
         var scissor = graphics.Stated.Scissor;
         bool scissorEnabled = graphics.Stated.ScissorEnabled;
+        var before = GameplayHotbarCrop(extent, client, hotbar);
         try
         {
             gameplayHudArt = graphics.BeginGameplayHudCapture(extent);
+            if (before is { } stereoCrop) BeginGameplayHotbarItems(stereoCrop, bodyBasis);
             hotbar.OnRenderGUI(delta);
         }
         finally
         {
+            gameplayHotbarStereo = graphics.EndHotbarItems();
             graphics.SelectWorldDialogFramebuffer(previous);
             graphics.Stated.Viewport = viewport;
             graphics.Stated.Scissor = scissor;
@@ -51,23 +56,11 @@ internal sealed partial class VrMenuPanels
 
         // Keep the stock capture for the desktop mirror. This gate only
         // affects the stereo projection; the frame starts with no retained HUD.
-        if (PauseHidesGameplayHud(client) ||
-            client.player?.WorldData.CurrentGameMode == EnumGameMode.Spectator ||
-            hotbar.Composers["hotbar"] is not { } artwork ||
-            artwork.GetElement("hotbargrid") is not GuiElementItemSlotGridBase { SlotBounds.Length: > 0 } grid)
-            return;
-
-        // Limit the projection to the stock row, omitting item tooltips and
-        // survival art above it. Keep the offhand and backpack slots at the sides.
-        var bounds = artwork.Bounds;
-        var slots = grid.SlotBounds;
-        int left = Math.Clamp((int)Math.Floor(bounds.renderX), 0, extent.Width);
-        int right = Math.Clamp((int)Math.Ceiling(bounds.renderX + bounds.OuterWidth), 0, extent.Width);
-        int top = Math.Clamp((int)Math.Floor(slots[0].renderY - 3), 0, extent.Height);
-        int bottom = Math.Clamp((int)Math.Ceiling(slots[0].renderY + slots[0].OuterHeight + 4), 0, extent.Height);
-        if (right <= left || bottom <= top) return;
+        if (PauseHidesGameplayHud(client) || GameplayHotbarCrop(extent, client, hotbar) is not { } crop) return;
+        if (before != crop) gameplayHotbarStereo = default;
+        var (_, _, left, top, right, bottom) = crop;
+        LocateGameplayStabilityGear(hotbar.Composers["hotbar"]!, extent.Width, top);
         gameplayHotbarVisible = true;
-        var crop = (extent.Width, extent.Height, left, top, right, bottom);
         if (gameplayHudMesh != 0 && gameplayHudCrop == crop) return;
         if (gameplayHudMesh != 0) Device.DeleteMesh(gameplayHudMesh);
         gameplayHudMesh = 0;
@@ -87,6 +80,24 @@ internal sealed partial class VrMenuPanels
         gameplayHudCrop = crop;
     }
 
+    private static (int Width, int Height, int Left, int Top, int Right, int Bottom)? GameplayHotbarCrop(
+        (int Width, int Height) extent, ClientMain client, HudHotbar hotbar)
+    {
+        if (client.player?.WorldData.CurrentGameMode == EnumGameMode.Spectator ||
+            hotbar.Composers["hotbar"] is not { } artwork ||
+            artwork.GetElement("hotbargrid") is not GuiElementItemSlotGridBase { SlotBounds.Length: > 0 } grid)
+            return null;
+
+        // Keep the offhand/backpack slots, but exclude tooltips and survival art.
+        var bounds = artwork.Bounds;
+        var slot = grid.SlotBounds[0];
+        int left = Math.Clamp((int)Math.Floor(bounds.renderX), 0, extent.Width);
+        int right = Math.Clamp((int)Math.Ceiling(bounds.renderX + bounds.OuterWidth), 0, extent.Width);
+        int top = Math.Clamp((int)Math.Floor(slot.renderY - 3), 0, extent.Height);
+        int bottom = Math.Clamp((int)Math.Ceiling(slot.renderY + slot.OuterHeight + 4), 0, extent.Height);
+        return right <= left || bottom <= top ? null : (extent.Width, extent.Height, left, top, right, bottom);
+    }
+
     internal bool TryDrawGameplayHudEye(int eye, Quaternion bodyBasis)
     {
         if (!gameplayHotbarVisible || gameplayHudMesh == 0) return true;
@@ -95,11 +106,9 @@ internal sealed partial class VrMenuPanels
             // Match the world's rotation-only tracking: view origins keep stereo
             // separation, but the pair midpoint does not translate the HUD.
             Vector3 origin = (Xr.MenuEye(0).Position + Xr.MenuEye(1).Position) * .5f;
-            var placement = Matrix4x4.CreateTranslation(0, -MathF.Sin(HotbarAngle), -MathF.Cos(HotbarAngle));
+            var placement = Matrix4x4.CreateTranslation(HotbarFaceCenter);
             Device.ClearNativeDepth(PassDeclaration.DefaultFramebuffer, 1);
-            Device.DrawMenuProjection(eye,
-                [new(gameplayHudMesh, gameplayHudArt, placement, Premultiplied: true, PanelDepth: true)],
-                null, (origin, bodyBasis));
+            Device.DrawMenuProjection(eye, GameplayHudSurfaces(placement), null, (origin, bodyBasis));
             return true;
         }
         catch (XrCompositionException error)
@@ -114,5 +123,6 @@ internal sealed partial class VrMenuPanels
         if (gameplayHudMesh != 0) Device.DeleteMesh(gameplayHudMesh);
         gameplayHudMesh = 0;
         graphics.ReleaseGameplayHudCapture();
+        ReleaseGameplaySurvivalMeters();
     }
 }

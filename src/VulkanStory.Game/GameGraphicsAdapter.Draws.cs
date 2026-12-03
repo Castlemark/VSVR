@@ -40,6 +40,9 @@ internal sealed partial class GameGraphicsAdapter
             else RefuseStereoShelf(StatedProgram, mirrorRefusal ?? "alternate draw did not record");
         }
         else if (stereoShelf || splitItems) RefuseStereoShelf(StatedProgram, refusal ?? "primary draw did not record");
+        if (drawn && MirrorsHotbarItems(CurrentTargetId))
+            RecordHotbarStereoDraw(renderer, Stated, CurrentTargetId, StatedProgram, id, instances,
+                starts, sizes, groups, requirePipeline, allowProjection: true);
         lastStatedDrawRefusal = refusal;
         if (drawn) { StatedDraws++; return true; }
         RuntimeStats.drawCallsCount--;
