@@ -72,10 +72,10 @@ internal sealed partial class GameRenderSession
         {
             var mesh = MeasureHotbarItemShift(left, right, hotbarDepthEmpty, 0, (int)face);
             var fallback = MeasureHotbarItemShift(left, right, hotbarDepthEmpty, 1, (int)face);
-            var upper = MeasureHotbarItemShift(left, right, hotbarDepthEmpty, 0, mesh.shift, .13f, .49f);
-            var lower = MeasureHotbarItemShift(left, right, hotbarDepthEmpty, 0, mesh.shift, .49f, .89f);
-            var flatUpper = MeasureHotbarItemShift(left, right, hotbarDepthEmpty, 1, fallback.shift, .13f, .49f);
-            var flatLower = MeasureHotbarItemShift(left, right, hotbarDepthEmpty, 1, fallback.shift, .49f, .89f);
+            var upper = MeasureHotbarItemShift(left, right, hotbarDepthEmpty, 0, (int)mesh.shift, .13f, .49f);
+            var lower = MeasureHotbarItemShift(left, right, hotbarDepthEmpty, 0, (int)mesh.shift, .49f, .89f);
+            var flatUpper = MeasureHotbarItemShift(left, right, hotbarDepthEmpty, 1, (int)fallback.shift, .13f, .49f);
+            var flatLower = MeasureHotbarItemShift(left, right, hotbarDepthEmpty, 1, (int)fallback.shift, .49f, .89f);
             workspaceChecks.Add(new
             {
                 scenario = "GameplayHotbarItemDepth/Disparity", status = "measured",
@@ -86,12 +86,13 @@ internal sealed partial class GameRenderSession
             });
             // The broad row edges are only a search seed; the matching flat
             // stock item in the next slot is the depth reference.
-            Require(mesh.score > .55 && fallback.score > .9 && flatUpper.shift == flatLower.shift,
+            double flatVariation = Math.Abs(flatUpper.shift - flatLower.shift);
+            Require(mesh.score > .55 && fallback.score > .9 && flatVariation < 1,
                 "The fallback did not reproduce a visible stock icon on the slot face in both eyes.");
             Require(Math.Sign(face) * (mesh.shift - fallback.shift) >= 4,
                 "The supported item's disparity did not exceed the fallback's: flat or duplicated item eyes.");
             Require(upper.score > .55 && lower.score > .55 &&
-                Math.Abs(upper.shift - lower.shift) > Math.Abs(flatUpper.shift - flatLower.shift),
+                Math.Abs(upper.shift - lower.shift) > flatVariation + .25,
                 "The supported item lacked depth variation compared with its flat stock icon.");
         }
         if (stage >= HotbarDepthStep.Stationary)
@@ -148,7 +149,7 @@ internal sealed partial class GameRenderSession
 
     // Fit a horizontal match to the item silhouettes isolated by an empty-slot
     // reference, not the row or its borders. Include both contours in the score.
-    private static (int shift, double score) MeasureHotbarItemShift(
+    private static (double shift, double score) MeasureHotbarItemShift(
         HotbarEyePixels left, HotbarEyePixels right, HotbarEyePixels?[] empty, int slot, int face,
         float y0 = .10f, float y1 = .92f)
     {
@@ -159,11 +160,16 @@ internal sealed partial class GameRenderSession
         var best = (shift: 0, score: -1d);
         for (int shift = (face & ~1) - 30; shift <= face + 30; shift += 2)
         {
-            int overlap = leftShape.Count(p => rightShape.Contains(p - shift));
-            double score = 2d * overlap / (leftShape.Count + rightShape.Count);
+            double score = Score(shift);
             if (score > best.score) best = (shift, score);
         }
-        return best;
+        // Fit the peak between the two-pixel readback samples.
+        double before = Score(best.shift - 2), after = Score(best.shift + 2);
+        double curvature = 2 * best.score - before - after;
+        return (best.shift + (curvature > 0 ? Math.Clamp((after - before) / curvature, -1, 1) : 0), best.score);
+
+        double Score(int shift) => 2d * leftShape.Count(p => rightShape.Contains(p - shift))
+            / (leftShape.Count + rightShape.Count);
     }
 
     private static HashSet<int> ItemShape(HotbarEyePixels eye, HotbarEyePixels empty, int slot, float y0, float y1)
