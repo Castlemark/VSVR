@@ -83,7 +83,9 @@ internal sealed partial class GameRenderSession
                     upperShift = upper.shift, lowerShift = lower.shift, upperScore = upper.score, lowerScore = lower.score,
                     flatUpperShift = flatUpper.shift, flatLowerShift = flatLower.shift }
             });
-            Require(mesh.score > .55 && fallback.score > .7 && Math.Abs(fallback.shift - face) <= 3,
+            // The broad row edges are only a search seed; the matching flat
+            // stock item in the next slot is the depth reference.
+            Require(mesh.score > .55 && fallback.score > .9 && flatUpper.shift == flatLower.shift,
                 "The fallback did not reproduce a visible stock icon on the slot face in both eyes.");
             Require(Math.Sign(face) * (mesh.shift - fallback.shift) >= 4,
                 "The supported item's disparity did not exceed the fallback's: flat or duplicated item eyes.");
@@ -186,12 +188,10 @@ internal sealed partial class GameRenderSession
         float start = .129f + slot * .067f;
         int left = (bounds.Left + (int)((bounds.Right - bounds.Left) * (start + x0 * .065f))) & ~1;
         int right = bounds.Left + (int)((bounds.Right - bounds.Left) * (start + x1 * .065f));
-        // Survival meters sit above the row and can extend the overall HUD bounds.
-        // The row is flush with the HUD's lower edge; scale its height from width.
+        // The readback uses bottom-up rows; meters extend toward larger Y.
         int rowHeight = (int)((bounds.Right - bounds.Left) * .075f);
-        int rowTop = bounds.Bottom - rowHeight;
-        int top = (rowTop + (int)(rowHeight * y0)) & ~1;
-        int bottom = rowTop + (int)(rowHeight * y1);
+        int top = (bounds.Top + (int)(rowHeight * (1 - y1))) & ~1;
+        int bottom = bounds.Top + (int)(rowHeight * (1 - y0));
         for (int y = top; y <= bottom; y += 2)
         for (int x = left; x <= right; x += 2)
             sample(y * 3504 + x);
