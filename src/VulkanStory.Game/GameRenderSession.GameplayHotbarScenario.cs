@@ -191,9 +191,10 @@ internal sealed partial class GameRenderSession
         {
             int disparity = Math.Abs(left.Bounds.CenterX - right.Bounds.CenterX);
             int previousDisparity = Math.Abs(previousHotbarEyes[0]!.Bounds.CenterX - previousHotbarEyes[1]!.Bounds.CenterX);
+            // The asymmetric eye projections contribute a fixed offset; compare the pixel shift, not its ratio.
             Require(hotbarStep == HotbarStep.Smaller
                     ? Math.Abs(disparity - previousDisparity) <= 16
-                    : disparity < previousDisparity * .85f,
+                    : previousDisparity - disparity >= 24,
                 $"Unexpected stereo disparity after {hotbarStep}: {previousDisparity} → {disparity}.");
             details.Add(disparity);
         }
