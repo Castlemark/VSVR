@@ -38,7 +38,7 @@ internal sealed partial class GameRenderSession
         GesturePanel, HoldDuringReflow, InterruptedRelease, FreshPress, ClearGesturePanels,
         MoveToInventory, Retake, Return, OpenFourPanelMap, OpenFourPanelCharacter, PrepareFourPanelProspecting,
         FourPanelProspecting, CloseFourPanelProspecting, RestoreFourPanelProspecting, Restore, Closed, LeavePause, SaveAndLeave, Done,
-        MapPan, GameplayHotbar
+        MapPan, GameplayHotbar, GameplaySurvivalMeters
     }
     private WorkspaceScenario workspaceStage;
     private static readonly bool workspaceDepthOnly =
@@ -149,6 +149,12 @@ internal sealed partial class GameRenderSession
             {
                 workspaceStage = WorkspaceScenario.GameplayHotbar;
                 PrepareGameplayHotbarItemDepthScenario(world);
+                return;
+            }
+            if (GameplaySurvivalMeterHarness)
+            {
+                workspaceStage = WorkspaceScenario.GameplaySurvivalMeters;
+                PrepareGameplaySurvivalMeterScenario(world);
                 return;
             }
             if (GameplayHotbarHarness)
@@ -460,6 +466,10 @@ internal sealed partial class GameRenderSession
             if (WorkspaceStockMotionScenario) detail = ObserveWorkspaceStockMotion();
             switch (workspaceStage)
             {
+                case WorkspaceScenario.GameplaySurvivalMeters:
+                    detail = ObserveGameplaySurvivalMeterScenario();
+                    if (detail == null) return;
+                    break;
                 case WorkspaceScenario.GameplayHotbar:
                     detail = GameplayHotbarItemDepthHarness
                         ? ObserveGameplayHotbarItemDepthScenario() : ObserveGameplayHotbarScenario();
@@ -848,6 +858,7 @@ internal sealed partial class GameRenderSession
             workspaceStage = (DialogWorkspaceHarness.InventoryShelf, workspaceDepthOnly, workspaceStage) switch
             {
                 (_, _, WorkspaceScenario.World) when MapReliefHarness => WorkspaceScenario.Map,
+                (_, _, WorkspaceScenario.GameplaySurvivalMeters) => WorkspaceScenario.Done,
                 (_, _, WorkspaceScenario.GameplayHotbar) => WorkspaceScenario.Done,
                 (_, _, WorkspaceScenario.MapZoom) when MapReliefHarness => WorkspaceScenario.MapPan,
                 (_, _, WorkspaceScenario.MapPan) => WorkspaceScenario.Done,
@@ -1149,6 +1160,9 @@ internal sealed partial class GameRenderSession
         headlessDone = true;
         if (GameplayHotbarItemDepthHarness)
             try { RestoreGameplayHotbarItemDepthScenario(); }
+            catch (Exception cleanup) { error = error == null ? cleanup : new AggregateException(error, cleanup); }
+        if (GameplaySurvivalMeterHarness)
+            try { RestoreGameplaySurvivalMeterScenario(); }
             catch (Exception cleanup) { error = error == null ? cleanup : new AggregateException(error, cleanup); }
         if (GameplayHotbarHarness)
             try { RestoreGameplayHotbarScenario(); }

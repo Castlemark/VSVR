@@ -234,8 +234,10 @@ internal sealed partial class GameRenderSession
                 }
                 if (composition?.Holding != true)
                 {
+                    var beforeSurvival = CaptureSurvivalMeterEyeBefore();
                     var beforeHotbar = CaptureGameplayHotbarEye(eye);
-                    if (eye == 0 && drawDesktopMirror && !MenuPanels.HasWorldPanel && MenuPanels.GameplayHotbarMirror != 0)
+                    if (eye == 0 && drawDesktopMirror && !MenuPanels.HasWorldPanel &&
+                        (MenuPanels.GameplayHotbarMirror != 0 || MenuPanels.GameplaySurvivalMeterMirror != 0))
                         dialogMirror = DrawWorldDialogMirror([]);
                     if (eye == 0 && MenuPanels.HasWorldPanel)
                     {
@@ -289,6 +291,7 @@ internal sealed partial class GameRenderSession
                         if (beforeDialog != null) CaptureCharacterEyeAfterPanel(eye, beforeDialog);
                     }
                     if (beforeHotbar != null) RecordGameplayHotbarEye(eye, beforeHotbar);
+                    if (beforeSurvival != null) RecordSurvivalMeterEye(eye, beforeSurvival);
                 }
             }
         }
@@ -339,6 +342,8 @@ internal sealed partial class GameRenderSession
                 width, height, width, height, null, linear: false);
             if (MenuPanels.GameplayHotbarMirror != 0)
                 Graphics.ComposeUiImage(MenuPanels.GameplayHotbarMirror, width, height);
+            if (MenuPanels.GameplaySurvivalMeterMirror != 0)
+                Graphics.ComposeUiImage(MenuPanels.GameplaySurvivalMeterMirror, width, height);
             foreach (int texture in textures) Graphics.ComposeUiImage(texture, width, height);
             return mirror;
         }

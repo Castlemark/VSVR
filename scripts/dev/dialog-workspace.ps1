@@ -15,6 +15,7 @@ Pass -CharacterPreviewOnly to check the stock Character preview in stereo.
 Pass -CharacterEquipmentOnly to check per-slot rendered depth on stock Character armor.
 Pass -GameplayHotbarOnly to check the stock Gameplay HUD in the composed stereo eyes.
 Pass -GameplayHotbarItemDepthOnly to check stationary hotbar meshes, fallback and decorations.
+Pass -GameplaySurvivalMetersOnly to check stock survival values, visibility, and stereo relief.
 #>
 [CmdletBinding()]
 param(
@@ -31,13 +32,15 @@ param(
     [switch]$CharacterPreviewOnly,
     [switch]$CharacterEquipmentOnly,
     [switch]$GameplayHotbarOnly,
-    [switch]$GameplayHotbarItemDepthOnly
+    [switch]$GameplayHotbarItemDepthOnly,
+    [switch]$GameplaySurvivalMetersOnly
 )
 $ErrorActionPreference = 'Stop'
 . "$PSScriptRoot\stereo-harness-common.ps1"
-if (($GameplayHotbarOnly -or $GameplayHotbarItemDepthOnly) -and
+if (($GameplayHotbarOnly -or $GameplayHotbarItemDepthOnly -or $GameplaySurvivalMetersOnly) -and
     ($PauseSlider -or $ControlDepthOnly -or $InventoryShelf -or $MapReliefOnly -or $CreativeShelfOnly -or
-     $CharacterPreviewOnly -or $CharacterEquipmentOnly -or ($GameplayHotbarOnly -and $GameplayHotbarItemDepthOnly))) {
+     $CharacterPreviewOnly -or $CharacterEquipmentOnly -or
+     (@($GameplayHotbarOnly, $GameplayHotbarItemDepthOnly, $GameplaySurvivalMetersOnly | Where-Object { $_ }).Count -gt 1))) {
     throw 'Run each Gameplay HUD check separately from the other focused routes.'
 }
 if ($HighResolutionMapMesh -and -not $MapReliefOnly) { throw 'Use -HighResolutionMapMesh with -MapReliefOnly.' }
@@ -79,9 +82,11 @@ foreach ($assembly in @($hook, $integration)) {
         -not [Text.Encoding]::Unicode.GetString($bytes, 1, $bytes.Length - 1).Contains($mode)) {
         throw "Stage a candidate with Dialog Workspace harness support: $assembly"
     }
-    if (($InventoryShelf -or $CharacterEquipmentOnly -or $GameplayHotbarOnly -or $GameplayHotbarItemDepthOnly) -and
+    if (($InventoryShelf -or $CharacterEquipmentOnly -or $GameplayHotbarOnly -or $GameplayHotbarItemDepthOnly -or
+         $GameplaySurvivalMetersOnly) -and
         $assembly -eq $integration) {
         $marker = if ($GameplayHotbarItemDepthOnly) { 'VULKANSTORY_GAMEPLAY_HOTBAR_ITEM_DEPTH_HARNESS' }
+            elseif ($GameplaySurvivalMetersOnly) { 'VULKANSTORY_GAMEPLAY_SURVIVAL_METER_HARNESS' }
             elseif ($GameplayHotbarOnly) { 'VULKANSTORY_GAMEPLAY_HOTBAR_HARNESS' }
             elseif ($CharacterEquipmentOnly) { 'VULKANSTORY_CHARACTER_EQUIPMENT_HARNESS' }
             else { 'VULKANSTORY_INVENTORY_SHELF_HARNESS' }
@@ -147,6 +152,7 @@ try {
     if ($CreativeShelfOnly) { $info.EnvironmentVariables['VULKANSTORY_CREATIVE_SHELF_HARNESS'] = '1' }
     if ($CharacterPreviewOnly) { $info.EnvironmentVariables['VULKANSTORY_CHARACTER_PREVIEW_HARNESS'] = '1' }
     if ($CharacterEquipmentOnly) { $info.EnvironmentVariables['VULKANSTORY_CHARACTER_EQUIPMENT_HARNESS'] = '1' }
+    if ($GameplaySurvivalMetersOnly) { $info.EnvironmentVariables['VULKANSTORY_GAMEPLAY_SURVIVAL_METER_HARNESS'] = '1' }
     if ($GameplayHotbarOnly) { $info.EnvironmentVariables['VULKANSTORY_GAMEPLAY_HOTBAR_HARNESS'] = '1' }
     if ($GameplayHotbarItemDepthOnly) { $info.EnvironmentVariables['VULKANSTORY_GAMEPLAY_HOTBAR_ITEM_DEPTH_HARNESS'] = '1' }
     if ($ControlDepthOnly) { $info.EnvironmentVariables['VULKANSTORY_DIALOG_CONTROL_DEPTH_ONLY'] = '1' }
@@ -183,6 +189,12 @@ try {
             if ($check.Count -ne 1 -or $check[0].detail.left.Eye -ne 0 -or $check[0].detail.right.Eye -ne 1) {
                 throw "Gameplay HUD item-depth evidence missing for $stage; see $receipt."
             }
+        }
+    }
+    if ($GameplaySurvivalMetersOnly) {
+        $check = @($result.checks | Where-Object { $_.scenario -eq 'GameplaySurvivalMeters' -and $_.status -eq 'pass' })
+        if ($check.Count -ne 1 -or $check[0].detail.low.Count -ne 2 -or $check[0].detail.high.Count -ne 2) {
+            throw "Survival meter evidence missing from the final stereo eyes; see $receipt."
         }
     }
     if ($InventoryShelf) {

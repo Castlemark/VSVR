@@ -25,6 +25,7 @@ internal sealed partial class VrMenuPanels
         gameplayHudArt = 0;
         gameplayHotbarStereo = default;
         gameplayHotbarVisible = false;
+        BeginGameplaySurvivalMeterFrame();
     }
 
     internal void CaptureGameplayHotbar(int eye, (int Width, int Height) extent, ClientMain client,
@@ -56,6 +57,7 @@ internal sealed partial class VrMenuPanels
         if (GameplayHotbarCrop(extent, client, hotbar) is not { } crop) return;
         if (before != crop) gameplayHotbarStereo = default;
         var (_, _, left, top, right, bottom) = crop;
+        LocateGameplayStabilityGear(hotbar.Composers["hotbar"]!, extent.Width, top);
         gameplayHotbarVisible = true;
         if (gameplayHudMesh != 0 && gameplayHudCrop == crop) return;
         if (gameplayHudMesh != 0) Device.DeleteMesh(gameplayHudMesh);
@@ -104,10 +106,7 @@ internal sealed partial class VrMenuPanels
             Vector3 origin = (Xr.MenuEye(0).Position + Xr.MenuEye(1).Position) * .5f;
             var placement = Matrix4x4.CreateTranslation(HotbarFaceCenter);
             Device.ClearNativeDepth(PassDeclaration.DefaultFramebuffer, 1);
-            Device.DrawMenuProjection(eye,
-                [new(gameplayHudMesh, gameplayHotbarStereo.Left != 0 ? gameplayHotbarStereo.Left : gameplayHudArt,
-                    placement, Premultiplied: true, PanelDepth: true, RightEyeTexture: gameplayHotbarStereo.Right)],
-                null, (origin, bodyBasis));
+            Device.DrawMenuProjection(eye, GameplayHudSurfaces(placement), null, (origin, bodyBasis));
             return true;
         }
         catch (XrCompositionException error)
@@ -122,5 +121,6 @@ internal sealed partial class VrMenuPanels
         if (gameplayHudMesh != 0) Device.DeleteMesh(gameplayHudMesh);
         gameplayHudMesh = 0;
         graphics.ReleaseGameplayHudCapture();
+        ReleaseGameplaySurvivalMeters();
     }
 }
