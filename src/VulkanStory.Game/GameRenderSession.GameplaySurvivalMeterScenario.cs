@@ -123,9 +123,15 @@ internal sealed partial class GameRenderSession
             if (onRight && g > 65 && g > r && g > b * 1.6) olive[x]++;
             if (onLeft && b > 95 && b > r * 1.2 && b > g * 1.2) blue[x]++;
         }
-        survivalEyes[eye] = new(left, right, Measure(red), Measure(olive), Measure(blue));
+        survivalEyes[eye] = new(left, right, Measure(red), MeasureSatiety(olive), Measure(blue));
 
         static MeterSpan Measure(int[] samples)
+        {
+            int left = Array.FindIndex(samples, n => n >= 3);
+            return new(left, Array.FindLastIndex(samples, n => n >= 3));
+        }
+
+        static MeterSpan MeasureSatiety(int[] samples)
         {
             // A wider HUD can bring nearby artwork into the color scan.
             // Measure the solid fill, not the span between isolated matches.
