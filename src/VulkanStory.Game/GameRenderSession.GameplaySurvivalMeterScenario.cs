@@ -9,26 +9,27 @@ internal sealed partial class GameRenderSession
 {
     private static readonly bool GameplaySurvivalMeterHarness = DialogWorkspaceHarness.Enabled &&
         Environment.GetEnvironmentVariable("VULKANSTORY_GAMEPLAY_SURVIVAL_METER_HARNESS") == "1";
-    private readonly (ITreeAttribute Tree, string Key, float Original, float Max)[] survivalFixture = new
-        (ITreeAttribute, string, float, float)[3];
+    private readonly (string Tree, string Key, string Max, float Original)[] survivalFixture = new
+        (string, string, string, float)[3];
     private readonly SurvivalEye?[] survivalEyes = new SurvivalEye?[2];
     private SurvivalEye?[]? highSurvivalEyes;
     private int survivalFrames;
     private HudStatbar? fixtureStatbar;
+    private ClientMain? survivalWorld;
     private Action<HudStatbar, float>? tickFixtureStatbar;
     private IAttribute? previousHealth;
 
     private void PrepareGameplaySurvivalMeterScenario(ClientMain world)
     {
-        var attributes = world.EntityPlayer.WatchedAttributes;
+        var attributes = world.player.Entity.WatchedAttributes;
         Bind(0, "health", "currenthealth", "maxhealth");
         Bind(1, "hunger", "currentsaturation", "maxsaturation");
         Bind(2, "oxygen", "currentoxygen", "maxoxygen");
         fixtureStatbar = scenarioGui!.LoadedGuis(world)!.OfType<HudStatbar>().Single();
         tickFixtureStatbar = AccessTools.MethodDelegate<Action<HudStatbar, float>>(
             AccessTools.DeclaredMethod(typeof(HudStatbar), "OnGameTick", [typeof(float)]));
-        previousHealth = survivalFixture[0].Tree["previousHealthValue"]?.Clone();
-        SetSurvivalMeterFixture(low: false);
+        previousHealth = attributes.GetTreeAttribute("health")["previousHealthValue"]?.Clone();
+        survivalWorld = world;
 
         void Bind(int index, string tree, string current, string max)
         {
@@ -36,32 +37,39 @@ internal sealed partial class GameRenderSession
                 ?? throw new InvalidOperationException($"Stock {tree} fixture is unavailable.");
             var maximum = source.GetFloat(max);
             Require(maximum > 0, $"Stock {tree} fixture has no positive maximum.");
-            survivalFixture[index] = (source, current, source.GetFloat(current), maximum);
+            survivalFixture[index] = (tree, current, max, source.GetFloat(current));
         }
     }
 
-    private void SetSurvivalMeterFixture(bool low)
+    internal void UpdateSurvivalMeterFixture(HudStatbar actual)
     {
+        if (headlessDone || survivalWorld == null || !ReferenceEquals(actual, fixtureStatbar)) return;
+        var attributes = survivalWorld.player.Entity.WatchedAttributes;
+        bool low = highSurvivalEyes != null;
         for (int i = 0; i < survivalFixture.Length; i++)
         {
-            var (tree, key, _, max) = survivalFixture[i];
+            var (branch, key, max, _) = survivalFixture[i];
+            var tree = attributes.GetTreeAttribute(branch);
             // Client-only changes, without sending packets or dirty notifications.
-            tree.SetFloat(key, max * (low ? .4f : i == 2 ? 1f : .85f));
+            tree.SetFloat(key, tree.GetFloat(max) * (low ? .4f : i == 2 ? 1f : .85f));
         }
         // Avoid conflating the stock damage history overlay with the current
         // fill. Drive the real statbar tick even when hidden-frame timing skips it.
-        survivalFixture[0].Tree.SetFloat("previousHealthValue", 0);
-        tickFixtureStatbar!(fixtureStatbar!, 0);
+        attributes.GetTreeAttribute("health").SetFloat("previousHealthValue", 0);
+        tickFixtureStatbar!(actual, 0);
     }
 
     private void RestoreGameplaySurvivalMeterScenario()
     {
-        foreach (var (tree, key, original, _) in survivalFixture)
-            tree?.SetFloat(key, original);
-        if (fixtureStatbar == null || tickFixtureStatbar == null) return;
-        if (previousHealth == null) survivalFixture[0].Tree.RemoveAttribute("previousHealthValue");
-        else survivalFixture[0].Tree["previousHealthValue"] = previousHealth;
-        tickFixtureStatbar(fixtureStatbar, 0);
+        if (survivalWorld == null) return;
+        var attributes = survivalWorld.player.Entity.WatchedAttributes;
+        survivalWorld = null;
+        foreach (var (tree, key, _, original) in survivalFixture)
+            attributes.GetTreeAttribute(tree)?.SetFloat(key, original);
+        var health = attributes.GetTreeAttribute("health");
+        if (previousHealth == null) health.RemoveAttribute("previousHealthValue");
+        else health["previousHealthValue"] = previousHealth;
+        tickFixtureStatbar!(fixtureStatbar!, 0);
     }
 
     private TextureCaptureData? CaptureSurvivalMeterEyeBefore() =>
@@ -135,7 +143,6 @@ internal sealed partial class GameRenderSession
             highSurvivalEyes = eyes;
             Array.Clear(survivalEyes);
             survivalFrames = 0;
-            SetSurvivalMeterFixture(low: true);
             return null;
         }
         for (int i = 0; i < eyes.Length; i++)
