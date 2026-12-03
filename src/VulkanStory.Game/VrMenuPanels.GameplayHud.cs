@@ -24,6 +24,7 @@ internal sealed partial class VrMenuPanels
     {
         gameplayHudArt = 0;
         gameplayHotbarVisible = false;
+        BeginGameplaySurvivalMeterFrame();
     }
 
     internal void CaptureGameplayHotbar(int eye, (int Width, int Height) extent, ClientMain client,
@@ -54,8 +55,8 @@ internal sealed partial class VrMenuPanels
             artwork.GetElement("hotbargrid") is not GuiElementItemSlotGridBase { SlotBounds.Length: > 0 } grid)
             return;
 
-        // Limit the projection to the stock row, omitting item tooltips and
-        // survival art above it. Keep the offhand and backpack slots at the sides.
+        // Keep the stock row, including offhand and backpack slots. Meter
+        // artwork above the row projects separately from item tooltips.
         var bounds = artwork.Bounds;
         var slots = grid.SlotBounds;
         int left = Math.Clamp((int)Math.Floor(bounds.renderX), 0, extent.Width);
@@ -63,6 +64,7 @@ internal sealed partial class VrMenuPanels
         int top = Math.Clamp((int)Math.Floor(slots[0].renderY - 3), 0, extent.Height);
         int bottom = Math.Clamp((int)Math.Ceiling(slots[0].renderY + slots[0].OuterHeight + 4), 0, extent.Height);
         if (right <= left || bottom <= top) return;
+        LocateGameplayStabilityGear(artwork, extent.Width, top);
         gameplayHotbarVisible = true;
         var crop = (extent.Width, extent.Height, left, top, right, bottom);
         if (gameplayHudMesh != 0 && gameplayHudCrop == crop) return;
@@ -94,9 +96,7 @@ internal sealed partial class VrMenuPanels
             Vector3 origin = (Xr.MenuEye(0).Position + Xr.MenuEye(1).Position) * .5f;
             var placement = Matrix4x4.CreateTranslation(0, -MathF.Sin(HotbarAngle), -MathF.Cos(HotbarAngle));
             Device.ClearNativeDepth(PassDeclaration.DefaultFramebuffer, 1);
-            Device.DrawMenuProjection(eye,
-                [new(gameplayHudMesh, gameplayHudArt, placement, Premultiplied: true, PanelDepth: true)],
-                null, (origin, bodyBasis));
+            Device.DrawMenuProjection(eye, GameplayHudSurfaces(placement), null, (origin, bodyBasis));
             return true;
         }
         catch (XrCompositionException error)
@@ -111,5 +111,6 @@ internal sealed partial class VrMenuPanels
         if (gameplayHudMesh != 0) Device.DeleteMesh(gameplayHudMesh);
         gameplayHudMesh = 0;
         graphics.ReleaseGameplayHudCapture();
+        ReleaseGameplaySurvivalMeters();
     }
 }
