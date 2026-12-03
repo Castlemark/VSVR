@@ -127,8 +127,18 @@ internal sealed partial class GameRenderSession
 
         static MeterSpan Measure(int[] samples)
         {
-            var filled = Enumerable.Range(0, samples.Length).Where(x => samples[x] >= 3).ToArray();
-            return filled.Length == 0 ? new(-1, -1) : new(filled[0], filled[^1]);
+            // A wider HUD can bring nearby artwork into the color scan.
+            // Measure the solid fill, not the span between isolated matches.
+            MeterSpan best = new(-1, -1);
+            int start = -1, last = -1;
+            for (int x = 0; x < samples.Length; x++)
+            {
+                if (samples[x] < 3) continue;
+                if (start < 0 || x - last > 3) start = x;
+                last = x;
+                if (last - start + 1 > best.Width) best = new(start, last);
+            }
+            return best;
         }
     }
 
