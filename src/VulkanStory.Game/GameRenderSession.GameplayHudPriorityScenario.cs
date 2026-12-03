@@ -158,7 +158,8 @@ internal sealed partial class GameRenderSession
             if (hudPriorityStep is HudPriorityStep.Pause or HudPriorityStep.Settings or HudPriorityStep.Inventory or HudPriorityStep.Chest)
                 Require(sample.DialogPixels > 1000, $"{hudPriorityStep}: stock dialog absent from eye {sample.Bounds.Eye}.");
             if (hudPriorityStep is HudPriorityStep.Overlap or HudPriorityStep.Gesture)
-                Require(sample.Covered > 100, $"The foreground dialog did not replace overlapping HUD pixels in eye {sample.Bounds.Eye}.");
+                Require(sample.Covered > 100, $"The foreground dialog replaced only {sample.Covered} overlapping HUD samples " +
+                    $"in eye {sample.Bounds.Eye} ({sample.DialogPixels} total changed samples).");
         }
 
         RecordHudPriorityCheck(hudPriorityStep.ToString(), eyes.Select(sample => new
@@ -300,7 +301,7 @@ internal sealed partial class GameRenderSession
                 .AddStaticCustomDraw(ElementBounds.Fixed(0, 560, 240, 90), (context, _, bounds) =>
                 {
                     context.SetSourceRGB(1, 0, 1);
-                    context.Rectangle(0, 0, bounds.InnerWidth, bounds.InnerHeight);
+                    context.Rectangle(bounds.bgDrawX, bounds.bgDrawY, bounds.InnerWidth, bounds.InnerHeight);
                     context.Fill();
                 })
                 .AddSmallButton("Overlap", () => { Clicks++; return true; }, ElementBounds.Fixed(74, 613, 92, 35),
