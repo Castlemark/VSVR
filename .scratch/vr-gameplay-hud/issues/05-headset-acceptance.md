@@ -4,7 +4,7 @@
 
 **Blocked by:** 02: Show survival meters with shallow stereo relief; 03: Give hotbar items stationary 3D depth; 04: Preserve HUD visibility and dialog priority.
 
-**Status:** ready-for-agent
+**Status:** claimed
 
 - [ ] Obtain approval before deployment and headset validation. Use the normal Vintage Story installation and existing profile, following the full build and scripted installation workflow.
 - [ ] Confirm that a downward glance is enough to read the hotbar, active slot, counts and survival meters without crowding the main view.
