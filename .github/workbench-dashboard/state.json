@@ -1,0 +1,35 @@
+{
+  "format": "workbench-dashboard",
+  "version": 2,
+  "revision": 1,
+  "items": [
+    {
+      "id": "project-5e0353d34fd2c58755ee1e4a4f8b4ba2",
+      "workflow": "feature",
+      "title": "Add a stereo Gameplay HUD",
+      "context": "Spec/map: .scratch/vr-gameplay-hud/spec.md\nRead the current tracker and ticket dependencies before acting.",
+      "source": ".scratch/vr-gameplay-hud/spec.md",
+      "trackerFolder": ".scratch/vr-gameplay-hud",
+      "currentStepId": "implement-spec",
+      "inferredHistory": [
+        {
+          "stepId": "shape",
+          "nextStepId": "spec"
+        },
+        {
+          "stepId": "spec",
+          "nextStepId": "tickets"
+        },
+        {
+          "stepId": "tickets",
+          "nextStepId": "implement-spec"
+        }
+      ],
+      "status": "ready",
+      "history": [],
+      "messageId": null,
+      "error": null,
+      "updatedAt": "2026-12-03T14:59:32.109Z"
+    }
+  ]
+}

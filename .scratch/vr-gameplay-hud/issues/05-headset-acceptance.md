@@ -1,0 +1,13 @@
+# 05: Validate the complete HUD in the headset
+
+**What to build:** Verify the combined Gameplay HUD on the target headset and tune the starting layout only if needed for a comfortable, readable downward glance.
+
+**Blocked by:** 02: Show survival meters with shallow stereo relief; 03: Give hotbar items stationary 3D depth; 04: Preserve HUD visibility and dialog priority.
+
+**Status:** ready-for-agent
+
+- [ ] Obtain approval before deployment and headset validation. Use the normal Vintage Story installation and existing profile, following the full build and scripted installation workflow.
+- [ ] Confirm that a downward glance is enough to read the hotbar, active slot, counts and survival meters without crowding the main view.
+- [ ] Confirm that head-only movement does not drag the HUD, character turns carry it around, and nearby terrain does not cover it.
+- [ ] Confirm that the HUD stays visible and display-only beside item dialogs, yields visually to overlapping dialogs, and disappears during Pause and when leaving gameplay.
+- [ ] If layout tuning is needed, recheck comfort and the affected simulated stereo checks with the tuned layout. A simulated pass alone does not count as headset acceptance.

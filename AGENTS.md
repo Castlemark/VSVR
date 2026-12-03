@@ -35,3 +35,17 @@
 - The user tests deployed builds. Record the defects they report; don't track verification gaps.
 - No per-session or dated record files in `docs/`. Raw run output stays in the ignored `artifacts/` folder.
 - Before saying a doc is updated, re-read the whole file and fix everything stale. Don't state hardware or vendor requirements without checking the code.
+
+## Agent skills
+
+### Issue tracker
+
+For specs, tickets, and wayfinding, use the local Markdown tracker. See [Issue tracker](docs/agents/issue-tracker.md).
+
+### Triage labels
+
+For triage, use the five canonical status strings. See [Triage labels](docs/agents/triage-labels.md).
+
+### Domain docs
+
+For design and codebase exploration, consult the single-context glossary and relevant ADRs. See [Domain docs](docs/agents/domain.md).

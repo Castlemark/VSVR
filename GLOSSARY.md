@@ -36,7 +36,7 @@ _Avoid_: Main screen (when referring to the surface)
 ### In-game dialogs
 
 **In-game Dialog Panel**:
-The surface displaying an interactive stock or modded dialog over the world in VR. It is distinct from the passive HUD and the front-end Menu Panel.
+The surface displaying an interactive stock or modded dialog over the world in VR. It is distinct from the Gameplay HUD and the front-end Menu Panel.
 
 **Dialog Workspace**:
 The shared, anchored surface where In-game Dialog Panels appear together at a common distance and scale.
@@ -46,6 +46,11 @@ The horizontal arrangement of In-game Dialog Panels within the Dialog Workspace.
 
 **Pause Panel**:
 The surface displaying the stock Pause dialog over the stereo world. It appears in front of the player each time Pause opens and stays fixed as they look around.
+
+### In-game HUD
+
+**Gameplay HUD**:
+The display-only hotbar and survival status visible during play without opening a dialog.
 
 ### Shared input
 
