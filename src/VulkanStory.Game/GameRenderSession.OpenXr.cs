@@ -38,6 +38,7 @@ internal sealed partial class GameRenderSession
     private double centreEyeX, centreEyeY, centreEyeZ;
     private bool referenceReady;
     private Quaternion referenceRotation;
+    internal Quaternion GameplayHudBodyBasis => Quaternion.Inverse(referenceRotation);
     private Quaternion eyeToGameRotation;
     private Performance.TerrainOcclusionCull.StereoBounds? openXrTerrainBounds;
     private static readonly AccessTools.FieldRef<ScreenManager, GuiScreen> ActiveScreen = AccessTools.FieldRefAccess<ScreenManager, GuiScreen>("CurrentScreen");
@@ -272,7 +273,7 @@ internal sealed partial class GameRenderSession
                     // apply game mouse yaw on top of each tracked eye pose. Applying game
                     // yaw again here would keep the hotbar fixed to the world on a turn.
                     OccludeGameplayHotbarForHarness();
-                    if (!MenuPanels.TryDrawGameplayHudEye(eye, Quaternion.Inverse(referenceRotation))) return false;
+                    if (!MenuPanels.TryDrawGameplayHudEye(eye, GameplayHudBodyBasis)) return false;
                     if (dialogPanel == null) Device.CopyOpenXrEye(eye);
                     else
                     {

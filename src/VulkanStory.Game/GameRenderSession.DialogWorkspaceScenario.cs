@@ -145,6 +145,12 @@ internal sealed partial class GameRenderSession
         {
             scenarioGui ??= new();
             workspaceStageStarted = true;
+            if (GameplayHotbarItemDepthHarness)
+            {
+                workspaceStage = WorkspaceScenario.GameplayHotbar;
+                PrepareGameplayHotbarItemDepthScenario(world);
+                return;
+            }
             if (GameplayHotbarHarness)
             {
                 workspaceStage = WorkspaceScenario.GameplayHotbar;
@@ -455,7 +461,8 @@ internal sealed partial class GameRenderSession
             switch (workspaceStage)
             {
                 case WorkspaceScenario.GameplayHotbar:
-                    detail = ObserveGameplayHotbarScenario();
+                    detail = GameplayHotbarItemDepthHarness
+                        ? ObserveGameplayHotbarItemDepthScenario() : ObserveGameplayHotbarScenario();
                     if (detail == null) return;
                     break;
                 case WorkspaceScenario.World:
@@ -1140,6 +1147,9 @@ internal sealed partial class GameRenderSession
     private void FinishDialogWorkspaceScenario(Exception? error, bool requestExit = true)
     {
         headlessDone = true;
+        if (GameplayHotbarItemDepthHarness)
+            try { RestoreGameplayHotbarItemDepthScenario(); }
+            catch (Exception cleanup) { error = error == null ? cleanup : new AggregateException(error, cleanup); }
         if (GameplayHotbarHarness)
             try { RestoreGameplayHotbarScenario(); }
             catch (Exception cleanup) { error = error == null ? cleanup : new AggregateException(error, cleanup); }

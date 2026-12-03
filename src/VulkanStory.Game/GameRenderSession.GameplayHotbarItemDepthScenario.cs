@@ -1,0 +1,200 @@
+using Vintagestory.API.Common;
+using Vintagestory.Client.NoObf;
+
+namespace VulkanStory.Game;
+
+internal sealed partial class GameRenderSession
+{
+    private static readonly bool GameplayHotbarItemDepthHarness = DialogWorkspaceHarness.Enabled &&
+        Environment.GetEnvironmentVariable("VULKANSTORY_GAMEPLAY_HOTBAR_ITEM_DEPTH_HARNESS") == "1";
+    private enum HotbarDepthStep { Empty, Items, Stationary, Counts, SelectMesh, SelectFallback }
+    private HotbarDepthStep hotbarDepthStep;
+    private readonly List<object> hotbarDepthEvidence = [];
+    private ItemSlot[] hotbarDepthSlots = [];
+    private ItemStack?[] hotbarDepthOriginals = [];
+    private Block? hotbarDepthBlock;
+    private HotbarEyePixels?[] hotbarDepthEmpty = [], hotbarDepthItems = [], hotbarDepthPrevious = [];
+
+    private void PrepareGameplayHotbarItemDepthScenario(ClientMain world)
+    {
+        var manager = world.player.InventoryManager;
+        var inventory = manager.GetHotbarInventory() ?? throw new InvalidOperationException("No stock hotbar inventory.");
+        hotbarDepthBlock = world.GetBlock(new AssetLocation("game:rock-granite"));
+        Require(hotbarDepthBlock is { BlockId: > 0 }, "No stock granite block.");
+        hotbarDepthSlots =
+        [
+            inventory[0] ?? throw new InvalidOperationException("No stock hotbar slot 1."),
+            inventory[1] ?? throw new InvalidOperationException("No stock hotbar slot 2.")
+        ];
+        hotbarDepthOriginals = hotbarDepthSlots.Select(slot => slot.Itemstack).ToArray();
+        hotbarWorld = world;
+        originalHotbarSelection = manager.ActiveHotbarSlotNumber;
+        originalHotbarYaw = world.mouseYaw;
+        SetDepthStacks(0);
+        manager.ActiveHotbarSlotNumber = 2;
+        MenuPanels.HotbarUnsupportedSlotForHarness = hotbarDepthSlots[1];
+    }
+
+    private void SetDepthStacks(int count)
+    {
+        foreach (var slot in hotbarDepthSlots)
+        {
+            slot.Itemstack = count == 0 ? null : new ItemStack(hotbarDepthBlock!, count);
+            slot.MarkDirty();
+        }
+    }
+
+    private void RestoreGameplayHotbarItemDepthScenario()
+    {
+        if (hotbarWorld is not { } world) return;
+        hotbarWorld = null;
+        MenuPanels.HotbarUnsupportedSlotForHarness = null;
+        for (int i = 0; i < hotbarDepthSlots.Length; i++)
+        {
+            hotbarDepthSlots[i].Itemstack = hotbarDepthOriginals[i];
+            hotbarDepthSlots[i].MarkDirty();
+        }
+        world.player.InventoryManager.ActiveHotbarSlotNumber = originalHotbarSelection;
+    }
+
+    private object? ObserveGameplayHotbarItemDepthScenario()
+    {
+        hotbarFrames++;
+        if (hotbarEyes[0] is not { } left || hotbarEyes[1] is not { } right) return null;
+        var current = hotbarEyes.ToArray();
+        var stage = hotbarDepthStep;
+        float face = left.Bounds.Left - right.Bounds.Left;
+        Require(left.Bounds.Pixels > 1000 && right.Bounds.Pixels > 1000 && Math.Abs(face) > 40,
+            "The final eyes lacked distinct hotbar projections.");
+        var evidence = new List<object>();
+        if (stage == HotbarDepthStep.Items)
+        {
+            var mesh = MeasureHotbarItemShift(left, right, hotbarDepthEmpty, 0, (int)face);
+            var fallback = MeasureHotbarItemShift(left, right, hotbarDepthEmpty, 1, (int)face);
+            var upper = MeasureHotbarItemShift(left, right, hotbarDepthEmpty, 0, mesh.shift, .13f, .49f);
+            var lower = MeasureHotbarItemShift(left, right, hotbarDepthEmpty, 0, mesh.shift, .49f, .89f);
+            var flatUpper = MeasureHotbarItemShift(left, right, hotbarDepthEmpty, 1, fallback.shift, .13f, .49f);
+            var flatLower = MeasureHotbarItemShift(left, right, hotbarDepthEmpty, 1, fallback.shift, .49f, .89f);
+            workspaceChecks.Add(new
+            {
+                scenario = "GameplayHotbarItemDepth/Disparity", status = "measured",
+                detail = new { face, meshShift = mesh.shift, meshScore = mesh.score,
+                    fallbackShift = fallback.shift, fallbackScore = fallback.score,
+                    upperShift = upper.shift, lowerShift = lower.shift, upperScore = upper.score, lowerScore = lower.score,
+                    flatUpperShift = flatUpper.shift, flatLowerShift = flatLower.shift }
+            });
+            Require(mesh.score > .55 && fallback.score > .7 && Math.Abs(fallback.shift - face) <= 3,
+                "The fallback did not reproduce a visible stock icon on the slot face in both eyes.");
+            Require(Math.Sign(face) * (mesh.shift - fallback.shift) >= 4,
+                "The supported item's disparity did not exceed the fallback's: flat or duplicated item eyes.");
+            Require(upper.score > .55 && lower.score > .55 &&
+                Math.Abs(upper.shift - lower.shift) > Math.Abs(flatUpper.shift - flatLower.shift),
+                "The supported item lacked depth variation compared with its flat stock icon.");
+            hotbarDepthItems = current;
+        }
+        if (stage >= HotbarDepthStep.Stationary)
+        {
+            for (int eye = 0; eye < current.Length; eye++)
+            for (int slot = 0; slot < 2; slot++)
+            {
+                var sample = current[eye]!;
+                int itemChanges = CompareHotbarDepthRegion(sample, hotbarDepthItems[eye]!, slot, .24f, .76f, .19f, .59f);
+                Require(itemChanges <= 5, $"Item in slot {slot}, eye {eye} moved or became obscured at {stage}: {itemChanges}.");
+                int decorationChanges = stage == HotbarDepthStep.Counts
+                    ? CompareHotbarDepthRegion(sample, hotbarDepthPrevious[eye]!, slot, .47f, 1f, .59f, .96f)
+                    : CompareHotbarDepthRegion(sample, hotbarDepthPrevious[eye]!, slot, 0, 1, 0, .25f);
+                evidence.Add(new { eye, slot, itemChanges, decorationChanges });
+                if (stage == HotbarDepthStep.Counts || (stage == HotbarDepthStep.SelectMesh && slot == 0) ||
+                    stage == HotbarDepthStep.SelectFallback)
+                    Require(decorationChanges >= 8,
+                        $"Missing stock {stage} pixels in slot {slot}, eye {eye}: {decorationChanges}.");
+            }
+        }
+        var detail = new { stage = stage.ToString(), left = left.Bounds, right = right.Bounds, evidence };
+        hotbarDepthEvidence.Add(detail);
+        workspaceChecks.Add(new { scenario = $"GameplayHotbarItemDepth/{stage}", status = "pass", detail });
+        hotbarDepthPrevious = current;
+        Array.Clear(hotbarEyes);
+        hotbarFrames = 0;
+        switch (hotbarDepthStep++)
+        {
+            case HotbarDepthStep.Empty:
+                hotbarDepthEmpty = current;
+                SetDepthStacks(1);
+                break;
+            case HotbarDepthStep.Counts:
+                hotbarWorld!.player.InventoryManager.ActiveHotbarSlotNumber = 0;
+                break;
+            case HotbarDepthStep.Stationary:
+                SetDepthStacks(27);
+                break;
+            case HotbarDepthStep.SelectMesh:
+                hotbarWorld!.player.InventoryManager.ActiveHotbarSlotNumber = 1;
+                break;
+            case HotbarDepthStep.SelectFallback:
+                return new { steps = hotbarDepthEvidence };
+        }
+        return null;
+    }
+
+    // Fit a horizontal match to the item silhouettes isolated by an empty-slot
+    // reference, not the row or its borders. Include both contours in the score.
+    private static (int shift, double score) MeasureHotbarItemShift(
+        HotbarEyePixels left, HotbarEyePixels right, HotbarEyePixels?[] empty, int slot, int face,
+        float y0 = .10f, float y1 = .92f)
+    {
+        var leftShape = ItemShape(left, empty[0]!, slot, y0, y1);
+        var rightShape = ItemShape(right, empty[1]!, slot, y0, y1);
+        Require(leftShape.Count > 48 && rightShape.Count > 48, $"No stock item silhouette in slot {slot}.");
+        var best = (shift: 0, score: -1d);
+        for (int shift = (face & ~1) - 30; shift <= face + 30; shift += 2)
+        {
+            int overlap = leftShape.Count(p => rightShape.Contains(p - shift));
+            double score = 2d * overlap / (leftShape.Count + rightShape.Count);
+            if (score > best.score) best = (shift, score);
+        }
+        return best;
+    }
+
+    private static HashSet<int> ItemShape(HotbarEyePixels eye, HotbarEyePixels empty, int slot, float y0, float y1)
+    {
+        var shape = new HashSet<int>();
+        ForHotbarDepthRegion(eye, slot, 0, 1, y0, y1, p =>
+        {
+            if (RgbChanged(eye.Artwork.GetValueOrDefault(p), empty.Artwork.GetValueOrDefault(p), 44)) shape.Add(p);
+        });
+        return shape;
+    }
+
+    private static int CompareHotbarDepthRegion(HotbarEyePixels eye, HotbarEyePixels previous, int slot,
+        float x0, float x1, float y0, float y1)
+    {
+        int changed = 0;
+        ForHotbarDepthRegion(eye, slot, x0, x1, y0, y1, p =>
+        {
+            if (RgbChanged(eye.Artwork.GetValueOrDefault(p), previous.Artwork.GetValueOrDefault(p), 44)) changed++;
+        });
+        return changed;
+    }
+
+    private static void ForHotbarDepthRegion(HotbarEyePixels eye, int slot, float x0, float x1, float y0, float y1,
+        Action<int> sample)
+    {
+        var bounds = eye.Bounds;
+        // Stock 850 px row: numbered slots start ~110 px from the left with ~56 px pitch.
+        float start = .129f + slot * .067f;
+        int left = (bounds.Left + (int)((bounds.Right - bounds.Left) * (start + x0 * .065f))) & ~1;
+        int right = bounds.Left + (int)((bounds.Right - bounds.Left) * (start + x1 * .065f));
+        int top = (bounds.Top + (int)((bounds.Bottom - bounds.Top) * y0)) & ~1;
+        int bottom = bounds.Top + (int)((bounds.Bottom - bounds.Top) * y1);
+        for (int y = top; y <= bottom; y += 2)
+        for (int x = left; x <= right; x += 2)
+            sample(y * 3504 + x);
+    }
+}
+
+internal sealed partial class VrMenuPanels
+{
+    // The scenario substitutes a missing mesh-depth profile for exactly one stock slot.
+    internal ItemSlot? HotbarUnsupportedSlotForHarness { get; set; }
+}
