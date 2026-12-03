@@ -184,7 +184,8 @@ try {
     $receipt = Join-Path $output 'dialog-workspace-result.json'
     $result = Read-StereoHarnessResult $receipt 'Dialog Workspace'
     if ($GameplayHotbarItemDepthOnly) {
-        foreach ($stage in @('Empty', 'Items', 'Stationary', 'Counts', 'SelectMesh', 'SelectFallback')) {
+        foreach ($stage in @('Empty', 'Items', 'Stationary', 'Counts', 'SelectMesh', 'MeshSelectedStationary',
+                'SelectFallback', 'FallbackSelectedStationary')) {
             $check = @($result.checks | Where-Object { $_.scenario -eq "GameplayHotbarItemDepth/$stage" -and $_.status -eq 'pass' })
             if ($check.Count -ne 1 -or $check[0].detail.left.Eye -ne 0 -or $check[0].detail.right.Eye -ne 1) {
                 throw "Gameplay HUD item-depth evidence missing for $stage; see $receipt."

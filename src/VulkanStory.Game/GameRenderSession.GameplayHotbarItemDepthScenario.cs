@@ -7,13 +7,14 @@ internal sealed partial class GameRenderSession
 {
     private static readonly bool GameplayHotbarItemDepthHarness = DialogWorkspaceHarness.Enabled &&
         Environment.GetEnvironmentVariable("VULKANSTORY_GAMEPLAY_HOTBAR_ITEM_DEPTH_HARNESS") == "1";
-    private enum HotbarDepthStep { Empty, Items, Stationary, Counts, SelectMesh, SelectFallback }
+    private enum HotbarDepthStep { Empty, Items, Stationary, Counts, SelectMesh, MeshSelectedStationary,
+        SelectFallback, FallbackSelectedStationary }
     private HotbarDepthStep hotbarDepthStep;
     private readonly List<object> hotbarDepthEvidence = [];
     private ItemSlot[] hotbarDepthSlots = [];
     private ItemStack?[] hotbarDepthOriginals = [];
     private Block? hotbarDepthBlock;
-    private HotbarEyePixels?[] hotbarDepthEmpty = [], hotbarDepthItems = [], hotbarDepthPrevious = [];
+    private HotbarEyePixels?[] hotbarDepthEmpty = [], hotbarDepthPrevious = [];
 
     private void PrepareGameplayHotbarItemDepthScenario(ClientMain world)
     {
@@ -92,7 +93,6 @@ internal sealed partial class GameRenderSession
             Require(upper.score > .55 && lower.score > .55 &&
                 Math.Abs(upper.shift - lower.shift) > Math.Abs(flatUpper.shift - flatLower.shift),
                 "The supported item lacked depth variation compared with its flat stock icon.");
-            hotbarDepthItems = current;
         }
         if (stage >= HotbarDepthStep.Stationary)
         {
@@ -100,12 +100,19 @@ internal sealed partial class GameRenderSession
             for (int slot = 0; slot < 2; slot++)
             {
                 var sample = current[eye]!;
-                int itemChanges = CompareHotbarDepthRegion(sample, hotbarDepthItems[eye]!, slot, .24f, .76f, .19f, .59f);
-                Require(itemChanges <= 5, $"Item in slot {slot}, eye {eye} moved or became obscured at {stage}: {itemChanges}.");
+                bool selectionChanged = stage is HotbarDepthStep.SelectMesh or HotbarDepthStep.SelectFallback;
+                var previous = hotbarDepthPrevious[eye]!;
+                // Changing selection updates the stock slot chrome. Compare
+                // steady frames with matching chrome to test for animation.
+                int? itemChanges = selectionChanged ? null :
+                    CompareHotbarDepthRegion(sample, previous, slot, .24f, .76f, .19f, .59f);
+                Require(itemChanges is null or <= 5, $"Item in slot {slot}, eye {eye} animated at {stage}: {itemChanges}.");
+                int itemPixels = ItemShape(sample, hotbarDepthEmpty[eye]!, slot, .15f, .70f).Count;
+                Require(itemPixels > 100, $"Item in slot {slot}, eye {eye} was obscured at {stage}: {itemPixels}.");
                 int decorationChanges = stage == HotbarDepthStep.Counts
-                    ? CompareHotbarDepthRegion(sample, hotbarDepthPrevious[eye]!, slot, .47f, 1f, .59f, .96f)
-                    : CompareHotbarDepthRegion(sample, hotbarDepthPrevious[eye]!, slot, 0, 1, 0, .25f);
-                evidence.Add(new { eye, slot, itemChanges, decorationChanges });
+                    ? CompareHotbarDepthRegion(sample, previous, slot, .47f, 1f, .59f, .96f)
+                    : CompareHotbarDepthRegion(sample, previous, slot, 0, 1, 0, .25f);
+                evidence.Add(new { eye, slot, itemChanges, itemPixels, decorationChanges });
                 if (stage == HotbarDepthStep.Counts || (stage == HotbarDepthStep.SelectMesh && slot == 0) ||
                     stage == HotbarDepthStep.SelectFallback)
                     Require(decorationChanges >= 8,
@@ -130,10 +137,10 @@ internal sealed partial class GameRenderSession
             case HotbarDepthStep.Stationary:
                 SetDepthStacks(27);
                 break;
-            case HotbarDepthStep.SelectMesh:
+            case HotbarDepthStep.MeshSelectedStationary:
                 hotbarWorld!.player.InventoryManager.ActiveHotbarSlotNumber = 1;
                 break;
-            case HotbarDepthStep.SelectFallback:
+            case HotbarDepthStep.FallbackSelectedStationary:
                 return new { steps = hotbarDepthEvidence };
         }
         return null;
