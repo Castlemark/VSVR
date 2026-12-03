@@ -4,7 +4,9 @@
 
 **Blocked by:** None (can start immediately).
 
-**Status:** ready-for-agent
+**Status:** claimed
+
+**Worktree:** `C:\Users\Marc\Git\VulkanStoryVR-hotbar-01`
 
 - [ ] Show the stock hotbar contents, stack counts and active slot in both eyes. Changes made through existing controls appear without adding new HUD input.
 - [ ] The HUD follows character facing, not head-only rotation or animated torso sway. A downward glance can bring it into view without changing its anchor.
