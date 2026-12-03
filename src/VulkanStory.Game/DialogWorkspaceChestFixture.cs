@@ -37,7 +37,7 @@ internal sealed class DialogWorkspaceChestFixture
     internal bool IsFixture(ItemSlot slot, int quantity = 2) =>
         slot.StackSize == quantity && slot.Itemstack?.Attributes.GetString(Marker) == token;
 
-    internal void Open() => OnServer((world, player) =>
+    internal void Open(bool allowUnsupportedSpot = false) => OnServer((world, player) =>
     {
         var accessor = world.BlockAccessor;
         var origin = player!.Entity.Pos.AsBlockPos;
@@ -45,17 +45,23 @@ internal sealed class DialogWorkspaceChestFixture
             throw new InvalidOperationException("Stock chest block is unavailable.");
         var flint = world.GetItem(new AssetLocation("game:flint")) ??
             throw new InvalidOperationException("Stock flint is unavailable.");
-        var spot = (from x in Enumerable.Range(-3, 7)
+        var candidates = from x in Enumerable.Range(-3, 7)
                     from z in Enumerable.Range(-3, 7)
                     from y in Enumerable.Range(-2, 5)
                     let distance = x * x + y * y + z * z
                     where distance is >= 4 and <= 12
                     orderby distance
-                    select origin.AddCopy(x, y, z)).FirstOrDefault(candidate =>
+            let candidate = origin.AddCopy(x, y, z)
+            where accessor.GetChunkAtBlockPos(candidate) != null &&
             accessor.GetBlock(candidate, BlockLayersAccess.Solid).BlockId == 0 &&
             accessor.GetBlock(candidate, BlockLayersAccess.Fluid).BlockId == 0 &&
-            accessor.GetBlockEntity(candidate) == null &&
+            accessor.GetBlockEntity(candidate) == null
+            select candidate;
+        var spot = candidates.FirstOrDefault(candidate =>
             accessor.GetBlock(candidate.DownCopy(), BlockLayersAccess.Solid).SideSolid[BlockFacing.UP.Index]);
+        // The visibility route just needs to open a real chest, not to transfer
+        // items at ground level. Stock chest placement accepts dry air, too.
+        if (spot == null && allowUnsupportedSpot) spot = candidates.FirstOrDefault();
         if (spot == null) throw new InvalidOperationException("No dry, empty stock chest location in reach.");
         position = spot;
         var selection = new BlockSelection { Position = spot, Face = BlockFacing.UP, HitPosition = new Vec3d(.5, .5, .5) };

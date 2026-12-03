@@ -200,7 +200,7 @@ internal sealed partial class GameRenderSession
                 break;
             case HudPriorityStep.Inventory:
                 RequireCaptured(workspaceInventory!);
-                fixture!.Open();
+                fixture!.Open(allowUnsupportedSpot: true);
                 break;
             case HudPriorityStep.Chest:
                 RequireCaptured(workspaceInventory!);
