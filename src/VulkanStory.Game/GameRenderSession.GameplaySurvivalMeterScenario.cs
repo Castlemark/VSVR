@@ -1,3 +1,4 @@
+using HarmonyLib;
 using Vintagestory.API.Datastructures;
 using Vintagestory.Client.NoObf;
 using VulkanStory.Contracts;
@@ -13,6 +14,9 @@ internal sealed partial class GameRenderSession
     private readonly SurvivalEye?[] survivalEyes = new SurvivalEye?[2];
     private SurvivalEye?[]? highSurvivalEyes;
     private int survivalFrames;
+    private HudStatbar? fixtureStatbar;
+    private Action<HudStatbar, float>? tickFixtureStatbar;
+    private IAttribute? previousHealth;
 
     private void PrepareGameplaySurvivalMeterScenario(ClientMain world)
     {
@@ -20,6 +24,10 @@ internal sealed partial class GameRenderSession
         Bind(0, "health", "currenthealth", "maxhealth");
         Bind(1, "hunger", "currentsaturation", "maxsaturation");
         Bind(2, "oxygen", "currentoxygen", "maxoxygen");
+        fixtureStatbar = scenarioGui!.LoadedGuis(world)!.OfType<HudStatbar>().Single();
+        tickFixtureStatbar = AccessTools.MethodDelegate<Action<HudStatbar, float>>(
+            AccessTools.DeclaredMethod(typeof(HudStatbar), "OnGameTick", [typeof(float)]));
+        previousHealth = survivalFixture[0].Tree["previousHealthValue"]?.Clone();
         SetSurvivalMeterFixture(low: false);
 
         void Bind(int index, string tree, string current, string max)
@@ -37,16 +45,23 @@ internal sealed partial class GameRenderSession
         for (int i = 0; i < survivalFixture.Length; i++)
         {
             var (tree, key, _, max) = survivalFixture[i];
-            // Client-only changes. Stock HudStatbar still detects changes on
-            // its normal tick; no packets or dirty notifications are sent.
+            // Client-only changes, without sending packets or dirty notifications.
             tree.SetFloat(key, max * (low ? .4f : i == 2 ? 1f : .85f));
         }
+        // Avoid conflating the stock damage history overlay with the current
+        // fill. Drive the real statbar tick even when hidden-frame timing skips it.
+        survivalFixture[0].Tree.SetFloat("previousHealthValue", 0);
+        tickFixtureStatbar!(fixtureStatbar!, 0);
     }
 
     private void RestoreGameplaySurvivalMeterScenario()
     {
         foreach (var (tree, key, original, _) in survivalFixture)
             tree?.SetFloat(key, original);
+        if (fixtureStatbar == null || tickFixtureStatbar == null) return;
+        if (previousHealth == null) survivalFixture[0].Tree.RemoveAttribute("previousHealthValue");
+        else survivalFixture[0].Tree["previousHealthValue"] = previousHealth;
+        tickFixtureStatbar(fixtureStatbar, 0);
     }
 
     private TextureCaptureData? CaptureSurvivalMeterEyeBefore() =>
@@ -72,15 +87,21 @@ internal sealed partial class GameRenderSession
         {
             int p = (y * after.Width + x) * 4;
             if (!PixelChanged(before.Bytes!, after.Bytes!, p)) continue;
+            bottom = Math.Min(y, bottom);
+        }
+        for (int y = bottom; y < Math.Min(bottom + after.Height / 70, after.Height); y++)
+        for (int x = after.Width / 4; x < after.Width * 3 / 4; x++)
+        {
+            int p = (y * after.Width + x) * 4;
+            if (!PixelChanged(before.Bytes!, after.Bytes!, p)) continue;
             left = Math.Min(x, left);
             right = Math.Max(x, right);
-            bottom = Math.Min(y, bottom);
         }
         Require(right - left > 400, $"Eye {eye}: no stock hotbar surface in the final eye.");
         int center = (left + right) / 2;
         for (int y = bottom + (right - left) / 16;
             y < Math.Min(after.Height / 2, bottom + (right - left) / 5); y++)
-        for (int x = left; x <= right; x++)
+        for (int x = left - 40; x <= right + 40; x++)
         {
             int p = (y * after.Width + x) * 4;
             if (!PixelChanged(before.Bytes!, after.Bytes!, p)) continue;
