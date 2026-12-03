@@ -121,9 +121,11 @@ internal sealed partial class GameRenderSession
             // solid current fill, not the damage history underneath it.
             if (onLeft && r > 110 && r > g * 1.65 && r > b * 1.65) red[x]++;
             if (onRight && g > 65 && g > r && g > b * 1.6) olive[x]++;
-            if (onLeft && b > 95 && b > r * 1.2 && b > g * 1.2) blue[x]++;
+            // The low-oxygen fixture fills only the leftmost portion of the
+            // strip; the curved slot row can put blue stock artwork in the scan.
+            if (x < left + (right - left) * .19f && b > 95 && b > r * 1.2 && b > g * 1.2) blue[x]++;
         }
-        survivalEyes[eye] = new(left, right, Measure(red), MeasureSatiety(olive), Measure(blue));
+        survivalEyes[eye] = new(left, right, MeasureFill(red), MeasureFill(olive), Measure(blue));
 
         static MeterSpan Measure(int[] samples)
         {
@@ -131,7 +133,7 @@ internal sealed partial class GameRenderSession
             return new(left, Array.FindLastIndex(samples, n => n >= 3));
         }
 
-        static MeterSpan MeasureSatiety(int[] samples)
+        static MeterSpan MeasureFill(int[] samples)
         {
             // A wider HUD can bring nearby artwork into the color scan.
             // Measure the solid fill, not the span between isolated matches.

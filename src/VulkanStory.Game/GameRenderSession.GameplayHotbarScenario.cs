@@ -13,7 +13,7 @@ internal sealed partial class GameRenderSession
         Environment.GetEnvironmentVariable("VULKANSTORY_GAMEPLAY_HOTBAR_HARNESS") == "1";
     private readonly HotbarEyePixels?[] hotbarEyes = new HotbarEyePixels?[2];
     private readonly List<object> hotbarChecks = [];
-    private enum HotbarStep { Empty, Icon, Count, Selection, HeadTurn, CharacterTurn, BeforeWall, NearWall, Smaller, Farther }
+    private enum HotbarStep { Empty, Icon, Count, Selection, HeadTurn, CharacterTurn, BeforeWall, NearWall, Smaller, Farther, Higher, Nearest }
     private HotbarStep hotbarStep;
     private int hotbarFrames;
     private ClientMain? hotbarWorld;
@@ -31,7 +31,8 @@ internal sealed partial class GameRenderSession
         return settings with
         {
             VrHudWidthCm = hotbarStep >= HotbarStep.Smaller ? 55 : defaults.VrHudWidthCm,
-            VrHudDistanceCm = hotbarStep >= HotbarStep.Farther ? 120 : defaults.VrHudDistanceCm
+            VrHudDistanceCm = hotbarStep == HotbarStep.Nearest ? 10 : hotbarStep >= HotbarStep.Farther ? 80 : 65,
+            VrHudDropDegrees = hotbarStep >= HotbarStep.Higher ? 0 : defaults.VrHudDropDegrees
         };
     }
 
@@ -186,6 +187,14 @@ internal sealed partial class GameRenderSession
                         $"Changing HUD {hotbarStep} did not shrink its projection in eye {eye}: {previousWidth} → {width}.");
                     details.Add(width);
                     break;
+                case HotbarStep.Higher:
+                    Require(bounds.CenterY > previous!.Bounds.CenterY + 120,
+                        $"Vertical position did not raise the hotbar in eye {eye}.");
+                    break;
+                case HotbarStep.Nearest:
+                    Require(bounds.Left > 0 && bounds.Right < 3502,
+                        $"The closest hotbar was clipped horizontally in eye {eye}: {bounds}.");
+                    break;
             }
         }
         if (hotbarStep is HotbarStep.Smaller or HotbarStep.Farther)
@@ -195,7 +204,7 @@ internal sealed partial class GameRenderSession
             // The asymmetric eye projections contribute a fixed offset; compare the pixel shift, not its ratio.
             Require(hotbarStep == HotbarStep.Smaller
                     ? Math.Abs(disparity - previousDisparity) <= 16
-                    : previousDisparity - disparity >= 24,
+                    : previousDisparity - disparity >= 15,
                 $"Unexpected stereo disparity after {hotbarStep}: {previousDisparity} → {disparity}.");
             details.Add(disparity);
         }
@@ -230,7 +239,7 @@ internal sealed partial class GameRenderSession
             case HotbarStep.BeforeWall:
                 PlaceHotbarWall(world);
                 break;
-            case HotbarStep.Farther:
+            case HotbarStep.Nearest:
                 return new { steps = hotbarChecks };
         }
         return null;

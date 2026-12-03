@@ -65,9 +65,13 @@ Supported VR menus also accept pointing and clicking with the tracked left contr
 BGRA sRGB runtimes are supported.
 
 The **VR** tab groups settings under **Headset**, **World map**, **Gameplay
-HUD**, **Panels and controls**, and **Items and previews**. **HUD size (width)**
-and **HUD distance** adjust the hotbar and attached survival meters together,
-without changing the desktop HUD. The new placement is visible when you return
+HUD**, **Panels and controls**, and **Items and previews**. **HUD size (width)**,
+**HUD distance**, and **HUD vertical position** adjust the hotbar and attached
+survival meters together without changing the desktop HUD. The HUD uses the
+same curved surface and thickness, protrusion, and recession settings as the
+VR panels. At short distances the HUD narrows and its relief is limited; items
+that cannot project at that depth retain stock icons. Setting **Inventory item
+lift** to zero also uses stock icons in the HUD. The new placement is visible when you return
 to gameplay; Pause hides the Gameplay HUD. **Panel thickness** sets the depth of
 the shaded edges behind the panel artwork; it does not move the pointer
 surface. **3D map and elevation cache** turns relief and capture on or off
@@ -145,7 +149,8 @@ feature without restarting. Save retains it and Cancel restores the previous hin
 | `RenderScale` | 0.25–1 | 1 | Fraction of each output dimension |
 | `VrMapHeightCm` | 10–40 | 10 | Centimeters of terrain relief scale |
 | `VrHudWidthCm` | 40–90 | 74 | Centimeters of Gameplay HUD width |
-| `VrHudDistanceCm` | 65–150 | 85 | Centimeters from the headset midpoint to the hotbar center |
+| `VrHudDistanceCm` | 10–80 | 80 | Centimeters forward from the headset midpoint |
+| `VrHudDropDegrees` | 0–40 | 20 | Degrees below character forward |
 | `TaaSharpness` | 0–1 | 0.2 | Sharpen strength |
 | `TaaMipBias` | -2–0 | -0.5 | Extra terrain mip bias |
 | `UpscalerLodBiasOffset` | 0–1 | 1 | Strength of provider LOD bias |
@@ -199,7 +204,8 @@ choice and range definitions live in
 | `VrHighResolutionMapMesh` | bool | `false` | Uses the experimental 192×192 world-anchored mesh instead of 96×96. |
 | `VrMapHeightCm` | float | `10f` | Terrain relief scale in centimeters, clamped to 10 through 40. |
 | `VrHudWidthCm` | float | `74f` | Gameplay HUD width in centimeters, clamped to 40 through 90. |
-| `VrHudDistanceCm` | float | `85f` | Gameplay HUD distance in centimeters, clamped to 65 through 150. |
+| `VrHudDistanceCm` | float | `80f` | Gameplay HUD forward distance in centimeters, clamped to 10 through 80. |
+| `VrHudDropDegrees` | float | `20f` | Gameplay HUD vertical angle below character forward, clamped to 0 through 40 degrees. |
 | `RenderScale` | float | `1f` | Requested ordinary render fraction, normalized to 0.25 through 1; an active SR plan supplies its own scale. |
 | `Taa` | bool | `false` | Requests native TAA when SR does not replace it and session readiness permits it. |
 | `TaaSharpness` | float | `.2f` | Native TAA sharpening strength, normalized to zero through one. |

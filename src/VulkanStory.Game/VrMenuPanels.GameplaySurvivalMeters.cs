@@ -8,13 +8,12 @@ namespace VulkanStory.Game;
 
 internal sealed partial class VrMenuPanels
 {
-    private const float SurvivalMeterRelief = .05f;
     private static readonly string[] StockSurvivalMeterKeys = ["healthstatbar", "saturationstatbar", "oxygenstatbar"];
     private int gameplaySurvivalMeterArt;
     private PixelRect survivalMeterBounds;
     private PixelRect stabilityGearBounds;
-    private readonly SurvivalSurface survivalMeters = new();
-    private readonly SurvivalSurface stabilityGear = new();
+    private readonly HudSurface survivalMeters = new();
+    private readonly HudSurface stabilityGear = new();
     private readonly MenuSurface[] gameplayHudSurfaces = new MenuSurface[3];
 
     internal int GameplaySurvivalMeterMirror => gameplaySurvivalMeterArt;
@@ -70,54 +69,38 @@ internal sealed partial class VrMenuPanels
         stabilityGearBounds = new(width / 2 - halfWidth, rowTop - height, width / 2 + halfWidth, rowTop);
     }
 
-    private ReadOnlySpan<MenuSurface> GameplayHudSurfaces(Matrix4x4 placement)
+    private ReadOnlySpan<MenuSurface> GameplayHudSurfaces()
     {
-        gameplayHudSurfaces[0] = new(gameplayHudMesh, gameplayHotbarStereo.Left != 0 ? gameplayHotbarStereo.Left : gameplayHudArt,
-            placement, Premultiplied: true, PanelDepth: true, RightEyeTexture: gameplayHotbarStereo.Right);
-        int count = 1;
-        var relief = placement;
-        relief.Translation += -Vector3.Normalize(placement.Translation) * SurvivalMeterRelief;
-        Add(survivalMeters, survivalMeterBounds, gameplaySurvivalMeterArt);
-        Add(stabilityGear, stabilityGearBounds, gameplayHudArt);
+        var row = gameplayHudCrop;
+        var bounds = new PixelRect(row.Left, row.Top, row.Right, row.Bottom);
+        int count = 0;
+        Add(gameplayHudFace, bounds, gameplayHotbarStereo.Left != 0 ? gameplayHotbarStereo.Left : gameplayHudArt,
+            -HudRecess, HudThickness, gameplayHotbarStereo.Right);
+        AddMeters(survivalMeters, survivalMeterBounds, gameplaySurvivalMeterArt, HudRaise);
+        AddMeters(stabilityGear, stabilityGearBounds, gameplayHudArt, -HudRecess);
         return gameplayHudSurfaces.AsSpan(0, count);
 
-        void Add(SurvivalSurface surface, PixelRect bounds, int texture)
+        void AddMeters(HudSurface surface, PixelRect meter, int texture, float depth)
         {
-            if (texture == 0 || !bounds.HasArea) return;
-            var row = gameplayHudCrop;
-            var rect = new PixelRect(Math.Max(row.Left, bounds.Left), Math.Max(0, bounds.Top),
-                Math.Min(row.Right, bounds.Right), Math.Min(row.Top, bounds.Bottom));
-            if (!rect.HasArea) return;
-            if (surface.Mesh == 0 || surface.Key != (rect, row, gameplayHudMeshWidth))
-            {
-                if (surface.Mesh != 0) Device.DeleteMesh(surface.Mesh);
-                surface.Mesh = 0;
-                surface.Key = (rect, row, gameplayHudMeshWidth);
-                float scale = gameplayHudMeshWidth / (row.Right - row.Left);
-                float x0 = (rect.Left - (row.Left + row.Right) * .5f) * scale;
-                float x1 = (rect.Right - (row.Left + row.Right) * .5f) * scale;
-                float y0 = ((row.Top + row.Bottom) * .5f - rect.Bottom) * scale;
-                float y1 = ((row.Top + row.Bottom) * .5f - rect.Top) * scale;
-                float u0 = (float)rect.Left / row.Width, u1 = (float)rect.Right / row.Width;
-                float v0 = 1 - (float)rect.Bottom / row.Height, v1 = 1 - (float)rect.Top / row.Height;
-                surface.Mesh = Device.CreateMesh(new MeshUploadData
-                {
-                    VerticesCount = 4, IndicesCount = 6,
-                    xyz = [x0, y0, 0, x1, y0, 0, x0, y1, 0, x1, y1, 0],
-                    Uv = [u0, v0, u1, v0, u0, v1, u1, v1],
-                    Rgba = Enumerable.Repeat(byte.MaxValue, 16).ToArray(),
-                    Indices = [0, 1, 2, 1, 3, 2]
-                }, staticDraw: true);
-            }
-            gameplayHudSurfaces[count++] = new(surface.Mesh, texture, relief, Premultiplied: true, PanelDepth: true);
+            var rect = new PixelRect(Math.Max(row.Left, meter.Left), Math.Max(0, meter.Top),
+                Math.Min(row.Right, meter.Right), Math.Min(row.Top, meter.Bottom));
+            Add(surface, rect, texture, depth, 0);
+        }
+
+        void Add(HudSurface surface, PixelRect rect, int texture, float depth, float thickness, int rightEye = 0)
+        {
+            if (texture == 0 || !rect.HasArea) return;
+            var (geometry, yaw) = GameplayHudGeometry(row, rect, depth);
+            var placement = Matrix4x4.CreateRotationY(yaw) * geometry.PanelTransform;
+            gameplayHudSurfaces[count++] = new(GameplayHudMesh(surface, geometry, rect, (row.Width, row.Height), thickness),
+                texture, placement, Premultiplied: true, PanelDepth: true, RightEyeTexture: rightEye);
         }
     }
 
     private void ReleaseGameplaySurvivalMeters()
     {
-        if (survivalMeters.Mesh != 0) Device.DeleteMesh(survivalMeters.Mesh);
-        if (stabilityGear.Mesh != 0) Device.DeleteMesh(stabilityGear.Mesh);
-        survivalMeters.Mesh = stabilityGear.Mesh = 0;
+        ReleaseHudSurface(survivalMeters);
+        ReleaseHudSurface(stabilityGear);
         graphics.ReleaseGameplaySurvivalMeterCapture();
     }
 
@@ -131,9 +114,4 @@ internal sealed partial class VrMenuPanels
             : other;
     }
 
-    private sealed class SurvivalSurface
-    {
-        public int Mesh;
-        public (PixelRect, (int Width, int Height, int Left, int Top, int Right, int Bottom), float WidthMeters) Key;
-    }
 }

@@ -15,9 +15,9 @@ internal sealed partial class GameGraphicsAdapter
 
     private readonly FrameBufferRef?[] hotbarStereoTargets = new FrameBufferRef?[2];
     private int hotbarStereoSource;
-    private Vector2 hotbarRasterCenter;
-    private Vector3 hotbarFaceCenter;
-    private float hotbarMetersPerPixel;
+    private Vector2 hotbarRasterOrigin;
+    private VrMenuPanelGeometry hotbarGeometry;
+    private float hotbarLift;
     private bool hotbarStereoComplete;
     private bool hotbarStereoFailureReported;
     private readonly Vector3[] hotbarLocalEyes = new Vector3[2];
@@ -30,7 +30,7 @@ internal sealed partial class GameGraphicsAdapter
     internal bool HotbarDrawFailureInjected { get; private set; }
 
     internal void BeginHotbarItems((int Width, int Height, int Left, int Top, int Right, int Bottom) crop,
-        float width, Vector3 faceCenter, Vector3 leftEye, Vector3 rightEye, ItemSlot? unsupported)
+        VrMenuPanelGeometry geometry, Vector3 leftEye, Vector3 rightEye, float lift, ItemSlot? unsupported)
     {
         var renderer = RequireDevice();
         for (int eye = 0; eye < 2; eye++)
@@ -39,9 +39,9 @@ internal sealed partial class GameGraphicsAdapter
             renderer.ClearNativeColor(target.FboId, 0, 0, 0, 0, 0);
             renderer.ClearNativeDepth(target.FboId, 1);
         }
-        hotbarRasterCenter = new((crop.Left + crop.Right) * .5f, (crop.Top + crop.Bottom) * .5f);
-        hotbarFaceCenter = faceCenter;
-        hotbarMetersPerPixel = width / (crop.Right - crop.Left);
+        hotbarRasterOrigin = new(crop.Left, crop.Top);
+        hotbarGeometry = geometry;
+        hotbarLift = lift;
         hotbarLocalEyes[0] = leftEye;
         hotbarLocalEyes[1] = rightEye;
         hotbarStereoSource = Stated.UiImageFramebuffer;
@@ -85,17 +85,21 @@ internal sealed partial class GameGraphicsAdapter
         if (location < 0) return false;
 
         var original = MemoryMarshal.Read<Matrix4x4>(MemoryMarshal.AsBytes(projection.AsSpan()));
-        var center = hotbarFaceCenter + new Vector3((pivot.X - hotbarRasterCenter.X) * hotbarMetersPerPixel,
-            (hotbarRasterCenter.Y - pivot.Y) * hotbarMetersPerPixel, 0);
+        var geometry = hotbarGeometry;
+        float u = (pivot.X - hotbarRasterOrigin.X) / geometry.Extent.Width;
+        float v = (pivot.Y - hotbarRasterOrigin.Y) / geometry.Extent.Height;
+        var center = geometry.ControlPoint(u, v, VrControlDepth.Flat) + geometry.Offset;
+        var normal = geometry.InwardNormal(center);
+        var tangent = Vector3.Cross(Vector3.UnitY, normal);
+        float radius = geometry.CurveRadius - geometry.SurfaceOffset;
+        float scaleY = geometry.Height / geometry.Extent.Height;
+        float scaleX = scaleY * (radius / geometry.CurveRadius);
         var midpoint = -center;
-        // Put the back of the stock model a little above the face. Keep its
-        // stock orientation and silhouette scale in the center view.
-        const float lift = .062f;
         pivot.Z = bounds.CenterZ - bounds.HalfSpan;
         for (int eye = 0; eye < 2; eye++)
         {
-            if (!TryShelfProjection(original, pivot, hotbarLocalEyes[eye] - center, midpoint, Vector3.UnitZ,
-                    Vector3.UnitX, hotbarMetersPerPixel, hotbarMetersPerPixel, lift, out var matrix, bounds))
+            if (!TryShelfProjection(original, pivot, hotbarLocalEyes[eye] - center, midpoint, normal,
+                    tangent, scaleX, scaleY, hotbarLift, out var matrix, bounds, radius))
                 return false;
             MemoryMarshal.Write(MemoryMarshal.AsBytes(hotbarProjections[eye].AsSpan()), in matrix);
         }

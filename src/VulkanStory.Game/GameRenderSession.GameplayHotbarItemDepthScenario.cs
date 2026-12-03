@@ -1,5 +1,7 @@
+using System.Numerics;
 using Vintagestory.API.Common;
 using Vintagestory.Client.NoObf;
+using VulkanStory.Render.Vulkan;
 
 namespace VulkanStory.Game;
 
@@ -115,9 +117,8 @@ internal sealed partial class GameRenderSession
                 var sample = current[eye]!;
                 bool selectionChanged = stage is HotbarDepthStep.SelectMesh or HotbarDepthStep.SelectFallback;
                 var previous = hotbarDepthPrevious[eye]!;
-                // Changing selection updates the stock slot chrome. Compare
-                // steady frames with matching chrome to test for animation.
-                int? itemChanges = selectionChanged ? null :
+                // Measure stationarity with unchanged stock chrome and stack text.
+                int? itemChanges = selectionChanged || stage == HotbarDepthStep.Counts ? null :
                     CompareHotbarDepthRegion(sample, previous, slot, .24f, .76f, .19f, .59f);
                 Require(itemChanges is null or <= 5, $"Item in slot {slot}, eye {eye} animated at {stage}: {itemChanges}.");
                 int itemPixels = ItemShape(sample, hotbarDepthEmpty[eye]!, slot, .15f, .70f).Count;
@@ -172,7 +173,7 @@ internal sealed partial class GameRenderSession
 
     // Fit a horizontal match to the item silhouettes isolated by an empty-slot
     // reference, not the row or its borders. Include both contours in the score.
-    private static (double shift, double score) MeasureHotbarItemShift(
+    private (double shift, double score) MeasureHotbarItemShift(
         HotbarEyePixels left, HotbarEyePixels right, HotbarEyePixels?[] empty, int slot, int face,
         float y0 = .10f, float y1 = .92f)
     {
@@ -181,7 +182,7 @@ internal sealed partial class GameRenderSession
         Require(leftShape.Count > 48 && rightShape.Count > 48,
             $"No stock item silhouette in slot {slot}, scan {y0:F2}–{y1:F2}: {leftShape.Count}/{rightShape.Count} pixels.");
         var best = (shift: 0, score: -1d);
-        for (int shift = face - 30; shift <= face + 30; shift++)
+        for (int shift = face - 45; shift <= face + 45; shift++)
         {
             double score = Score(shift);
             if (score > best.score) best = (shift, score);
@@ -195,7 +196,7 @@ internal sealed partial class GameRenderSession
             / (leftShape.Count + rightShape.Count);
     }
 
-    private static HashSet<int> ItemShape(HotbarEyePixels eye, HotbarEyePixels empty, int slot, float y0, float y1)
+    private HashSet<int> ItemShape(HotbarEyePixels eye, HotbarEyePixels empty, int slot, float y0, float y1)
     {
         var shape = new HashSet<int>();
         ForHotbarDepthRegion(eye, slot, 0, 1, y0, y1, p =>
@@ -205,7 +206,7 @@ internal sealed partial class GameRenderSession
         return shape;
     }
 
-    private static int CompareHotbarDepthRegion(HotbarEyePixels eye, HotbarEyePixels previous, int slot,
+    private int CompareHotbarDepthRegion(HotbarEyePixels eye, HotbarEyePixels previous, int slot,
         float x0, float x1, float y0, float y1)
     {
         int changed = 0;
@@ -216,21 +217,31 @@ internal sealed partial class GameRenderSession
         return changed;
     }
 
-    private static void ForHotbarDepthRegion(HotbarEyePixels eye, int slot, float x0, float x1, float y0, float y1,
+    private void ForHotbarDepthRegion(HotbarEyePixels eye, int slot, float x0, float x1, float y0, float y1,
         Action<int> sample)
     {
-        var bounds = eye.Bounds;
         // Stock 850 px row: numbered slots start ~110 px from the left with ~56 px pitch.
         float start = .129f + slot * .067f;
-        int left = (bounds.Left + (int)((bounds.Right - bounds.Left) * (start + x0 * .065f))) & ~1;
-        int right = bounds.Left + (int)((bounds.Right - bounds.Left) * (start + x1 * .065f));
-        // The readback uses bottom-up rows; meters extend toward larger Y.
-        int rowHeight = (int)((bounds.Right - bounds.Left) * .075f);
-        int top = (bounds.Top + (int)(rowHeight * (1 - y1))) & ~1;
-        int bottom = bounds.Top + (int)(rowHeight * (1 - y0));
+        var (panel, anchor) = MenuPanels.GameplayHudFaceForHarness(GameplayHudBodyBasis);
+        var xr = Device.OpenXr!;
+        int size = xr.EyeExtent(eye.Bounds.Eye).Width;
+        var vp = VulkanDevice.MenuViewProjection(xr.MenuEye(eye.Bounds.Eye), anchor);
+        var a = Project(start + x0 * .065f, y0);
+        var b = Project(start + x1 * .065f, y1);
+        int left = Math.Clamp((int)MathF.Min(a.X, b.X), 0, size - 1);
+        int right = Math.Clamp((int)MathF.Max(a.X, b.X), 0, size - 1);
+        int top = Math.Clamp((int)MathF.Min(a.Y, b.Y), 0, size - 1) & ~1;
+        int bottom = Math.Clamp((int)MathF.Max(a.Y, b.Y), 0, size - 1);
         for (int y = top; y <= bottom; y += 2)
         for (int x = left; x <= right; x++)
-            sample(y * 3504 + x);
+            sample(y * size + x);
+
+        Vector2 Project(float u, float v)
+        {
+            var point = panel.ControlPoint(u, v, VrControlDepth.Flat) + panel.Offset;
+            var clip = Vector4.Transform(new Vector4(point, 1), vp);
+            return (new Vector2(clip.X, clip.Y) / clip.W + Vector2.One) * (size * .5f);
+        }
     }
 }
 

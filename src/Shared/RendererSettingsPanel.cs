@@ -323,7 +323,8 @@ internal sealed class RendererSettingsPanel
                     "Use a 192 x 192 terrain mesh instead of 96 x 96. This does not change the height texture resolution.");
                 Section("Gameplay HUD");
                 Slider("HUD size (width)", "VrHudWidthCm", " cm", "Width of the hotbar and attached survival meters in VR.");
-                Slider("HUD distance", "VrHudDistanceCm", " cm", "How far the Gameplay HUD sits below character forward.");
+                Slider("HUD distance", "VrHudDistanceCm", " cm", "Forward distance to the center of the curved Gameplay HUD.");
+                Slider("HUD vertical position", "VrHudDropDegrees", "°", "Angle below character forward. Zero places the HUD at eye level.");
                 SecondColumn();
                 Section("Panels and controls");
                 Slider("Panel thickness", "VrPanelThicknessCm", " cm",

@@ -441,6 +441,7 @@ internal sealed partial class GameRenderSession : IDisposable
             VrMapHeightCm = next.VrMapHeightCm,
             VrHudWidthCm = next.VrHudWidthCm,
             VrHudDistanceCm = next.VrHudDistanceCm,
+            VrHudDropDegrees = next.VrHudDropDegrees,
             OpenXrFoveation = next.OpenXrFoveation,
             OpenXrFoveatedGodRays = next.OpenXrFoveatedGodRays,
             NativeShaders = next.NativeShaders,

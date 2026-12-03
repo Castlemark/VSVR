@@ -11,12 +11,14 @@ namespace VulkanStory.Game;
 
 internal sealed partial class VrMenuPanels
 {
-    private const float HotbarAngle = 20 * MathF.PI / 180;
-    private float HotbarWidth => DepthSettings.VrHudWidthCm * .01f;
-    private Vector3 HotbarFaceCenter => new Vector3(0, -MathF.Sin(HotbarAngle), -MathF.Cos(HotbarAngle))
-        * (DepthSettings.VrHudDistanceCm * .01f);
-    private int gameplayHudMesh;
-    private float gameplayHudMeshWidth;
+    private float HudRadius => DepthSettings.VrHudDistanceCm * .01f;
+    private float HotbarWidth => MathF.Min(DepthSettings.VrHudWidthCm * .01f,
+        MathF.Min(1.1f * HudRadius, 1.2f * HudRadius - .04f));
+    private float HudVerticalOffset => -HudRadius * MathF.Tan(DepthSettings.VrHudDropDegrees * (MathF.PI / 180));
+    private float HudThickness => MathF.Min(PanelThickness, HudRadius * .1f);
+    private float HudRecess => MathF.Min(PanelRecess, HudRadius * .1f);
+    private float HudRaise => MathF.Min(PanelRaise, HudRadius * .1f);
+    private readonly HudSurface gameplayHudFace = new();
     private (int Width, int Height, int Left, int Top, int Right, int Bottom) gameplayHudCrop;
     private int gameplayHudArt;
     private bool gameplayHotbarVisible;
@@ -61,27 +63,10 @@ internal sealed partial class VrMenuPanels
         // affects the stereo projection; the frame starts with no retained HUD.
         if (PauseHidesGameplayHud(client) || GameplayHotbarCrop(extent, client, hotbar) is not { } crop) return;
         if (before != crop) gameplayHotbarStereo = default;
-        var (_, _, left, top, right, bottom) = crop;
+        var (_, _, _, top, _, _) = crop;
         LocateGameplayStabilityGear(hotbar.Composers["hotbar"]!, extent.Width, top);
         gameplayHotbarVisible = true;
-        if (gameplayHudMesh != 0 && gameplayHudCrop == crop && gameplayHudMeshWidth == HotbarWidth) return;
-        if (gameplayHudMesh != 0) Device.DeleteMesh(gameplayHudMesh);
-        gameplayHudMesh = 0;
-        float halfWidth = HotbarWidth / 2;
-        float halfHeight = halfWidth * (bottom - top) / (right - left);
-        float u0 = (float)left / extent.Width, u1 = (float)right / extent.Width;
-        float v0 = 1 - (float)bottom / extent.Height, v1 = 1 - (float)top / extent.Height;
-        gameplayHudMesh = Device.CreateMesh(new MeshUploadData
-        {
-            VerticesCount = 4, IndicesCount = 6,
-            xyz = [-halfWidth, -halfHeight, 0, halfWidth, -halfHeight, 0,
-                   -halfWidth, halfHeight, 0, halfWidth, halfHeight, 0],
-            Uv = [u0, v0, u1, v0, u0, v1, u1, v1],
-            Rgba = Enumerable.Repeat(byte.MaxValue, 16).ToArray(),
-            Indices = [0, 1, 2, 1, 3, 2]
-        }, staticDraw: true);
         gameplayHudCrop = crop;
-        gameplayHudMeshWidth = HotbarWidth;
     }
 
     private static (int Width, int Height, int Left, int Top, int Right, int Bottom)? GameplayHotbarCrop(
@@ -104,15 +89,14 @@ internal sealed partial class VrMenuPanels
 
     internal bool TryDrawGameplayHudEye(int eye, Quaternion bodyBasis)
     {
-        if (!gameplayHotbarVisible || gameplayHudMesh == 0) return true;
+        if (!gameplayHotbarVisible) return true;
         try
         {
             // Match the world's rotation-only tracking: view origins keep stereo
             // separation, but the pair midpoint does not translate the HUD.
             Vector3 origin = (Xr.MenuEye(0).Position + Xr.MenuEye(1).Position) * .5f;
-            var placement = Matrix4x4.CreateTranslation(HotbarFaceCenter);
             Device.ClearNativeDepth(PassDeclaration.DefaultFramebuffer, 1);
-            Device.DrawMenuProjection(eye, GameplayHudSurfaces(placement), null, (origin, bodyBasis));
+            Device.DrawMenuProjection(eye, GameplayHudSurfaces(), null, (origin, bodyBasis));
             return true;
         }
         catch (XrCompositionException error)
@@ -124,9 +108,59 @@ internal sealed partial class VrMenuPanels
     internal void ReleaseGameplayHud()
     {
         BeginGameplayHudFrame();
-        if (gameplayHudMesh != 0) Device.DeleteMesh(gameplayHudMesh);
-        gameplayHudMesh = 0;
+        ReleaseHudSurface(gameplayHudFace);
         graphics.ReleaseGameplayHudCapture();
         ReleaseGameplaySurvivalMeters();
+    }
+
+    private (VrMenuPanelGeometry Geometry, float Yaw) GameplayHudGeometry((int Width, int Height, int Left, int Top, int Right, int Bottom) row,
+        PixelRect rect, float depth)
+    {
+        float metersPerPixel = HotbarWidth / (row.Right - row.Left);
+        float angle = ((rect.Left + rect.Right) - (row.Left + row.Right)) * .5f * metersPerPixel / HudRadius;
+        return (new(default, (rect.Right - rect.Left, rect.Bottom - rect.Top),
+            new(0, HudVerticalOffset + ((row.Top + row.Bottom) - (rect.Top + rect.Bottom)) * .5f * metersPerPixel, 0),
+            Width: (rect.Right - rect.Left) * metersPerPixel, CurveRadius: HudRadius, SurfaceOffset: depth), -angle);
+    }
+
+    private int GameplayHudMesh(HudSurface surface, VrMenuPanelGeometry geometry, PixelRect rect,
+        (int Width, int Height) extent, float thickness)
+    {
+        var key = (rect, extent, geometry.Width, geometry.CurveRadius, geometry.SurfaceOffset, thickness);
+        if (surface.Mesh != 0 && surface.Key == key) return surface.Mesh;
+        var regions = geometry.SurfaceOffset == 0 ? Array.Empty<VrPanelRelief.Region>() :
+            new[] { new VrPanelRelief.Region(new(0, 0, 1, 1), geometry.SurfaceOffset > 0) };
+        var relief = new VrPanelRelief(regions, MathF.Max(0, geometry.SurfaceOffset), MathF.Max(0, -geometry.SurfaceOffset));
+        var data = relief.Mesh(geometry with { Offset = default }, VrControlDepth.Flat, shelf: false, thickness: thickness);
+        var uv = data.Uv!;
+        for (int i = 0; i < uv.Length; i += 2)
+        {
+            uv[i] = (rect.Left + uv[i] * (rect.Right - rect.Left)) / extent.Width;
+            uv[i + 1] = 1 - (rect.Bottom - uv[i + 1] * (rect.Bottom - rect.Top)) / extent.Height;
+        }
+        int next = Device.CreateMesh(data, staticDraw: true);
+        ReleaseHudSurface(surface);
+        surface.Mesh = next;
+        surface.Key = key;
+        return next;
+    }
+
+    private void ReleaseHudSurface(HudSurface surface)
+    {
+        if (surface.Mesh != 0) Device.DeleteMesh(surface.Mesh);
+        surface.Mesh = 0;
+    }
+
+    internal (VrMenuPanelGeometry Panel, (Vector3 Position, Quaternion Heading) Anchor) GameplayHudFaceForHarness(Quaternion heading)
+    {
+        var crop = gameplayHudCrop;
+        var (panel, _) = GameplayHudGeometry(crop, new(crop.Left, crop.Top, crop.Right, crop.Bottom), -HudRecess);
+        return (panel, ((Xr.MenuEye(0).Position + Xr.MenuEye(1).Position) * .5f, heading));
+    }
+
+    private sealed class HudSurface
+    {
+        public int Mesh;
+        public (PixelRect, (int, int), float, float, float, float) Key;
     }
 }

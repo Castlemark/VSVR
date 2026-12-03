@@ -93,7 +93,8 @@ internal static class RendererChoices
         "VrRaisedArtworkOpacityPercent" => new(0, 100, 100, 1, 1),
         "VrMapHeightCm" => new(10, 40, 10, 1, 10),
         "VrHudWidthCm" => new(40, 90, 74, 1, 1),
-        "VrHudDistanceCm" => new(65, 150, 85, 1, 1),
+        "VrHudDistanceCm" => new(10, 80, 80, 1, 1),
+        "VrHudDropDegrees" => new(0, 40, 20, 1, 1),
         _ => throw new ArgumentException("Unknown renderer range: " + key),
     };
 }
