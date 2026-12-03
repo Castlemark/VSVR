@@ -91,14 +91,14 @@ internal sealed partial class GameRenderSession
         // colors and locations from the final eye, not the HUD capture.
         // Parity reads native row order: the lower HUD has smaller row indices.
         for (int y = after.Height / 5; y < after.Height / 2; y++)
-        for (int x = after.Width / 4; x < after.Width * 3 / 4; x++)
+        for (int x = 0; x < after.Width; x++)
         {
             int p = (y * after.Width + x) * 4;
             if (!PixelChanged(before.Bytes!, after.Bytes!, p)) continue;
             bottom = Math.Min(y, bottom);
         }
         for (int y = bottom; y < Math.Min(bottom + after.Height / 70, after.Height); y++)
-        for (int x = after.Width / 4; x < after.Width * 3 / 4; x++)
+        for (int x = 0; x < after.Width; x++)
         {
             int p = (y * after.Width + x) * 4;
             if (!PixelChanged(before.Bytes!, after.Bytes!, p)) continue;
@@ -109,7 +109,7 @@ internal sealed partial class GameRenderSession
         int center = (left + right) / 2;
         for (int y = bottom + (right - left) / 16;
             y < Math.Min(after.Height / 2, bottom + (right - left) / 5); y++)
-        for (int x = left - 40; x <= right + 40; x++)
+        for (int x = Math.Max(0, left - 64); x <= Math.Min(after.Width - 1, right + 64); x++)
         {
             int p = (y * after.Width + x) * 4;
             if (!PixelChanged(before.Bytes!, after.Bytes!, p)) continue;
