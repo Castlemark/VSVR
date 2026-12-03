@@ -53,6 +53,8 @@ internal sealed partial class GameRenderSession
         GuiScreen screen = ActiveScreen(manager);
         var xr = Device.OpenXr!;
         MenuPanels.DepthSettings = services.RendererSettings.Settings;
+        if (GameplayHotbarHarness)
+            MenuPanels.DepthSettings = GameplayHotbarScenarioSettings(MenuPanels.DepthSettings);
         if (MapReliefHarness && MenuPanels.DepthSettings.VrHighResolutionMapMesh != HighResolutionMapMeshHarness)
             MenuPanels.DepthSettings = MenuPanels.DepthSettings with { VrHighResolutionMapMesh = HighResolutionMapMeshHarness };
         if (screen is GuiScreenRunningGame running)

@@ -88,12 +88,12 @@ internal sealed partial class VrMenuPanels
             var rect = new PixelRect(Math.Max(row.Left, bounds.Left), Math.Max(0, bounds.Top),
                 Math.Min(row.Right, bounds.Right), Math.Min(row.Top, bounds.Bottom));
             if (!rect.HasArea) return;
-            if (surface.Mesh == 0 || surface.Key != (rect, row))
+            if (surface.Mesh == 0 || surface.Key != (rect, row, gameplayHudMeshWidth))
             {
                 if (surface.Mesh != 0) Device.DeleteMesh(surface.Mesh);
                 surface.Mesh = 0;
-                surface.Key = (rect, row);
-                float scale = HotbarWidth / (row.Right - row.Left);
+                surface.Key = (rect, row, gameplayHudMeshWidth);
+                float scale = gameplayHudMeshWidth / (row.Right - row.Left);
                 float x0 = (rect.Left - (row.Left + row.Right) * .5f) * scale;
                 float x1 = (rect.Right - (row.Left + row.Right) * .5f) * scale;
                 float y0 = ((row.Top + row.Bottom) * .5f - rect.Bottom) * scale;
@@ -134,6 +134,6 @@ internal sealed partial class VrMenuPanels
     private sealed class SurvivalSurface
     {
         public int Mesh;
-        public (PixelRect, (int Width, int Height, int Left, int Top, int Right, int Bottom)) Key;
+        public (PixelRect, (int Width, int Height, int Left, int Top, int Right, int Bottom), float WidthMeters) Key;
     }
 }

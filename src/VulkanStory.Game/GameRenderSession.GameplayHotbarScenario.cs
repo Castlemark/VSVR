@@ -13,7 +13,7 @@ internal sealed partial class GameRenderSession
         Environment.GetEnvironmentVariable("VULKANSTORY_GAMEPLAY_HOTBAR_HARNESS") == "1";
     private readonly HotbarEyePixels?[] hotbarEyes = new HotbarEyePixels?[2];
     private readonly List<object> hotbarChecks = [];
-    private enum HotbarStep { Empty, Icon, Count, Selection, HeadTurn, CharacterTurn, BeforeWall, NearWall }
+    private enum HotbarStep { Empty, Icon, Count, Selection, HeadTurn, CharacterTurn, BeforeWall, NearWall, Smaller, Farther }
     private HotbarStep hotbarStep;
     private int hotbarFrames;
     private ClientMain? hotbarWorld;
@@ -24,6 +24,16 @@ internal sealed partial class GameRenderSession
     private readonly List<BlockPos> hotbarWall = [];
     private HotbarEyePixels?[] previousHotbarEyes = [];
     private HotbarEyePixels?[] turnedHeadEyes = [];
+
+    private RendererSettings GameplayHotbarScenarioSettings(RendererSettings settings)
+    {
+        var defaults = new RendererSettings();
+        return settings with
+        {
+            VrHudWidthCm = hotbarStep >= HotbarStep.Smaller ? 55 : defaults.VrHudWidthCm,
+            VrHudDistanceCm = hotbarStep >= HotbarStep.Farther ? 120 : defaults.VrHudDistanceCm
+        };
+    }
 
     private void PrepareGameplayHotbarScenario(ClientMain world)
     {
@@ -167,7 +177,25 @@ internal sealed partial class GameRenderSession
                         $"Wall did not change the backdrop in eye {eye} ({changedBackdrop}/21 samples).");
                     details.Add(changedBackdrop);
                     break;
+                case HotbarStep.Smaller:
+                case HotbarStep.Farther:
+                    int width = bounds.Right - bounds.Left;
+                    int previousWidth = previous!.Bounds.Right - previous.Bounds.Left;
+                    Require(width < previousWidth * .85f,
+                        $"Changing HUD {hotbarStep} did not shrink its projection in eye {eye}: {previousWidth} → {width}.");
+                    details.Add(width);
+                    break;
             }
+        }
+        if (hotbarStep is HotbarStep.Smaller or HotbarStep.Farther)
+        {
+            int disparity = Math.Abs(left.Bounds.CenterX - right.Bounds.CenterX);
+            int previousDisparity = Math.Abs(previousHotbarEyes[0]!.Bounds.CenterX - previousHotbarEyes[1]!.Bounds.CenterX);
+            Require(hotbarStep == HotbarStep.Smaller
+                    ? Math.Abs(disparity - previousDisparity) <= 16
+                    : disparity < previousDisparity * .85f,
+                $"Unexpected stereo disparity after {hotbarStep}: {previousDisparity} → {disparity}.");
+            details.Add(disparity);
         }
         var evidence = new { step = hotbarStep.ToString(), left = left.Bounds, right = right.Bounds, changed = details };
         hotbarChecks.Add(evidence);
@@ -200,7 +228,7 @@ internal sealed partial class GameRenderSession
             case HotbarStep.BeforeWall:
                 PlaceHotbarWall(world);
                 break;
-            case HotbarStep.NearWall:
+            case HotbarStep.Farther:
                 return new { steps = hotbarChecks };
         }
         return null;

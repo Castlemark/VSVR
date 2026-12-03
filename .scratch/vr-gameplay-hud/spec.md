@@ -37,7 +37,7 @@ Add a display-only **Gameplay HUD** below the character's forward direction. It 
 ## Implementation Decisions
 
 - Keep the stock game as the source of truth for hotbar slots, selection, counts, meter values, and stock visibility rules. Reuse stock artwork where practical; the VR layout can differ.
-- Use a single compact, level layout centered on character facing. Start about 1 metre away and 20 degrees below forward. Use gameplay character facing, independent of headset rotation and animated torso sway. Treat those dimensions as starting points for headset tuning, not acceptance thresholds or user-facing settings.
+- Use a single compact, level layout centered on character facing, independent of headset rotation and animated torso sway. Headset feedback superseded the fixed-size/fixed-distance decision: expose width and distance on the VR tab, starting at 74 cm wide and 85 cm away, still 20 degrees below forward.
 - Render the Gameplay HUD in a separate viewport for each eye, with its own depth. Compose world, then HUD, then dialogs. World depth never occludes the HUD; the Dialog Workspace wins where it overlaps. Overlap does not reposition the HUD.
 - Give occupied slots stationary stereo item meshes, following the inventory Depth Shelf treatment where practical. Fall back per slot to the stock icon when a stereo mesh is unsupported. Keep counts and selected-slot markers legible in either case. Meters have shallow relief; omit item rotation, hover effects, and press animation.
 - Show at most one Gameplay HUD. Keep it visible beside Inventory and chests when stock rules allow. Hide it in Pause and nested settings, the front end, and loading. On return to gameplay, use current stock visibility rather than restoring a stale snapshot.
@@ -56,7 +56,7 @@ Add a display-only **Gameplay HUD** below the character's forward direction. It 
 
 - Crosshair, aim prompts, chat, minimap, and arbitrary modded overlays.
 - VR-pointer hotbar transfers, new hotbar bindings, or other new gameplay controls.
-- Layout settings, wrist attachment, item rotation, and hover animation.
+- Other layout settings, wrist attachment, item rotation, and hover animation.
 - General desktop HUD optimizations or changes to desktop layout and behavior.
 
 ## Further Notes

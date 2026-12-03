@@ -321,6 +321,9 @@ internal sealed class RendererSettingsPanel
                     "Vertical scale of the terrain, from 10 to 40 cm. Use the 3D map and elevation cache switch to turn relief off.");
                 Switch("High resolution map mesh (experimental)", "VrHighResolutionMapMesh",
                     "Use a 192 x 192 terrain mesh instead of 96 x 96. This does not change the height texture resolution.");
+                Section("Gameplay HUD");
+                Slider("HUD size (width)", "VrHudWidthCm", " cm", "Width of the hotbar and attached survival meters in VR.");
+                Slider("HUD distance", "VrHudDistanceCm", " cm", "How far the Gameplay HUD sits below character forward.");
                 SecondColumn();
                 Section("Panels and controls");
                 Slider("Panel thickness", "VrPanelThicknessCm", " cm",

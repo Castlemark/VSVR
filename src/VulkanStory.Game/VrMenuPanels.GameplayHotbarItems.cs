@@ -4,7 +4,6 @@ namespace VulkanStory.Game;
 
 internal sealed partial class VrMenuPanels
 {
-    private static readonly Vector3 HotbarFaceCenter = new(0, -MathF.Sin(HotbarAngle), -MathF.Cos(HotbarAngle));
     private (int Left, int Right) gameplayHotbarStereo;
 
     private void BeginGameplayHotbarItems((int Width, int Height, int Left, int Top, int Right, int Bottom) crop,

@@ -11,9 +11,12 @@ namespace VulkanStory.Game;
 
 internal sealed partial class VrMenuPanels
 {
-    private const float HotbarWidth = .66f;
     private const float HotbarAngle = 20 * MathF.PI / 180;
+    private float HotbarWidth => DepthSettings.VrHudWidthCm * .01f;
+    private Vector3 HotbarFaceCenter => new Vector3(0, -MathF.Sin(HotbarAngle), -MathF.Cos(HotbarAngle))
+        * (DepthSettings.VrHudDistanceCm * .01f);
     private int gameplayHudMesh;
+    private float gameplayHudMeshWidth;
     private (int Width, int Height, int Left, int Top, int Right, int Bottom) gameplayHudCrop;
     private int gameplayHudArt;
     private bool gameplayHotbarVisible;
@@ -61,7 +64,7 @@ internal sealed partial class VrMenuPanels
         var (_, _, left, top, right, bottom) = crop;
         LocateGameplayStabilityGear(hotbar.Composers["hotbar"]!, extent.Width, top);
         gameplayHotbarVisible = true;
-        if (gameplayHudMesh != 0 && gameplayHudCrop == crop) return;
+        if (gameplayHudMesh != 0 && gameplayHudCrop == crop && gameplayHudMeshWidth == HotbarWidth) return;
         if (gameplayHudMesh != 0) Device.DeleteMesh(gameplayHudMesh);
         gameplayHudMesh = 0;
         float halfWidth = HotbarWidth / 2;
@@ -78,6 +81,7 @@ internal sealed partial class VrMenuPanels
             Indices = [0, 1, 2, 1, 3, 2]
         }, staticDraw: true);
         gameplayHudCrop = crop;
+        gameplayHudMeshWidth = HotbarWidth;
     }
 
     private static (int Width, int Height, int Left, int Top, int Right, int Bottom)? GameplayHotbarCrop(

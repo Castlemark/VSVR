@@ -64,8 +64,11 @@ Keyboard, mouse and ordinary controllers remain the gameplay input devices.
 Supported VR menus also accept pointing and clicking with the tracked left controller. Both RGBA and
 BGRA sRGB runtimes are supported.
 
-The **VR** tab groups settings under **Headset**, **World map**, **Panels and
-controls**, and **Items and previews**. **Panel thickness** sets the depth of
+The **VR** tab groups settings under **Headset**, **World map**, **Gameplay
+HUD**, **Panels and controls**, and **Items and previews**. **HUD size (width)**
+and **HUD distance** adjust the hotbar and attached survival meters together,
+without changing the desktop HUD. The new placement is visible when you return
+to gameplay; Pause hides the Gameplay HUD. **Panel thickness** sets the depth of
 the shaded edges behind the panel artwork; it does not move the pointer
 surface. **3D map and elevation cache** turns relief and capture on or off
 together without deleting recorded heights. **Terrain relief** sets the vertical
@@ -141,6 +144,8 @@ feature without restarting. Save retains it and Cancel restores the previous hin
 | --- | --- | --- | --- |
 | `RenderScale` | 0.25–1 | 1 | Fraction of each output dimension |
 | `VrMapHeightCm` | 10–40 | 10 | Centimeters of terrain relief scale |
+| `VrHudWidthCm` | 40–90 | 74 | Centimeters of Gameplay HUD width |
+| `VrHudDistanceCm` | 65–150 | 85 | Centimeters from the headset midpoint to the hotbar center |
 | `TaaSharpness` | 0–1 | 0.2 | Sharpen strength |
 | `TaaMipBias` | -2–0 | -0.5 | Extra terrain mip bias |
 | `UpscalerLodBiasOffset` | 0–1 | 1 | Strength of provider LOD bias |
@@ -193,6 +198,8 @@ choice and range definitions live in
 | `VrMapRelief` | bool | `true` | Enables the 3D world map and elevation capture in OpenXR. |
 | `VrHighResolutionMapMesh` | bool | `false` | Uses the experimental 192×192 world-anchored mesh instead of 96×96. |
 | `VrMapHeightCm` | float | `10f` | Terrain relief scale in centimeters, clamped to 10 through 40. |
+| `VrHudWidthCm` | float | `74f` | Gameplay HUD width in centimeters, clamped to 40 through 90. |
+| `VrHudDistanceCm` | float | `85f` | Gameplay HUD distance in centimeters, clamped to 65 through 150. |
 | `RenderScale` | float | `1f` | Requested ordinary render fraction, normalized to 0.25 through 1; an active SR plan supplies its own scale. |
 | `Taa` | bool | `false` | Requests native TAA when SR does not replace it and session readiness permits it. |
 | `TaaSharpness` | float | `.2f` | Native TAA sharpening strength, normalized to zero through one. |
