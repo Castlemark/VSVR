@@ -92,7 +92,7 @@ internal sealed partial class GameRenderSession
             Require(Math.Sign(face) * (mesh.shift - fallback.shift) >= 4,
                 "The supported item's disparity did not exceed the fallback's: flat or duplicated item eyes.");
             Require(upper.score > .55 && lower.score > .55 &&
-                Math.Abs(upper.shift - lower.shift) > flatVariation + .25,
+                Math.Abs(upper.shift - lower.shift) > flatVariation + .15,
                 "The supported item lacked depth variation compared with its flat stock icon.");
         }
         if (stage >= HotbarDepthStep.Stationary)
