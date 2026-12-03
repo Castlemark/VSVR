@@ -4,7 +4,9 @@
 
 **Blocked by:** 01: Show the stock hotbar in a torso-anchored stereo HUD.
 
-**Status:** ready-for-agent
+**Status:** claimed
+
+**Worktree:** `C:\Users\Marc\Git\VulkanStoryVR-hotbar-02`
 
 - [ ] Meters follow stock values and visibility; changing a stock value updates the corresponding meter.
 - [ ] Meters sit in shallow stereo relief relative to the HUD surface without obscuring their readings or the hotbar.

@@ -4,7 +4,9 @@
 
 **Blocked by:** 01: Show the stock hotbar in a torso-anchored stereo HUD.
 
-**Status:** ready-for-agent
+**Status:** claimed
+
+**Worktree:** `C:\Users\Marc\Git\VulkanStoryVR-hotbar-04`
 
 - [ ] Exactly one HUD remains visible beside Inventory and chests when stock visibility allows it.
 - [ ] Each eye draws the world, then the HUD, then dialogs. An overlapping dialog takes visual priority without moving the HUD; the Menu Pointer never targets HUD slots.

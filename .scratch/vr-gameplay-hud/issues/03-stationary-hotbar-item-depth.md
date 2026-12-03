@@ -4,7 +4,9 @@
 
 **Blocked by:** 01: Show the stock hotbar in a torso-anchored stereo HUD.
 
-**Status:** ready-for-agent
+**Status:** claimed
+
+**Worktree:** `C:\Users\Marc\Git\VulkanStoryVR-hotbar-03`
 
 - [ ] Supported items show stereo depth relative to the slot face and remain stationary within the slot, with no rotation, hover or press animation.
 - [ ] An unsupported item falls back to its stock icon in that slot without disabling 3D items in other slots.
