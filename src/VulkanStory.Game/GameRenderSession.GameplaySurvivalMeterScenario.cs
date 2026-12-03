@@ -60,25 +60,26 @@ internal sealed partial class GameRenderSession
     private void RecordSurvivalMeterEye(int eye, TextureCaptureData before)
     {
         var after = ReadSurvivalMeterEye();
-        int left = after.Width, right = -1, bottom = -1;
+        int left = after.Width, right = -1, bottom = after.Height;
         var red = new int[after.Width];
         var olive = new int[after.Width];
         var blue = new int[after.Width];
         // The extra read only masks the world. The assertions use projected
         // colors and locations from the final eye, not the HUD capture.
-        for (int y = after.Height / 2; y < after.Height; y++)
+        // Parity reads native row order: the lower HUD has smaller row indices.
+        for (int y = after.Height / 5; y < after.Height / 2; y++)
         for (int x = after.Width / 4; x < after.Width * 3 / 4; x++)
         {
             int p = (y * after.Width + x) * 4;
             if (!PixelChanged(before.Bytes!, after.Bytes!, p)) continue;
             left = Math.Min(x, left);
             right = Math.Max(x, right);
-            bottom = y;
+            bottom = Math.Min(y, bottom);
         }
         Require(right - left > 400, $"Eye {eye}: no stock hotbar surface in the final eye.");
         int center = (left + right) / 2;
-        for (int y = Math.Max(after.Height / 2, bottom - (right - left) / 5);
-            y < bottom - (right - left) / 17; y++)
+        for (int y = bottom + (right - left) / 16;
+            y < Math.Min(after.Height / 2, bottom + (right - left) / 5); y++)
         for (int x = left; x <= right; x++)
         {
             int p = (y * after.Width + x) * 4;
