@@ -145,7 +145,8 @@ internal sealed partial class GameRenderSession
     {
         var leftShape = ItemShape(left, empty[0]!, slot, y0, y1);
         var rightShape = ItemShape(right, empty[1]!, slot, y0, y1);
-        Require(leftShape.Count > 48 && rightShape.Count > 48, $"No stock item silhouette in slot {slot}.");
+        Require(leftShape.Count > 48 && rightShape.Count > 48,
+            $"No stock item silhouette in slot {slot}, scan {y0:F2}–{y1:F2}: {leftShape.Count}/{rightShape.Count} pixels.");
         var best = (shift: 0, score: -1d);
         for (int shift = (face & ~1) - 30; shift <= face + 30; shift += 2)
         {
@@ -185,8 +186,12 @@ internal sealed partial class GameRenderSession
         float start = .129f + slot * .067f;
         int left = (bounds.Left + (int)((bounds.Right - bounds.Left) * (start + x0 * .065f))) & ~1;
         int right = bounds.Left + (int)((bounds.Right - bounds.Left) * (start + x1 * .065f));
-        int top = (bounds.Top + (int)((bounds.Bottom - bounds.Top) * y0)) & ~1;
-        int bottom = bounds.Top + (int)((bounds.Bottom - bounds.Top) * y1);
+        // Survival meters sit above the row and can extend the overall HUD bounds.
+        // The row is flush with the HUD's lower edge; scale its height from width.
+        int rowHeight = (int)((bounds.Right - bounds.Left) * .075f);
+        int rowTop = bounds.Bottom - rowHeight;
+        int top = (rowTop + (int)(rowHeight * y0)) & ~1;
+        int bottom = rowTop + (int)(rowHeight * y1);
         for (int y = top; y <= bottom; y += 2)
         for (int x = left; x <= right; x += 2)
             sample(y * 3504 + x);
