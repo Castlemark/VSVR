@@ -14,6 +14,7 @@ Pass -CreativeShelfOnly to check the stock clipped Creative Inventory shelf.
 Pass -CharacterPreviewOnly to check the stock Character preview in stereo.
 Pass -CharacterEquipmentOnly to check per-slot rendered depth on stock Character armor.
 Pass -GameplayHotbarOnly to check the stock Gameplay HUD in the composed stereo eyes.
+Pass -GameplayHudPriorityOnly to check Gameplay HUD visibility, dialog priority and pointer input.
 #>
 [CmdletBinding()]
 param(
@@ -29,10 +30,15 @@ param(
     [switch]$CreativeShelfOnly,
     [switch]$CharacterPreviewOnly,
     [switch]$CharacterEquipmentOnly,
-    [switch]$GameplayHotbarOnly
+    [switch]$GameplayHotbarOnly,
+    [switch]$GameplayHudPriorityOnly
 )
 $ErrorActionPreference = 'Stop'
 . "$PSScriptRoot\stereo-harness-common.ps1"
+if ($GameplayHudPriorityOnly -and ($GameplayHotbarOnly -or $PauseSlider -or $ControlDepthOnly -or
+    $InventoryShelf -or $MapReliefOnly -or $CreativeShelfOnly -or $CharacterPreviewOnly -or $CharacterEquipmentOnly)) {
+    throw 'Run -GameplayHudPriorityOnly separately from the other focused routes.'
+}
 if ($GameplayHotbarOnly -and ($PauseSlider -or $ControlDepthOnly -or $InventoryShelf -or
     $MapReliefOnly -or $CreativeShelfOnly -or $CharacterPreviewOnly -or $CharacterEquipmentOnly)) {
     throw 'Run -GameplayHotbarOnly separately from the other focused routes.'
@@ -76,8 +82,9 @@ foreach ($assembly in @($hook, $integration)) {
         -not [Text.Encoding]::Unicode.GetString($bytes, 1, $bytes.Length - 1).Contains($mode)) {
         throw "Stage a candidate with Dialog Workspace harness support: $assembly"
     }
-    if (($InventoryShelf -or $CharacterEquipmentOnly -or $GameplayHotbarOnly) -and $assembly -eq $integration) {
-        $marker = if ($GameplayHotbarOnly) { 'VULKANSTORY_GAMEPLAY_HOTBAR_HARNESS' }
+    if (($InventoryShelf -or $CharacterEquipmentOnly -or $GameplayHotbarOnly -or $GameplayHudPriorityOnly) -and $assembly -eq $integration) {
+        $marker = if ($GameplayHudPriorityOnly) { 'VULKANSTORY_GAMEPLAY_HUD_PRIORITY_HARNESS' }
+            elseif ($GameplayHotbarOnly) { 'VULKANSTORY_GAMEPLAY_HOTBAR_HARNESS' }
             elseif ($CharacterEquipmentOnly) { 'VULKANSTORY_CHARACTER_EQUIPMENT_HARNESS' }
             else { 'VULKANSTORY_INVENTORY_SHELF_HARNESS' }
         if (-not [Text.Encoding]::Unicode.GetString($bytes).Contains($marker) -and
@@ -143,6 +150,7 @@ try {
     if ($CharacterPreviewOnly) { $info.EnvironmentVariables['VULKANSTORY_CHARACTER_PREVIEW_HARNESS'] = '1' }
     if ($CharacterEquipmentOnly) { $info.EnvironmentVariables['VULKANSTORY_CHARACTER_EQUIPMENT_HARNESS'] = '1' }
     if ($GameplayHotbarOnly) { $info.EnvironmentVariables['VULKANSTORY_GAMEPLAY_HOTBAR_HARNESS'] = '1' }
+    if ($GameplayHudPriorityOnly) { $info.EnvironmentVariables['VULKANSTORY_GAMEPLAY_HUD_PRIORITY_HARNESS'] = '1' }
     if ($ControlDepthOnly) { $info.EnvironmentVariables['VULKANSTORY_DIALOG_CONTROL_DEPTH_ONLY'] = '1' }
     if ($InventoryShelf) { $info.EnvironmentVariables['VULKANSTORY_INVENTORY_SHELF_HARNESS'] = '1' }
     $info.EnvironmentVariables['VULKANSTORY_HEADLESS'] = '1'
@@ -171,6 +179,15 @@ try {
     if ($child.ExitCode -ne 0) { throw "Owned game exited $($child.ExitCode); see $output." }
     $receipt = Join-Path $output 'dialog-workspace-result.json'
     $result = Read-StereoHarnessResult $receipt 'Dialog Workspace'
+    if ($GameplayHudPriorityOnly) {
+        foreach ($stage in @('Gameplay', 'Loading', 'Pause', 'Settings', 'ResumeHidden', 'Resume', 'Inventory',
+                'Chest', 'Overlap', 'Gesture', 'Pointer', 'MainMenu')) {
+            $check = @($result.checks | Where-Object {
+                $_.scenario -eq "GameplayHudPriority/$stage" -and $_.status -eq 'pass'
+            })
+            if ($check.Count -ne 1) { throw "Gameplay HUD priority evidence missing for $stage; see $receipt." }
+        }
+    }
     if ($InventoryShelf) {
         foreach ($stage in @('Take', 'MoveToInventory', 'Retake', 'Return')) {
             $check = @($result.checks | Where-Object { $_.scenario -eq $stage -and $_.status -eq 'pass' })

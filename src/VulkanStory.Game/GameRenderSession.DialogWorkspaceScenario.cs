@@ -145,6 +145,11 @@ internal sealed partial class GameRenderSession
         {
             scenarioGui ??= new();
             workspaceStageStarted = true;
+            if (GameplayHudPriorityHarness)
+            {
+                PrepareHudPriorityScenario(world);
+                return;
+            }
             if (GameplayHotbarHarness)
             {
                 workspaceStage = WorkspaceScenario.GameplayHotbar;
@@ -435,6 +440,11 @@ internal sealed partial class GameRenderSession
         if (headlessDone || !workspaceStageStarted) return;
         try
         {
+            if (GameplayHudPriorityHarness)
+            {
+                ObserveHudPriorityScenario();
+                return;
+            }
             if (workspaceStage == WorkspaceScenario.SaveAndLeave)
             {
                 if (!frontEndSubmittedThisFrame || platform.IsServerRunning ||
@@ -1140,6 +1150,9 @@ internal sealed partial class GameRenderSession
     private void FinishDialogWorkspaceScenario(Exception? error, bool requestExit = true)
     {
         headlessDone = true;
+        if (GameplayHudPriorityHarness)
+            try { RestoreHudPriorityScenario(); }
+            catch (Exception cleanup) { error = error == null ? cleanup : new AggregateException(error, cleanup); }
         if (GameplayHotbarHarness)
             try { RestoreGameplayHotbarScenario(); }
             catch (Exception cleanup) { error = error == null ? cleanup : new AggregateException(error, cleanup); }

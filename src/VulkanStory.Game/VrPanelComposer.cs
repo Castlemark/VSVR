@@ -16,6 +16,7 @@ internal sealed class VrPanelComposer(Action<string> logError, VrPanelComposer.D
             if (background != null) device.DrawMenuProjection(eye, [], background);
             if (!visuals.Panels.IsEmpty)
             {
+                // Dialog Workspace depth starts fresh above the completed world and Gameplay HUD.
                 device.ClearNativeDepth(PassDeclaration.DefaultFramebuffer, 1f);
                 device.DrawMenuProjection(eye, visuals.Panels, null, visuals.Anchor, drawShadows: true,
                     timeMapDraw: DialogWorkspaceMapTrace.Active);

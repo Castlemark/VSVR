@@ -49,7 +49,10 @@ internal sealed partial class VrMenuPanels
             graphics.Stated.ScissorEnabled = scissorEnabled;
         }
 
-        if (client.player?.WorldData.CurrentGameMode == EnumGameMode.Spectator ||
+        // Keep the stock capture for the desktop mirror. This gate only
+        // affects the stereo projection; the frame starts with no retained HUD.
+        if (PauseHidesGameplayHud(client) ||
+            client.player?.WorldData.CurrentGameMode == EnumGameMode.Spectator ||
             hotbar.Composers["hotbar"] is not { } artwork ||
             artwork.GetElement("hotbargrid") is not GuiElementItemSlotGridBase { SlotBounds.Length: > 0 } grid)
             return;

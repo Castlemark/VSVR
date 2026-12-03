@@ -102,6 +102,13 @@ turn at fixed headset yaw, and a nearby stock wall. The scenario restores
 its stock selection and client-side fixtures. It does not change settings or
 measure headset comfort.
 
+Run `-GameplayHudPriorityOnly` separately to check the Gameplay HUD beside
+stock Inventory and a chest, and its absence during Pause, nested Settings,
+loading and the main menu. The receipt samples both composed eyes and verifies
+that a simulated Menu Pointer gesture over an overlapping HUD reaches a stock
+button in the foreground test dialog. The run uses the same disposable-save
+and settings guards as the other Dialog Workspace checks.
+
 ## Legacy isolated capture reference
 
 The remaining sections describe the historical isolated launcher, not options

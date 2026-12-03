@@ -186,7 +186,7 @@ internal sealed partial class VrMenuPanels
         finally { Device.SelectOpenXrMenuFramebuffer(null); }
     }
 
-    internal bool DrawFrontEnd(int texture, bool retained = false, bool interactive = false)
+    internal bool DrawFrontEnd(int texture, bool retained = false, bool interactive = false, Action<int>? observeEye = null)
     {
         if (!Xr.ShouldRender) return false;
         string panel = retained ? "retained loading" : frontEndName;
@@ -210,6 +210,7 @@ internal sealed partial class VrMenuPanels
                         return false;
                     }
                     if (!retained) RecordControlDepthEye(eye, visuals);
+                    observeEye?.Invoke(eye);
                 }
                 finally
                 {

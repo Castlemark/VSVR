@@ -108,7 +108,8 @@ internal sealed partial class GameRenderSession
         finally { Device.SelectOpenXrMenuFramebuffer(null); }
         // The interactive screen is no longer current. Keep its last panel
         // image, but retire its pointer and button state immediately.
-        frontEndSubmittedThisFrame = MenuPanels.DrawFrontEnd(panelTexture, retained: true);
+        frontEndSubmittedThisFrame = MenuPanels.DrawFrontEnd(panelTexture, retained: true,
+            observeEye: GameplayHudPriorityHarness ? CaptureHudPriorityLoadingEye : null);
     }
 
     private void RenderOpenXrFrontEnd(ScreenManager manager, GuiScreen screen, float delta,
@@ -157,7 +158,8 @@ internal sealed partial class GameRenderSession
         try
         {
             frontEndSubmittedThisFrame = MenuPanels.DrawFrontEnd(openXrMirrorTexture,
-                interactive: !changed && GameInputBridge.AllowsMenuPointer(screen));
+                interactive: !changed && GameInputBridge.AllowsMenuPointer(screen),
+                observeEye: GameplayHudPriorityHarness && screen is GuiScreenLoadingGame ? CaptureHudPriorityLoadingEye : null);
         }
         finally { MenuPanels.FlattenFrontEndControls(); }
 
@@ -272,7 +274,9 @@ internal sealed partial class GameRenderSession
                     // apply game mouse yaw on top of each tracked eye pose. Applying game
                     // yaw again here would keep the hotbar fixed to the world on a turn.
                     OccludeGameplayHotbarForHarness();
+                    var priorityWorld = SampleHudPriorityWorld ? ReadGameplayHotbarEye(eye) : null;
                     if (!MenuPanels.TryDrawGameplayHudEye(eye, Quaternion.Inverse(referenceRotation))) return false;
+                    var priorityHud = priorityWorld != null ? ReadGameplayHotbarEye(eye) : null;
                     if (dialogPanel == null) Device.CopyOpenXrEye(eye);
                     else
                     {
@@ -288,6 +292,7 @@ internal sealed partial class GameRenderSession
                         if (beforeDialog != null) CaptureCharacterEyeAfterPanel(eye, beforeDialog);
                     }
                     if (beforeHotbar != null) RecordGameplayHotbarEye(eye, beforeHotbar);
+                    if (priorityWorld != null && priorityHud != null) RecordHudPriorityEye(eye, priorityWorld, priorityHud);
                 }
             }
         }
