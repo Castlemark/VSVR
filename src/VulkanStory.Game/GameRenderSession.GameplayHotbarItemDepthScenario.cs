@@ -72,10 +72,10 @@ internal sealed partial class GameRenderSession
         {
             var mesh = MeasureHotbarItemShift(left, right, hotbarDepthEmpty, 0, (int)face);
             var fallback = MeasureHotbarItemShift(left, right, hotbarDepthEmpty, 1, (int)face);
-            var upper = MeasureHotbarItemShift(left, right, hotbarDepthEmpty, 0, (int)mesh.shift, .13f, .49f);
-            var lower = MeasureHotbarItemShift(left, right, hotbarDepthEmpty, 0, (int)mesh.shift, .49f, .89f);
-            var flatUpper = MeasureHotbarItemShift(left, right, hotbarDepthEmpty, 1, (int)fallback.shift, .13f, .49f);
-            var flatLower = MeasureHotbarItemShift(left, right, hotbarDepthEmpty, 1, (int)fallback.shift, .49f, .89f);
+            var upper = MeasureHotbarItemShift(left, right, hotbarDepthEmpty, 0, (int)mesh.shift, .13f, .43f);
+            var lower = MeasureHotbarItemShift(left, right, hotbarDepthEmpty, 0, (int)mesh.shift, .56f, .89f);
+            var flatUpper = MeasureHotbarItemShift(left, right, hotbarDepthEmpty, 1, (int)fallback.shift, .13f, .43f);
+            var flatLower = MeasureHotbarItemShift(left, right, hotbarDepthEmpty, 1, (int)fallback.shift, .56f, .89f);
             workspaceChecks.Add(new
             {
                 scenario = "GameplayHotbarItemDepth/Disparity", status = "measured",
@@ -158,15 +158,15 @@ internal sealed partial class GameRenderSession
         Require(leftShape.Count > 48 && rightShape.Count > 48,
             $"No stock item silhouette in slot {slot}, scan {y0:F2}–{y1:F2}: {leftShape.Count}/{rightShape.Count} pixels.");
         var best = (shift: 0, score: -1d);
-        for (int shift = (face & ~1) - 30; shift <= face + 30; shift += 2)
+        for (int shift = face - 30; shift <= face + 30; shift++)
         {
             double score = Score(shift);
             if (score > best.score) best = (shift, score);
         }
-        // Fit the peak between the two-pixel readback samples.
-        double before = Score(best.shift - 2), after = Score(best.shift + 2);
+        // Fit the peak between pixel samples.
+        double before = Score(best.shift - 1), after = Score(best.shift + 1);
         double curvature = 2 * best.score - before - after;
-        return (best.shift + (curvature > 0 ? Math.Clamp((after - before) / curvature, -1, 1) : 0), best.score);
+        return (best.shift + (curvature > 0 ? (after - before) / (2 * curvature) : 0), best.score);
 
         double Score(int shift) => 2d * leftShape.Count(p => rightShape.Contains(p - shift))
             / (leftShape.Count + rightShape.Count);
@@ -206,7 +206,7 @@ internal sealed partial class GameRenderSession
         int top = (bounds.Top + (int)(rowHeight * (1 - y1))) & ~1;
         int bottom = bounds.Top + (int)(rowHeight * (1 - y0));
         for (int y = top; y <= bottom; y += 2)
-        for (int x = left; x <= right; x += 2)
+        for (int x = left; x <= right; x++)
             sample(y * 3504 + x);
     }
 }

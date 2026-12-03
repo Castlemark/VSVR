@@ -104,8 +104,9 @@ internal sealed partial class GameRenderSession
         var artwork = new Dictionary<int, uint>();
         var source = before.Bytes!;
         var final = after.Bytes!;
+        int xStep = GameplayHotbarItemDepthHarness ? 1 : 2;
         for (int y = 0; y < after.Height; y += 2)
-        for (int x = 0; x < after.Width; x += 2)
+        for (int x = 0; x < after.Width; x += xStep)
         {
             int p = (y * after.Width + x) * 4;
             if (!PixelChanged(source, final, p)) continue;
