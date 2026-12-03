@@ -117,7 +117,9 @@ internal sealed partial class GameRenderSession
             int r = data[p], g = data[p + 1], b = data[p + 2];
             bool onLeft = x < center - (right - left) / 10;
             bool onRight = x > center + (right - left) / 10;
-            if (onLeft && r > 65 && r > g * 1.65 && r > b * 1.65) red[x]++;
+            // The previous-health tint is translucent; measure the brighter
+            // solid current fill, not the damage history underneath it.
+            if (onLeft && r > 110 && r > g * 1.65 && r > b * 1.65) red[x]++;
             if (onRight && g > 65 && g > r && g > b * 1.6) olive[x]++;
             if (onLeft && b > 95 && b > r * 1.2 && b > g * 1.2) blue[x]++;
         }
