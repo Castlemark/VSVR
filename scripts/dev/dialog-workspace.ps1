@@ -14,6 +14,7 @@ Pass -CreativeShelfOnly to check the stock clipped Creative Inventory shelf.
 Pass -CharacterPreviewOnly to check the stock Character preview in stereo.
 Pass -CharacterEquipmentOnly to check per-slot rendered depth on stock Character armor.
 Pass -GameplayHotbarOnly to check the stock Gameplay HUD in the composed stereo eyes.
+Pass -GameplaySurvivalMetersOnly to check stock survival values, visibility, and stereo relief.
 #>
 [CmdletBinding()]
 param(
@@ -29,10 +30,15 @@ param(
     [switch]$CreativeShelfOnly,
     [switch]$CharacterPreviewOnly,
     [switch]$CharacterEquipmentOnly,
-    [switch]$GameplayHotbarOnly
+    [switch]$GameplayHotbarOnly,
+    [switch]$GameplaySurvivalMetersOnly
 )
 $ErrorActionPreference = 'Stop'
 . "$PSScriptRoot\stereo-harness-common.ps1"
+if ($GameplaySurvivalMetersOnly -and ($GameplayHotbarOnly -or $PauseSlider -or $ControlDepthOnly -or
+    $InventoryShelf -or $MapReliefOnly -or $CreativeShelfOnly -or $CharacterPreviewOnly -or $CharacterEquipmentOnly)) {
+    throw 'Run -GameplaySurvivalMetersOnly separately from the other focused routes.'
+}
 if ($GameplayHotbarOnly -and ($PauseSlider -or $ControlDepthOnly -or $InventoryShelf -or
     $MapReliefOnly -or $CreativeShelfOnly -or $CharacterPreviewOnly -or $CharacterEquipmentOnly)) {
     throw 'Run -GameplayHotbarOnly separately from the other focused routes.'
@@ -75,6 +81,13 @@ foreach ($assembly in @($hook, $integration)) {
     if (-not [Text.Encoding]::Unicode.GetString($bytes).Contains($mode) -and
         -not [Text.Encoding]::Unicode.GetString($bytes, 1, $bytes.Length - 1).Contains($mode)) {
         throw "Stage a candidate with Dialog Workspace harness support: $assembly"
+    }
+    if ($GameplaySurvivalMetersOnly -and $assembly -eq $integration) {
+        $marker = 'VULKANSTORY_GAMEPLAY_SURVIVAL_METER_HARNESS'
+        if (-not [Text.Encoding]::Unicode.GetString($bytes).Contains($marker) -and
+            -not [Text.Encoding]::Unicode.GetString($bytes, 1, $bytes.Length - 1).Contains($marker)) {
+            throw "Stage a candidate with $marker support: $integration"
+        }
     }
     if (($InventoryShelf -or $CharacterEquipmentOnly -or $GameplayHotbarOnly) -and $assembly -eq $integration) {
         $marker = if ($GameplayHotbarOnly) { 'VULKANSTORY_GAMEPLAY_HOTBAR_HARNESS' }
@@ -142,6 +155,7 @@ try {
     if ($CreativeShelfOnly) { $info.EnvironmentVariables['VULKANSTORY_CREATIVE_SHELF_HARNESS'] = '1' }
     if ($CharacterPreviewOnly) { $info.EnvironmentVariables['VULKANSTORY_CHARACTER_PREVIEW_HARNESS'] = '1' }
     if ($CharacterEquipmentOnly) { $info.EnvironmentVariables['VULKANSTORY_CHARACTER_EQUIPMENT_HARNESS'] = '1' }
+    if ($GameplaySurvivalMetersOnly) { $info.EnvironmentVariables['VULKANSTORY_GAMEPLAY_SURVIVAL_METER_HARNESS'] = '1' }
     if ($GameplayHotbarOnly) { $info.EnvironmentVariables['VULKANSTORY_GAMEPLAY_HOTBAR_HARNESS'] = '1' }
     if ($ControlDepthOnly) { $info.EnvironmentVariables['VULKANSTORY_DIALOG_CONTROL_DEPTH_ONLY'] = '1' }
     if ($InventoryShelf) { $info.EnvironmentVariables['VULKANSTORY_INVENTORY_SHELF_HARNESS'] = '1' }
@@ -171,6 +185,12 @@ try {
     if ($child.ExitCode -ne 0) { throw "Owned game exited $($child.ExitCode); see $output." }
     $receipt = Join-Path $output 'dialog-workspace-result.json'
     $result = Read-StereoHarnessResult $receipt 'Dialog Workspace'
+    if ($GameplaySurvivalMetersOnly) {
+        $check = @($result.checks | Where-Object { $_.scenario -eq 'GameplaySurvivalMeters' -and $_.status -eq 'pass' })
+        if ($check.Count -ne 1 -or $check[0].detail.low.Count -ne 2 -or $check[0].detail.high.Count -ne 2) {
+            throw "Survival meter evidence missing from the final stereo eyes; see $receipt."
+        }
+    }
     if ($InventoryShelf) {
         foreach ($stage in @('Take', 'MoveToInventory', 'Retake', 'Return')) {
             $check = @($result.checks | Where-Object { $_.scenario -eq $stage -and $_.status -eq 'pass' })

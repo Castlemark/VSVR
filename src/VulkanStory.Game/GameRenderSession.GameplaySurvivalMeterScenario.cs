@@ -1,0 +1,145 @@
+using Vintagestory.API.Datastructures;
+using Vintagestory.Client.NoObf;
+using VulkanStory.Contracts;
+
+namespace VulkanStory.Game;
+
+internal sealed partial class GameRenderSession
+{
+    private static readonly bool GameplaySurvivalMeterHarness = DialogWorkspaceHarness.Enabled &&
+        Environment.GetEnvironmentVariable("VULKANSTORY_GAMEPLAY_SURVIVAL_METER_HARNESS") == "1";
+    private readonly (ITreeAttribute Tree, string Key, float Original, float Max)[] survivalFixture = new
+        (ITreeAttribute, string, float, float)[3];
+    private readonly SurvivalEye?[] survivalEyes = new SurvivalEye?[2];
+    private SurvivalEye?[]? highSurvivalEyes;
+    private int survivalFrames;
+
+    private void PrepareGameplaySurvivalMeterScenario(ClientMain world)
+    {
+        var attributes = world.EntityPlayer.WatchedAttributes;
+        Bind(0, "health", "currenthealth", "maxhealth");
+        Bind(1, "hunger", "currentsaturation", "maxsaturation");
+        Bind(2, "oxygen", "currentoxygen", "maxoxygen");
+        SetSurvivalMeterFixture(low: false);
+
+        void Bind(int index, string tree, string current, string max)
+        {
+            var source = attributes.GetTreeAttribute(tree)
+                ?? throw new InvalidOperationException($"Stock {tree} fixture is unavailable.");
+            var maximum = source.GetFloat(max);
+            Require(maximum > 0, $"Stock {tree} fixture has no positive maximum.");
+            survivalFixture[index] = (source, current, source.GetFloat(current), maximum);
+        }
+    }
+
+    private void SetSurvivalMeterFixture(bool low)
+    {
+        for (int i = 0; i < survivalFixture.Length; i++)
+        {
+            var (tree, key, _, max) = survivalFixture[i];
+            // Client-only changes. Stock HudStatbar still detects changes on
+            // its normal tick; no packets or dirty notifications are sent.
+            tree.SetFloat(key, max * (low ? .4f : i == 2 ? 1f : .85f));
+        }
+    }
+
+    private void RestoreGameplaySurvivalMeterScenario()
+    {
+        foreach (var (tree, key, original, _) in survivalFixture)
+            tree?.SetFloat(key, original);
+    }
+
+    private TextureCaptureData? CaptureSurvivalMeterEyeBefore() =>
+        GameplaySurvivalMeterHarness && workspaceStageStarted && !headlessDone && survivalFrames >= 6
+            ? ReadSurvivalMeterEye() : null;
+
+    private TextureCaptureData ReadSurvivalMeterEye() =>
+        Device.ReadTextureForParity(Device.DefaultColorTextureId)
+        ?? throw new InvalidOperationException("Could not read the final survival meter eye.");
+
+    private void RecordSurvivalMeterEye(int eye, TextureCaptureData before)
+    {
+        var after = ReadSurvivalMeterEye();
+        int left = after.Width, right = -1, bottom = -1;
+        var red = new int[after.Width];
+        var olive = new int[after.Width];
+        var blue = new int[after.Width];
+        // The extra read only masks the world. The assertions use projected
+        // colors and locations from the final eye, not the HUD capture.
+        for (int y = after.Height / 2; y < after.Height; y++)
+        for (int x = after.Width / 4; x < after.Width * 3 / 4; x++)
+        {
+            int p = (y * after.Width + x) * 4;
+            if (!PixelChanged(before.Bytes!, after.Bytes!, p)) continue;
+            left = Math.Min(x, left);
+            right = Math.Max(x, right);
+            bottom = y;
+        }
+        Require(right - left > 400, $"Eye {eye}: no stock hotbar surface in the final eye.");
+        int center = (left + right) / 2;
+        for (int y = Math.Max(after.Height / 2, bottom - (right - left) / 5);
+            y < bottom - (right - left) / 17; y++)
+        for (int x = left; x <= right; x++)
+        {
+            int p = (y * after.Width + x) * 4;
+            if (!PixelChanged(before.Bytes!, after.Bytes!, p)) continue;
+            var data = after.Bytes!;
+            int r = data[p], g = data[p + 1], b = data[p + 2];
+            bool onLeft = x < center - (right - left) / 10;
+            bool onRight = x > center + (right - left) / 10;
+            if (onLeft && r > 65 && r > g * 1.65 && r > b * 1.65) red[x]++;
+            if (onRight && g > 65 && g > r && g > b * 1.6) olive[x]++;
+            if (onLeft && b > 95 && b > r * 1.2 && b > g * 1.2) blue[x]++;
+        }
+        survivalEyes[eye] = new(left, right, Measure(red), Measure(olive), Measure(blue));
+
+        static MeterSpan Measure(int[] samples)
+        {
+            var filled = Enumerable.Range(0, samples.Length).Where(x => samples[x] >= 3).ToArray();
+            return filled.Length == 0 ? new(-1, -1) : new(filled[0], filled[^1]);
+        }
+    }
+
+    private object? ObserveGameplaySurvivalMeterScenario()
+    {
+        survivalFrames++;
+        if (survivalEyes[0] is not { } left || survivalEyes[1] is not { } right) return null;
+        var eyes = survivalEyes.ToArray();
+        if (highSurvivalEyes == null)
+        {
+            foreach (var eye in eyes)
+                Require(eye!.Health.Width > 100 && eye.Satiety.Width > 100 && eye.Oxygen.Width < 20,
+                    $"Expected health and satiety filled, oxygen hidden while full: {eye}.");
+            highSurvivalEyes = eyes;
+            Array.Clear(survivalEyes);
+            survivalFrames = 0;
+            SetSurvivalMeterFixture(low: true);
+            return null;
+        }
+        for (int i = 0; i < eyes.Length; i++)
+        {
+            var high = highSurvivalEyes[i]!;
+            var low = eyes[i]!;
+            Require(low.Health.Width > 50 && low.Health.Width < high.Health.Width * .7 &&
+                low.Satiety.Width > 50 && low.Satiety.Width < high.Satiety.Width * .7 &&
+                low.Oxygen.Width > 50,
+                $"Eye {i}: expected both fills to shrink and oxygen to show: high {high}, low {low}.");
+        }
+        int rowDisparity = left.RowLeft - right.RowLeft;
+        int healthDisparity = left.Health.Left - right.Health.Left;
+        int satietyDisparity = left.Satiety.Right - right.Satiety.Right;
+        int oxygenDisparity = left.Oxygen.Left - right.Oxygen.Left;
+        Require(rowDisparity > 40 && new[] { healthDisparity, satietyDisparity, oxygenDisparity }
+            .All(d => d > rowDisparity + 2 && d < rowDisparity + 16),
+            $"Expected shallow relief above stock row disparity {rowDisparity}: " +
+            $"health {healthDisparity}, satiety {satietyDisparity}, oxygen {oxygenDisparity}.");
+        return new { high = highSurvivalEyes, low = eyes, rowDisparity, healthDisparity, satietyDisparity, oxygenDisparity };
+    }
+
+    private sealed record MeterSpan(int Left, int Right)
+    {
+        public int Width => Left < 0 ? 0 : Right - Left + 1;
+    }
+
+    private sealed record SurvivalEye(int RowLeft, int RowRight, MeterSpan Health, MeterSpan Satiety, MeterSpan Oxygen);
+}

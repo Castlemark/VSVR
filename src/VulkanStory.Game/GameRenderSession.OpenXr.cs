@@ -233,6 +233,7 @@ internal sealed partial class GameRenderSession
                 }
                 if (composition?.Holding != true)
                 {
+                    var beforeSurvival = CaptureSurvivalMeterEyeBefore();
                     var beforeHotbar = CaptureGameplayHotbarEye(eye);
                     if (eye == 0 && drawDesktopMirror && !MenuPanels.HasWorldPanel && MenuPanels.GameplayHotbarMirror != 0)
                         dialogMirror = DrawWorldDialogMirror([]);
@@ -288,6 +289,7 @@ internal sealed partial class GameRenderSession
                         if (beforeDialog != null) CaptureCharacterEyeAfterPanel(eye, beforeDialog);
                     }
                     if (beforeHotbar != null) RecordGameplayHotbarEye(eye, beforeHotbar);
+                    if (beforeSurvival != null) RecordSurvivalMeterEye(eye, beforeSurvival);
                 }
             }
         }
