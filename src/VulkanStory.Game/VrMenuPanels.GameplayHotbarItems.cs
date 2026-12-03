@@ -5,6 +5,11 @@ namespace VulkanStory.Game;
 internal sealed partial class VrMenuPanels
 {
     private (int Left, int Right) gameplayHotbarStereo;
+    internal Vintagestory.API.Common.ItemSlot? HotbarRightDrawFailureForHarness
+    {
+        set => graphics.HotbarRightDrawFailureForHarness = value;
+    }
+    internal bool HotbarDrawFailureInjected => graphics.HotbarDrawFailureInjected;
 
     private void BeginGameplayHotbarItems((int Width, int Height, int Left, int Top, int Right, int Bottom) crop,
         Quaternion bodyBasis)

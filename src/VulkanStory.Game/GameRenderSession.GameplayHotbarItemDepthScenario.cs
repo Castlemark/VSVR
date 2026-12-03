@@ -8,13 +8,14 @@ internal sealed partial class GameRenderSession
     private static readonly bool GameplayHotbarItemDepthHarness = DialogWorkspaceHarness.Enabled &&
         Environment.GetEnvironmentVariable("VULKANSTORY_GAMEPLAY_HOTBAR_ITEM_DEPTH_HARNESS") == "1";
     private enum HotbarDepthStep { Empty, Items, Stationary, Counts, SelectMesh, MeshSelectedStationary,
-        SelectFallback, FallbackSelectedStationary }
+        SelectFallback, FallbackSelectedStationary, StockReference, EyeDrawFailure }
     private HotbarDepthStep hotbarDepthStep;
     private readonly List<object> hotbarDepthEvidence = [];
     private ItemSlot[] hotbarDepthSlots = [];
     private ItemStack?[] hotbarDepthOriginals = [];
     private Block? hotbarDepthBlock;
     private HotbarEyePixels?[] hotbarDepthEmpty = [], hotbarDepthPrevious = [];
+    private HotbarEyePixels?[] hotbarStockReference = [];
 
     private void PrepareGameplayHotbarItemDepthScenario(ClientMain world)
     {
@@ -50,6 +51,7 @@ internal sealed partial class GameRenderSession
         if (hotbarWorld is not { } world) return;
         hotbarWorld = null;
         MenuPanels.HotbarUnsupportedSlotForHarness = null;
+        MenuPanels.HotbarRightDrawFailureForHarness = null;
         for (int i = 0; i < hotbarDepthSlots.Length; i++)
         {
             hotbarDepthSlots[i].Itemstack = hotbarDepthOriginals[i];
@@ -95,7 +97,17 @@ internal sealed partial class GameRenderSession
                 Math.Abs(upper.shift - lower.shift) > flatVariation + .15,
                 "The supported item lacked depth variation compared with its flat stock icon.");
         }
-        if (stage >= HotbarDepthStep.Stationary)
+        if (stage == HotbarDepthStep.EyeDrawFailure)
+        {
+            Require(MenuPanels.HotbarDrawFailureInjected, "The fixture did not reach the right-eye projected draw.");
+            int[] changed = current.Select((sample, eye) =>
+                CompareHotbarDepthRegion(sample!, hotbarStockReference[eye]!, 0, .1f, .9f, .10f, .90f)).ToArray();
+            var actual = MeasureHotbarItemShift(left, right, hotbarDepthEmpty, 0, (int)face);
+            Require(changed.All(count => count <= 5),
+                $"After a right-eye draw failure, expected two stock icons: changed pixels {string.Join("/", changed)}.");
+            evidence.Add(new { fallbackShift = actual.shift, fallbackScore = actual.score, changed });
+        }
+        if (stage is >= HotbarDepthStep.Stationary and <= HotbarDepthStep.FallbackSelectedStationary)
         {
             for (int eye = 0; eye < current.Length; eye++)
             for (int slot = 0; slot < 2; slot++)
@@ -142,6 +154,17 @@ internal sealed partial class GameRenderSession
                 hotbarWorld!.player.InventoryManager.ActiveHotbarSlotNumber = 1;
                 break;
             case HotbarDepthStep.FallbackSelectedStationary:
+                // Compare bare icons without a stack count or active marker on either fixture.
+                SetDepthStacks(1);
+                hotbarWorld!.player.InventoryManager.ActiveHotbarSlotNumber = 2;
+                MenuPanels.HotbarUnsupportedSlotForHarness = hotbarDepthSlots[0];
+                break;
+            case HotbarDepthStep.StockReference:
+                hotbarStockReference = current;
+                MenuPanels.HotbarUnsupportedSlotForHarness = hotbarDepthSlots[1];
+                MenuPanels.HotbarRightDrawFailureForHarness = hotbarDepthSlots[0];
+                break;
+            case HotbarDepthStep.EyeDrawFailure:
                 return new { steps = hotbarDepthEvidence };
         }
         return null;

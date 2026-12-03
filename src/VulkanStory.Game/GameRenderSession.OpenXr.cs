@@ -55,6 +55,12 @@ internal sealed partial class GameRenderSession
         MenuPanels.DepthSettings = services.RendererSettings.Settings;
         if (GameplayHotbarHarness)
             MenuPanels.DepthSettings = GameplayHotbarScenarioSettings(MenuPanels.DepthSettings);
+        else if (GameplayHotbarItemDepthHarness || GameplaySurvivalMeterHarness || GameplayHudPriorityHarness)
+            MenuPanels.DepthSettings = MenuPanels.DepthSettings with
+            {
+                VrHudWidthCm = VulkanStory.Settings.RendererChoices.Range(nameof(RendererSettings.VrHudWidthCm)).Fallback,
+                VrHudDistanceCm = VulkanStory.Settings.RendererChoices.Range(nameof(RendererSettings.VrHudDistanceCm)).Fallback
+            };
         if (MapReliefHarness && MenuPanels.DepthSettings.VrHighResolutionMapMesh != HighResolutionMapMeshHarness)
             MenuPanels.DepthSettings = MenuPanels.DepthSettings with { VrHighResolutionMapMesh = HighResolutionMapMeshHarness };
         if (screen is GuiScreenRunningGame running)

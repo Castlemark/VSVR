@@ -19,12 +19,15 @@ internal sealed partial class GameGraphicsAdapter
     private Vector3 hotbarFaceCenter;
     private float hotbarMetersPerPixel;
     private bool hotbarStereoComplete;
+    private bool hotbarStereoFailureReported;
     private readonly Vector3[] hotbarLocalEyes = new Vector3[2];
     private readonly float[][] hotbarProjections = [new float[16], new float[16]];
     private readonly float[] hotbarStockProjection = new float[16];
     private int hotbarProjectionProgram, hotbarProjectionLocation;
     internal ItemSlot? HotbarDrawingSlot { get; set; }
     internal ItemSlot? HotbarUnsupportedSlot { get; set; }
+    internal ItemSlot? HotbarRightDrawFailureForHarness { get; set; }
+    internal bool HotbarDrawFailureInjected { get; private set; }
 
     internal void BeginHotbarItems((int Width, int Height, int Left, int Top, int Right, int Bottom) crop,
         float width, Vector3 faceCenter, Vector3 leftEye, Vector3 rightEye, ItemSlot? unsupported)
@@ -43,6 +46,7 @@ internal sealed partial class GameGraphicsAdapter
         hotbarLocalEyes[1] = rightEye;
         hotbarStereoSource = Stated.UiImageFramebuffer;
         hotbarStereoComplete = true;
+        HotbarDrawFailureInjected = false;
         HotbarUnsupportedSlot = unsupported;
         HotbarItemCapture = this;
     }
@@ -119,21 +123,19 @@ internal sealed partial class GameGraphicsAdapter
             for (int eye = 0; eye < 2; eye++)
             {
                 if (projected) renderer.SetUniformMatrix(program, hotbarProjectionLocation, hotbarProjections[eye]);
-                if (!StatedDraw.Record(renderer, state, program, hotbarStereoTargets[eye]!.FboId,
+                bool injected = eye == 1 && projected && ReferenceEquals(HotbarDrawingSlot, HotbarRightDrawFailureForHarness);
+                HotbarDrawFailureInjected |= injected;
+                if (injected ||
+                    !StatedDraw.Record(renderer, state, program, hotbarStereoTargets[eye]!.FboId,
                         mesh, instances, starts, sizes, groups, out _, requirePipeline: requirePipeline,
                         blendTarget: target))
                 {
-                    if (projected)
+                    // The stock capture is already complete independently of the eye copies.
+                    // Discard the pair rather than mix one projected eye with one stock eye.
+                    if (!injected && !hotbarStereoFailureReported)
                     {
-                        renderer.SetUniformMatrix(program, hotbarProjectionLocation, hotbarStockProjection);
-                        if (StatedDraw.Record(renderer, state, program, hotbarStereoTargets[eye]!.FboId,
-                                mesh, instances, starts, sizes, groups, out _, requirePipeline: requirePipeline,
-                                blendTarget: target))
-                        {
-                            StatedDraws++;
-                            RuntimeStats.drawCallsCount++;
-                            continue;
-                        }
+                        hotbarStereoFailureReported = true;
+                        platform!.Logger.Warning("VulkanStory: Gameplay HUD stereo draw failed in eye {0}; using stock icons for both eyes.", eye);
                     }
                     hotbarStereoComplete = false;
                     return;
