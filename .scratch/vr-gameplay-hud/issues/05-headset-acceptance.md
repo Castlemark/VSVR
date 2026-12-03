@@ -15,3 +15,5 @@
 ## Result
 
 The approved scripted swap installed the fully built and simulated-verified Windows candidate `9759f33` into the normal installation. Backup: `artifacts/hotbar-headset-deploy-backup` in the main checkout. The game was not launched by the agent. Physical headset results are pending from the user; no layout tuning has been accepted.
+
+Headset feedback requested a bigger, closer HUD and user-adjustable sliders. Candidate `bca48e1` supersedes `9759f33`: defaults are 74 cm wide and 85 cm away, adjustable under VR > Gameplay HUD. The full Windows build and all four simulated stereo scenarios passed, including changes in projected width and disparity. The approved scripted swap installed this candidate without launching the game. Backup: `artifacts/hotbar-sliders-deploy-backup` in the main checkout. Physical acceptance of the tuned layout is pending.
