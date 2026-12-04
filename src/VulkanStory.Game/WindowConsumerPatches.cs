@@ -116,7 +116,7 @@ internal static class WindowConsumerPatches
     private static bool MouseGrabbed(ClientPlatformWindows __instance, ref bool __result)
     {
         if (!TryAdapter(__instance, out var adapter)) return true;
-        __result = adapter.Window.RelativeMouseMode;
+        __result = GameRenderSession.CrosshairFixtureMouseGrabbed || adapter.Window.RelativeMouseMode;
         return false;
     }
 

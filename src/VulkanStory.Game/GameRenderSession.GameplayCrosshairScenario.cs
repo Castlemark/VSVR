@@ -1,0 +1,338 @@
+using System.Numerics;
+using Vintagestory.API.Client;
+using Vintagestory.API.Common;
+using Vintagestory.API.MathTools;
+using Vintagestory.Client;
+using Vintagestory.Client.NoObf;
+using VulkanStory.Contracts;
+using VulkanStory.Render.Vulkan.Graph;
+using VulkanStory.Render.Vulkan.Vr;
+
+namespace VulkanStory.Game;
+
+internal sealed partial class GameRenderSession
+{
+    private static readonly bool GameplayCrosshairHarness = DialogWorkspaceHarness.Enabled &&
+        Environment.GetEnvironmentVariable("VULKANSTORY_GAMEPLAY_CROSSHAIR_HARNESS") == "1";
+    private enum CrosshairStep { NearBlock, FarBlock, NearEntity, HeadTurn, TooNear, Offscreen, Miss, Dialog, Hidden, Pause, Settings, Leave, FrontEnd }
+    private CrosshairStep crosshairStep;
+    private ClientMain? crosshairWorld;
+    private CrosshairFixture? crosshairFixture, crosshairRestore;
+    private CrosshairTakeover? crosshairTakeover;
+    private bool crosshairOriginalOverlays;
+    [ThreadStatic] internal static bool CrosshairFixtureMouseGrabbed;
+    private int crosshairFrames;
+    private readonly TextureCaptureData?[] crosshairEyes = new TextureCaptureData?[2], crosshairLoading = new TextureCaptureData?[2];
+    private readonly Vector2[] crosshairMissPositions = new Vector2[2];
+    private EntitySelection? crosshairSavedEntity;
+    private BlockSelection? crosshairSavedBlock;
+    private bool crosshairSelectionSaved;
+    private bool crosshairDialogRetainedGrab;
+    private Vector3 crosshairMissReference;
+
+    private void PrepareCrosshairScenario(ClientMain world)
+    {
+        crosshairWorld = world;
+        crosshairOriginalOverlays = world.ShouldRender2DOverlays;
+        world.ShouldRender2DOverlays = true;
+        crosshairFixture = new(1.019, SetCrosshairFixture);
+        crosshairRestore = new(1.021, RestoreCrosshairSelection);
+        world.api.Event.RegisterRenderer(crosshairFixture, EnumRenderStage.Ortho, "crosshair-fixture");
+        world.api.Event.RegisterRenderer(crosshairRestore, EnumRenderStage.Ortho, "crosshair-fixture-restore");
+    }
+
+    // Seed the stock client-facing selection only around its reticle draw. No
+    // fixture blocks/entities, server interactions or persistent settings.
+    private void SetCrosshairFixture()
+    {
+        if (OpenXrEye < 0 || !eyeCameraApplied || crosshairWorld is not { } world) return;
+        // A hidden SDL window cannot capture a physical mouse. Supply the
+        // same stock grab state before and during dialog takeover at draw time.
+        CrosshairFixtureMouseGrabbed = true;
+        if (crosshairStep == CrosshairStep.Dialog)
+            crosshairDialogRetainedGrab = world.MouseGrabbed;
+        crosshairSavedBlock = world.BlockSelection;
+        crosshairSavedEntity = world.EntitySelection;
+        crosshairSelectionSaved = true;
+        world.BlockSelection = null;
+        world.EntitySelection = null;
+        var right = Vector2.Normalize(new((float)centreCamera[0], (float)centreCamera[8]));
+        if (crosshairStep == CrosshairStep.Miss)
+        {
+            if (OpenXrEye == 0)
+            {
+                var player = world.EntityPlayer;
+                var p = player.Pos;
+                const double distance = 16;
+                double dx = p.X + player.LocalEyePos.X - centreEyeX - distance * Math.Cos(p.Pitch) * Math.Sin(p.Yaw);
+                double dy = p.Y + player.LocalEyePos.Y - centreEyeY + distance * Math.Sin(p.Pitch);
+                double dz = p.Z + player.LocalEyePos.Z - centreEyeZ - distance * Math.Cos(p.Pitch) * Math.Cos(p.Yaw);
+                crosshairMissReference = new((float)(dx * right.X + dz * right.Y), (float)dy,
+                    (float)(dx * right.Y - dz * right.X));
+            }
+            return;
+        }
+
+        var (lateral, vertical, distance) = CrosshairTarget();
+        var hit = new Vec3d(centreEyeX + right.X * lateral + right.Y * distance, centreEyeY + vertical,
+            centreEyeZ + right.Y * lateral - right.X * distance);
+        if (crosshairStep == CrosshairStep.NearEntity)
+        {
+            var entity = world.EntityPlayer;
+            world.EntitySelection = new()
+            {
+                Entity = entity, Position = entity.Pos.XYZ,
+                HitPosition = hit.SubCopy(entity.Pos.X, entity.Pos.Y, entity.Pos.Z)
+            };
+        }
+        else
+        {
+            var block = hit.AsBlockPos;
+            world.BlockSelection = new()
+            {
+                Position = block, HitPosition = hit.SubCopy(block.X, block.InternalY, block.Z)
+            };
+        }
+    }
+
+    private void RestoreCrosshairSelection()
+    {
+        CrosshairFixtureMouseGrabbed = false;
+        if (!crosshairSelectionSaved || crosshairWorld is not { } world) return;
+        world.BlockSelection = crosshairSavedBlock;
+        world.EntitySelection = crosshairSavedEntity;
+        crosshairSelectionSaved = false;
+    }
+
+    private (float Lateral, float Vertical, float Distance) CrosshairTarget() => crosshairStep switch
+    {
+        CrosshairStep.NearBlock => (.065f, .045f, .3f),
+        CrosshairStep.NearEntity => (-.065f, .045f, .3f),
+        CrosshairStep.TooNear => (0, 0, .001f),
+        _ => (.16f, .12f, 3f)
+    };
+
+    private float CrosshairHeadYaw => crosshairStep switch
+    {
+        CrosshairStep.Offscreen => 1.35f,
+        CrosshairStep.HeadTurn or CrosshairStep.Dialog or CrosshairStep.Hidden => .4f,
+        _ => 0
+    };
+
+    private bool SampleCrosshairWorld => GameplayCrosshairHarness && crosshairWorld != null &&
+        !headlessDone && crosshairFrames >= 5;
+
+    private void BackCrosshairScenarioEye()
+    {
+        if (SampleCrosshairWorld)
+            Device.ClearNativeColor(PassDeclaration.DefaultFramebuffer, 0, .035f, .035f, .035f, 1);
+    }
+
+    private void CaptureCrosshairScenarioEye(int eye)
+    {
+        if (SampleCrosshairWorld) crosshairEyes[eye] = ReadGameplayHotbarEye(eye);
+    }
+
+    private void CaptureCrosshairFrontEndEye(int eye)
+    {
+        if (headlessDone) return;
+        if (!workspaceStageStarted) crosshairLoading[eye] ??= ReadGameplayHotbarEye(eye);
+        if (crosshairStep == CrosshairStep.FrontEnd && crosshairWorld == null)
+            crosshairEyes[eye] = ReadGameplayHotbarEye(eye);
+    }
+
+    private void ObserveCrosshairScenario()
+    {
+        if (crosshairStep == CrosshairStep.Leave)
+        {
+            if (!worldPairCopiedThisFrame || workspacePause == null || !MenuPanels.IsWorldDialog(workspacePause)) return;
+            ClickHudPriorityPauseButton("OnLeaveWorld");
+            crosshairStep = CrosshairStep.FrontEnd;
+            return;
+        }
+        if (crosshairStep == CrosshairStep.FrontEnd)
+        {
+            if (!frontEndSubmittedThisFrame || platform.IsServerRunning ||
+                ClientProgram.screenManager is not { } manager || ActiveScreen(manager) is not { ShowMainMenu: true } ||
+                crosshairEyes.Any(image => image == null)) return;
+            CheckCrosshairAbsent(crosshairEyes, "front end");
+            workspaceStage = WorkspaceScenario.Done;
+            FinishDialogWorkspaceScenario(null);
+            return;
+        }
+        if (!worldPairCopiedThisFrame) return;
+        crosshairFrames++;
+        if (crosshairEyes.Any(image => image == null)) return;
+        if (crosshairStep == CrosshairStep.Settings && workspacePause!.SingleComposer.DialogName == "escapemenu") return;
+        var locations = new Vector2[2];
+        for (int eye = 0; eye < 2; eye++)
+        {
+            var image = crosshairEyes[eye]!;
+            var (x, y, depth) = ExpectedCrosshair(eye, image);
+            switch (crosshairStep)
+            {
+                case CrosshairStep.Miss:
+                    // Expect a single centered-on-aim cross, not two copies at
+                    // image center: the simulated eye frusta are asymmetric.
+                    locations[eye] = FindCrosshair(image, x, y, 3, hostile: false);
+                    crosshairMissPositions[eye] = locations[eye];
+                    break;
+                case CrosshairStep.TooNear or CrosshairStep.Offscreen:
+                    Require(CountCrosshairInk(image) == 0, $"{crosshairStep}: eye {eye} retained a reticle on a clipped target.");
+                    break;
+                case CrosshairStep.Dialog or CrosshairStep.Hidden or CrosshairStep.Pause or CrosshairStep.Settings:
+                    Require(!HasCrosshair(image, x, y, 4, hostile: false), $"{crosshairStep}: eye {eye} still has a reticle.");
+                    break;
+                default:
+                    locations[eye] = FindCrosshair(image, x, y, 5, crosshairStep == CrosshairStep.NearEntity);
+                    Require(depth > 0, "The fixture target should be in front of both eyes.");
+                    break;
+            }
+        }
+        if (crosshairStep is CrosshairStep.NearBlock or CrosshairStep.FarBlock or CrosshairStep.NearEntity or CrosshairStep.HeadTurn or CrosshairStep.Miss)
+            Require(Math.Abs(locations[0].X - locations[1].X) > 40,
+                $"{crosshairStep}: the final eyes duplicated the reticle.");
+        workspaceChecks.Add(new { scenario = $"GameplayCrosshair/{crosshairStep}", status = "pass",
+            locations = locations.Select(p => new { p.X, p.Y }) });
+        Array.Clear(crosshairEyes);
+        crosshairFrames = 0;
+        var world = crosshairWorld!;
+        switch (crosshairStep++)
+        {
+            case CrosshairStep.Miss:
+                CheckCrosshairAbsent(crosshairLoading, "loading");
+                Array.Clear(crosshairLoading);
+                crosshairTakeover = new(world.api);
+                world.RegisterDialog(crosshairTakeover);
+                Require(crosshairTakeover.TryOpen(), "Dialog fixture did not take over.");
+                break;
+            case CrosshairStep.Dialog:
+                Require(crosshairDialogRetainedGrab && MenuPanels.IsWorldDialog(crosshairTakeover!),
+                    "No captured dialog with gameplay mouse capture.");
+                crosshairTakeover!.TryClose();
+                world.ShouldRender2DOverlays = false;
+                break;
+            case CrosshairStep.Hidden:
+                world.ShouldRender2DOverlays = true;
+                OpenHudPriorityPause(world);
+                break;
+            case CrosshairStep.Pause:
+                ClickHudPriorityPauseButton("OpenSettingsMenu");
+                break;
+            case CrosshairStep.Settings:
+                Require(workspacePause!.OnEscapePressed() && !workspacePause.IsOpened(), "Stock settings did not close.");
+                RestoreCrosshairScenario();
+                OpenHudPriorityPause(world);
+                break;
+        }
+        SetRowHeadYaw(CrosshairHeadYaw);
+    }
+
+    // Independent optical oracle: project known fixture offsets through the
+    // simulated lens tangents and 64 mm IPD (not the game camera/projection matrices).
+    private (int X, int Y, float Depth) ExpectedCrosshair(int eye, TextureCaptureData image)
+    {
+        var (x, y, depth) = crosshairStep == CrosshairStep.Miss
+            ? (crosshairMissReference.X, crosshairMissReference.Y, crosshairMissReference.Z) : CrosshairTarget();
+        float c = MathF.Cos(CrosshairHeadYaw), s = MathF.Sin(CrosshairHeadYaw);
+        float horizontal = c * x + s * depth + (eye == 0 ? .032f : -.032f);
+        float forward = c * depth - s * x;
+        var view = Device.OpenXr!.Eye(eye);
+        float l = MathF.Tan(view.AngleLeft), r = MathF.Tan(view.AngleRight);
+        float b = MathF.Tan(view.AngleDown), t = MathF.Tan(view.AngleUp);
+        return ((int)((horizontal / forward - l) / (r - l) * image.Width),
+            (int)((y / forward - b) / (t - b) * image.Height), forward);
+    }
+
+    private static Vector2 FindCrosshair(TextureCaptureData image, int x, int y, int radius, bool hostile)
+    {
+        for (int dy = -radius; dy <= radius; dy++)
+        for (int dx = -radius; dx <= radius; dx++)
+            if (CrosshairShape(image, x + dx, y + dy, hostile)) return new(x + dx, y + dy);
+        throw new InvalidOperationException($"Missing {(hostile ? "entity" : "neutral")} reticle near ({x}, {y}).");
+    }
+
+    private static bool HasCrosshair(TextureCaptureData image, int x, int y, int radius, bool hostile)
+    {
+        for (int dy = -radius; dy <= radius; dy++)
+        for (int dx = -radius; dx <= radius; dx++)
+            if (CrosshairShape(image, x + dx, y + dy, hostile)) return true;
+        return false;
+    }
+
+    private static bool CrosshairShape(TextureCaptureData image, int x, int y, bool hostile) =>
+        CrosshairInk(image, x, y, hostile) && CrosshairInk(image, x - 6, y, hostile) &&
+        CrosshairInk(image, x + 6, y, hostile) && CrosshairInk(image, x, y - 6, hostile) &&
+        CrosshairInk(image, x, y + 6, hostile) && !CrosshairInk(image, x + 5, y + 5, hostile) &&
+        !CrosshairInk(image, x - 5, y - 5, hostile);
+
+    private static bool CrosshairInk(TextureCaptureData image, int x, int y, bool hostile)
+    {
+        if ((uint)x >= image.Width || (uint)y >= image.Height) return false;
+        uint pixel = PackRgb(image.Bytes!, (y * image.Width + x) * 4);
+        uint red = pixel & 255, green = pixel >> 8 & 255, blue = pixel >> 16 & 255;
+        return hostile ? red > 100 && red > green + 35 && red > blue + 35 : red > 170 && green > 170 && blue > 170;
+    }
+
+    private static int CountCrosshairInk(TextureCaptureData image)
+    {
+        int count = 0;
+        // The fixture clears the scene; exclude the bottom of the eye where the hotbar can appear.
+        for (int y = image.Height / 4; y < image.Height * 3 / 4; y++)
+        for (int x = 0; x < image.Width; x++)
+            if (CrosshairInk(image, x, y, hostile: false)) count++;
+        return count;
+    }
+
+    private void CheckCrosshairAbsent(TextureCaptureData?[] eyes, string where)
+    {
+        for (int eye = 0; eye < 2; eye++)
+        {
+            var image = eyes[eye] ?? throw new InvalidOperationException($"Missing composed {where} eye {eye}.");
+            var p = crosshairMissPositions[eye];
+            Require(!HasCrosshair(image, (int)p.X, (int)p.Y, 4, hostile: false) &&
+                !HasCrosshair(image, image.Width / 2, image.Height / 2, 4, hostile: false),
+                $"Gameplay reticle leaked into {where}, eye {eye}.");
+        }
+        workspaceChecks.Add(new { scenario = $"GameplayCrosshair/{where}", status = "pass" });
+    }
+
+    private void RestoreCrosshairScenario()
+    {
+        RestoreCrosshairSelection();
+        if (crosshairWorld is not { } world) return;
+        crosshairWorld = null;
+        SetRowHeadYaw(0);
+        if (world.disposed) return;
+        world.api.Event.UnregisterRenderer(crosshairFixture!, EnumRenderStage.Ortho);
+        world.api.Event.UnregisterRenderer(crosshairRestore!, EnumRenderStage.Ortho);
+        if (workspacePause?.IsOpened() == true) workspacePause.TryClose();
+        if (crosshairTakeover is { } dialog)
+        {
+            dialog.TryClose();
+            world.UnregisterDialog(dialog);
+            dialog.Dispose();
+        }
+        world.ShouldRender2DOverlays = crosshairOriginalOverlays;
+    }
+
+    private sealed class CrosshairFixture(double order, Action render) : IRenderer
+    {
+        public double RenderOrder => order;
+        public int RenderRange => int.MaxValue;
+        public void OnRenderFrame(float deltaTime, EnumRenderStage stage) => render();
+        public void Dispose() { }
+    }
+
+    private sealed class CrosshairTakeover(ICoreClientAPI api) : GuiDialog(api)
+    {
+        public override string ToggleKeyCombinationCode => null!;
+        public override bool PrefersUngrabbedMouse => false;
+        public override void OnGuiOpened()
+        {
+            SingleComposer = capi.Gui.CreateCompo("crosshair-takeover-fixture", ElementBounds.Fixed(245, 180, 240, 90))
+                .AddSmallButton("Dialog input", () => true, ElementBounds.Fixed(40, 25, 160, 35))
+                .Compose();
+        }
+    }
+}

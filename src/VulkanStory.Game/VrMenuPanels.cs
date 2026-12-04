@@ -153,6 +153,7 @@ internal sealed partial class VrMenuPanels : IDisposable
     {
         ReleaseMapElevation();
         controllerVisuals.Dispose();
+        if (gameplayCrosshairQuad != 0) Device.DeleteMesh(gameplayCrosshairQuad);
         if (frontEndMesh.Mesh != 0) Device.DeleteMesh(frontEndMesh.Mesh);
         if (worldMesh.Mesh != 0) Device.DeleteMesh(worldMesh.Mesh);
         if (controlScenarioFaceMesh.Mesh != 0) Device.DeleteMesh(controlScenarioFaceMesh.Mesh);
