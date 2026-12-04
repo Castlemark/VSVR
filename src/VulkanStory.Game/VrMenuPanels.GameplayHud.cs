@@ -144,6 +144,8 @@ internal sealed partial class VrMenuPanels
         ReleaseHudSurface(survivalMeters);
         ReleaseHudSurface(stabilityGear);
         ReleasePassiveChat();
+        ReleaseAimQuad(aimInfoQuad);
+        ReleaseAimQuad(aimHelpQuad);
         graphics.ReleaseGameplayHudCaptures();
     }
 

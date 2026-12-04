@@ -19,6 +19,7 @@ Pass -GameplayHudPriorityOnly to check Gameplay HUD visibility, dialog priority 
 Pass -PassiveChatOnly to check stock chat channels, character anchoring, and dialog priority in both composed eyes.
 Pass -MinimapOnly to check stock minimap gaze, map transitions and dialog priority in both composed eyes.
 Pass -GameplayCrosshairOnly to check stock reticle hit depth, clipping, and visibility in both composed eyes.
+Pass -AimPromptsOnly to check stock target information and action hints in both composed eyes.
 Pass -GameplayHotbarStockIconsOnly to check stationary stock icons, decorations, and independence from Inventory item lift.
 Pass -GameplaySurvivalMetersOnly to check stock survival values, visibility, and depth shared with the hotbar.
 Pass -DesktopHotbarOnly to check desktop scroll selection and capture before/after frames with OpenXR off.
@@ -43,6 +44,7 @@ param(
     [switch]$PassiveChatOnly,
     [switch]$MinimapOnly,
     [switch]$GameplayCrosshairOnly,
+    [switch]$AimPromptsOnly,
     [Alias('GameplayHotbarItemDepthOnly')][switch]$GameplayHotbarStockIconsOnly,
     [switch]$GameplaySurvivalMetersOnly
 )
@@ -50,7 +52,7 @@ $ErrorActionPreference = 'Stop'
 . "$PSScriptRoot\stereo-harness-common.ps1"
 $hudRoutes = @($DesktopHotbarOnly, $GameplayHotbarOnly, $GameplayHotbarStockIconsOnly,
     $GameplaySurvivalMetersOnly, $GameplayHudPriorityOnly, $PassiveChatOnly, $MinimapOnly,
-    $GameplayCrosshairOnly | Where-Object { $_ })
+    $GameplayCrosshairOnly, $AimPromptsOnly | Where-Object { $_ })
 if ($hudRoutes.Count -gt 0 -and
     ($PauseSlider -or $ControlDepthOnly -or $InventoryShelf -or $MapReliefOnly -or $CreativeShelfOnly -or
      $CharacterPreviewOnly -or $CharacterEquipmentOnly -or $hudRoutes.Count -gt 1)) {
@@ -101,6 +103,7 @@ foreach ($assembly in @($hook, $integration)) {
             elseif ($PassiveChatOnly) { 'VULKANSTORY_PASSIVE_CHAT_HARNESS' }
             elseif ($MinimapOnly) { 'VULKANSTORY_MINIMAP_HARNESS' }
             elseif ($GameplayCrosshairOnly) { 'VULKANSTORY_GAMEPLAY_CROSSHAIR_HARNESS' }
+            elseif ($AimPromptsOnly) { 'VULKANSTORY_AIM_PROMPTS_HARNESS' }
             elseif ($DesktopHotbarOnly) { 'VULKANSTORY_DESKTOP_HOTBAR_HARNESS' }
             elseif ($GameplayHotbarStockIconsOnly) { 'VULKANSTORY_GAMEPLAY_HOTBAR_ITEM_DEPTH_HARNESS' }
             elseif ($GameplaySurvivalMetersOnly) { 'VULKANSTORY_GAMEPLAY_SURVIVAL_METER_HARNESS' }
@@ -176,6 +179,7 @@ try {
     if ($PassiveChatOnly) { $info.EnvironmentVariables['VULKANSTORY_PASSIVE_CHAT_HARNESS'] = '1' }
     if ($MinimapOnly) { $info.EnvironmentVariables['VULKANSTORY_MINIMAP_HARNESS'] = '1' }
     if ($GameplayCrosshairOnly) { $info.EnvironmentVariables['VULKANSTORY_GAMEPLAY_CROSSHAIR_HARNESS'] = '1' }
+    if ($AimPromptsOnly) { $info.EnvironmentVariables['VULKANSTORY_AIM_PROMPTS_HARNESS'] = '1' }
     if ($GameplayHotbarStockIconsOnly) { $info.EnvironmentVariables['VULKANSTORY_GAMEPLAY_HOTBAR_ITEM_DEPTH_HARNESS'] = '1' }
     if ($ControlDepthOnly) { $info.EnvironmentVariables['VULKANSTORY_DIALOG_CONTROL_DEPTH_ONLY'] = '1' }
     if ($InventoryShelf) { $info.EnvironmentVariables['VULKANSTORY_INVENTORY_SHELF_HARNESS'] = '1' }
@@ -246,6 +250,13 @@ try {
                 'Dialog', 'Hidden', 'Pause', 'Settings', 'loading', 'front end')) {
             $check = @($result.checks | Where-Object { $_.scenario -eq "GameplayCrosshair/$stage" -and $_.status -eq 'pass' })
             if ($check.Count -ne 1) { throw "Crosshair stereo evidence missing for $stage; see $receipt." }
+        }
+        if ($AimPromptsOnly) {
+            foreach ($stage in @('NearBlock', 'FarBlock', 'NearEntity', 'HeadTurn', 'TooNear', 'Offscreen', 'Miss',
+                    'Dialog', 'Hidden', 'Pause', 'Settings', 'loading', 'front end')) {
+                $check = @($result.checks | Where-Object { $_.scenario -eq "AimPrompts/$stage" -and $_.status -eq 'pass' })
+                if ($check.Count -ne 1) { throw "Aim Prompt stereo evidence missing for $stage; see $receipt." }
+            }
         }
     }
     if ($PassiveChatOnly) {
