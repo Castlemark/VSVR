@@ -145,6 +145,11 @@ internal sealed partial class GameRenderSession
         {
             scenarioGui ??= new();
             workspaceStageStarted = true;
+            if (MinimapHarness)
+            {
+                PrepareMinimapScenario(world);
+                return;
+            }
             if (GameplayHudPriorityHarness)
             {
                 PrepareHudPriorityScenario(world);
@@ -452,6 +457,11 @@ internal sealed partial class GameRenderSession
         if (headlessDone || !workspaceStageStarted) return;
         try
         {
+            if (MinimapHarness)
+            {
+                ObserveMinimapScenario();
+                return;
+            }
             if (GameplayHudPriorityHarness)
             {
                 ObserveHudPriorityScenario();
@@ -1168,6 +1178,9 @@ internal sealed partial class GameRenderSession
     private void FinishDialogWorkspaceScenario(Exception? error, bool requestExit = true)
     {
         headlessDone = true;
+        if (MinimapHarness)
+            try { RestoreMinimapScenario(); }
+            catch (Exception cleanup) { error = error == null ? cleanup : new AggregateException(error, cleanup); }
         if (DialogWorkspaceHarness.DesktopHotbar)
             try { RestoreDesktopHotbarScenario(); }
             catch (Exception cleanup) { error = error == null ? cleanup : new AggregateException(error, cleanup); }

@@ -21,6 +21,7 @@ internal sealed partial class GameGraphicsAdapter
     internal bool UiScopeOpen => Stated.UiImageFramebuffer > 0 && !capturingControl;
     private readonly List<FrameBufferRef> worldDialogTargets = [];
     private FrameBufferRef? gameplayHudTarget, gameplaySurvivalMeterTarget;
+    private FrameBufferRef? gameplayMinimapTarget;
     private FrameBufferRef? separatedControl, controlForeground;
     private bool capturingControl;
     private int controlParentFramebuffer, controlDepthAttachment;
@@ -139,8 +140,16 @@ internal sealed partial class GameGraphicsAdapter
 
     internal int CaptureGameplayHudArtwork((int Width, int Height) extent, GuiDialog dialog, float delta, HudCaptureKind kind)
     {
-        if (!UiScopeOpen) throw new InvalidOperationException("Gameplay HUD capture requires the stock UI target.");
         ref var target = ref (kind == HudCaptureKind.SurvivalMeters ? ref gameplaySurvivalMeterTarget : ref gameplayHudTarget);
+        return CaptureGameplayHudArtwork(extent, dialog, delta, ref target);
+    }
+
+    internal int CaptureMinimapArtwork((int Width, int Height) extent, GuiDialog dialog, float delta) =>
+        CaptureGameplayHudArtwork(extent, dialog, delta, ref gameplayMinimapTarget);
+
+    private int CaptureGameplayHudArtwork((int Width, int Height) extent, GuiDialog dialog, float delta, ref FrameBufferRef? target)
+    {
+        if (!UiScopeOpen) throw new InvalidOperationException("Gameplay HUD capture requires the stock UI target.");
         if (target != null && (target.Width, target.Height) != extent) ReleaseHudTarget(ref target);
         target ??= CreateOwnedTarget(extent.Width, extent.Height, withDepth: true);
         var (previous, viewport, scissor, scissorEnabled) =
@@ -164,6 +173,7 @@ internal sealed partial class GameGraphicsAdapter
     {
         ReleaseHudTarget(ref gameplayHudTarget);
         ReleaseHudTarget(ref gameplaySurvivalMeterTarget);
+        ReleaseHudTarget(ref gameplayMinimapTarget);
     }
 
     private void ReleaseHudTarget(ref FrameBufferRef? target)

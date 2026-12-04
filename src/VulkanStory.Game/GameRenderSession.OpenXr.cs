@@ -54,6 +54,7 @@ internal sealed partial class GameRenderSession
         GuiScreen screen = ActiveScreen(manager);
         var xr = Device.OpenXr!;
         MenuPanels.DepthSettings = services.RendererSettings.Settings;
+        ConfigureMinimapScenarioDepth();
         if (MapReliefHarness && MenuPanels.DepthSettings.VrHighResolutionMapMesh != HighResolutionMapMeshHarness)
             MenuPanels.DepthSettings = MenuPanels.DepthSettings with { VrHighResolutionMapMesh = HighResolutionMapMeshHarness };
         if (screen is GuiScreenRunningGame running)
@@ -112,7 +113,7 @@ internal sealed partial class GameRenderSession
         // The interactive screen is no longer current. Keep its last panel
         // image, but retire its pointer and button state immediately.
         frontEndSubmittedThisFrame = MenuPanels.DrawFrontEnd(panelTexture, retained: true,
-            observeEye: GameplayHudPriorityHarness ? CaptureHudPriorityLoadingEye : null);
+            observeEye: MinimapHarness ? CaptureMinimapLoadingEye : GameplayHudPriorityHarness ? CaptureHudPriorityLoadingEye : null);
     }
 
     private void RenderOpenXrFrontEnd(ScreenManager manager, GuiScreen screen, float delta,
@@ -162,7 +163,8 @@ internal sealed partial class GameRenderSession
         {
             frontEndSubmittedThisFrame = MenuPanels.DrawFrontEnd(openXrMirrorTexture,
                 interactive: !changed && GameInputBridge.AllowsMenuPointer(screen),
-                observeEye: GameplayHudPriorityHarness && screen is GuiScreenLoadingGame ? CaptureHudPriorityLoadingEye : null);
+                observeEye: screen is not GuiScreenLoadingGame ? null :
+                    MinimapHarness ? CaptureMinimapLoadingEye : GameplayHudPriorityHarness ? CaptureHudPriorityLoadingEye : null);
         }
         finally { MenuPanels.FlattenFrontEndControls(); }
 
@@ -181,6 +183,7 @@ internal sealed partial class GameRenderSession
         int dialogMirror = 0;
         VrMenuPanels.Visuals dialogVisuals = default;
         VrMenuPanels.PreparedHud hud = default;
+        VrMenuPanels.PreparedHud minimap = default;
         string? dialogPanel = null;
         if (SharedOpenXrShadowsEnabled)
         {
@@ -242,7 +245,7 @@ internal sealed partial class GameRenderSession
                     var hudProbe = hudFixture.Enabled ? CaptureHudProbe(eye) : default;
                     var (hotbarMirror, meterMirror) = MenuPanels.GameplayHudMirror;
                     if (eye == 0 && drawDesktopMirror && !MenuPanels.HasWorldPanel &&
-                        (hotbarMirror != 0 || meterMirror != 0))
+                        (hotbarMirror != 0 || meterMirror != 0 || MenuPanels.GameplayMinimapMirror != 0))
                         dialogMirror = DrawWorldDialogMirror([]);
                     if (eye == 0 && MenuPanels.HasWorldPanel)
                     {
@@ -281,7 +284,11 @@ internal sealed partial class GameRenderSession
                     // yaw again here would keep the hotbar fixed to the world on a turn.
                     if (hudFixture.Enabled) CaptureHudPriorityWorld(eye, ref hudProbe);
                     if (eye == 0)
+                    {
                         hud = MenuPanels.PrepareGameplayHud(GameplayHudBodyBasis, hudFixture.Layout, hudFixture.ForceVisible);
+                        minimap = MenuPanels.PrepareGameplayMinimap(GameplayHudBodyBasis);
+                    }
+                    if (!MenuPanels.TryDrawGameplayMinimapEye(eye, minimap)) return false;
                     if (!MenuPanels.TryDrawGameplayHudEye(eye, hud)) return false;
                     if (hudProbe.World != null) hudProbe.Hud = ReadGameplayHotbarEye(eye);
                     if (dialogPanel == null) Device.CopyOpenXrEye(eye);
@@ -299,6 +306,7 @@ internal sealed partial class GameRenderSession
                         if (beforeDialog != null) CaptureCharacterEyeAfterPanel(eye, beforeDialog);
                     }
                     if (hudFixture.Enabled) RecordHudProbe(eye, hudProbe);
+                    RecordMinimapEye(eye);
                 }
             }
         }
@@ -350,6 +358,7 @@ internal sealed partial class GameRenderSession
             var (hotbar, meters) = MenuPanels.GameplayHudMirror;
             if (hotbar != 0) Graphics.ComposeUiImage(hotbar, width, height);
             if (meters != 0) Graphics.ComposeUiImage(meters, width, height);
+            if (MenuPanels.GameplayMinimapMirror is > 0 and var minimap) Graphics.ComposeUiImage(minimap, width, height);
             foreach (int texture in textures) Graphics.ComposeUiImage(texture, width, height);
             return mirror;
         }

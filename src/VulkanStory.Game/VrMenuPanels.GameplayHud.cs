@@ -53,6 +53,8 @@ internal sealed partial class VrMenuPanels
 
     internal void BeginGameplayHudFrame()
     {
+        minimapArt = default;
+        GameplayMinimapMirror = 0;
         gameplayHudArt = 0;
         gameplayHudCrop = default;
         hudFaceSample = default;
@@ -132,6 +134,7 @@ internal sealed partial class VrMenuPanels
     internal void ReleaseGameplayHud()
     {
         BeginGameplayHudFrame();
+        ReleaseGameplayMinimap();
         hudFade = default;
         ReleaseHudSurface(gameplayHudFace);
         ReleaseHudSurface(gameplayHudBacking);
