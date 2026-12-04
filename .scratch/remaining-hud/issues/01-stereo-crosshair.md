@@ -4,7 +4,9 @@
 
 **Blocked by:** None (can start immediately).
 
-**Status:** ready-for-agent
+**Status:** claimed
+
+**Worktree:** `C:\Users\Marc\Git\VulkanStoryVR-remaining-hud-01`
 
 - [ ] The crosshair projects at the stock block or entity hit in both eyes, independent of headset center and the Menu Pointer. A miss uses a finite far point on the stock aim ray and does not imply a hit.
 - [ ] Near and off-screen hits clip naturally without recentering or changing depth.

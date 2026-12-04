@@ -4,7 +4,9 @@
 
 **Blocked by:** None (can start immediately).
 
-**Status:** ready-for-agent
+**Status:** claimed
+
+**Worktree:** `C:\Users\Marc\Git\VulkanStoryVR-remaining-hud-03`
 
 - [ ] Passive chat retains stock channels, message history, updates, and visibility. A head-only turn does not move the panel with the headset; character turns carry it.
 - [ ] The panel uses existing VR thickness, protrusion, and recession settings without adding sliders or pointer targets.
