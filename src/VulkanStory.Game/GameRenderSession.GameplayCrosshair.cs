@@ -14,26 +14,32 @@ internal sealed partial class GameRenderSession
         if (OpenXrEye != 0 || !eyeCameraApplied || !ReferenceEquals(eyeClient, client) || texture <= 0 ||
             VrMenuPanels.DialogTakesGameplayAim(client)) return;
 
-        var worldPoint = GameplayCrosshairWorldPoint(client);
-        if (worldPoint == null) return;
+        if (GameplayAimPoint(client, includeMiss: true) is { } point)
+            gameplayCrosshair = (texture, point, new(width, height));
+    }
+
+    private Vector3? GameplayAimPoint(ClientMain client, bool includeMiss)
+    {
+        var worldPoint = GameplayAimWorldPoint(client, includeMiss);
+        if (worldPoint == null) return null;
         var relative = new Vector3((float)(worldPoint.X - centreEyeX), (float)(worldPoint.Y - centreEyeY),
             (float)(worldPoint.Z - centreEyeZ));
-        if (!(float.IsFinite(relative.X) && float.IsFinite(relative.Y) && float.IsFinite(relative.Z))) return;
+        if (!(float.IsFinite(relative.X) && float.IsFinite(relative.Y) && float.IsFinite(relative.Z))) return null;
         var xr = Device.OpenXr!;
         // Undo the same rigid transform used for the world cameras. Translation
         // is relative to the stock camera (rotation-only tracking keeps its anchor).
         var midpoint = (xr.Eye(0).Position + xr.Eye(1).Position) * .5f;
-        var trackingPoint = midpoint + Vector3.Transform(relative, Quaternion.Inverse(eyeToGameRotation));
-        gameplayCrosshair = (texture, trackingPoint, new(width, height));
+        return midpoint + Vector3.Transform(relative, Quaternion.Inverse(eyeToGameRotation));
     }
 
-    private static Vec3d? GameplayCrosshairWorldPoint(ClientMain client)
+    private static Vec3d? GameplayAimWorldPoint(ClientMain client, bool includeMiss)
     {
-        if (client.EntitySelection is { Position: { } entityOrigin, HitPosition: { } entityHit })
-            return entityOrigin.AddCopy(entityHit);
+        if (client.EntitySelection is { } entity)
+            return entity.Position is { } entityOrigin && entity.HitPosition is { } entityHit
+                ? entityOrigin.AddCopy(entityHit) : null;
         if (client.BlockSelection is { Position: { } block, HitPosition: { } blockHit })
             return blockHit.AddCopy((double)block.X, block.InternalY, block.Z);
-        if (client.EntitySelection != null || client.BlockSelection != null || client.EntityPlayer is not { } player)
+        if (!includeMiss || client.BlockSelection != null || client.EntityPlayer is not { } player)
             return null;
 
         var pos = player.Pos;
@@ -41,10 +47,10 @@ internal sealed partial class GameRenderSession
         return origin.AheadCopy(CrosshairMissDistance, pos.Pitch, pos.Yaw);
     }
 
-    private bool TryDrawGameplayCrosshairEye(int eye)
+    private bool TryDrawGameplayAimEye(int eye)
     {
-        if (gameplayCrosshair is not { } crosshair || eyeClient is not { } client) return true;
-        return MenuPanels.TryDrawGameplayCrosshairEye(eye, crosshair.Texture, crosshair.Point, crosshair.Pixels,
+        if (eyeClient is not { } client) return true;
+        return MenuPanels.TryDrawGameplayAimEye(eye, gameplayCrosshair, gameplayAimInfo, gameplayAimHelp,
             client.MainCamera.ZNear, client.MainCamera.ZFar);
     }
 }

@@ -175,6 +175,7 @@ internal sealed partial class GameGraphicsAdapter
         ReleaseHudTarget(ref gameplaySurvivalMeterTarget);
         ReleaseHudTarget(ref passiveChatTarget);
         ReleaseHudTarget(ref gameplayMinimapTarget);
+        ReleaseAimPromptCaptures();
     }
 
     private void ReleaseHudTarget(ref FrameBufferRef? target)

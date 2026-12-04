@@ -13,38 +13,57 @@ internal sealed partial class VrMenuPanels
     internal static bool DialogTakesGameplayAim(ClientMain client) =>
         PauseHidesGameplayHud(client) || client.api.OpenedGuis.OfType<GuiDialog>().Any(VrDialogWorkspace.Includes);
 
-    internal bool TryDrawGameplayCrosshairEye(int eye, int texture, Vector3 point, Vector2 pixels, float near, float far)
+    internal bool TryDrawGameplayAimEye(int eye, (int Texture, Vector3 Point, Vector2 Pixels)? crosshair,
+        AimPrompt info, AimPrompt help, float near, float far)
     {
+        if (crosshair == null && info.Texture == 0 && help.Texture == 0) return true;
         var view = Xr.Eye(eye);
-        var local = Vector3.Transform(point - view.Position, Quaternion.Inverse(view.Orientation));
-        float distance = -local.Z;
-        if (!(distance >= near && distance <= far)) return true;
+        var orientation = Matrix4x4.CreateFromQuaternion(view.Orientation);
+        var inverse = Quaternion.Inverse(view.Orientation);
         var (width, height) = Xr.EyeExtent(eye);
-        // Keep the stock artwork's pixel footprint without flattening its depth:
-        // the eye-facing quad is centered on the unmodified world anchor.
-        float scaleX = distance * (MathF.Tan(view.AngleRight) - MathF.Tan(view.AngleLeft)) * pixels.X / width;
-        float scaleY = distance * (MathF.Tan(view.AngleUp) - MathF.Tan(view.AngleDown)) * pixels.Y / height;
-        var pose = Matrix4x4.CreateScale(scaleX, scaleY, 1) * Matrix4x4.CreateFromQuaternion(view.Orientation) *
-            Matrix4x4.CreateTranslation(point);
+        float unitX = (MathF.Tan(view.AngleRight) - MathF.Tan(view.AngleLeft)) / width;
+        float unitY = (MathF.Tan(view.AngleUp) - MathF.Tan(view.AngleDown)) / height;
+        int count = 0;
 
         try
         {
-            if (gameplayCrosshairQuad == 0)
+            if (crosshair is { } reticle && Pose(reticle.Point, reticle.Pixels, Vector2.Zero) is { } reticlePose)
             {
-                var quad = new VrReliefMesh();
-                quad.Face(Vector2.Zero, Vector2.One, uv => new(uv.X - .5f, .5f - uv.Y, 0), byte.MaxValue);
-                gameplayCrosshairQuad = Device.CreateMesh(quad.Build(), staticDraw: true);
+                if (gameplayCrosshairQuad == 0) gameplayCrosshairQuad = CreateAimQuad(Vector2.Zero, Vector2.One);
+                aimSurfaces[count++] = new(gameplayCrosshairQuad, reticle.Texture, reticlePose,
+                    Premultiplied: true, StraightAlphaTint: Vector4.One);
             }
-            // This is a HUD cue at stereo hit depth, not a decal offset into the world.
-            // Blend like the stock GUI without comparing against its own hit surface.
-            Device.DrawMenuProjection(eye,
-                [new VulkanDevice.MenuSurface(gameplayCrosshairQuad, texture, pose, Premultiplied: true, StraightAlphaTint: Vector4.One)],
-                null, (Vector3.Zero, Quaternion.Identity), clip: (near, far));
+            AppendPrompt(info, aimInfoQuad, above: true);
+            AppendPrompt(help, aimHelpQuad, above: false);
+            if (count != 0)
+                Device.DrawMenuProjection(eye, aimSurfaces.AsSpan(0, count), null,
+                    (Vector3.Zero, Quaternion.Identity), clip: (near, far));
             return true;
         }
         catch (XrCompositionException error)
         {
-            return composer.Drop(Xr, "Gameplay crosshair", eye, "compose reticle", error);
+            return composer.Drop(Xr, "Gameplay aim", eye, "compose reticle and prompts", error);
+        }
+
+        Matrix4x4? Pose(Vector3 point, Vector2 pixels, Vector2 offset)
+        {
+            float distance = -Vector3.Transform(point - view.Position, inverse).Z;
+            if (!(distance >= near && distance <= far)) return null;
+            // Offsets are in the same eye-facing plane as the hit. No depth
+            // nudge or viewport clamp: the frustum clips the artwork as drawn.
+            float x = distance * unitX, y = distance * unitY;
+            return Matrix4x4.CreateScale(x * pixels.X, y * pixels.Y, 1) *
+                Matrix4x4.CreateTranslation(x * offset.X, y * offset.Y, 0) *
+                orientation * Matrix4x4.CreateTranslation(point);
+        }
+
+        void AppendPrompt(AimPrompt prompt, AimQuad quad, bool above)
+        {
+            if (prompt.Texture == 0) return;
+            var size = new Vector2(prompt.Crop.Right - prompt.Crop.Left, prompt.Crop.Bottom - prompt.Crop.Top);
+            var offset = new Vector2(24 + size.X * .5f, (above ? 1 : -1) * (12 + size.Y * .5f));
+            if (Pose(prompt.Point, size, offset) is { } pose)
+                aimSurfaces[count++] = new(PromptQuad(prompt, quad), prompt.Texture, pose, Premultiplied: true);
         }
     }
 }

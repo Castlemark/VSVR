@@ -18,6 +18,7 @@ internal sealed partial class GameRenderSession
     private HudElementInteractionHelp? aimFixtureHelp;
     private (bool Info, bool Help) aimFixtureVisibility;
     private (int X, int Y, int Width, int Ink)[] aimBlockReference = [];
+    private (int X, int Y, int Width, int Ink)[] aimInfoReference = [];
     private readonly (int X, int Y, int Width, int Ink)[] aimHelpReference = new (int, int, int, int)[2];
     private AimFixtureEntity? aimFixtureEntity;
     private static MethodInfo AimFixtureTick(GuiDialog dialog) =>
@@ -115,7 +116,11 @@ internal sealed partial class GameRenderSession
         if (showInfo) CheckDisparity(info);
         if (showHelp) CheckDisparity(help);
         if (crosshairStep == CrosshairStep.NearBlock) aimBlockReference = info;
-        if (crosshairStep == CrosshairStep.NearEntity) help.CopyTo(aimHelpReference, 0);
+        if (crosshairStep == CrosshairStep.NearEntity)
+        {
+            aimInfoReference = info;
+            help.CopyTo(aimHelpReference, 0);
+        }
         if (crosshairStep is CrosshairStep.Dialog or CrosshairStep.Pause or CrosshairStep.Settings)
             CheckAimPromptSuppressed(crosshairEyes, crosshairStep.ToString());
         workspaceChecks.Add(new { scenario = $"AimPrompts/{crosshairStep}", status = "pass", info, help });
@@ -153,12 +158,15 @@ internal sealed partial class GameRenderSession
             foreach (var (x, y) in new[] { ExpectedCrosshair(eye, image), ExpectedCrosshair(eye, image, CrosshairStep.NearEntity),
                          ExpectedCrosshair(eye, image, CrosshairStep.HeadTurn) }.Select(p => (p.X, p.Y)))
             {
-                var sample = AimInk(image, x + 20, y - 100, x + 460, y - 10);
-                Require(Math.Abs(sample.Width - aimHelpReference[eye].Width) > 5 ||
-                    Math.Abs(sample.Ink - aimHelpReference[eye].Ink) > aimHelpReference[eye].Ink / 5,
-                    $"Stock action text leaked into {where}, eye {eye}.");
+                var help = AimInk(image, x + 20, y - 100, x + 460, y - 10);
+                var info = AimInk(image, x + 20, y + 10, x + 460, y + 110);
+                Require(!Matches(help, aimHelpReference[eye]), $"Stock action text leaked into {where}, eye {eye}.");
+                Require(!Matches(info, aimInfoReference[eye]), $"Stock target info leaked into {where}, eye {eye}.");
             }
         }
+
+        static bool Matches((int X, int Y, int Width, int Ink) sample, (int X, int Y, int Width, int Ink) reference) =>
+            Math.Abs(sample.Width - reference.Width) <= 5 && Math.Abs(sample.Ink - reference.Ink) <= reference.Ink / 5;
     }
 
     private void CheckAimPromptTransition(TextureCaptureData?[] eyes, string where)

@@ -186,6 +186,7 @@ internal sealed partial class GameRenderSession
     {
         eyeClient = null;
         gameplayCrosshair = null;
+        gameplayAimInfo = gameplayAimHelp = default;
         MenuPanels.BeginWorldCaptureFrame();
         MenuPanels.BeginGameplayHudFrame();
         if (MapReliefHarness && workspaceStage == WorkspaceScenario.MapPan) pendingMapDepthFrame = null;
@@ -305,7 +306,7 @@ internal sealed partial class GameRenderSession
                     if (hudProbe.World != null) hudProbe.Hud = ReadGameplayHotbarEye(eye);
                     if (!MenuPanels.TryDrawPassiveChatEye(eye, chat)) return false;
                     if (GameplayCrosshairHarness) BackCrosshairScenarioEye();
-                    if (!TryDrawGameplayCrosshairEye(eye)) return false;
+                    if (!TryDrawGameplayAimEye(eye)) return false;
                     if (dialogPanel == null) Device.CopyOpenXrEye(eye);
                     else
                     {
