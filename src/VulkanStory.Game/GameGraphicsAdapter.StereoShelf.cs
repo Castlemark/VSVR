@@ -157,7 +157,7 @@ internal sealed partial class GameGraphicsAdapter
     internal static bool TryShelfProjection(Matrix4x4 original, Vector3 pivot, Vector3 eye, Vector3 midpoint,
         Vector3 normal, Vector3 tangent, float metersPerPixelX, float metersPerPixelY, float lift,
         out Matrix4x4 value, VrShelfItemDepth? itemDepth = null, float supportRadius = 0,
-        float? equipmentAdjustment = null)
+        float? equipmentAdjustment = null, float minimumClearance = .15f)
     {
         float distance = Vector3.Dot(eye, normal);
         float midpointDistance = Vector3.Dot(midpoint, normal);
@@ -185,7 +185,7 @@ internal sealed partial class GameGraphicsAdapter
                 nearest += Math.Max(0, frontZ - pivot.Z) * depthScale;
             }
         }
-        if (!(distance - nearest > .15f) || !(midpointDistance - nearest > .15f) ||
+        if (!(distance - nearest > minimumClearance) || !(midpointDistance - nearest > minimumClearance) ||
             !(metersPerPixelX > 0) || !(metersPerPixelY > 0))
             return false;
 

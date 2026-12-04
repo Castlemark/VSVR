@@ -99,7 +99,7 @@ internal sealed partial class GameGraphicsAdapter
         for (int eye = 0; eye < 2; eye++)
         {
             if (!TryShelfProjection(original, pivot, hotbarLocalEyes[eye] - center, midpoint, normal,
-                    tangent, scaleX, scaleY, hotbarLift, out var matrix, bounds, radius))
+                    tangent, scaleX, scaleY, hotbarLift, out var matrix, bounds, radius, minimumClearance: 1e-5f))
                 return false;
             MemoryMarshal.Write(MemoryMarshal.AsBytes(hotbarProjections[eye].AsSpan()), in matrix);
         }

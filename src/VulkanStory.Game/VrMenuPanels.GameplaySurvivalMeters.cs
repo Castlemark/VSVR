@@ -75,9 +75,9 @@ internal sealed partial class VrMenuPanels
         var bounds = new PixelRect(row.Left, row.Top, row.Right, row.Bottom);
         int count = 0;
         Add(gameplayHudFace, bounds, gameplayHotbarStereo.Left != 0 ? gameplayHotbarStereo.Left : gameplayHudArt,
-            -HudRecess, HudThickness, gameplayHotbarStereo.Right);
-        AddMeters(survivalMeters, survivalMeterBounds, gameplaySurvivalMeterArt, HudRaise);
-        AddMeters(stabilityGear, stabilityGearBounds, gameplayHudArt, -HudRecess);
+            -PanelRecess, PanelThickness, gameplayHotbarStereo.Right);
+        AddMeters(survivalMeters, survivalMeterBounds, gameplaySurvivalMeterArt, PanelRaise);
+        AddMeters(stabilityGear, stabilityGearBounds, gameplayHudArt, -PanelRecess);
         return gameplayHudSurfaces.AsSpan(0, count);
 
         void AddMeters(HudSurface surface, PixelRect meter, int texture, float depth)

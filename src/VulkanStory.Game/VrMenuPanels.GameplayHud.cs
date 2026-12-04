@@ -12,12 +12,8 @@ namespace VulkanStory.Game;
 internal sealed partial class VrMenuPanels
 {
     private float HudRadius => DepthSettings.VrHudDistanceCm * .01f;
-    private float HotbarWidth => MathF.Min(DepthSettings.VrHudWidthCm * .01f,
-        MathF.Min(1.1f * HudRadius, 1.2f * HudRadius - .04f));
+    private float HotbarWidth => DepthSettings.VrHudWidthCm * .01f;
     private float HudVerticalOffset => -HudRadius * MathF.Tan(DepthSettings.VrHudDropDegrees * (MathF.PI / 180));
-    private float HudThickness => MathF.Min(PanelThickness, HudRadius * .1f);
-    private float HudRecess => MathF.Min(PanelRecess, HudRadius * .1f);
-    private float HudRaise => MathF.Min(PanelRaise, HudRadius * .1f);
     private readonly HudSurface gameplayHudFace = new();
     private (int Width, int Height, int Left, int Top, int Right, int Bottom) gameplayHudCrop;
     private int gameplayHudArt;
@@ -154,7 +150,7 @@ internal sealed partial class VrMenuPanels
     internal (VrMenuPanelGeometry Panel, (Vector3 Position, Quaternion Heading) Anchor) GameplayHudFaceForHarness(Quaternion heading)
     {
         var crop = gameplayHudCrop;
-        var (panel, _) = GameplayHudGeometry(crop, new(crop.Left, crop.Top, crop.Right, crop.Bottom), -HudRecess);
+        var (panel, _) = GameplayHudGeometry(crop, new(crop.Left, crop.Top, crop.Right, crop.Bottom), -PanelRecess);
         return (panel, ((Xr.MenuEye(0).Position + Xr.MenuEye(1).Position) * .5f, heading));
     }
 

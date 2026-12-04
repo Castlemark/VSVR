@@ -10,7 +10,7 @@ internal sealed partial class GameRenderSession
     private static readonly bool GameplayHotbarItemDepthHarness = DialogWorkspaceHarness.Enabled &&
         Environment.GetEnvironmentVariable("VULKANSTORY_GAMEPLAY_HOTBAR_ITEM_DEPTH_HARNESS") == "1";
     private enum HotbarDepthStep { Empty, Items, Stationary, Counts, SelectMesh, MeshSelectedStationary,
-        SelectFallback, FallbackSelectedStationary, StockReference, EyeDrawFailure }
+        SelectFallback, FallbackSelectedStationary, StockReference, EyeDrawFailure, NearEyeDrawFailure }
     private HotbarDepthStep hotbarDepthStep;
     private readonly List<object> hotbarDepthEvidence = [];
     private ItemSlot[] hotbarDepthSlots = [];
@@ -69,7 +69,8 @@ internal sealed partial class GameRenderSession
         var current = hotbarEyes.ToArray();
         var stage = hotbarDepthStep;
         float face = left.Bounds.Left - right.Bounds.Left;
-        Require(left.Bounds.Pixels > 1000 && right.Bounds.Pixels > 1000 && Math.Abs(face) > 40,
+        Require(left.Bounds.Pixels > 1000 && right.Bounds.Pixels > 1000 &&
+            (stage == HotbarDepthStep.NearEyeDrawFailure || Math.Abs(face) > 40),
             "The final eyes lacked distinct hotbar projections.");
         var evidence = new List<object>();
         if (stage == HotbarDepthStep.Items)
@@ -109,6 +110,9 @@ internal sealed partial class GameRenderSession
                 $"After a right-eye draw failure, expected two stock icons: changed pixels {string.Join("/", changed)}.");
             evidence.Add(new { fallbackShift = actual.shift, fallbackScore = actual.score, changed });
         }
+        if (stage == HotbarDepthStep.NearEyeDrawFailure)
+            Require(MenuPanels.HotbarDrawFailureInjected,
+                "A supported hotbar item did not reach the stereo draw at 10 cm with no panel recession.");
         if (stage is >= HotbarDepthStep.Stationary and <= HotbarDepthStep.FallbackSelectedStationary)
         {
             for (int eye = 0; eye < current.Length; eye++)
@@ -165,7 +169,7 @@ internal sealed partial class GameRenderSession
                 MenuPanels.HotbarUnsupportedSlotForHarness = hotbarDepthSlots[1];
                 MenuPanels.HotbarRightDrawFailureForHarness = hotbarDepthSlots[0];
                 break;
-            case HotbarDepthStep.EyeDrawFailure:
+            case HotbarDepthStep.NearEyeDrawFailure:
                 return new { steps = hotbarDepthEvidence };
         }
         return null;

@@ -18,8 +18,8 @@ internal sealed partial class VrMenuPanels
         var right = Xr.MenuEye(1).Position;
         var inverseBasis = Quaternion.Inverse(bodyBasis);
         var halfSeparation = Vector3.Transform((right - left) * .5f, inverseBasis);
-        var (geometry, _) = GameplayHudGeometry(crop, new(crop.Left, crop.Top, crop.Right, crop.Bottom), -HudRecess);
-        float lift = MathF.Min(DepthSettings.VrItemLiftCm * .01f, HudRadius * .05f);
+        var (geometry, _) = GameplayHudGeometry(crop, new(crop.Left, crop.Top, crop.Right, crop.Bottom), -PanelRecess);
+        float lift = DepthSettings.VrItemLiftCm * .01f;
         if (lift > 0) graphics.BeginHotbarItems(crop, geometry, -halfSeparation, halfSeparation, lift,
             HotbarUnsupportedSlotForHarness);
     }

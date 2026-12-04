@@ -69,9 +69,10 @@ HUD**, **Panels and controls**, and **Items and previews**. **HUD size (width)**
 **HUD distance**, and **HUD vertical position** adjust the hotbar and attached
 survival meters together without changing the desktop HUD. The HUD uses the
 same curved surface and thickness, protrusion, and recession settings as the
-VR panels. At short distances the HUD narrows and its relief is limited; items
-that cannot project at that depth retain stock icons. Setting **Inventory item
-lift** to zero also uses stock icons in the HUD. The new placement is visible when you return
+VR panels. Width and relief do not shrink at short distances; a wide, close HUD
+can wrap outside the field of view. Unsupported items and items that cannot be
+projected in both eyes retain stock icons. Setting **Inventory item lift** to
+zero also uses stock icons in the HUD. The new placement is visible when you return
 to gameplay; Pause hides the Gameplay HUD. **Panel thickness** sets the depth of
 the shaded edges behind the panel artwork; it does not move the pointer
 surface. **3D map and elevation cache** turns relief and capture on or off

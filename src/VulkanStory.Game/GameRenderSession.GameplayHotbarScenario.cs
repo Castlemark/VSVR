@@ -132,8 +132,13 @@ internal sealed partial class GameRenderSession
         hotbarFrames++;
         if (hotbarEyes[0] is not { } left || hotbarEyes[1] is not { } right) return null;
         Require(left.Bounds.Pixels > 1000 && right.Bounds.Pixels > 1000, "Stock hotbar absent from the final stereo eyes.");
-        Require(Math.Abs(left.Bounds.CenterX - right.Bounds.CenterX) > 40,
-            "The two final eyes do not have distinct hotbar projections.");
+        // A wide arc can fill both views at 10 cm; clipped bounds no longer measure disparity.
+        if (hotbarStep == HotbarStep.Nearest)
+            Require(ChangedArtwork(left, right, .25f, .75f) > 1000,
+                "The clipped eyes show the same hotbar artwork.");
+        else
+            Require(Math.Abs(left.Bounds.CenterX - right.Bounds.CenterX) > 40,
+                "The two final eyes do not have distinct hotbar projections.");
         var world = hotbarWorld!;
         var current = hotbarEyes.ToArray();
         var details = new List<int>();
@@ -192,8 +197,8 @@ internal sealed partial class GameRenderSession
                         $"Vertical position did not raise the hotbar in eye {eye}.");
                     break;
                 case HotbarStep.Nearest:
-                    Require(bounds.Left > 0 && bounds.Right < 3502,
-                        $"The closest hotbar was clipped horizontally in eye {eye}: {bounds}.");
+                    Require(bounds.Left <= 2 || bounds.Right >= 3500,
+                        $"Expected the full-width curved hotbar to reach the eye {eye} image edge at 10 cm: {bounds}.");
                     break;
             }
         }
