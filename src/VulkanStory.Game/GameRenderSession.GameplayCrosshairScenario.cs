@@ -12,8 +12,9 @@ namespace VulkanStory.Game;
 
 internal sealed partial class GameRenderSession
 {
-    private static readonly bool GameplayCrosshairHarness = DialogWorkspaceHarness.Enabled &&
+    private static readonly bool ReticleHarness = DialogWorkspaceHarness.Enabled &&
         Environment.GetEnvironmentVariable("VULKANSTORY_GAMEPLAY_CROSSHAIR_HARNESS") == "1";
+    private static bool GameplayCrosshairHarness => AimPromptsHarness || ReticleHarness;
     private enum CrosshairStep { NearBlock, FarBlock, NearEntity, HeadTurn, TooNear, Offscreen, Miss, Dialog, Hidden, Pause, Settings, Leave, FrontEnd }
     private CrosshairStep crosshairStep;
     private ClientMain? crosshairWorld;
@@ -35,7 +36,8 @@ internal sealed partial class GameRenderSession
         crosshairWorld = world;
         crosshairOriginalOverlays = world.ShouldRender2DOverlays;
         world.ShouldRender2DOverlays = true;
-        crosshairFixture = new(1.019, SetCrosshairFixture);
+        if (AimPromptsHarness) PrepareAimPromptFixture(world);
+        crosshairFixture = new(AimPromptsHarness ? .999 : 1.019, SetCrosshairFixture);
         crosshairRestore = new(1.021, RestoreCrosshairSelection);
         world.api.Event.RegisterRenderer(crosshairFixture, EnumRenderStage.Ortho, "crosshair-fixture");
         world.api.Event.RegisterRenderer(crosshairRestore, EnumRenderStage.Ortho, "crosshair-fixture-restore");
@@ -70,13 +72,16 @@ internal sealed partial class GameRenderSession
                 crosshairMissReference = new((float)(dx * right.X + dz * right.Y), (float)dy,
                     (float)(dx * right.Y - dz * right.X));
             }
+            if (AimPromptsHarness) TickAimPromptFixture();
             return;
         }
 
         var (lateral, vertical, distance) = CrosshairTarget();
         var hit = new Vec3d(centreEyeX + right.X * lateral + right.Y * distance, centreEyeY + vertical,
             centreEyeZ + right.Y * lateral - right.X * distance);
-        if (crosshairStep == CrosshairStep.NearEntity)
+        if (AimPromptsHarness)
+            SetAimPromptTarget(world, hit);
+        else if (crosshairStep == CrosshairStep.NearEntity)
         {
             var entity = world.EntityPlayer;
             world.EntitySelection = new()
@@ -104,8 +109,9 @@ internal sealed partial class GameRenderSession
         crosshairSelectionSaved = false;
     }
 
-    private (float Lateral, float Vertical, float Distance) CrosshairTarget() => crosshairStep switch
+    private (float Lateral, float Vertical, float Distance) CrosshairTarget(CrosshairStep? step = null) => (step ?? crosshairStep) switch
     {
+        CrosshairStep.HeadTurn when AimPromptsHarness => (-.10f, .045f, .45f),
         CrosshairStep.NearBlock => (.065f, .045f, .3f),
         CrosshairStep.NearEntity => (-.065f, .045f, .3f),
         // Inside both optical frusta, but in front of the stock 0.1 m near
@@ -189,10 +195,12 @@ internal sealed partial class GameRenderSession
                     Require(!HasCrosshair(image, x, y, 4, hostile: false), $"{crosshairStep}: eye {eye} still has a reticle.");
                     break;
                 default:
-                    locations[eye] = FindCrosshair(image, x, y, 5, crosshairStep == CrosshairStep.NearEntity);
+                    locations[eye] = FindCrosshair(image, x, y, 5, crosshairStep == CrosshairStep.NearEntity ||
+                        (AimPromptsHarness && crosshairStep is CrosshairStep.FarBlock or CrosshairStep.HeadTurn));
                     Require(depth > 0, "The fixture target should be in front of both eyes.");
                     break;
             }
+            if (AimPromptsHarness) CheckAimPromptImages();
         }
         if (crosshairStep is CrosshairStep.NearBlock or CrosshairStep.FarBlock or CrosshairStep.NearEntity or CrosshairStep.HeadTurn or CrosshairStep.Miss)
             Require(Math.Abs(locations[0].X - locations[1].X) > 40,
@@ -230,16 +238,18 @@ internal sealed partial class GameRenderSession
                 OpenHudPriorityPause(world);
                 break;
         }
+        if (AimPromptsHarness && crosshairWorld != null) SetAimPromptVisibility();
         SetRowHeadYaw(CrosshairHeadYaw);
     }
 
     // Independent optical oracle: project known fixture offsets through the
     // simulated lens tangents and 64 mm IPD (not the game camera/projection matrices).
-    private (int X, int Y, float Depth) ExpectedCrosshair(int eye, TextureCaptureData image)
+    private (int X, int Y, float Depth) ExpectedCrosshair(int eye, TextureCaptureData image, CrosshairStep? step = null)
     {
-        var (x, y, depth) = crosshairStep == CrosshairStep.Miss
-            ? (crosshairMissReference.X, crosshairMissReference.Y, crosshairMissReference.Z) : CrosshairTarget();
-        float c = MathF.Cos(CrosshairHeadYaw), s = MathF.Sin(CrosshairHeadYaw);
+        var (x, y, depth) = (step ?? crosshairStep) == CrosshairStep.Miss
+            ? (crosshairMissReference.X, crosshairMissReference.Y, crosshairMissReference.Z) : CrosshairTarget(step);
+        float yaw = step == null ? CrosshairHeadYaw : step == CrosshairStep.HeadTurn ? .4f : 0f;
+        float c = MathF.Cos(yaw), s = MathF.Sin(yaw);
         float horizontal = c * x + s * depth + (eye == 0 ? .032f : -.032f);
         float forward = c * depth - s * x;
         var view = Device.OpenXr!.Eye(eye);
@@ -298,6 +308,7 @@ internal sealed partial class GameRenderSession
                 $"Gameplay reticle leaked into {where}, eye {eye}.");
         }
         workspaceChecks.Add(new { scenario = $"GameplayCrosshair/{where}", status = "pass" });
+        if (AimPromptsHarness) CheckAimPromptTransition(eyes, where);
     }
 
     private void RestoreCrosshairScenario()
@@ -306,6 +317,7 @@ internal sealed partial class GameRenderSession
         if (crosshairWorld is not { } world) return;
         crosshairWorld = null;
         SetRowHeadYaw(0);
+        if (AimPromptsHarness) RestoreAimPromptFixture();
         if (world.disposed) return;
         world.api.Event.UnregisterRenderer(crosshairFixture!, EnumRenderStage.Ortho);
         world.api.Event.UnregisterRenderer(crosshairRestore!, EnumRenderStage.Ortho);
