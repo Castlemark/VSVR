@@ -364,14 +364,16 @@ internal sealed partial class VrMenuPanels
 
     internal void FinishWorldCaptureFrame()
     {
-        if (capturedDialogs.Count == 0 && workspace.Modal == null) ResetWorldDialog();
+        if (capturedDialogs.Count == 0 && workspace.Modal == null)
+            ResetWorldDialog(preserveMapElevation: minimapArt.Dialog is { } map && capturedMapViews.ContainsKey(map));
         graphics.EndShelfLayers();
         graphics.ReleaseWorldDialogCapture(capturedDialogs.Count);
     }
 
-    internal void ResetWorldDialog()
+    internal void ResetWorldDialog(bool preserveMapElevation = false)
     {
-        ReleaseMapElevation();
+        if (!preserveMapElevation) ReleaseMapElevation();
+        else PruneMapElevation();
         if (workspace.Geometry != null) EndPointer(enteringGameplay: true);
         workspace.Reset();
         DisposePanelRelief();
@@ -407,8 +409,7 @@ internal sealed partial class VrMenuPanels
             ResolveShelfLayers();
             RecordDialogCoverage();
             PrunePanelRelief();
-            PruneMapElevation();
-            PublishCompletedElevation(heights?.Cache);
+            PrepareMapElevation(heights);
             if (workspace.ViewGeometry is not { } basis) return true;
             bool useReliefDepth = PanelThickness > 0 || worldControlDepthEnabled && (PanelRaise > 0 || PanelRecess > 0);
             if (workspace.Modal is { } modal && workspace.GeometryFor(modal) is { } modalPanel)
@@ -456,9 +457,8 @@ internal sealed partial class VrMenuPanels
                         out var textureBounds) is > 0 and var elevation)
                 {
                     var phase = MapPhase(dialog, mapSegments);
-                    surface = surface with { HeightField = new(new(map.X, 1 - map.W, map.Z, 1 - map.Y),
-                        MapHeight, geometry.Shape == VrMenuPanelShape.Cylinder, elevation,
-                        textureBounds, GridShift(geometry, phase, mapSegments), mapSegments) };
+                    surface = surface with { HeightField = MapHeightField(geometry, map, elevation,
+                        textureBounds, phase, mapSegments, Vector2.One) };
                     if (probeAnchoredMap && mapReferenceMesh == 0)
                         mapReferenceMesh = GetMesh(ref dialogReliefs[dialog].MapProbeMesh, geometry, thickness: thickness,
                             panelBounds: slab, mapPhase: phase, mapSegments: mapSegments);
@@ -467,16 +467,6 @@ internal sealed partial class VrMenuPanels
                 AddShelfSurfaces(dialog, geometry);
                 AddMapAnnotations(dialog, geometry, surface);
             }
-
-            Vector2 MapPhase(GuiDialog dialog, int mapSegments)
-            {
-                var view = capturedMapViews[dialog];
-                return new(VrPanelRelief.MapGridPhase(view.X1, view.X2, mapSegments), VrPanelRelief.MapGridPhase(view.Z1, view.Z2, mapSegments));
-            }
-
-            static Vector4 GridShift(VrMenuPanelGeometry geometry, Vector2 phase, int mapSegments) =>
-                new((phase.X - .5f) / mapSegments, (.5f - phase.Y) / mapSegments,
-                    geometry.Shape == VrMenuPanelShape.Cylinder ? geometry.Width / geometry.CurveRadius : geometry.Width, geometry.Height);
         }
         catch (XrCompositionException error)
         {

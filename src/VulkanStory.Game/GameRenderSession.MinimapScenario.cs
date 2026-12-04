@@ -15,7 +15,8 @@ internal sealed partial class GameRenderSession
     private enum MinimapStep
     {
         Center, Hotbar, FirstGlance, Holding, BeforeExpiry, Leaving, Expired, Fallback, Overlap, Pointer, TurnHead,
-        Depth, FullMap, ReturnHidden, ReturnGlance, StockOff, FullMapWhileOff, ReturnOff, Pause, Settings, Leave, Menu
+        Depth, ReliefFlat, ReliefLow, ReliefHigh, ReliefMissing,
+        FullMap, ReturnHidden, ReturnGlance, StockOff, FullMapWhileOff, ReturnOff, Pause, Settings, Leave, Menu
     }
 
     private readonly record struct MinimapMarker(int Count, float X, float Y, float Strength);
@@ -45,6 +46,7 @@ internal sealed partial class GameRenderSession
         minimapMarkerTexture = CreateMapMarker(0xffff00ff);
         fullMapMarkerTexture = CreateMapMarker(0xff00ff00);
         MarkScenarioMap();
+        PrepareMinimapReliefColumns(world.api.World.SeaLevel, world.api.World.BlockAccessor.MapSizeY);
         MinimapRuntime.SimulatedFrameInterval = .025f;
         MinimapRuntime.SetHeadYaw(0);
         MinimapRuntime.SimulatedGazeDirection = -Vector3.UnitZ;
@@ -91,7 +93,7 @@ internal sealed partial class GameRenderSession
         if (!MinimapHarness || !workspaceStageStarted || headlessDone || minimapFrames + 1 < MinimapSampleFrame) return;
         var image = ReadGameplayHotbarEye(eye);
         minimapEyes[eye] = ScanMinimapMarker(image,
-            minimapStep == MinimapStep.Leaving ? minimapReference[eye] : null);
+            minimapStep == MinimapStep.Leaving ? minimapReference[eye] : null, stride: IsMinimapReliefStep ? 1 : 3);
         if (minimapStep is MinimapStep.FullMap or MinimapStep.FullMapWhileOff)
             fullMapEyes[eye] = ScanMinimapMarker(image, fullMap: true);
     }
@@ -103,14 +105,14 @@ internal sealed partial class GameRenderSession
     }
 
     private static MinimapMarker ScanMinimapMarker(TextureCaptureData image, MinimapMarker? fadeReference = null,
-        bool fullMap = false)
+        bool fullMap = false, int stride = 3)
     {
         var pixels = image.Bytes!;
         int count = 0;
         double xTotal = 0, yTotal = 0;
         float strength = 0;
-        for (int y = 0; y < image.Height; y += 3)
-        for (int x = 0; x < image.Width; x += 3)
+        for (int y = 0; y < image.Height; y += stride)
+        for (int x = 0; x < image.Width; x += stride)
         {
             int p = (y * image.Width + x) * 4;
             int chroma = fullMap
@@ -150,7 +152,7 @@ internal sealed partial class GameRenderSession
         if (!worldPairCopiedThisFrame || ++minimapFrames < MinimapSampleFrame) return;
         bool visible = minimapStep is MinimapStep.Holding or MinimapStep.BeforeExpiry or MinimapStep.Fallback or
             MinimapStep.Overlap or MinimapStep.Pointer or MinimapStep.TurnHead or MinimapStep.Depth or
-            MinimapStep.ReturnGlance;
+            MinimapStep.ReturnGlance || IsMinimapReliefStep;
         bool full = minimapStep is MinimapStep.FullMap or MinimapStep.FullMapWhileOff;
         foreach (var marker in minimapEyes)
         {
@@ -177,6 +179,7 @@ internal sealed partial class GameRenderSession
         if (visible)
             Require(Math.Abs(minimapEyes[0].X - minimapEyes[1].X) > .018f,
                 $"{minimapStep}: the composed eyes do not have distinct map projections.");
+        if (!ObserveMinimapRelief()) return;
         if (minimapStep == MinimapStep.Holding) minimapReference = minimapEyes.ToArray();
         if (minimapStep == MinimapStep.Fallback) minimapOverlapReference = minimapEyes.ToArray();
         if (minimapStep is MinimapStep.Overlap or MinimapStep.Pointer)
@@ -233,7 +236,7 @@ internal sealed partial class GameRenderSession
                 xr.SetHeadYaw(0);
                 xr.SimulatedGazeDirection = Vector3.Normalize(new(.58f, 0, -1));
                 break;
-            case MinimapStep.Depth:
+            case MinimapStep.ReliefMissing:
                 FlipScenarioMap(EnumDialogType.Dialog);
                 break;
             case MinimapStep.FullMap:
@@ -278,11 +281,24 @@ internal sealed partial class GameRenderSession
     {
         if (!MinimapHarness || !workspaceStageStarted || headlessDone) return;
         bool changed = minimapStep == MinimapStep.Depth;
+        var settings = MenuPanels.DepthSettings;
         MenuPanels.DepthSettings = MenuPanels.DepthSettings with
         {
             VrPanelThicknessCm = changed ? 4 : 0,
             VrPanelRaiseCm = changed ? 0 : 4,
-            VrPanelRecessCm = changed ? 4 : 0
+            VrPanelRecessCm = changed ? 4 : 0,
+            VrMapRelief = minimapStep switch
+            {
+                MinimapStep.ReliefLow or MinimapStep.ReliefHigh or MinimapStep.ReliefMissing => true,
+                MinimapStep.FullMap or MinimapStep.FullMapWhileOff => settings.VrMapRelief,
+                _ => false
+            },
+            VrMapHeightCm = minimapStep switch
+            {
+                MinimapStep.ReliefLow => 10,
+                MinimapStep.ReliefHigh or MinimapStep.ReliefMissing => 40,
+                _ => settings.VrMapHeightCm
+            }
         };
     }
 
