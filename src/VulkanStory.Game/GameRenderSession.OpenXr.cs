@@ -53,7 +53,7 @@ internal sealed partial class GameRenderSession
         GuiScreen screen = ActiveScreen(manager);
         var xr = Device.OpenXr!;
         MenuPanels.DepthSettings = services.RendererSettings.Settings;
-        MenuPanels.UseHudHarnessFraming = (GameplayHotbarHarness && hotbarStep != HotbarStep.FixedLayout) || GameplayHotbarItemDepthHarness ||
+        MenuPanels.UseHudHarnessFraming = (GameplayHotbarHarness && hotbarStep < HotbarStep.FixedLayout) || GameplayHotbarItemDepthHarness ||
             GameplaySurvivalMeterHarness || GameplayHudPriorityHarness;
         if (GameplayHotbarItemDepthHarness || GameplaySurvivalMeterHarness || GameplayHudPriorityHarness)
             MenuPanels.DepthSettings = MenuPanels.DepthSettings with
@@ -287,6 +287,10 @@ internal sealed partial class GameRenderSession
                     // yaw again here would keep the hotbar fixed to the world on a turn.
                     OccludeGameplayHotbarForHarness();
                     var priorityWorld = SampleHudPriorityWorld ? ReadGameplayHotbarEye(eye) : null;
+                    if (eye == 0)
+                        MenuPanels.UpdateGameplayHudVisibility(GameplayHudBodyBasis,
+                            TestingHudGaze ? .02f : Device.OpenXr!.FrameDeltaSeconds ?? delta,
+                            MenuPanels.UseHudHarnessFraming || (GameplayHotbarHarness && !TestingHudGaze));
                     if (!MenuPanels.TryDrawGameplayHudEye(eye, GameplayHudBodyBasis)) return false;
                     var priorityHud = priorityWorld != null ? ReadGameplayHotbarEye(eye) : null;
                     if (dialogPanel == null) Device.CopyOpenXrEye(eye);

@@ -33,6 +33,7 @@ internal sealed partial class VrMenuPanels
     private (int Width, int Height, int Left, int Top, int Right, int Bottom) gameplayHudCrop;
     private int gameplayHudArt;
     private bool gameplayHotbarVisible;
+    private float gameplayHudOpacity;
 
     internal int GameplayHotbarMirror => gameplayHudArt;
 
@@ -95,7 +96,7 @@ internal sealed partial class VrMenuPanels
 
     internal bool TryDrawGameplayHudEye(int eye, Quaternion bodyBasis)
     {
-        if (!gameplayHotbarVisible) return true;
+        if (!gameplayHotbarVisible || gameplayHudOpacity <= 0) return true;
         try
         {
             // Match the world's rotation-only tracking: view origins keep stereo
@@ -111,9 +112,48 @@ internal sealed partial class VrMenuPanels
         }
     }
 
+    internal void UpdateGameplayHudVisibility(Quaternion bodyBasis, float delta, bool forceVisible)
+    {
+        if (!gameplayHotbarVisible)
+        {
+            gameplayHudOpacity = 0;
+            return;
+        }
+        if (forceVisible)
+        {
+            gameplayHudOpacity = 1;
+            return;
+        }
+
+        var left = Xr.MenuEye(0);
+        var right = Xr.MenuEye(1);
+        var direction = Xr.EyeGazeDirection ??
+            Vector3.Transform(-Vector3.UnitZ, Quaternion.Slerp(left.Orientation, right.Orientation, .5f));
+        direction = Vector3.Transform(direction, Quaternion.Inverse(bodyBasis));
+        var row = gameplayHudCrop;
+        var tilt = GameplayHudTilt;
+        bool looking = Hits(new(row.Left, row.Top, row.Right, row.Bottom)) ||
+            (gameplaySurvivalMeterArt != 0 && Hits(CropHudMeter(survivalMeterBounds))) ||
+            Hits(CropHudMeter(stabilityGearBounds));
+        float elapsed = float.IsFinite(delta) ? Math.Clamp(delta, 0, .1f) : 0;
+        gameplayHudOpacity = Math.Clamp(gameplayHudOpacity + (looking ? elapsed / .20f : -elapsed / .30f), 0, 1);
+
+        bool Hits(PixelRect rect)
+        {
+            if (!rect.HasArea) return false;
+            var (panel, yaw) = GameplayHudGeometry(row, rect, -PanelRecess);
+            Matrix4x4.Invert(Matrix4x4.CreateRotationY(yaw) * panel.PanelTransform * tilt, out var fromBody);
+            var origin = Vector3.Transform(Vector3.Zero, fromBody);
+            var ray = Vector3.TransformNormal(direction, fromBody);
+            panel = panel with { Offset = default, ExplicitHeight = panel.Height + .025f, Width = panel.Width + .025f };
+            return panel.Hit(origin, ray) != null;
+        }
+    }
+
     internal void ReleaseGameplayHud()
     {
         BeginGameplayHudFrame();
+        gameplayHudOpacity = 0;
         ReleaseHudSurface(gameplayHudFace);
         graphics.ReleaseGameplayHudCapture();
         ReleaseGameplaySurvivalMeters();

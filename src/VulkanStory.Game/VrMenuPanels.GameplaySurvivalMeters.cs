@@ -82,9 +82,7 @@ internal sealed partial class VrMenuPanels
 
         void AddMeters(HudSurface surface, PixelRect meter, int texture)
         {
-            var rect = new PixelRect(Math.Max(row.Left, meter.Left), Math.Max(0, meter.Top),
-                Math.Min(row.Right, meter.Right), Math.Min(row.Top, meter.Bottom));
-            Add(surface, rect, texture, 0);
+            Add(surface, CropHudMeter(meter), texture, 0);
         }
 
         void Add(HudSurface surface, PixelRect rect, int texture, float thickness)
@@ -93,8 +91,15 @@ internal sealed partial class VrMenuPanels
             var (geometry, yaw) = GameplayHudGeometry(row, rect, -PanelRecess);
             var placement = Matrix4x4.CreateRotationY(yaw) * geometry.PanelTransform * tilt;
             gameplayHudSurfaces[count++] = new(GameplayHudMesh(surface, geometry, rect, (row.Width, row.Height), thickness),
-                texture, placement, Premultiplied: true, PanelDepth: true);
+                texture, placement, Premultiplied: true, PanelDepth: true, Opacity: gameplayHudOpacity);
         }
+    }
+
+    private PixelRect CropHudMeter(PixelRect meter)
+    {
+        var row = gameplayHudCrop;
+        return new(Math.Max(row.Left, meter.Left), Math.Max(0, meter.Top),
+            Math.Min(row.Right, meter.Right), Math.Min(row.Top, meter.Bottom));
     }
 
     private void ReleaseGameplaySurvivalMeters()

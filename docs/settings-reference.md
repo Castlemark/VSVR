@@ -71,7 +71,9 @@ eye level; its position and tilt are fixed relative to the character, not the
 live head pose. The hotbar uses the shared panel
 thickness and recession settings. The meters and flat stock icons sit on the
 same curved surface as the row. **Inventory item lift** does not affect the
-hotbar. Pause hides the Gameplay HUD. **Panel thickness** sets the depth of
+hotbar. The HUD fades in when you look at it and fades out when you look away.
+It uses eye tracking when available and headset direction otherwise. Pause
+hides the HUD immediately. **Panel thickness** sets the depth of
 the shaded edges behind the panel artwork; it does not move the pointer
 surface. **3D map and elevation cache** turns relief and capture on or off
 together without deleting recorded heights. **Terrain relief** sets the vertical

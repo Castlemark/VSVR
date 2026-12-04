@@ -15,8 +15,13 @@ internal sealed partial class GameRenderSession
         Environment.GetEnvironmentVariable("VULKANSTORY_GAMEPLAY_HOTBAR_HARNESS") == "1";
     private readonly HotbarEyePixels?[] hotbarEyes = new HotbarEyePixels?[2];
     private readonly List<object> hotbarChecks = [];
-    private enum HotbarStep { Empty, Icon, Count, Selection, HeadTurn, CharacterTurn, BeforeWall, NearWall, FixedLayout }
+    private enum HotbarStep
+    {
+        Empty, Icon, Count, Selection, HeadTurn, CharacterTurn, BeforeWall, NearWall, FixedLayout,
+        GazeAway, FadeIn, GazeHeld, FadeOut, Hidden, HeadFallback
+    }
     private HotbarStep hotbarStep;
+    private bool TestingHudGaze => GameplayHotbarHarness && hotbarStep >= HotbarStep.GazeAway;
     private int hotbarFrames;
     private ClientMain? hotbarWorld;
     private ItemSlot? fixtureSlot;
@@ -52,6 +57,7 @@ internal sealed partial class GameRenderSession
     {
         if (hotbarWorld is not { } world) return;
         hotbarWorld = null;
+        ((SimulatedXrRuntime)Device.OpenXr!).SimulatedGazeDirection = null;
         SetRowHeadYaw(0);
         world.mouseYaw = originalHotbarYaw;
         world.player.InventoryManager.ActiveHotbarSlotNumber = originalHotbarSelection;
@@ -67,10 +73,11 @@ internal sealed partial class GameRenderSession
     private TextureCaptureData? CaptureGameplayHotbarEye(int eye)
     {
         if (!(GameplayHotbarHarness || GameplayHotbarItemDepthHarness) ||
-            !workspaceStageStarted || headlessDone || hotbarFrames < SettleFrames) return null;
+            !workspaceStageStarted || headlessDone || hotbarFrames < (TestingHudGaze &&
+                hotbarStep is not (HotbarStep.FadeIn or HotbarStep.FadeOut) ? 18 : SettleFrames)) return null;
         // The item fixture tests decoration pixels over a known constant
         // backdrop, so time-varying scene color cannot pass those assertions.
-        if (GameplayHotbarItemDepthHarness)
+        if (GameplayHotbarItemDepthHarness || TestingHudGaze)
             Device.ClearNativeColor(PassDeclaration.DefaultFramebuffer, 0, .04f, .04f, .04f, 1);
         return ReadGameplayHotbarEye(eye);
     }
@@ -122,6 +129,7 @@ internal sealed partial class GameRenderSession
     {
         hotbarFrames++;
         if (hotbarEyes[0] is not { } left || hotbarEyes[1] is not { } right) return null;
+        if (TestingHudGaze) return ObserveGameplayHudGaze(left, right);
         Require(left.Bounds.Pixels > 1000 && right.Bounds.Pixels > 1000, "Stock hotbar absent from the final stereo eyes.");
         Require(Math.Abs(left.Bounds.CenterX - right.Bounds.CenterX) > 40,
             "The two final eyes do not have distinct hotbar projections.");
@@ -223,10 +231,61 @@ internal sealed partial class GameRenderSession
                 ((SimulatedXrRuntime)Device.OpenXr!).SetHeadPose(default, 0, -MathF.PI * 59 / 180);
                 break;
             case HotbarStep.FixedLayout:
-                return new { steps = hotbarChecks };
+                ((SimulatedXrRuntime)Device.OpenXr!).SimulatedGazeDirection = -Vector3.UnitZ;
+                break;
         }
         return null;
     }
+
+    private object? ObserveGameplayHudGaze(HotbarEyePixels left, HotbarEyePixels right)
+    {
+        var xr = (SimulatedXrRuntime)Device.OpenXr!;
+        int[] visible = [left.Bounds.Pixels, right.Bounds.Pixels];
+        Require(hotbarStep is HotbarStep.GazeAway or HotbarStep.Hidden
+            ? visible.All(pixels => pixels == 0)
+            : visible.All(pixels => pixels > 1000), $"Unexpected HUD visibility at {hotbarStep}: {visible[0]}/{visible[1]}.");
+        long[] contrast = [MeasureContrast(left), MeasureContrast(right)];
+        var detail = new { stage = hotbarStep.ToString(), visible, contrast };
+        workspaceChecks.Add(new { scenario = $"GameplayHotbar/{hotbarStep}", status = "pass", detail });
+        hotbarChecks.Add(detail);
+        Array.Clear(hotbarEyes);
+        hotbarFrames = 0;
+        switch (hotbarStep++)
+        {
+            case HotbarStep.GazeAway:
+                // Look at the HUD with the eyes while the headset is pitched above it.
+                xr.SetHeadPose(default, 0, -MathF.PI * 40 / 180);
+                xr.SimulatedGazeDirection = Vector3.Transform(-Vector3.UnitZ, Quaternion.CreateFromAxisAngle(Vector3.UnitX,
+                    -MathF.PI * 59 / 180));
+                break;
+            case HotbarStep.FadeIn:
+                hudFadeInContrast = contrast;
+                break;
+            case HotbarStep.GazeHeld:
+                for (int eye = 0; eye < 2; eye++)
+                    Require(contrast[eye] > hudFadeInContrast[eye] * 1.2, "HUD did not brighten gradually in both eyes.");
+                hudFullContrast = contrast;
+                xr.SimulatedGazeDirection = -Vector3.UnitZ;
+                break;
+            case HotbarStep.FadeOut:
+                for (int eye = 0; eye < 2; eye++)
+                    Require(contrast[eye] < hudFullContrast[eye] * .85, "HUD did not fade out gradually in both eyes.");
+                break;
+            case HotbarStep.Hidden:
+                xr.SetHeadPose(default, 0, -MathF.PI * 59 / 180);
+                xr.SimulatedGazeDirection = null;
+                break;
+            case HotbarStep.HeadFallback:
+                return new { steps = hotbarChecks };
+        }
+        return null;
+
+        static long MeasureContrast(HotbarEyePixels eye) => eye.Artwork.Values.Sum(rgb =>
+            (long)(Math.Abs((int)(rgb & 255) - 10) + Math.Abs((int)(rgb >> 8 & 255) - 10) +
+            Math.Abs((int)(rgb >> 16 & 255) - 10)));
+    }
+
+    private long[] hudFadeInContrast = [], hudFullContrast = [];
 
     private static float WallYaw(ClientMain world)
     {
