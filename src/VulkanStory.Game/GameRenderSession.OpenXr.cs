@@ -53,22 +53,6 @@ internal sealed partial class GameRenderSession
         GuiScreen screen = ActiveScreen(manager);
         var xr = Device.OpenXr!;
         MenuPanels.DepthSettings = services.RendererSettings.Settings;
-        MenuPanels.UseHudHarnessFraming = (GameplayHotbarHarness && hotbarStep < HotbarStep.FixedLayout) || GameplayHotbarItemDepthHarness ||
-            GameplaySurvivalMeterHarness || GameplayHudPriorityHarness;
-        if (GameplayHotbarHarness && hotbarStep >= HotbarStep.FixedLayout)
-            MenuPanels.DepthSettings = MenuPanels.DepthSettings with
-            {
-                VrHudDistanceCm = hotbarStep == HotbarStep.Farther ? 80 : unsetHudDistanceCm,
-                VrPanelThicknessCm = hotbarStep == HotbarStep.FixedLayout ? 4 :
-                    hotbarStep == HotbarStep.NoBacking ? 0 : MenuPanels.DepthSettings.VrPanelThicknessCm
-            };
-        if (GameplayHotbarItemDepthHarness || GameplaySurvivalMeterHarness || GameplayHudPriorityHarness)
-            MenuPanels.DepthSettings = MenuPanels.DepthSettings with
-            {
-                VrPanelRaiseCm = 2.6f,
-                VrPanelRecessCm = 2.6f,
-                VrItemLiftCm = GameplayHotbarItemDepthHarness && hotbarDepthStep == HotbarDepthStep.ZeroLift ? 0 : 5
-            };
         if (MapReliefHarness && MenuPanels.DepthSettings.VrHighResolutionMapMesh != HighResolutionMapMeshHarness)
             MenuPanels.DepthSettings = MenuPanels.DepthSettings with { VrHighResolutionMapMesh = HighResolutionMapMeshHarness };
         if (screen is GuiScreenRunningGame running)
@@ -101,7 +85,8 @@ internal sealed partial class GameRenderSession
                 PresentRetainedFrontEnd();
                 return true;
             }
-            worldPairCopiedThisFrame = RenderOpenXrWorld(manager, screen, delta, render);
+            var hudFixture = ConfigureHudFixture();
+            worldPairCopiedThisFrame = RenderOpenXrWorld(manager, screen, delta, render, hudFixture);
             if (!worldPairCopiedThisFrame && frontEndPanelRetained && xr.ShouldRender)
             {
                 xr.DiscardProjection();
@@ -185,7 +170,7 @@ internal sealed partial class GameRenderSession
     }
 
     private bool RenderOpenXrWorld(ScreenManager manager, GuiScreen screen, float delta,
-        Action<ScreenManager, float> render)
+        Action<ScreenManager, float> render, HudFixture hudFixture)
     {
         eyeClient = null;
         MenuPanels.BeginWorldCaptureFrame();
@@ -252,8 +237,7 @@ internal sealed partial class GameRenderSession
                 }
                 if (composition?.Holding != true)
                 {
-                    var beforeSurvival = CaptureSurvivalMeterEyeBefore();
-                    var beforeHotbar = CaptureGameplayHotbarEye(eye);
+                    var hudProbe = hudFixture.Enabled ? CaptureHudProbe(eye) : default;
                     if (eye == 0 && drawDesktopMirror && !MenuPanels.HasWorldPanel &&
                         (MenuPanels.GameplayHotbarMirror != 0 || MenuPanels.GameplaySurvivalMeterMirror != 0))
                         dialogMirror = DrawWorldDialogMirror([]);
@@ -292,14 +276,13 @@ internal sealed partial class GameRenderSession
                     // In tracking space the body basis is fixed: the world views already
                     // apply game mouse yaw on top of each tracked eye pose. Applying game
                     // yaw again here would keep the hotbar fixed to the world on a turn.
-                    OccludeGameplayHotbarForHarness();
-                    var priorityWorld = SampleHudPriorityWorld ? ReadGameplayHotbarEye(eye) : null;
+                    if (hudFixture.Enabled) CaptureHudPriorityWorld(eye, ref hudProbe);
                     if (eye == 0)
-                        MenuPanels.UpdateGameplayHudVisibility(GameplayHudBodyBasis,
-                            TestingHudGaze ? .02f : Device.OpenXr!.FrameDeltaSeconds ?? delta,
-                            MenuPanels.UseHudHarnessFraming || (GameplayHotbarHarness && !TestingHudGaze));
-                    if (!MenuPanels.TryDrawGameplayHudEye(eye, GameplayHudBodyBasis)) return false;
-                    var priorityHud = priorityWorld != null ? ReadGameplayHotbarEye(eye) : null;
+                        MenuPanels.PrepareGameplayHud(GameplayHudBodyBasis,
+                            hudFixture.Delta ?? Device.OpenXr!.FrameDeltaSeconds ?? delta,
+                            hudFixture.Layout, hudFixture.ForceVisible);
+                    if (!MenuPanels.TryDrawGameplayHudEye(eye)) return false;
+                    if (hudProbe.World != null) hudProbe.Hud = ReadGameplayHotbarEye(eye);
                     if (dialogPanel == null) Device.CopyOpenXrEye(eye);
                     else
                     {
@@ -314,9 +297,7 @@ internal sealed partial class GameRenderSession
                         if (MapReliefHarness) DialogWorkspaceMapTrace.RecordEye(eye, dialogVisuals.Panels);
                         if (beforeDialog != null) CaptureCharacterEyeAfterPanel(eye, beforeDialog);
                     }
-                    if (beforeHotbar != null) RecordGameplayHotbarEye(eye, beforeHotbar);
-                    if (priorityWorld != null && priorityHud != null) RecordHudPriorityEye(eye, priorityWorld, priorityHud);
-                    if (beforeSurvival != null) RecordSurvivalMeterEye(eye, beforeSurvival);
+                    if (hudFixture.Enabled) RecordHudProbe(eye, hudProbe);
                 }
             }
         }

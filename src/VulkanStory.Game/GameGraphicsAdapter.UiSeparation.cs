@@ -20,7 +20,7 @@ internal sealed partial class GameGraphicsAdapter
     private bool uiComposeFailed;
     internal bool UiScopeOpen => Stated.UiImageFramebuffer > 0 && !capturingControl;
     private readonly List<FrameBufferRef> worldDialogTargets = [];
-    private FrameBufferRef? gameplayHudTarget;
+    private FrameBufferRef? gameplayHudTarget, gameplaySurvivalMeterTarget;
     private FrameBufferRef? separatedControl, controlForeground;
     private bool capturingControl;
     private int controlParentFramebuffer, controlDepthAttachment;
@@ -135,21 +135,40 @@ internal sealed partial class GameGraphicsAdapter
         BindWorldUiCapture(worldDialogTargets[index]);
     }
 
-    internal int BeginGameplayHudCapture((int Width, int Height) extent)
+    internal int CaptureGameplayHudArtwork((int Width, int Height) extent, GuiDialog dialog, float delta, bool meters = false)
     {
         if (!UiScopeOpen) throw new InvalidOperationException("Gameplay HUD capture requires the stock UI target.");
-        if (gameplayHudTarget != null && (gameplayHudTarget.Width, gameplayHudTarget.Height) != extent)
-            ReleaseGameplayHudCapture();
-        gameplayHudTarget ??= CreateOwnedTarget(extent.Width, extent.Height, withDepth: true);
-        BindWorldUiCapture(gameplayHudTarget);
-        return gameplayHudTarget.ColorTextureIds[0];
+        ref var target = ref (meters ? ref gameplaySurvivalMeterTarget : ref gameplayHudTarget);
+        if (target != null && (target.Width, target.Height) != extent) ReleaseHudTarget(ref target);
+        target ??= CreateOwnedTarget(extent.Width, extent.Height, withDepth: true);
+        var (previous, viewport, scissor, scissorEnabled) =
+            (Stated.UiImageFramebuffer, Stated.Viewport, Stated.Scissor, Stated.ScissorEnabled);
+        try
+        {
+            BindWorldUiCapture(target);
+            dialog.OnRenderGUI(delta);
+            return target.ColorTextureIds[0];
+        }
+        finally
+        {
+            SelectWorldDialogFramebuffer(previous);
+            Stated.Viewport = viewport;
+            Stated.Scissor = scissor;
+            Stated.ScissorEnabled = scissorEnabled;
+        }
     }
 
-    internal void ReleaseGameplayHudCapture()
+    internal void ReleaseGameplayHudCaptures()
     {
-        if (gameplayHudTarget == null) return;
-        DisposeFramebufferCore(RequireLifecycleDevice(), gameplayHudTarget, disposeTextures: true);
-        gameplayHudTarget = null;
+        ReleaseHudTarget(ref gameplayHudTarget);
+        ReleaseHudTarget(ref gameplaySurvivalMeterTarget);
+    }
+
+    private void ReleaseHudTarget(ref FrameBufferRef? target)
+    {
+        if (target == null) return;
+        DisposeFramebufferCore(RequireLifecycleDevice(), target, disposeTextures: true);
+        target = null;
     }
 
     private void BindWorldUiCapture(FrameBufferRef target)

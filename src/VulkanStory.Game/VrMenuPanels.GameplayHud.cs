@@ -1,113 +1,115 @@
 using System.Numerics;
-using Vintagestory.API.Client;
-using Vintagestory.API.Common;
-using Vintagestory.Client.NoObf;
 using VulkanStory.Contracts;
 using VulkanStory.Render.Vulkan;
 using VulkanStory.Render.Vulkan.Graph;
 using VulkanStory.Render.Vulkan.Vr;
+using static VulkanStory.Render.Vulkan.VulkanDevice;
 
 namespace VulkanStory.Game;
 
 internal sealed partial class VrMenuPanels
 {
-    private const float HudWidth = .90f, HudCurveRadius = .4875f, HudDropMeters = .6491f;
-    internal bool UseHudHarnessFraming { get; set; }
-    private float HudForward => UseHudHarnessFraming ? .80f : DepthSettings.VrHudDistanceCm * .01f;
-    private float HotbarWidth => UseHudHarnessFraming ? .74f : HudWidth;
-    private float HudRadius => UseHudHarnessFraming ? HudForward : HudCurveRadius;
-    private float HudVerticalOffset =>
-        UseHudHarnessFraming ? -.80f * MathF.Tan(20f * (MathF.PI / 180)) : -HudDropMeters;
-    private Matrix4x4 GameplayHudTilt
+    internal readonly record struct HudLayout(float Width, float Radius, float Drop, float Forward)
     {
-        get
+        internal static HudLayout AtDistance(float meters) => new(.90f, .4875f, .6491f, meters);
+
+        internal Matrix4x4 Tilt(float recess)
         {
-            var center = new Vector3(0, HudVerticalOffset, -HudForward - PanelRecess);
+            var center = new Vector3(0, -Drop, -Forward - recess);
             // Pitch about the visible row center, toward the neutral eye midpoint, not the live head pose.
             float pitch = MathF.Atan2(center.Y, -center.Z);
             return Matrix4x4.CreateTranslation(-center) * Matrix4x4.CreateRotationX(pitch) *
                 Matrix4x4.CreateTranslation(center);
         }
+
+        internal (VrMenuPanelGeometry Panel, Matrix4x4 Placement) Place(PixelRect row, PixelRect rect,
+            float recess, Matrix4x4 tilt)
+        {
+            float scale = Width / (row.Right - row.Left);
+            float yaw = ((row.Left + row.Right) - (rect.Left + rect.Right)) * .5f * scale / Radius;
+            var panel = new VrMenuPanelGeometry(default, (rect.Right - rect.Left, rect.Bottom - rect.Top),
+                new(0, -Drop + ((row.Top + row.Bottom) - (rect.Top + rect.Bottom)) * .5f * scale, Radius - Forward),
+                Width: (rect.Right - rect.Left) * scale, CurveRadius: Radius, SurfaceOffset: -recess);
+            return (panel, Matrix4x4.CreateRotationY(yaw) * panel.PanelTransform * tilt);
+        }
     }
+
+    private const float HudGazeMargin = .025f;
+    private const uint HudBackingRgba = 0xff302a24;
     private readonly HudSurface gameplayHudFace = new();
     private readonly HudSurface gameplayHudBacking = new();
     private int gameplayHudBackingTexture;
-    private (int Width, int Height, int Left, int Top, int Right, int Bottom) gameplayHudCrop;
-    private int gameplayHudArt;
-    private bool gameplayHotbarVisible;
-    private float gameplayHudOpacity;
-    private float gameplayHudHideDelay;
-    private const float HudFadeInSeconds = .10f, HudFadeOutSeconds = .15f, HudHideDelaySeconds = 2f;
-
-    internal int GameplayHotbarMirror => gameplayHudArt;
+    private readonly HudLayer[] hudLayers = new HudLayer[3];
+    private readonly MenuSurface[] gameplayHudSurfaces = new MenuSurface[4];
+    private int hudSurfaceCount;
+    private HudFade hudFade;
+    private (Vector3 Position, Quaternion Heading) hudAnchor;
 
     internal void BeginGameplayHudFrame()
     {
         gameplayHudArt = 0;
-        gameplayHotbarVisible = false;
+        gameplayHudCrop = default;
+        hudSurfaceCount = 0;
         BeginGameplaySurvivalMeterFrame();
     }
 
-    internal void CaptureGameplayHotbar(int eye, (int Width, int Height) extent, ClientMain client,
-        HudHotbar hotbar, float delta)
+    internal void PrepareGameplayHud(Quaternion bodyBasis, float delta, HudLayout? layoutOverride, bool forceVisible)
     {
-        // Stock dispatch has already applied ShouldReceiveRenderEvents. Render once
-        // on the stock canvas so scale, slot artwork, counts and selection stay stock.
-        if (eye != 0) return;
-        int previous = graphics.Stated.UiImageFramebuffer;
-        var viewport = graphics.Stated.Viewport;
-        var scissor = graphics.Stated.Scissor;
-        bool scissorEnabled = graphics.Stated.ScissorEnabled;
-        try
+        var (extent, row) = gameplayHudCrop;
+        if (!row.HasArea)
         {
-            gameplayHudArt = graphics.BeginGameplayHudCapture(extent);
-            hotbar.OnRenderGUI(delta);
+            hudFade = default;
+            return;
         }
-        finally
+        var layout = layoutOverride ?? HudLayout.AtDistance(DepthSettings.VrHudDistanceCm * .01f);
+        float recess = PanelRecess;
+        float thickness = PanelThickness;
+        var tilt = layout.Tilt(recess);
+        int layers = 0;
+        Add(gameplayHudFace, row, gameplayHudArt);
+        Add(survivalMeters, CropHudMeter(survivalMeterBounds), gameplaySurvivalMeterArt);
+        Add(stabilityGear, CropHudMeter(stabilityGearBounds), gameplayHudArt);
+
+        var left = Xr.MenuEye(0);
+        var right = Xr.MenuEye(1);
+        // Rotation-only tracking keeps the eye separation but does not translate the HUD with head motion.
+        hudAnchor = ((left.Position + right.Position) * .5f, bodyBasis);
+        float opacity = forceVisible ? hudFade.ForceVisible() : hudFade.Advance(LookingAtHud(), delta);
+        if (opacity <= 0) return;
+
+        if (thickness > 0) Append(hudLayers[0] with { Surface = gameplayHudBacking, Texture = GameplayHudBackingTexture() }, thickness);
+        for (int i = 0; i < layers; i++) Append(hudLayers[i], 0);
+
+        void Add(HudSurface surface, PixelRect rect, int texture)
         {
-            graphics.SelectWorldDialogFramebuffer(previous);
-            graphics.Stated.Viewport = viewport;
-            graphics.Stated.Scissor = scissor;
-            graphics.Stated.ScissorEnabled = scissorEnabled;
+            if (texture == 0 || !rect.HasArea) return;
+            var (panel, placement) = layout.Place(row, rect, recess, tilt);
+            hudLayers[layers++] = new(surface, rect, texture, panel, placement);
         }
 
-        // Keep the stock capture for the desktop mirror. This gate only
-        // affects the stereo projection; the frame starts with no retained HUD.
-        if (PauseHidesGameplayHud(client) || GameplayHotbarCrop(extent, client, hotbar) is not { } crop) return;
-        var (_, _, _, top, _, _) = crop;
-        LocateGameplayStabilityGear(hotbar.Composers["hotbar"]!, extent.Width, top);
-        gameplayHotbarVisible = true;
-        gameplayHudCrop = crop;
+        void Append(HudLayer layer, float depth) =>
+            gameplayHudSurfaces[hudSurfaceCount++] = new(
+                GameplayHudMesh(layer.Surface, layer.Panel, layer.Rect, extent, depth), layer.Texture, layer.Placement,
+                Premultiplied: true, PanelDepth: true, Opacity: opacity);
+
+        bool LookingAtHud()
+        {
+            var direction = Xr.EyeGazeDirection ??
+                Vector3.Transform(-Vector3.UnitZ, Quaternion.Slerp(left.Orientation, right.Orientation, .5f));
+            direction = Vector3.Transform(direction, Quaternion.Inverse(bodyBasis));
+            for (int i = 0; i < layers; i++)
+                if (hudLayers[i].Hits(direction)) return true;
+            return false;
+        }
     }
 
-    private static (int Width, int Height, int Left, int Top, int Right, int Bottom)? GameplayHotbarCrop(
-        (int Width, int Height) extent, ClientMain client, HudHotbar hotbar)
+    internal bool TryDrawGameplayHudEye(int eye)
     {
-        if (client.player?.WorldData.CurrentGameMode == EnumGameMode.Spectator ||
-            hotbar.Composers["hotbar"] is not { } artwork ||
-            artwork.GetElement("hotbargrid") is not GuiElementItemSlotGridBase { SlotBounds.Length: > 0 } grid)
-            return null;
-
-        // Keep the offhand/backpack slots, but exclude tooltips and survival art.
-        var bounds = artwork.Bounds;
-        var slot = grid.SlotBounds[0];
-        int left = Math.Clamp((int)Math.Floor(bounds.renderX), 0, extent.Width);
-        int right = Math.Clamp((int)Math.Ceiling(bounds.renderX + bounds.OuterWidth), 0, extent.Width);
-        int top = Math.Clamp((int)Math.Floor(slot.renderY - 3), 0, extent.Height);
-        int bottom = Math.Clamp((int)Math.Ceiling(slot.renderY + slot.OuterHeight + 4), 0, extent.Height);
-        return right <= left || bottom <= top ? null : (extent.Width, extent.Height, left, top, right, bottom);
-    }
-
-    internal bool TryDrawGameplayHudEye(int eye, Quaternion bodyBasis)
-    {
-        if (!gameplayHotbarVisible || gameplayHudOpacity <= 0) return true;
+        if (hudSurfaceCount == 0) return true;
         try
         {
-            // Match the world's rotation-only tracking: view origins keep stereo
-            // separation, but the pair midpoint does not translate the HUD.
-            Vector3 origin = (Xr.MenuEye(0).Position + Xr.MenuEye(1).Position) * .5f;
             Device.ClearNativeDepth(PassDeclaration.DefaultFramebuffer, 1);
-            Device.DrawMenuProjection(eye, GameplayHudSurfaces(), null, (origin, bodyBasis));
+            Device.DrawMenuProjection(eye, gameplayHudSurfaces.AsSpan(0, hudSurfaceCount), null, hudAnchor);
             return true;
         }
         catch (XrCompositionException error)
@@ -116,80 +118,17 @@ internal sealed partial class VrMenuPanels
         }
     }
 
-    internal void UpdateGameplayHudVisibility(Quaternion bodyBasis, float delta, bool forceVisible)
-    {
-        if (!gameplayHotbarVisible)
-        {
-            gameplayHudOpacity = 0;
-            gameplayHudHideDelay = 0;
-            return;
-        }
-        if (forceVisible)
-        {
-            gameplayHudOpacity = 1;
-            gameplayHudHideDelay = 0;
-            return;
-        }
-
-        var left = Xr.MenuEye(0);
-        var right = Xr.MenuEye(1);
-        var direction = Xr.EyeGazeDirection ??
-            Vector3.Transform(-Vector3.UnitZ, Quaternion.Slerp(left.Orientation, right.Orientation, .5f));
-        direction = Vector3.Transform(direction, Quaternion.Inverse(bodyBasis));
-        var row = gameplayHudCrop;
-        var tilt = GameplayHudTilt;
-        bool looking = Hits(new(row.Left, row.Top, row.Right, row.Bottom)) ||
-            (gameplaySurvivalMeterArt != 0 && Hits(CropHudMeter(survivalMeterBounds))) ||
-            Hits(CropHudMeter(stabilityGearBounds));
-        float elapsed = float.IsFinite(delta) ? Math.Clamp(delta, 0, .1f) : 0;
-        if (looking)
-        {
-            gameplayHudHideDelay = HudHideDelaySeconds;
-            gameplayHudOpacity = Math.Min(1, gameplayHudOpacity + elapsed / HudFadeInSeconds);
-        }
-        else
-        {
-            float holdElapsed = Math.Min(elapsed, gameplayHudHideDelay);
-            gameplayHudHideDelay -= holdElapsed;
-            // A missed gaze sample during the hold must not freeze an in-progress fade-in.
-            gameplayHudOpacity = Math.Min(1, gameplayHudOpacity + holdElapsed / HudFadeInSeconds);
-            gameplayHudOpacity = Math.Max(0, gameplayHudOpacity - (elapsed - holdElapsed) / HudFadeOutSeconds);
-        }
-
-        bool Hits(PixelRect rect)
-        {
-            if (!rect.HasArea) return false;
-            var (panel, yaw) = GameplayHudGeometry(row, rect, -PanelRecess);
-            Matrix4x4.Invert(Matrix4x4.CreateRotationY(yaw) * panel.PanelTransform * tilt, out var fromBody);
-            var origin = Vector3.Transform(Vector3.Zero, fromBody);
-            var ray = Vector3.TransformNormal(direction, fromBody);
-            panel = panel with { Offset = default, ExplicitHeight = panel.Height + .025f, Width = panel.Width + .025f };
-            return panel.Hit(origin, ray) != null;
-        }
-    }
-
     internal void ReleaseGameplayHud()
     {
         BeginGameplayHudFrame();
-        gameplayHudOpacity = 0;
-        gameplayHudHideDelay = 0;
+        hudFade = default;
         ReleaseHudSurface(gameplayHudFace);
         ReleaseHudSurface(gameplayHudBacking);
         if (gameplayHudBackingTexture != 0) Device.DeleteTexture(gameplayHudBackingTexture);
         gameplayHudBackingTexture = 0;
-        graphics.ReleaseGameplayHudCapture();
-        ReleaseGameplaySurvivalMeters();
-    }
-
-    private (VrMenuPanelGeometry Geometry, float Yaw) GameplayHudGeometry((int Width, int Height, int Left, int Top, int Right, int Bottom) row,
-        PixelRect rect, float depth)
-    {
-        float metersPerPixel = HotbarWidth / (row.Right - row.Left);
-        float angle = ((rect.Left + rect.Right) - (row.Left + row.Right)) * .5f * metersPerPixel / HudRadius;
-        return (new(default, (rect.Right - rect.Left, rect.Bottom - rect.Top),
-            new(0, HudVerticalOffset + ((row.Top + row.Bottom) - (rect.Top + rect.Bottom)) * .5f * metersPerPixel,
-                HudRadius - HudForward),
-            Width: (rect.Right - rect.Left) * metersPerPixel, CurveRadius: HudRadius, SurfaceOffset: depth), -angle);
+        ReleaseHudSurface(survivalMeters);
+        ReleaseHudSurface(stabilityGear);
+        graphics.ReleaseGameplayHudCaptures();
     }
 
     private int GameplayHudMesh(HudSurface surface, VrMenuPanelGeometry geometry, PixelRect rect,
@@ -216,7 +155,7 @@ internal sealed partial class VrMenuPanels
     {
         if (gameplayHudBackingTexture != 0) return gameplayHudBackingTexture;
         // A backing wall must not disappear when the stock artwork crop ends in transparent pixels.
-        uint color = 0xff302a24;
+        uint color = HudBackingRgba;
         return gameplayHudBackingTexture = Device.CreateTexture2DRaw(1, 1, 0x1908, (nint)(&color), 4, false);
     }
 
@@ -227,12 +166,53 @@ internal sealed partial class VrMenuPanels
     }
 
     internal (VrMenuPanelGeometry Panel, Matrix4x4 Placement, (Vector3 Position, Quaternion Heading) Anchor)
-        GameplayHudFaceForHarness(Quaternion heading)
+        GameplayHudFaceForHarness()
     {
-        var crop = gameplayHudCrop;
-        var (panel, _) = GameplayHudGeometry(crop, new(crop.Left, crop.Top, crop.Right, crop.Bottom), -PanelRecess);
-        return (panel, panel.PanelTransform * GameplayHudTilt,
-            ((Xr.MenuEye(0).Position + Xr.MenuEye(1).Position) * .5f, heading));
+        var row = hudLayers[0];
+        return (row.Panel, row.Placement, hudAnchor);
+    }
+
+    private readonly record struct HudLayer(HudSurface Surface, PixelRect Rect, int Texture,
+        VrMenuPanelGeometry Panel, Matrix4x4 Placement)
+    {
+        internal bool Hits(Vector3 direction)
+        {
+            if (!Matrix4x4.Invert(Placement, out var fromBody)) return false;
+            var hitPanel = Panel with
+            {
+                Offset = default, ExplicitHeight = Panel.Height + HudGazeMargin, Width = Panel.Width + HudGazeMargin
+            };
+            return hitPanel.Hit(Vector3.Transform(Vector3.Zero, fromBody),
+                Vector3.TransformNormal(direction, fromBody)) != null;
+        }
+    }
+
+    private struct HudFade
+    {
+        private const float FadeIn = .10f, FadeOut = .15f, Hold = 2f, MaxStep = .10f;
+        private float opacity, holdRemaining;
+
+        internal float Advance(bool looking, float delta)
+        {
+            float elapsed = float.IsFinite(delta) ? Math.Clamp(delta, 0, MaxStep) : 0;
+            if (looking)
+            {
+                holdRemaining = Hold;
+                return opacity = Math.Min(1, opacity + elapsed / FadeIn);
+            }
+
+            float held = Math.Min(elapsed, holdRemaining);
+            holdRemaining -= held;
+            // A brief miss must not freeze a fade-in that has already started.
+            opacity = Math.Min(1, opacity + held / FadeIn);
+            return opacity = Math.Max(0, opacity - (elapsed - held) / FadeOut);
+        }
+
+        internal float ForceVisible()
+        {
+            holdRemaining = 0;
+            return opacity = 1;
+        }
     }
 
     private sealed class HudSurface

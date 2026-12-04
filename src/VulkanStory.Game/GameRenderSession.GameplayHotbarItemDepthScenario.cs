@@ -162,7 +162,7 @@ internal sealed partial class GameRenderSession
     {
         // Stock 850 px row: numbered slots start ~110 px from the left with ~56 px pitch.
         float start = .129f + slot * .067f;
-        var (panel, placement, anchor) = MenuPanels.GameplayHudFaceForHarness(GameplayHudBodyBasis);
+        var (panel, placement, anchor) = MenuPanels.GameplayHudFaceForHarness();
         var xr = Device.OpenXr!;
         int size = xr.EyeExtent(eye.Bounds.Eye).Width;
         var vp = VulkanDevice.MenuViewProjection(xr.MenuEye(eye.Bounds.Eye), anchor);

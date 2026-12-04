@@ -151,7 +151,7 @@ internal sealed partial class GameRenderSession
             "The two final eyes do not have distinct hotbar projections.");
         if (hotbarStep is HotbarStep.Empty or HotbarStep.HeadTurn or HotbarStep.Farther)
         {
-            var (panel, placement, _) = MenuPanels.GameplayHudFaceForHarness(GameplayHudBodyBasis);
+            var (panel, placement, _) = MenuPanels.GameplayHudFaceForHarness();
             var center = Vector3.Transform(panel.ControlPoint(.5f, .5f, VrControlDepth.Flat), placement);
             var normal = Vector3.TransformNormal(Vector3.UnitZ, placement);
             Require(Vector3.Dot(normal, Vector3.Normalize(-center)) > .9999f,

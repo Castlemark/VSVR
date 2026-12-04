@@ -98,9 +98,16 @@ does not disable world persistence or write equipment to that save.
 Use `-GameplayHotbarOnly` to check the stock Gameplay HUD in the final
 composed eye images. The receipt includes both eyes before and after stock
 item, stack count and selection changes, a headset-only turn, a character
-turn at fixed headset yaw, and a nearby stock wall. The scenario restores
-its stock selection and client-side fixtures. It does not change settings or
-measure headset comfort.
+turn at fixed headset yaw, and a nearby stock wall. The stock-camera
+fixtures use wider framing. The layout and gaze stages use the production
+curve and check the unset 30 cm default, 80 cm placement, backing walls,
+the look-away hold, quick gaze return, and headset-direction fallback.
+The scenario restores its stock selection and client-side fixtures. It
+does not change settings or measure headset comfort.
+
+Run `-GameplayHotbarStockIconsOnly` for stationarity, decorations, and
+independence from Inventory item lift. Run `-GameplaySurvivalMetersOnly`
+for stock meter values, visibility, and depth shared with the row.
 
 Run `-GameplayHudPriorityOnly` separately to check the Gameplay HUD beside
 stock Inventory and a chest, and its absence during Pause, nested Settings,
