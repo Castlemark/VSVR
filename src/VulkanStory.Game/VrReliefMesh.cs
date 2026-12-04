@@ -90,6 +90,41 @@ internal sealed class VrReliefMesh
     internal void Face(Vector2 min, Vector2 max, Func<Vector2, Vector3> point, byte opacityMask)
         => Face(min, max, point(min), point(new(max.X, min.Y)), point(new(min.X, max.Y)), point(max), opacityMask);
 
+    internal static MeshUploadData GameplayHudFace(VrMenuPanelGeometry panel)
+    {
+        var mesh = new VrReliefMesh();
+        int strips = panel.MeshStrips;
+        for (int i = 0; i < strips; i++)
+        {
+            float left = i / (float)strips, right = (i + 1) / (float)strips;
+            mesh.Face(new(left, 0), new(right, 1), Point, byte.MaxValue);
+        }
+        return mesh.Build();
+
+        Vector3 Point(Vector2 uv) => panel.ControlPoint(uv.X, uv.Y, VrControlDepth.Flat);
+    }
+
+    internal static MeshUploadData GameplayHudBacking(VrMenuPanelGeometry panel, float thickness)
+    {
+        var mesh = new VrReliefMesh();
+        int strips = panel.MeshStrips;
+        AddWall(Vector2.Zero, Vector2.UnitY, Vector2.UnitX);
+        AddWall(Vector2.UnitX, Vector2.One, -Vector2.UnitX);
+        for (int i = 0; i < strips; i++)
+        {
+            float left = i / (float)strips, right = (i + 1) / (float)strips;
+            AddWall(new(left, 0), new(right, 0), Vector2.UnitY);
+            AddWall(new(left, 1), new(right, 1), -Vector2.UnitY);
+        }
+        return mesh.Build();
+
+        Vector3 FacePoint(Vector2 uv) => panel.ControlPoint(uv.X, uv.Y, VrControlDepth.Flat);
+        Vector3 BackPoint(Vector2 uv) => panel.ControlPoint(uv.X, uv.Y, VrControlDepth.Flat,
+            reliefDepth: panel.SurfaceOffset - thickness);
+        void AddWall(Vector2 a, Vector2 b, Vector2 inside) =>
+            mesh.Wall(a, b, inside, panel.Extent, BackPoint(a), BackPoint(b), FacePoint(a), FacePoint(b));
+    }
+
     private void Face(Vector2 min, Vector2 max, Vector3 topLeftPoint, Vector3 topRightPoint,
         Vector3 bottomLeftPoint, Vector3 bottomRightPoint, byte opacityMask)
     {

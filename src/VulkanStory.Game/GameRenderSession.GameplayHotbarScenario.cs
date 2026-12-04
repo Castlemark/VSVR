@@ -17,7 +17,7 @@ internal sealed partial class GameRenderSession
     private readonly List<object> hotbarChecks = [];
     private enum HotbarStep
     {
-        Empty, Icon, Count, Selection, HeadTurn, CharacterTurn, BeforeWall, NearWall, FixedLayout,
+        Empty, Icon, Count, Selection, HeadTurn, CharacterTurn, BeforeWall, NearWall, FixedLayout, NoBacking,
         GazeAway, FadeIn, GazeHeld, LookAwayDelay, FadeOut, Hidden, QuickReturn, ReturnSettled, HiddenAgain, HeadFallback
     }
     private HotbarStep hotbarStep;
@@ -88,7 +88,8 @@ internal sealed partial class GameRenderSession
             !workspaceStageStarted || headlessDone || hotbarFrames < framesBeforeCapture) return null;
         // The item fixture tests decoration pixels over a known constant
         // backdrop, so time-varying scene color cannot pass those assertions.
-        if (GameplayHotbarItemDepthHarness || TestingHudGaze)
+        if (GameplayHotbarItemDepthHarness || TestingHudGaze || (GameplayHotbarHarness &&
+            hotbarStep is HotbarStep.FixedLayout or HotbarStep.NoBacking))
             Device.ClearNativeColor(PassDeclaration.DefaultFramebuffer, 0, .04f, .04f, .04f, 1);
         return ReadGameplayHotbarEye(eye);
     }
@@ -205,6 +206,15 @@ internal sealed partial class GameRenderSession
                         $"Wall did not change the backdrop in eye {eye} ({changedBackdrop}/21 samples).");
                     details.Add(changedBackdrop);
                     break;
+                case HotbarStep.NoBacking:
+                    // Same pose and artwork, with the backing disabled. The two
+                    // ends should each lose pixels, while the row remains visible.
+                    int leftWall = ChangedArtwork(previous!, sample, 0, .12f, threshold: 8);
+                    int rightWall = ChangedArtwork(previous!, sample, .88f, 1, threshold: 8);
+                    Require(leftWall > 20 && rightWall > 20,
+                        $"Expected thickness to affect both hotbar ends in eye {eye}: {leftWall}/{rightWall} pixels.");
+                    details.AddRange([leftWall, rightWall]);
+                    break;
             }
         }
         var evidence = new { step = hotbarStep.ToString(), left = left.Bounds, right = right.Bounds, changed = details };
@@ -241,7 +251,7 @@ internal sealed partial class GameRenderSession
             case HotbarStep.NearWall:
                 ((SimulatedXrRuntime)Device.OpenXr!).SetHeadPose(default, 0, -MathF.PI * 59 / 180);
                 break;
-            case HotbarStep.FixedLayout:
+            case HotbarStep.NoBacking:
                 ((SimulatedXrRuntime)Device.OpenXr!).SimulatedGazeDirection = -Vector3.UnitZ;
                 break;
         }
@@ -347,7 +357,8 @@ internal sealed partial class GameRenderSession
     private static int ChangedBackdrop(HotbarEyePixels current, HotbarEyePixels previous) =>
         current.Backing.Zip(previous.Backing).Count(pair => RgbChanged(pair.First, pair.Second, 12));
 
-    private static int ChangedArtwork(HotbarEyePixels current, HotbarEyePixels previous, float start, float end)
+    private static int ChangedArtwork(HotbarEyePixels current, HotbarEyePixels previous, float start, float end,
+        int threshold = 36)
     {
         var b = current.Bounds;
         const int width = 3504;
@@ -358,7 +369,7 @@ internal sealed partial class GameRenderSession
         for (int x = left & ~1; x <= right; x += 2)
         {
             int p = y * width + x;
-            if (RgbChanged(current.Artwork.GetValueOrDefault(p), previous.Artwork.GetValueOrDefault(p), 36)) changed++;
+            if (RgbChanged(current.Artwork.GetValueOrDefault(p), previous.Artwork.GetValueOrDefault(p), threshold)) changed++;
         }
         return changed;
     }

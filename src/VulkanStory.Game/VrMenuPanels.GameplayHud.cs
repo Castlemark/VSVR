@@ -30,6 +30,8 @@ internal sealed partial class VrMenuPanels
         }
     }
     private readonly HudSurface gameplayHudFace = new();
+    private readonly HudSurface gameplayHudBacking = new();
+    private int gameplayHudBackingTexture;
     private (int Width, int Height, int Left, int Top, int Right, int Bottom) gameplayHudCrop;
     private int gameplayHudArt;
     private bool gameplayHotbarVisible;
@@ -172,6 +174,9 @@ internal sealed partial class VrMenuPanels
         gameplayHudOpacity = 0;
         gameplayHudHideDelay = 0;
         ReleaseHudSurface(gameplayHudFace);
+        ReleaseHudSurface(gameplayHudBacking);
+        if (gameplayHudBackingTexture != 0) Device.DeleteTexture(gameplayHudBackingTexture);
+        gameplayHudBackingTexture = 0;
         graphics.ReleaseGameplayHudCapture();
         ReleaseGameplaySurvivalMeters();
     }
@@ -192,12 +197,10 @@ internal sealed partial class VrMenuPanels
     {
         var key = (rect, extent, geometry.Width, geometry.CurveRadius, geometry.SurfaceOffset, thickness);
         if (surface.Mesh != 0 && surface.Key == key) return surface.Mesh;
-        var regions = geometry.SurfaceOffset == 0 ? Array.Empty<VrPanelRelief.Region>() :
-            new[] { new VrPanelRelief.Region(new(0, 0, 1, 1), geometry.SurfaceOffset > 0) };
-        var relief = new VrPanelRelief(regions, MathF.Max(0, geometry.SurfaceOffset), MathF.Max(0, -geometry.SurfaceOffset));
-        var data = relief.Mesh(geometry with { Offset = default }, VrControlDepth.Flat, shelf: false, thickness: thickness);
+        var local = geometry with { Offset = default };
+        var data = thickness > 0 ? VrReliefMesh.GameplayHudBacking(local, thickness) : VrReliefMesh.GameplayHudFace(local);
         var uv = data.Uv!;
-        for (int i = 0; i < uv.Length; i += 2)
+        for (int i = 0; thickness == 0 && i < uv.Length; i += 2)
         {
             uv[i] = (rect.Left + uv[i] * (rect.Right - rect.Left)) / extent.Width;
             uv[i + 1] = 1 - (rect.Bottom - uv[i + 1] * (rect.Bottom - rect.Top)) / extent.Height;
@@ -207,6 +210,14 @@ internal sealed partial class VrMenuPanels
         surface.Mesh = next;
         surface.Key = key;
         return next;
+    }
+
+    private unsafe int GameplayHudBackingTexture()
+    {
+        if (gameplayHudBackingTexture != 0) return gameplayHudBackingTexture;
+        // A backing wall must not disappear when the stock artwork crop ends in transparent pixels.
+        uint color = 0xff302a24;
+        return gameplayHudBackingTexture = Device.CreateTexture2DRaw(1, 1, 0x1908, (nint)(&color), 4, false);
     }
 
     private void ReleaseHudSurface(HudSurface surface)

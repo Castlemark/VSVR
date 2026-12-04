@@ -14,7 +14,7 @@ internal sealed partial class VrMenuPanels
     private PixelRect stabilityGearBounds;
     private readonly HudSurface survivalMeters = new();
     private readonly HudSurface stabilityGear = new();
-    private readonly MenuSurface[] gameplayHudSurfaces = new MenuSurface[3];
+    private readonly MenuSurface[] gameplayHudSurfaces = new MenuSurface[4];
 
     internal int GameplaySurvivalMeterMirror => gameplaySurvivalMeterArt;
 
@@ -75,7 +75,9 @@ internal sealed partial class VrMenuPanels
         var bounds = new PixelRect(row.Left, row.Top, row.Right, row.Bottom);
         int count = 0;
         var tilt = GameplayHudTilt;
-        Add(gameplayHudFace, bounds, gameplayHudArt, PanelThickness);
+        if (PanelThickness > 0)
+            Add(gameplayHudBacking, bounds, GameplayHudBackingTexture(), PanelThickness);
+        Add(gameplayHudFace, bounds, gameplayHudArt, 0);
         AddMeters(survivalMeters, survivalMeterBounds, gameplaySurvivalMeterArt);
         AddMeters(stabilityGear, stabilityGearBounds, gameplayHudArt);
         return gameplayHudSurfaces.AsSpan(0, count);

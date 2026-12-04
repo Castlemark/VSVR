@@ -55,6 +55,11 @@ internal sealed partial class GameRenderSession
         MenuPanels.DepthSettings = services.RendererSettings.Settings;
         MenuPanels.UseHudHarnessFraming = (GameplayHotbarHarness && hotbarStep < HotbarStep.FixedLayout) || GameplayHotbarItemDepthHarness ||
             GameplaySurvivalMeterHarness || GameplayHudPriorityHarness;
+        if (GameplayHotbarHarness && hotbarStep is HotbarStep.FixedLayout or HotbarStep.NoBacking)
+            MenuPanels.DepthSettings = MenuPanels.DepthSettings with
+            {
+                VrPanelThicknessCm = hotbarStep == HotbarStep.FixedLayout ? 4 : 0
+            };
         if (GameplayHotbarItemDepthHarness || GameplaySurvivalMeterHarness || GameplayHudPriorityHarness)
             MenuPanels.DepthSettings = MenuPanels.DepthSettings with
             {
