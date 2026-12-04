@@ -182,6 +182,8 @@ internal static class VrWorldDialogHooks
                 if (session.OpenXrEye == 0) session.UpdateSurvivalMeterFixture(statbar);
                 session.MenuPanels.CaptureGameplaySurvivalMeters(session.OpenXrEye, session.RenderExtent, statbar, delta);
             }
+            else if (dialog is Vintagestory.GameContent.GuiDialogWorldMap { DialogType: EnumDialogType.HUD } minimap)
+                session.MenuPanels.CaptureGameplayMinimap(session.OpenXrEye, session.RenderExtent, client, minimap, delta);
             else session.MenuPanels.DispatchWorldDialog(session.OpenXrEye, client, dialog, delta);
         }
         else dialog.OnRenderGUI(delta);

@@ -150,6 +150,11 @@ internal sealed partial class GameRenderSession
                 PreparePassiveChatScenario(world);
                 return;
             }
+            if (MinimapHarness)
+            {
+                PrepareMinimapScenario(world);
+                return;
+            }
             if (GameplayHudPriorityHarness)
             {
                 PrepareHudPriorityScenario(world);
@@ -460,6 +465,11 @@ internal sealed partial class GameRenderSession
             if (PassiveChatHarness)
             {
                 ObservePassiveChatScenario();
+                return;
+            }
+            if (MinimapHarness)
+            {
+                ObserveMinimapScenario();
                 return;
             }
             if (GameplayHudPriorityHarness)
@@ -1180,6 +1190,9 @@ internal sealed partial class GameRenderSession
         headlessDone = true;
         if (PassiveChatHarness)
             try { RestorePassiveChatScenario(); }
+            catch (Exception cleanup) { error = error == null ? cleanup : new AggregateException(error, cleanup); }
+        else if (MinimapHarness)
+            try { RestoreMinimapScenario(); }
             catch (Exception cleanup) { error = error == null ? cleanup : new AggregateException(error, cleanup); }
         if (DialogWorkspaceHarness.DesktopHotbar)
             try { RestoreDesktopHotbarScenario(); }

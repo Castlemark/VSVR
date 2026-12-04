@@ -1,0 +1,341 @@
+using System.Numerics;
+using Vintagestory.API.Client;
+using Vintagestory.Client;
+using Vintagestory.Client.NoObf;
+using Vintagestory.GameContent;
+using VulkanStory.Contracts;
+using VulkanStory.Render.Vulkan.Vr;
+
+namespace VulkanStory.Game;
+
+internal sealed partial class GameRenderSession
+{
+    private static readonly bool MinimapHarness = DialogWorkspaceHarness.Enabled &&
+        Environment.GetEnvironmentVariable("VULKANSTORY_MINIMAP_HARNESS") == "1";
+    private enum MinimapStep
+    {
+        Center, Hotbar, FirstGlance, Holding, BeforeExpiry, Leaving, Expired, Fallback, Overlap, Pointer, TurnHead,
+        Depth, FullMap, ReturnHidden, ReturnGlance, StockOff, FullMapWhileOff, ReturnOff, Pause, Settings, Leave, Menu
+    }
+
+    private readonly record struct MinimapMarker(int Count, float X, float Y, float Strength);
+    private readonly MinimapMarker[] minimapEyes = new MinimapMarker[2];
+    private MinimapMarker[] minimapReference = [];
+    private MinimapMarker[] minimapOverlapReference = [];
+    private readonly MinimapMarker?[] minimapLoading = new MinimapMarker?[2];
+    private MinimapOverlapDialog? minimapOverlap;
+    private MinimapStep minimapStep;
+    private int minimapFrames, minimapMarkerTexture;
+    private ClientMain? minimapWorld;
+    private WorldMapManager? minimapManager;
+    private bool minimapOriginallyOpen, minimapOriginalSetting, minimapHadSetting;
+    private GuiElementMap? minimapMarkedElement;
+    private List<MapLayer>? minimapOriginalLayers;
+    private SimulatedXrRuntime MinimapRuntime => (SimulatedXrRuntime)Device.OpenXr!;
+
+    private void PrepareMinimapScenario(ClientMain world)
+    {
+        minimapWorld = world;
+        minimapManager = world.api.ModLoader.GetModSystem<WorldMapManager>();
+        minimapOriginallyOpen = OpenScenarioMap()?.DialogType == EnumDialogType.HUD;
+        minimapHadSetting = world.api.Settings.Bool.Exists("showMinimapHud");
+        minimapOriginalSetting = world.api.Settings.Bool["showMinimapHud"];
+        if (!minimapOriginallyOpen) minimapManager.ToggleMap(EnumDialogType.HUD);
+        minimapMarkerTexture = CreateMinimapMarker();
+        MarkScenarioMap();
+        MinimapRuntime.SimulatedFrameInterval = .025f;
+        MinimapRuntime.SetHeadYaw(0);
+        MinimapRuntime.SimulatedGazeDirection = -Vector3.UnitZ;
+    }
+
+    private unsafe int CreateMinimapMarker()
+    {
+        uint pixel = 0xffff00ff;
+        return Device.CreateTexture2DRaw(1, 1, 0x1908, (nint)(&pixel), 4, false);
+    }
+
+    private GuiDialogWorldMap? OpenScenarioMap() =>
+        minimapWorld!.api.OpenedGuis.OfType<GuiDialogWorldMap>().FirstOrDefault(d => d.IsOpened());
+
+    private void MarkScenarioMap()
+    {
+        DetachMinimapMarker();
+        minimapMarkedElement = OpenScenarioMap()?.SingleComposer.GetElement("mapElem") as GuiElementMap
+            ?? throw new InvalidOperationException("The stock map did not open.");
+        // Use the stock viewport's render loop, without mutating the manager's worker-thread layer list.
+        minimapOriginalLayers = minimapMarkedElement.mapLayers;
+        minimapMarkedElement.mapLayers = [.. minimapOriginalLayers,
+            new MinimapMarkerLayer(minimapWorld!.api, minimapManager!, minimapMarkerTexture)];
+    }
+
+    private void DetachMinimapMarker()
+    {
+        if (minimapMarkedElement != null) minimapMarkedElement.mapLayers = minimapOriginalLayers!;
+        minimapMarkedElement = null;
+        minimapOriginalLayers = null;
+    }
+
+    private int MinimapSampleFrame => minimapStep switch
+    {
+        MinimapStep.FirstGlance => 1,
+        MinimapStep.BeforeExpiry => 70,
+        MinimapStep.Leaving => 7,
+        MinimapStep.Expired => 6,
+        _ => 8
+    };
+
+    private void RecordMinimapEye(int eye)
+    {
+        if (!MinimapHarness || !workspaceStageStarted || headlessDone || minimapFrames + 1 < MinimapSampleFrame) return;
+        minimapEyes[eye] = ScanMinimapMarker(ReadGameplayHotbarEye(eye),
+            minimapStep == MinimapStep.Leaving ? minimapReference[eye] : null);
+    }
+
+    private void CaptureMinimapLoadingEye(int eye)
+    {
+        if (!workspaceStageStarted && !headlessDone && minimapLoading[eye] == null)
+            minimapLoading[eye] = ScanMinimapMarker(ReadGameplayHotbarEye(eye));
+    }
+
+    private static MinimapMarker ScanMinimapMarker(TextureCaptureData image, MinimapMarker? fadeReference = null)
+    {
+        var pixels = image.Bytes!;
+        int count = 0;
+        double xTotal = 0, yTotal = 0;
+        float strength = 0;
+        for (int y = 0; y < image.Height; y += 3)
+        for (int x = 0; x < image.Width; x += 3)
+        {
+            int p = (y * image.Width + x) * 4;
+            int chroma = Math.Min(pixels[p], pixels[p + 2]) - pixels[p + 1];
+            if (chroma < 75 || Math.Abs(pixels[p] - pixels[p + 2]) > 50) continue;
+            if (fadeReference is { } reference &&
+                Math.Abs(x / (float)image.Width - reference.X) < .06f &&
+                Math.Abs(y / (float)image.Height - reference.Y) < .025f)
+                strength = Math.Max(strength, chroma);
+            if (chroma < 220) continue;
+            xTotal += x;
+            yTotal += y;
+            count++;
+        }
+        return count == 0 ? new(0, 0, 0, strength) :
+            new(count, (float)(xTotal / count / image.Width), (float)(yTotal / count / image.Height), strength);
+    }
+
+    private void ObserveMinimapScenario()
+    {
+        if (minimapStep == MinimapStep.Menu)
+        {
+            if (!frontEndSubmittedThisFrame || platform.IsServerRunning ||
+                ClientProgram.screenManager is not { } manager || ActiveScreen(manager) is not { ShowMainMenu: true }) return;
+            for (int eye = 0; eye < 2; eye++)
+            {
+                Device.SelectOpenXrDefaultFramebuffer(eye);
+                try { Require(ScanMinimapMarker(ReadGameplayHotbarEye(eye)).Count < 4, "Minimap leaked into the front end."); }
+                finally { Device.SelectOpenXrDefaultFramebuffer(0); }
+            }
+            workspaceChecks.Add(new { scenario = "GameplayMinimap/Menu", status = "pass" });
+            workspaceStage = WorkspaceScenario.Done;
+            FinishDialogWorkspaceScenario(null);
+            return;
+        }
+        if (!worldPairCopiedThisFrame || ++minimapFrames < MinimapSampleFrame) return;
+        bool visible = minimapStep is MinimapStep.Holding or MinimapStep.BeforeExpiry or MinimapStep.Fallback or
+            MinimapStep.Overlap or MinimapStep.Pointer or MinimapStep.TurnHead or MinimapStep.Depth or
+            MinimapStep.FullMap or MinimapStep.ReturnGlance or MinimapStep.FullMapWhileOff;
+        bool full = minimapStep is MinimapStep.FullMap or MinimapStep.FullMapWhileOff;
+        foreach (var marker in minimapEyes)
+        {
+            Require(visible ? marker.Count > 10 : marker.Count < 4,
+                $"{minimapStep}: unexpected stock map marker in a composed eye: {marker}.");
+            if (minimapStep is MinimapStep.Holding or MinimapStep.BeforeExpiry or MinimapStep.Depth or MinimapStep.ReturnGlance)
+                Require(marker.X > .60f && marker.X < .92f && marker.Y is > .30f and < .70f,
+                    $"{minimapStep}: stock minimap is not off to the right: {marker}.");
+            if (full)
+                Require(marker.X is > .30f and < .64f, "The full map did not replace the right-side minimap.");
+        }
+        if (visible)
+            Require(Math.Abs(minimapEyes[0].X - minimapEyes[1].X) > .018f,
+                $"{minimapStep}: the composed eyes do not have distinct map projections.");
+        if (minimapStep == MinimapStep.Holding) minimapReference = minimapEyes.ToArray();
+        if (minimapStep == MinimapStep.Fallback) minimapOverlapReference = minimapEyes.ToArray();
+        if (minimapStep is MinimapStep.Overlap or MinimapStep.Pointer)
+            for (int eye = 0; eye < 2; eye++)
+                Require(minimapEyes[eye].Count < minimapOverlapReference[eye].Count * .85f,
+                    $"The foreground dialog did not obscure the minimap in eye {eye}.");
+        if (minimapStep == MinimapStep.Leaving)
+            Require(minimapEyes.All(eye => eye.Strength is >= 75 and < 220), "The hold ended without a partial fade.");
+        if (minimapStep == MinimapStep.TurnHead)
+            Require(minimapEyes[0].X < minimapReference[0].X - .08f,
+                "The minimap followed the headset instead of the character.");
+        if (minimapStep == MinimapStep.Depth)
+            Require(Math.Abs((minimapEyes[0].X - minimapEyes[1].X) -
+                (minimapReference[0].X - minimapReference[1].X)) > .002f,
+                "Changing shared VR panel depth did not change minimap disparity.");
+        workspaceChecks.Add(new { scenario = $"GameplayMinimap/{minimapStep}", eyes = minimapEyes.ToArray(), status = "pass" });
+        minimapFrames = 0;
+        var xr = MinimapRuntime;
+        switch (minimapStep++)
+        {
+            case MinimapStep.Center:
+                Require(minimapLoading.All(eye => eye is { Count: < 4 }), "No clean composed loading eyes were observed.");
+                workspaceChecks.Add(new { scenario = "GameplayMinimap/Loading", status = "pass" });
+                xr.SimulatedGazeDirection = Vector3.Normalize(new(0, -.65f, -.3f));
+                break;
+            case MinimapStep.Hotbar:
+                xr.SimulatedGazeDirection = Vector3.Normalize(new(.58f, 0, -1));
+                break;
+            case MinimapStep.FirstGlance:
+                xr.SimulatedGazeDirection = -Vector3.UnitZ;
+                break;
+            case MinimapStep.ReturnGlance:
+                FlipScenarioMap(EnumDialogType.HUD, mark: false);
+                break;
+            case MinimapStep.Expired:
+                xr.SetHeadYaw(-.52f);
+                xr.SimulatedGazeDirection = null;
+                break;
+            case MinimapStep.Fallback:
+                minimapOverlap = new(minimapWorld!.api);
+                minimapWorld.RegisterDialog(minimapOverlap);
+                Require(minimapOverlap.TryOpen(), "The unrelated overlap dialog did not open.");
+                break;
+            case MinimapStep.Overlap:
+                MenuPanels.QueueWorkspaceControlSampleForHarness(minimapOverlap!, minimapOverlap!.Button, 0, 1, 0);
+                break;
+            case MinimapStep.Pointer:
+                Require(minimapOverlap!.Clicks == 1, "The passive minimap blocked the Menu Pointer.");
+                CloseMinimapOverlap();
+                xr.SetHeadYaw(-.27f);
+                break;
+            case MinimapStep.TurnHead:
+                xr.SetHeadYaw(0);
+                xr.SimulatedGazeDirection = Vector3.Normalize(new(.58f, 0, -1));
+                break;
+            case MinimapStep.Depth:
+                FlipScenarioMap(EnumDialogType.Dialog);
+                break;
+            case MinimapStep.FullMap:
+                FlipScenarioMap(EnumDialogType.Dialog);
+                xr.SimulatedGazeDirection = -Vector3.UnitZ;
+                break;
+            case MinimapStep.ReturnHidden:
+                xr.SimulatedGazeDirection = Vector3.Normalize(new(.58f, 0, -1));
+                break;
+            case MinimapStep.StockOff:
+                FlipScenarioMap(EnumDialogType.Dialog);
+                break;
+            case MinimapStep.FullMapWhileOff:
+                FlipScenarioMap(EnumDialogType.Dialog, mark: false);
+                break;
+            case MinimapStep.ReturnOff:
+                FlipScenarioMap(EnumDialogType.HUD);
+                OpenHudPriorityPause(minimapWorld!);
+                break;
+            case MinimapStep.Pause:
+                ClickHudPriorityPauseButton("OpenSettingsMenu");
+                break;
+            case MinimapStep.Settings:
+                Require(workspacePause!.SingleComposer.DialogName != "escapemenu", "Nested settings never opened.");
+                RestoreMinimapScenario();
+                OpenHudPriorityPause(minimapWorld!);
+                break;
+            case MinimapStep.Leave:
+                ClickHudPriorityPauseButton("OnLeaveWorld");
+                break;
+        }
+    }
+
+    private void FlipScenarioMap(EnumDialogType type, bool mark = true)
+    {
+        DetachMinimapMarker();
+        minimapManager!.ToggleMap(type);
+        if (mark) MarkScenarioMap();
+    }
+
+    private void ConfigureMinimapScenarioDepth()
+    {
+        if (!MinimapHarness || !workspaceStageStarted || headlessDone) return;
+        bool changed = minimapStep == MinimapStep.Depth;
+        MenuPanels.DepthSettings = MenuPanels.DepthSettings with
+        {
+            VrPanelThicknessCm = changed ? 4 : 0,
+            VrPanelRaiseCm = changed ? 0 : 4,
+            VrPanelRecessCm = changed ? 4 : 0
+        };
+    }
+
+    private void RestoreMinimapScenario()
+    {
+        CloseMinimapOverlap();
+        DetachMinimapMarker();
+        if (minimapWorld is { disposed: false, exitToMainMenu: false } world && minimapManager != null)
+        {
+            if (workspacePause?.IsOpened() == true) workspacePause.TryClose();
+            if (OpenScenarioMap()?.DialogType == EnumDialogType.Dialog)
+                minimapManager.ToggleMap(EnumDialogType.Dialog);
+            if ((OpenScenarioMap()?.DialogType == EnumDialogType.HUD) != minimapOriginallyOpen)
+                minimapManager.ToggleMap(EnumDialogType.HUD);
+            if (minimapHadSetting) world.api.Settings.Bool.Set("showMinimapHud", minimapOriginalSetting, false);
+        }
+        if (minimapMarkerTexture != 0)
+        {
+            Device.DeleteTexture(minimapMarkerTexture);
+            minimapMarkerTexture = 0;
+        }
+        if (Device.OpenXr is SimulatedXrRuntime xr)
+        {
+            xr.SimulatedFrameInterval = null;
+            xr.SimulatedGazeDirection = null;
+            xr.SetHeadYaw(0);
+        }
+    }
+
+    private void CloseMinimapOverlap()
+    {
+        if (minimapOverlap is not { } dialog) return;
+        minimapOverlap = null;
+        if (minimapWorld is not { disposed: false } world) return;
+        dialog.TryClose();
+        world.UnregisterDialog(dialog);
+        dialog.Dispose();
+    }
+
+    private sealed class MinimapOverlapDialog(ICoreClientAPI api) : GuiDialog(api)
+    {
+        public override string ToggleKeyCombinationCode => null!;
+        internal int Clicks { get; private set; }
+        internal GuiElement Button => SingleComposer.GetElement("overlap");
+
+        public override void OnGuiOpened()
+        {
+            base.OnGuiOpened();
+            SingleComposer = capi.Gui.CreateCompo("gameplay-minimap-overlap", ElementBounds.Fixed(245, 180, 95, 140))
+                .AddStaticCustomDraw(ElementBounds.Fixed(18, 30, 59, 80), (context, _, bounds) =>
+                {
+                    context.SetSourceRGB(0, 1, 0);
+                    context.Rectangle(bounds.bgDrawX, bounds.bgDrawY, bounds.InnerWidth, bounds.InnerHeight);
+                    context.Fill();
+                })
+                .AddSmallButton("OK", () => { Clicks++; return true; }, ElementBounds.Fixed(15, 52, 65, 36), key: "overlap")
+                .Compose();
+        }
+    }
+
+    private sealed class MinimapMarkerLayer(ICoreClientAPI client, WorldMapManager manager, int texture) : MapLayer(client, manager)
+    {
+        public override string Title => "Minimap scenario marker";
+        public override string LayerGroupCode => "minimap-scenario";
+        public override EnumMapAppSide DataSide => EnumMapAppSide.Client;
+
+        public override void Render(GuiElementMap map, float dt)
+        {
+            var bounds = map.Bounds;
+            var render = ((ICoreClientAPI)api).Render;
+            render.Render2DTexture(texture, bounds.renderX + bounds.InnerWidth * .42,
+                bounds.renderY + bounds.InnerHeight * .42, bounds.InnerWidth * .08, bounds.InnerHeight * .08, 300);
+            render.Render2DTexture(texture, bounds.renderX + bounds.InnerWidth * .72,
+                bounds.renderY + bounds.InnerHeight * .42, bounds.InnerWidth * .08, bounds.InnerHeight * .08, 300);
+        }
+    }
+}
