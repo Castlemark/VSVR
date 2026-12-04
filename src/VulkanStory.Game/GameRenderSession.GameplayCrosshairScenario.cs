@@ -108,7 +108,9 @@ internal sealed partial class GameRenderSession
     {
         CrosshairStep.NearBlock => (.065f, .045f, .3f),
         CrosshairStep.NearEntity => (-.065f, .045f, .3f),
-        CrosshairStep.TooNear => (0, 0, .001f),
+        // Inside both optical frusta, but in front of the stock 0.1 m near
+        // plane. A 1 mm point is off-screen from either eye even without depth clipping.
+        CrosshairStep.TooNear => (0, 0, .06f),
         _ => (.16f, .12f, 3f)
     };
 
@@ -124,6 +126,8 @@ internal sealed partial class GameRenderSession
 
     private void BackCrosshairScenarioEye()
     {
+        // Isolate the reticle from the world, hotbar and survival art. The
+        // capture still sees the final composed eye, including foreground dialogs.
         if (SampleCrosshairWorld)
             Device.ClearNativeColor(PassDeclaration.DefaultFramebuffer, 0, .035f, .035f, .035f, 1);
     }
@@ -178,7 +182,8 @@ internal sealed partial class GameRenderSession
                     crosshairMissPositions[eye] = locations[eye];
                     break;
                 case CrosshairStep.TooNear or CrosshairStep.Offscreen:
-                    Require(CountCrosshairInk(image) == 0, $"{crosshairStep}: eye {eye} retained a reticle on a clipped target.");
+                    var ink = FirstCrosshairInk(image);
+                    Require(ink == null, $"{crosshairStep}: eye {eye} retained bright pixels on the reticle backdrop at {ink}.");
                     break;
                 case CrosshairStep.Dialog or CrosshairStep.Hidden or CrosshairStep.Pause or CrosshairStep.Settings:
                     Require(!HasCrosshair(image, x, y, 4, hostile: false), $"{crosshairStep}: eye {eye} still has a reticle.");
@@ -274,14 +279,12 @@ internal sealed partial class GameRenderSession
         return hostile ? red > 100 && red > green + 35 && red > blue + 35 : red > 170 && green > 170 && blue > 170;
     }
 
-    private static int CountCrosshairInk(TextureCaptureData image)
+    private static (int X, int Y)? FirstCrosshairInk(TextureCaptureData image)
     {
-        int count = 0;
-        // The fixture clears the scene; exclude the bottom of the eye where the hotbar can appear.
-        for (int y = image.Height / 4; y < image.Height * 3 / 4; y++)
+        for (int y = 0; y < image.Height; y++)
         for (int x = 0; x < image.Width; x++)
-            if (CrosshairInk(image, x, y, hostile: false)) count++;
-        return count;
+            if (CrosshairInk(image, x, y, hostile: false)) return (x, y);
+        return null;
     }
 
     private void CheckCrosshairAbsent(TextureCaptureData?[] eyes, string where)
