@@ -1,7 +1,7 @@
 {
   "format": "workbench-dashboard",
   "version": 2,
-  "revision": 1,
+  "revision": 15,
   "items": [
     {
       "id": "project-5e0353d34fd2c58755ee1e4a4f8b4ba2",
@@ -10,7 +10,7 @@
       "context": "Spec/map: .scratch/vr-gameplay-hud/spec.md\nRead the current tracker and ticket dependencies before acting.",
       "source": ".scratch/vr-gameplay-hud/spec.md",
       "trackerFolder": ".scratch/vr-gameplay-hud",
-      "currentStepId": "implement-spec",
+      "currentStepId": null,
       "inferredHistory": [
         {
           "stepId": "shape",
@@ -26,10 +26,39 @@
         }
       ],
       "status": "ready",
-      "history": [],
+      "history": [
+        {
+          "stepId": "implement-spec",
+          "nextStepId": "review",
+          "confirmedAt": "2026-12-04T12:43:59.672Z",
+          "notes": "Work item: Add a stereo Gameplay HUD. All five tickets resolved on local `hotbar-vr` at `b2c32a7` in `C:\\Users\\Marc\\Git\\VulkanStoryVR-hotbar-integration`. Review fixes landed in `f477031`. No push, PR, merge to `main`, or dashboard update.\n\nAgreed scope: see `.scratch/vr-gameplay-hud/spec.md`. The display-only HUD follows character facing, uses stock icons and flush meters, and has a 10–80 cm distance slider defaulting to 30 cm without changing height, width, or curvature. Only the backing has thickness. Stock visibility overrides gaze. Inventory is unchanged. The user approved preserving the accepted per-eye composition: terrain never occludes the HUD, dialogs draw above it, and no dedicated HUD depth attachment is required. This supersedes the earlier attachment requirement.\n\nAcceptance: the user confirmed the full headset checklist on installed `7778593` with their saved 30 cm distance. See `.scratch/vr-gameplay-hud/issues/05-headset-acceptance.md`. The final Windows package passed all four simulated OpenXR routes, including the unset 30 cm default and headset-direction fallback. A guarded desktop run with OpenXR off confirmed stock HUD rendering and mouse-wheel selection. The final package was not installed; real eye gaze with foveation off was not tested on hardware.\n\nEvidence: `C:\\Users\\Marc\\Git\\VulkanStoryVR-hotbar-04\\artifacts\\ticket05-review-01`. Normal `git worktree remove` refused ticket worktrees `01`–`04` because of initialized SDK submodules; all tips are integrated, and `Worktree:` headers remain. Any deployment needs separate approval and the scripted swap with preflight and backup."
+        },
+        {
+          "stepId": "review",
+          "nextStepId": "fix",
+          "confirmedAt": "2026-12-04T12:48:49.256Z",
+          "notes": "Review update: The user confirmed headset verification of installed `8818542`, superseding the earlier review note that only `7778593` had been verified in the headset. Eye tracking with foveation off was not specifically confirmed. The two behavior findings from the review against `main` remain open: OpenXR rotational recentering can shift the HUD and its gaze target, and slow frames can extend the two-second look-away hold. No files, commits, or dashboard state changed."
+        },
+        {
+          "stepId": "fix",
+          "nextStepId": "review",
+          "confirmedAt": "2026-12-04T13:06:34.639Z",
+          "notes": "Fix commit: `e66926b` on local `hotbar-vr`. Re-review against `main` for the whole feature, or compare `8818542...e66926b` to isolate these fixes.\n\nThe HUD now applies the OpenXR LOCAL-space recenter correction to both projection and gaze without applying character yaw twice. HUD fades use uncapped XR elapsed time; the game simulation retains its capped step. The agreed layout, stock visibility, display-only behavior, and world → HUD → dialog order are unchanged. See `.scratch/vr-gameplay-hud/spec.md`.\n\nFinal-eye regressions reproduced both defects before the fixes and passed afterward. The final Windows package, four simulated OpenXR routes, and guarded desktop check passed. Evidence: `C:\\Users\\Marc\\Git\\VulkanStoryVR-hotbar-04\\artifacts\\hud-recenter-red`, `hud-slow-red`, and `hud-review-fixes-green` under the same artifacts directory.\n\nThe user verified installed `8818542` in the headset. `e66926b` was not installed or tested on hardware; real eye gaze with foveation off remains unconfirmed. No push or dashboard update."
+        },
+        {
+          "stepId": "review",
+          "nextStepId": null,
+          "confirmedAt": "2026-12-04T13:27:39.417Z",
+          "notes": "Read-only re-review of `main...hotbar-vr`: main `894335d`, merge base `283a817`, reviewed tip `e66926b`. No review commit or dashboard changes. Recommend fix-and-re-review; the user chooses the outcome in Workbench.\n\nThe rotational recenter finding is resolved. The uncapped timing fix works for consecutive rendered frames but leaves two transition cases. Proposed policy: start the hold at the first observed miss, without charging time since a prior hit; once a miss is established, count elapsed time across skipped frames if the next observed sample is also a miss. Add final-eye regressions for both cases at the existing simulated OpenXR seam. Keep the game-step cap and the agreed HUD layout, stock visibility, and composition order unchanged. See `.scratch/vr-gameplay-hud/spec.md`.\n\nThe package, four simulated stereo routes, and guarded desktop check passed for `e66926b`; receipts are in `C:\\Users\\Marc\\Git\\VulkanStoryVR-hotbar-04\\artifacts\\hud-review-fixes-green`. The user headset-verified installed `8818542`; `e66926b` was not installed or tested on hardware. Real eye gaze with foveation off remains unconfirmed."
+        }
+      ],
       "messageId": null,
       "error": null,
-      "updatedAt": "2026-12-03T14:59:32.109Z"
+      "updatedAt": "2026-12-04T13:28:17.086Z",
+      "targetBranch": "main",
+      "workflowBranch": "hotbar-vr",
+      "sessionId": "671041f0-033c-4127-913a-0c34092ee005",
+      "completionSummary": ".scratch/vr-gameplay-hud/issues/workflow-completion-summary.md"
     }
   ]
 }
