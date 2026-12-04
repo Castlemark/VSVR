@@ -6,8 +6,6 @@
 
 **Status:** resolved
 
-**Worktree:** `C:\Users\Marc\Git\VulkanStoryVR-remaining-hud-03`
-
 - [ ] Passive chat retains stock channels, message history, updates, and visibility. A head-only turn does not move the panel with the headset; character turns carry it.
 - [ ] The panel uses existing VR thickness, protrusion, and recession settings without adding sliders or pointer targets.
 - [ ] Focused chat replaces the passive panel and remains in the Dialog Workspace. Passive chat stays eligible behind unrelated dialogs but never appears during Pause, nested settings, loading, or the front end.

@@ -52,10 +52,14 @@ internal sealed partial class GameRenderSession
         if (SampleHudPriorityWorld) probe.World = ReadGameplayHotbarEye(eye);
     }
 
-    private void RecordHudProbe(int eye, HudProbe probe)
+    private void RecordHudArtworkProbe(int eye, HudProbe probe)
     {
         if (probe.Hotbar is { } hotbar) RecordGameplayHotbarEye(eye, hotbar);
-        if (probe.World is { } world && probe.Hud is { } hud) RecordHudPriorityEye(eye, world, hud);
         if (probe.Survival is { } survival) RecordSurvivalMeterEye(eye, survival);
+    }
+
+    private void RecordHudPriorityProbe(int eye, HudProbe probe)
+    {
+        if (probe.World is { } world && probe.Hud is { } hud) RecordHudPriorityEye(eye, world, hud);
     }
 }

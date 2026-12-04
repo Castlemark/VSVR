@@ -254,7 +254,6 @@ internal sealed partial class GameRenderSession
                 }
                 if (composition?.Holding != true)
                 {
-                    var hudProbe = hudFixture.Enabled ? CaptureHudProbe(eye) : default;
                     var (hotbarMirror, meterMirror) = MenuPanels.GameplayHudMirror;
                     if (eye == 0 && drawDesktopMirror && !MenuPanels.HasWorldPanel &&
                         (hotbarMirror != 0 || meterMirror != 0 || MenuPanels.GameplayMinimapMirror != 0))
@@ -294,7 +293,6 @@ internal sealed partial class GameRenderSession
                     // In tracking space the body basis is fixed: the world views already
                     // apply game mouse yaw on top of each tracked eye pose. Applying game
                     // yaw again here would keep the hotbar fixed to the world on a turn.
-                    if (hudFixture.Enabled) CaptureHudPriorityWorld(eye, ref hudProbe);
                     if (eye == 0)
                     {
                         hud = MenuPanels.PrepareGameplayHud(GameplayHudBodyBasis, hudFixture.Layout, hudFixture.ForceVisible);
@@ -302,8 +300,11 @@ internal sealed partial class GameRenderSession
                         minimap = MenuPanels.PrepareGameplayMinimap(GameplayHudBodyBasis);
                     }
                     if (!MenuPanels.TryDrawGameplayMinimapEye(eye, minimap)) return false;
+                    var hudProbe = hudFixture.Enabled ? CaptureHudProbe(eye) : default;
+                    if (hudFixture.Enabled) CaptureHudPriorityWorld(eye, ref hudProbe);
                     if (!MenuPanels.TryDrawGameplayHudEye(eye, hud)) return false;
                     if (hudProbe.World != null) hudProbe.Hud = ReadGameplayHotbarEye(eye);
+                    if (hudFixture.Enabled) RecordHudArtworkProbe(eye, hudProbe);
                     if (!MenuPanels.TryDrawPassiveChatEye(eye, chat)) return false;
                     if (GameplayCrosshairHarness) BackCrosshairScenarioEye();
                     if (!TryDrawGameplayAimEye(eye)) return false;
@@ -321,7 +322,7 @@ internal sealed partial class GameRenderSession
                         if (MapReliefHarness) DialogWorkspaceMapTrace.RecordEye(eye, dialogVisuals.Panels);
                         if (beforeDialog != null) CaptureCharacterEyeAfterPanel(eye, beforeDialog);
                     }
-                    if (hudFixture.Enabled) RecordHudProbe(eye, hudProbe);
+                    if (hudFixture.Enabled) RecordHudPriorityProbe(eye, hudProbe);
                     CapturePassiveChatEye(eye);
                     RecordMinimapEye(eye);
                     if (GameplayCrosshairHarness) CaptureCrosshairScenarioEye(eye);
