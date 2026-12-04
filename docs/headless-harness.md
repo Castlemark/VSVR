@@ -117,6 +117,13 @@ that a simulated Menu Pointer gesture over an overlapping HUD reaches a stock
 button in the foreground test dialog. The run uses the same disposable-save
 and settings guards as the other Dialog Workspace checks.
 
+Run `-GameplayCrosshairOnly` and `-AimPromptsOnly` separately to verify stock
+aim placement, stereo disparity, and gameplay visibility in the composed eyes.
+Run `-PassiveChatOnly` for passive and focused chat transitions, and
+`-MinimapOnly` for independent gaze timing, full-map replacement, and terrain
+relief, including the flat fallback. These scenarios use the same normal
+client and disposable save. Headset comfort and legibility require a headset run.
+
 ## Legacy isolated capture reference
 
 The remaining sections describe the historical isolated launcher, not options

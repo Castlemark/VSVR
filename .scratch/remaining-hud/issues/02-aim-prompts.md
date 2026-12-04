@@ -4,7 +4,7 @@
 
 **Blocked by:** [01: Show the stereo gameplay crosshair](01-stereo-crosshair.md).
 
-**Status:** claimed
+**Status:** resolved
 
 - [ ] Stock action hints and block or entity information update as the target changes and respect their individual stock visibility rules.
 - [ ] Prompts share the hit's stereo depth with the reticle. They do not appear on a miss or shift to a different depth for a near or off-screen hit.

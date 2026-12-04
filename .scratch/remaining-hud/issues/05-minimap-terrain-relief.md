@@ -4,7 +4,7 @@
 
 **Blocked by:** [04: Show the gaze-revealed minimap on the right](04-gaze-revealed-minimap.md).
 
-**Status:** claimed
+**Status:** resolved
 
 - [ ] Minimap terrain shows elevation in both eyes, aligned to the stock map content and orientation as the player moves. Map Height changes the terrain relief independently of panel depth.
 - [ ] Tiles without elevation data remain visible and flat. Full-map terrain rendering and interaction stay unchanged.

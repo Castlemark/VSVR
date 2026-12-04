@@ -17,8 +17,9 @@ internal sealed partial class GameRenderSession
     private HudElementBlockAndEntityInfo? aimFixtureInfo;
     private HudElementInteractionHelp? aimFixtureHelp;
     private (bool Info, bool Help) aimFixtureVisibility;
-    private (int X, int Y, int Width, int Ink)[] aimBlockReference = [];
-    private (int X, int Y, int Width, int Ink)[] aimInfoReference = [];
+    private readonly HashSet<int>[] aimBlockGlyphs = new HashSet<int>[2];
+    private readonly HashSet<int>[] aimInfoGlyphs = new HashSet<int>[2];
+    private readonly HashSet<int>[] aimHelpGlyphs = new HashSet<int>[2];
     private readonly (int X, int Y, int Width, int Ink)[] aimHelpReference = new (int, int, int, int)[2];
     private AimFixtureEntity? aimFixtureEntity;
     private static MethodInfo AimFixtureTick(GuiDialog dialog) =>
@@ -124,21 +125,26 @@ internal sealed partial class GameRenderSession
             if (crosshairStep == CrosshairStep.HelpCenter)
                 Require(help[eye].Ink < aimHelpReference[eye].Ink / 2,
                     $"The stock action hint did not fade at its screen-center anchor in eye {eye}.");
+            if (crosshairStep == CrosshairStep.NearBlock)
+                aimBlockGlyphs[eye] = AimGlyphs(image, info[eye], y + 110);
             if (crosshairStep == CrosshairStep.NearEntity)
-                Require(Math.Abs(info[eye].Width - aimBlockReference[eye].Width) > 15,
+            {
+                var entityGlyphs = AimGlyphs(image, info[eye], y + 110);
+                var blockGlyphs = aimBlockGlyphs[eye];
+                Require(!MatchesGlyphs(entityGlyphs, blockGlyphs),
                     $"Target info did not change from block to entity in eye {eye}.");
+                aimInfoGlyphs[eye] = entityGlyphs;
+                aimHelpGlyphs[eye] = AimGlyphs(image, help[eye], y - 10);
+            }
             if (crosshairStep == CrosshairStep.HeadTurn)
                 Require(Math.Abs(help[eye].Ink - aimHelpReference[eye].Ink) < aimHelpReference[eye].Ink / 3,
                     $"Changing the info toggle also changed the action hint in eye {eye}.");
         }
         if (showInfo) CheckDisparity(info);
         if (showHelp) CheckDisparity(help);
-        if (crosshairStep == CrosshairStep.NearBlock) aimBlockReference = info;
         if (crosshairStep == CrosshairStep.NearEntity)
-        {
-            aimInfoReference = info;
             help.CopyTo(aimHelpReference, 0);
-        }
+
         if (crosshairStep is CrosshairStep.Dialog or CrosshairStep.Pause or CrosshairStep.Settings)
             CheckAimPromptSuppressed(crosshairEyes, crosshairStep.ToString());
         workspaceChecks.Add(new { scenario = $"AimPrompts/{crosshairStep}", status = "pass", info, help });
@@ -149,6 +155,22 @@ internal sealed partial class GameRenderSession
             Require(Math.Abs(disparity) > 40 && Math.Abs(samples[0].X - samples[1].X - disparity) < 6,
                 $"{crosshairStep}: prompt disparity does not match the hit.");
         }
+    }
+
+    private static HashSet<int> AimGlyphs(TextureCaptureData image, (int X, int Y, int Width, int Ink) ink, int top)
+    {
+        var glyphs = new HashSet<int>();
+        for (int y = ink.Y; y < Math.Min(top, image.Height); y++)
+        for (int x = ink.X; x < ink.X + ink.Width; x++)
+            if (CrosshairInk(image, x, y, hostile: false))
+                glyphs.Add((y - ink.Y) * image.Width + x - ink.X);
+        return glyphs;
+    }
+
+    private static bool MatchesGlyphs(HashSet<int> sample, HashSet<int> reference)
+    {
+        int common = sample.Count(reference.Contains);
+        return sample.Count + reference.Count - 2 * common <= Math.Max(sample.Count, reference.Count) / 5;
     }
 
     private static (int X, int Y, int Width, int Ink) AimInk(TextureCaptureData image, int left, int bottom, int right, int top)
@@ -178,13 +200,13 @@ internal sealed partial class GameRenderSession
             {
                 var help = AimInk(image, x + 20, y - 100, x + 460, y - 10);
                 var info = AimInk(image, x + 20, y + 10, x + 460, y + 110);
-                Require(!Matches(help, aimHelpReference[eye]), $"Stock action text leaked into {where}, eye {eye}.");
-                Require(!Matches(info, aimInfoReference[eye]), $"Stock target info leaked into {where}, eye {eye}.");
+                Require(!MatchesGlyphs(AimGlyphs(image, help, y - 10), aimHelpGlyphs[eye]),
+                    $"Stock action text leaked into {where}, eye {eye}.");
+                Require(!MatchesGlyphs(AimGlyphs(image, info, y + 110), aimInfoGlyphs[eye]),
+                    $"Stock target info leaked into {where}, eye {eye}.");
             }
         }
 
-        static bool Matches((int X, int Y, int Width, int Ink) sample, (int X, int Y, int Width, int Ink) reference) =>
-            Math.Abs(sample.Width - reference.Width) <= 5 && Math.Abs(sample.Ink - reference.Ink) <= reference.Ink / 5;
     }
 
     private void CheckAimPromptTransition(TextureCaptureData?[] eyes, string where)
