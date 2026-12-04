@@ -22,6 +22,7 @@ internal sealed partial class GameRenderSession
     private readonly HashSet<int>[] aimHelpGlyphs = new HashSet<int>[2];
     private readonly (int X, int Y, int Width, int Ink)[] aimHelpReference = new (int, int, int, int)[2];
     private AimFixtureEntity? aimFixtureEntity;
+    private AimFixtureEntity? aimAlternateEntity;
     private static MethodInfo AimFixtureTick(GuiDialog dialog) =>
         AccessTools.DeclaredMethod(dialog.GetType(), "Every15ms", [typeof(float)]);
 
@@ -32,6 +33,7 @@ internal sealed partial class GameRenderSession
         aimFixtureHelp = dialogs.OfType<HudElementInteractionHelp>().Single();
         aimFixtureVisibility = (ClientSettings.ShowBlockInfoHud, ClientSettings.ShowBlockInteractionHelp);
         aimFixtureEntity = new();
+        aimAlternateEntity = new("Lift");
         SetAimPromptVisibility();
     }
 
@@ -47,6 +49,7 @@ internal sealed partial class GameRenderSession
         if (aimFixtureEntity == null) return;
         (ClientSettings.ShowBlockInfoHud, ClientSettings.ShowBlockInteractionHelp) = aimFixtureVisibility;
         aimFixtureEntity = null;
+        aimAlternateEntity = null;
         aimFixtureInfo = null;
         aimFixtureHelp = null;
     }
@@ -64,10 +67,11 @@ internal sealed partial class GameRenderSession
         if (crosshairStep is not (CrosshairStep.NearBlock or CrosshairStep.OffsetBlock))
         {
             var pos = world.EntityPlayer.Pos;
-            aimFixtureEntity!.Pos.SetPos(pos.X, pos.Y, pos.Z);
+            var entity = (crosshairStep == CrosshairStep.HeadTurn ? aimAlternateEntity : aimFixtureEntity)!;
+            entity.Pos.SetPos(pos.X, pos.Y, pos.Z);
             // These are the stock hint's independent artwork anchors, not the
             // gameplay hit that supplies the stereo placement.
-            aimFixtureEntity.HelpPosition = crosshairStep switch
+            entity.HelpPosition = crosshairStep switch
             {
                 CrosshairStep.HelpBehind => new(2 * centreEyeX - hit.X, centreEyeY, 2 * centreEyeZ - hit.Z),
                 CrosshairStep.HelpCenter => CenterHelpAnchor(world.api.Render),
@@ -75,7 +79,7 @@ internal sealed partial class GameRenderSession
             };
             world.EntitySelection = new()
             {
-                Entity = aimFixtureEntity, Position = pos.XYZ, HitPosition = hit.SubCopy(pos.X, pos.Y, pos.Z)
+                Entity = entity, Position = pos.XYZ, HitPosition = hit.SubCopy(pos.X, pos.Y, pos.Z)
             };
         }
         else
@@ -137,8 +141,8 @@ internal sealed partial class GameRenderSession
                 aimHelpGlyphs[eye] = AimGlyphs(image, help[eye], y - 10);
             }
             if (crosshairStep == CrosshairStep.HeadTurn)
-                Require(Math.Abs(help[eye].Ink - aimHelpReference[eye].Ink) < aimHelpReference[eye].Ink / 3,
-                    $"Changing the info toggle also changed the action hint in eye {eye}.");
+                Require(!MatchesGlyphs(AimGlyphs(image, help[eye], y - 10), aimHelpGlyphs[eye]),
+                    $"Switching targets retained the previous action hint in eye {eye}.");
         }
         if (showInfo) CheckDisparity(info);
         if (showHelp) CheckDisparity(help);
@@ -147,7 +151,9 @@ internal sealed partial class GameRenderSession
 
         if (crosshairStep is CrosshairStep.Dialog or CrosshairStep.Pause or CrosshairStep.Settings)
             CheckAimPromptSuppressed(crosshairEyes, crosshairStep.ToString());
-        workspaceChecks.Add(new { scenario = $"AimPrompts/{crosshairStep}", status = "pass", info, help });
+        workspaceChecks.Add(new { scenario = $"AimPrompts/{crosshairStep}", status = "pass",
+            info = info.Select(s => new { s.X, s.Y, s.Width, s.Ink }).ToArray(),
+            help = help.Select(s => new { s.X, s.Y, s.Width, s.Ink }).ToArray() });
 
         void CheckDisparity((int X, int Y, int Width, int Ink)[] samples)
         {
@@ -217,13 +223,18 @@ internal sealed partial class GameRenderSession
 
     private sealed class AimFixtureEntity : Entity, ICustomInteractionHelpPositioning
     {
-        internal AimFixtureEntity() => OriginSelectionBox = SelectionBox = new(-.2f, 0, -.2f, .2f, 2, .2f);
+        private readonly string action;
+        internal AimFixtureEntity(string action = "Aim fixture: examine mineral stripes")
+        {
+            this.action = action;
+            OriginSelectionBox = SelectionBox = new(-.2f, 0, -.2f, .2f, 2, .2f);
+        }
         internal Vec3d HelpPosition = new();
         public Vec3d GetInteractionHelpPosition() => HelpPosition;
         public bool TransparentCenter => true;
         public override string GetName() => "Aim fixture: striped ore creature";
         public override string GetInfoText() => "Entity details: patterned mineral hide";
         public override WorldInteraction[] GetInteractionHelp(IClientWorldAccessor world, EntitySelection selection, IClientPlayer player) =>
-            [new() { MouseButton = EnumMouseButton.Right, ActionLangCode = "Aim fixture: examine mineral stripes" }];
+            [new() { MouseButton = EnumMouseButton.Right, ActionLangCode = action }];
     }
 }

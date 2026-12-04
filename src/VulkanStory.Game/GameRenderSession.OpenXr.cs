@@ -295,11 +295,14 @@ internal sealed partial class GameRenderSession
                     // yaw again here would keep the hotbar fixed to the world on a turn.
                     if (eye == 0)
                     {
-                        hud = MenuPanels.PrepareGameplayHud(GameplayHudBodyBasis, hudFixture.Layout, hudFixture.ForceVisible);
+                        hud = MenuPanels.PrepareGameplayHud(GameplayHudBodyBasis,
+                            MinimapHarness ? MinimapHotbarFixture : hudFixture.Layout, hudFixture.ForceVisible);
                         chat = MenuPanels.PreparePassiveChat(GameplayHudBodyBasis);
                         minimap = MenuPanels.PrepareGameplayMinimap(GameplayHudBodyBasis, eyeClient, mapHeightCapture,
                             MinimapScenarioElevation);
                     }
+                    if (MinimapArtworkProbe)
+                        Device.ClearNativeColor(PassDeclaration.DefaultFramebuffer, 0, 0, 0, 0, 1);
                     if (!MenuPanels.TryDrawGameplayMinimapEye(eye, minimap)) return false;
                     var hudProbe = hudFixture.Enabled ? CaptureHudProbe(eye) : default;
                     if (hudFixture.Enabled) CaptureHudPriorityWorld(eye, ref hudProbe);

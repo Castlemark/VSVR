@@ -119,9 +119,11 @@ and settings guards as the other Dialog Workspace checks.
 
 Run `-GameplayCrosshairOnly` and `-AimPromptsOnly` separately to verify stock
 aim placement, stereo disparity, and gameplay visibility in the composed eyes.
+The Aim Prompts receipt records per-eye glyph measurements across target changes.
 Run `-PassiveChatOnly` for passive and focused chat transitions, and
-`-MinimapOnly` for independent gaze timing, full-map replacement, and terrain
-relief, including the flat fallback. These scenarios use the same normal
+`-MinimapOnly` for independent gaze timing in both directions, marker-free
+stock visibility transitions, full-map replacement, and terrain relief,
+including the flat fallback. These scenarios use the same normal
 client and disposable save. Headset comfort and legibility require a headset run.
 
 ## Legacy isolated capture reference

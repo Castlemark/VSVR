@@ -255,13 +255,15 @@ try {
                 throw "Expected one passing stereo receipt for $prefix/$stage; see $receipt."
             }
         }
-        if ($MinimapOnly) {
-            foreach ($stage in @('ReliefFlat', 'ReliefLow', 'ReliefHigh', 'ReliefMissing', 'ReliefPannedFlat', 'ReliefPannedHigh')) {
-                $check = @($result.checks | Where-Object { $_.scenario -eq "GameplayMinimap/$stage" })
-                if ($check.Count -ne 1 -or $check[0].status -ne 'pass' -or
-                    @($check[0].eyes).Count -ne 2 -or @($check[0].levelEyes).Count -ne 2) {
-                    throw "Expected one passing stereo terrain receipt for GameplayMinimap/$stage; see $receipt."
-                }
+    }
+    if ($MinimapOnly) {
+        foreach ($stage in @('ReliefFlat', 'ReliefLow', 'ReliefHigh', 'ReliefMissing', 'ReliefPannedFlat', 'ReliefPannedHigh',
+                'Hotbar', 'MapOnlyGlance', 'UnmarkedHidden', 'UnmarkedMap', 'StockOff', 'ReturnOff')) {
+            $check = @($result.checks | Where-Object { $_.scenario -eq "GameplayMinimap/$stage" })
+            if ($check.Count -ne 1 -or $check[0].status -ne 'pass' -or @($check[0].eyes).Count -ne 2 -or
+                ($stage -like 'Relief*' -and @($check[0].levelEyes).Count -ne 2) -or
+                ($stage -notlike 'Relief*' -and (@($check[0].artwork).Count -ne 2 -or @($check[0].hotbar).Count -ne 2))) {
+                throw "Expected one passing two-eye receipt for GameplayMinimap/$stage; see $receipt."
             }
         }
     }
