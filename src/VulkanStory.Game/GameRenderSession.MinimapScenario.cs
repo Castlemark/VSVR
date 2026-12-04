@@ -20,12 +20,13 @@ internal sealed partial class GameRenderSession
 
     private readonly record struct MinimapMarker(int Count, float X, float Y, float Strength);
     private readonly MinimapMarker[] minimapEyes = new MinimapMarker[2];
+    private readonly MinimapMarker[] fullMapEyes = new MinimapMarker[2];
     private MinimapMarker[] minimapReference = [];
     private MinimapMarker[] minimapOverlapReference = [];
     private readonly MinimapMarker?[] minimapLoading = new MinimapMarker?[2];
     private MinimapOverlapDialog? minimapOverlap;
     private MinimapStep minimapStep;
-    private int minimapFrames, minimapMarkerTexture;
+    private int minimapFrames, minimapMarkerTexture, fullMapMarkerTexture;
     private ClientMain? minimapWorld;
     private WorldMapManager? minimapManager;
     private bool minimapOriginallyOpen, minimapOriginalSetting, minimapHadSetting;
@@ -41,18 +42,16 @@ internal sealed partial class GameRenderSession
         minimapHadSetting = world.api.Settings.Bool.Exists("showMinimapHud");
         minimapOriginalSetting = world.api.Settings.Bool["showMinimapHud"];
         if (!minimapOriginallyOpen) minimapManager.ToggleMap(EnumDialogType.HUD);
-        minimapMarkerTexture = CreateMinimapMarker();
+        minimapMarkerTexture = CreateMapMarker(0xffff00ff);
+        fullMapMarkerTexture = CreateMapMarker(0xff00ff00);
         MarkScenarioMap();
         MinimapRuntime.SimulatedFrameInterval = .025f;
         MinimapRuntime.SetHeadYaw(0);
         MinimapRuntime.SimulatedGazeDirection = -Vector3.UnitZ;
     }
 
-    private unsafe int CreateMinimapMarker()
-    {
-        uint pixel = 0xffff00ff;
-        return Device.CreateTexture2DRaw(1, 1, 0x1908, (nint)(&pixel), 4, false);
-    }
+    private unsafe int CreateMapMarker(uint pixel) =>
+        Device.CreateTexture2DRaw(1, 1, 0x1908, (nint)(&pixel), 4, false);
 
     private GuiDialogWorldMap? OpenScenarioMap() =>
         minimapWorld!.api.OpenedGuis.OfType<GuiDialogWorldMap>().FirstOrDefault(d => d.IsOpened());
@@ -60,12 +59,15 @@ internal sealed partial class GameRenderSession
     private void MarkScenarioMap()
     {
         DetachMinimapMarker();
-        minimapMarkedElement = OpenScenarioMap()?.SingleComposer.GetElement("mapElem") as GuiElementMap
+        var dialog = OpenScenarioMap();
+        minimapMarkedElement = dialog?.SingleComposer.GetElement("mapElem") as GuiElementMap
             ?? throw new InvalidOperationException("The stock map did not open.");
         // Use the stock viewport's render loop, without mutating the manager's worker-thread layer list.
         minimapOriginalLayers = minimapMarkedElement.mapLayers;
+        bool full = dialog!.DialogType == EnumDialogType.Dialog;
         minimapMarkedElement.mapLayers = [.. minimapOriginalLayers,
-            new MinimapMarkerLayer(minimapWorld!.api, minimapManager!, minimapMarkerTexture)];
+            new MinimapMarkerLayer(minimapWorld!.api, minimapManager!,
+                full ? fullMapMarkerTexture : minimapMarkerTexture, full)];
     }
 
     private void DetachMinimapMarker()
@@ -87,8 +89,11 @@ internal sealed partial class GameRenderSession
     private void RecordMinimapEye(int eye)
     {
         if (!MinimapHarness || !workspaceStageStarted || headlessDone || minimapFrames + 1 < MinimapSampleFrame) return;
-        minimapEyes[eye] = ScanMinimapMarker(ReadGameplayHotbarEye(eye),
+        var image = ReadGameplayHotbarEye(eye);
+        minimapEyes[eye] = ScanMinimapMarker(image,
             minimapStep == MinimapStep.Leaving ? minimapReference[eye] : null);
+        if (minimapStep is MinimapStep.FullMap or MinimapStep.FullMapWhileOff)
+            fullMapEyes[eye] = ScanMinimapMarker(image, fullMap: true);
     }
 
     private void CaptureMinimapLoadingEye(int eye)
@@ -97,7 +102,8 @@ internal sealed partial class GameRenderSession
             minimapLoading[eye] = ScanMinimapMarker(ReadGameplayHotbarEye(eye));
     }
 
-    private static MinimapMarker ScanMinimapMarker(TextureCaptureData image, MinimapMarker? fadeReference = null)
+    private static MinimapMarker ScanMinimapMarker(TextureCaptureData image, MinimapMarker? fadeReference = null,
+        bool fullMap = false)
     {
         var pixels = image.Bytes!;
         int count = 0;
@@ -107,7 +113,9 @@ internal sealed partial class GameRenderSession
         for (int x = 0; x < image.Width; x += 3)
         {
             int p = (y * image.Width + x) * 4;
-            int chroma = Math.Min(pixels[p], pixels[p + 2]) - pixels[p + 1];
+            int chroma = fullMap
+                ? pixels[p + 1] - Math.Max(pixels[p], pixels[p + 2])
+                : Math.Min(pixels[p], pixels[p + 2]) - pixels[p + 1];
             if (chroma < 75 || Math.Abs(pixels[p] - pixels[p + 2]) > 50) continue;
             if (fadeReference is { } reference &&
                 Math.Abs(x / (float)image.Width - reference.X) < .06f &&
@@ -142,7 +150,7 @@ internal sealed partial class GameRenderSession
         if (!worldPairCopiedThisFrame || ++minimapFrames < MinimapSampleFrame) return;
         bool visible = minimapStep is MinimapStep.Holding or MinimapStep.BeforeExpiry or MinimapStep.Fallback or
             MinimapStep.Overlap or MinimapStep.Pointer or MinimapStep.TurnHead or MinimapStep.Depth or
-            MinimapStep.FullMap or MinimapStep.ReturnGlance or MinimapStep.FullMapWhileOff;
+            MinimapStep.ReturnGlance;
         bool full = minimapStep is MinimapStep.FullMap or MinimapStep.FullMapWhileOff;
         foreach (var marker in minimapEyes)
         {
@@ -151,8 +159,20 @@ internal sealed partial class GameRenderSession
             if (minimapStep is MinimapStep.Holding or MinimapStep.BeforeExpiry or MinimapStep.Depth or MinimapStep.ReturnGlance)
                 Require(marker.X > .60f && marker.X < .92f && marker.Y is > .30f and < .70f,
                     $"{minimapStep}: stock minimap is not off to the right: {marker}.");
-            if (full)
-                Require(marker.X is > .30f and < .64f, "The full map did not replace the right-side minimap.");
+        }
+        if (full)
+        {
+            // The viewport can be offset within the workspace by stock controls. Identify it
+            // separately from the passive minimap rather than expecting both eyes in one band.
+            for (int eye = 0; eye < 2; eye++)
+            {
+                var marker = fullMapEyes[eye];
+                Require(marker.Count > 10 && marker.X < minimapReference[eye].X - .06f,
+                    $"{minimapStep}: full-map viewport missing from the workspace in eye {eye}: {marker}; " +
+                    $"right-side reference: {minimapReference[eye]}.");
+            }
+            Require(Math.Abs(fullMapEyes[0].X - fullMapEyes[1].X) > .018f,
+                $"{minimapStep}: the composed eyes do not have distinct full-map projections.");
         }
         if (visible)
             Require(Math.Abs(minimapEyes[0].X - minimapEyes[1].X) > .018f,
@@ -172,7 +192,8 @@ internal sealed partial class GameRenderSession
             Require(Math.Abs((minimapEyes[0].X - minimapEyes[1].X) -
                 (minimapReference[0].X - minimapReference[1].X)) > .002f,
                 "Changing shared VR panel depth did not change minimap disparity.");
-        workspaceChecks.Add(new { scenario = $"GameplayMinimap/{minimapStep}", eyes = minimapEyes.ToArray(), status = "pass" });
+        workspaceChecks.Add(new { scenario = $"GameplayMinimap/{minimapStep}", eyes = minimapEyes.ToArray(),
+            fullMapEyes = full ? fullMapEyes.ToArray() : null, status = "pass" });
         minimapFrames = 0;
         var xr = MinimapRuntime;
         switch (minimapStep++)
@@ -283,6 +304,11 @@ internal sealed partial class GameRenderSession
             Device.DeleteTexture(minimapMarkerTexture);
             minimapMarkerTexture = 0;
         }
+        if (fullMapMarkerTexture != 0)
+        {
+            Device.DeleteTexture(fullMapMarkerTexture);
+            fullMapMarkerTexture = 0;
+        }
         if (Device.OpenXr is SimulatedXrRuntime xr)
         {
             xr.SimulatedFrameInterval = null;
@@ -322,7 +348,8 @@ internal sealed partial class GameRenderSession
         }
     }
 
-    private sealed class MinimapMarkerLayer(ICoreClientAPI client, WorldMapManager manager, int texture) : MapLayer(client, manager)
+    private sealed class MinimapMarkerLayer(ICoreClientAPI client, WorldMapManager manager, int texture, bool fullMap)
+        : MapLayer(client, manager)
     {
         public override string Title => "Minimap scenario marker";
         public override string LayerGroupCode => "minimap-scenario";
@@ -332,10 +359,13 @@ internal sealed partial class GameRenderSession
         {
             var bounds = map.Bounds;
             var render = ((ICoreClientAPI)api).Render;
-            render.Render2DTexture(texture, bounds.renderX + bounds.InnerWidth * .42,
-                bounds.renderY + bounds.InnerHeight * .42, bounds.InnerWidth * .08, bounds.InnerHeight * .08, 300);
-            render.Render2DTexture(texture, bounds.renderX + bounds.InnerWidth * .72,
-                bounds.renderY + bounds.InnerHeight * .42, bounds.InnerWidth * .08, bounds.InnerHeight * .08, 300);
+            float y = (float)(bounds.renderY + bounds.InnerHeight * .42);
+            float width = (float)(bounds.InnerWidth * .08);
+            float height = (float)(bounds.InnerHeight * .08);
+            render.Render2DTexture(texture, (float)(bounds.renderX + bounds.InnerWidth * (fullMap ? .46 : .42)),
+                y, width, height, 300);
+            if (!fullMap)
+                render.Render2DTexture(texture, (float)(bounds.renderX + bounds.InnerWidth * .72), y, width, height, 300);
         }
     }
 }
