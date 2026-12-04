@@ -14,7 +14,7 @@ internal sealed partial class GameRenderSession
         Environment.GetEnvironmentVariable("VULKANSTORY_MINIMAP_HARNESS") == "1";
     private enum MinimapStep
     {
-        Center, Hotbar, FirstGlance, Holding, BeforeExpiry, Leaving, Expired, MapOnlyGlance, Fallback, Overlap, Pointer, TurnHead,
+        Center, Hotbar, FirstGlance, Holding, BeforeExpiry, Leaving, Expired, MapOnlyGlance, BeforeFallback, Fallback, Overlap, Pointer, TurnHead,
         Depth, ReliefFlat, ReliefLow, ReliefHigh, ReliefMissing, ReliefPannedFlat, ReliefPannedHigh,
         FullMap, ReturnHidden, ReturnGlance, UnmarkedHidden, UnmarkedMap, StockOff, FullMapWhileOff, ReturnOff,
         Pause, Settings, Leave, Menu
@@ -88,6 +88,7 @@ internal sealed partial class GameRenderSession
         MinimapStep.BeforeExpiry => 70,
         MinimapStep.Leaving => 7,
         MinimapStep.Expired => 6,
+        MinimapStep.BeforeFallback => 90,
         MinimapStep.UnmarkedHidden => 90,
         _ => 8
     };
@@ -266,8 +267,10 @@ internal sealed partial class GameRenderSession
                 xr.SimulatedGazeDirection = Vector3.Normalize(new(.58f, 0, -1));
                 break;
             case MinimapStep.MapOnlyGlance:
-                xr.SetHeadYaw(-.52f);
                 xr.SimulatedGazeDirection = null;
+                break;
+            case MinimapStep.BeforeFallback:
+                xr.SetHeadYaw(-.52f);
                 break;
             case MinimapStep.Fallback:
                 minimapOverlap = new(minimapWorld!.api);

@@ -8,6 +8,8 @@ internal sealed partial class GameRenderSession
     private int desktopOriginalSlot;
     private int desktopBeforeSlot;
     private int desktopHotbarFrames;
+    private int desktopAfterSlot;
+    private int desktopBeforeAim, desktopAfterAim;
 
     private void ObserveDesktopHotbarScenario()
     {
@@ -23,22 +25,35 @@ internal sealed partial class GameRenderSession
                 desktopHotbarWorld = world;
                 desktopOriginalSlot = manager.ActiveHotbarSlotNumber;
             }
-            if (++desktopHotbarFrames == 30)
+            if (++desktopHotbarFrames == 29)
+                CrosshairFixtureMouseGrabbed = true;
+            if (desktopHotbarFrames == 30)
             {
                 desktopBeforeSlot = manager.ActiveHotbarSlotNumber;
-                SaveDesktopHotbarFrame("before");
+                desktopBeforeAim = SaveDesktopHotbarFrame("before");
                 var (width, height) = Window.PixelSize;
                 float sensitivity = ClientSettings.MouseWheelSensivity;
                 Require(float.IsFinite(sensitivity) && sensitivity > 0, "Desktop scroll sensitivity is not positive.");
                 Input.Input.InjectPhysicalMouseWheel(1.01f / sensitivity, width / 2f, height / 2f);
             }
-            if (desktopHotbarFrames != 50) return;
-            int after = manager.ActiveHotbarSlotNumber;
-            Require(after != desktopBeforeSlot, "Desktop scroll did not change the active hotbar slot.");
-            SaveDesktopHotbarFrame("after");
+            if (desktopHotbarFrames == 50)
+            {
+                desktopAfterSlot = manager.ActiveHotbarSlotNumber;
+                Require(desktopAfterSlot != desktopBeforeSlot, "Desktop scroll did not change the active hotbar slot.");
+                desktopAfterAim = SaveDesktopHotbarFrame("after");
+                CrosshairFixtureMouseGrabbed = false;
+            }
+            if (desktopHotbarFrames != 51) return;
+            Require(!world.MouseGrabbed, "The desktop visibility check requires an ungrabbed mouse.");
+            int hiddenAim = SaveDesktopHotbarFrame("ungrabbed");
+            Require(desktopBeforeAim >= 45 && desktopAfterAim >= 45 && hiddenAim <= 20,
+                $"Desktop crosshair was not centered and gated by the stock grab state: {desktopBeforeAim}/{desktopAfterAim}/{hiddenAim}.");
             workspaceChecks.Add(new
             {
-                scenario = "DesktopHotbar", status = "pass", detail = new { before = desktopBeforeSlot, after }
+                scenario = "DesktopHotbar", status = "pass", detail = new
+                {
+                    before = desktopBeforeSlot, after = desktopAfterSlot, desktopBeforeAim, desktopAfterAim, hiddenAim
+                }
             });
             workspaceStage = WorkspaceScenario.Done;
             FinishDialogWorkspaceScenario(null);
@@ -46,15 +61,32 @@ internal sealed partial class GameRenderSession
         catch (Exception error) { FinishDialogWorkspaceScenario(error); }
     }
 
-    private void SaveDesktopHotbarFrame(string step)
+    private int SaveDesktopHotbarFrame(string step)
     {
         var (width, height, pixels) = ReadCapturedFrame();
         WriteHeadlessPng(Path.Combine(HeadlessHarnessOptions.FrameDirectory!, $"desktop-hotbar-{step}.png"),
             width, height, pixels);
+        // Stock artwork has four bright arms, two pixels wide, centered in a 32 px quad.
+        int samples = 0;
+        int Luma(int x, int y)
+        {
+            int p = ((height / 2 + y) * width + width / 2 + x) * 4;
+            return (pixels[p] + pixels[p + 1] + pixels[p + 2]) / 3;
+        }
+        foreach (int side in new[] { -1, 1 })
+        for (int d = 5; d <= 10; d++)
+        for (int s = -1; s <= 0; s++)
+        {
+            int t = side * d;
+            if (Luma(t, s) - (Luma(t, -3) + Luma(t, 2)) / 2 >= 35) samples += 2;
+            if (Luma(s, t) - (Luma(-3, t) + Luma(2, t)) / 2 >= 35) samples += 2;
+        }
+        return samples;
     }
 
     private void RestoreDesktopHotbarScenario()
     {
+        CrosshairFixtureMouseGrabbed = false;
         if (desktopHotbarWorld is not { } world) return;
         desktopHotbarWorld = null;
         world.player.InventoryManager.ActiveHotbarSlotNumber = desktopOriginalSlot;

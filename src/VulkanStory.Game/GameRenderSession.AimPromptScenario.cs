@@ -151,7 +151,7 @@ internal sealed partial class GameRenderSession
 
         if (crosshairStep is CrosshairStep.Dialog or CrosshairStep.Pause or CrosshairStep.Settings)
             CheckAimPromptSuppressed(crosshairEyes, crosshairStep.ToString());
-        workspaceChecks.Add(new { scenario = $"AimPrompts/{crosshairStep}", status = "pass",
+        workspaceChecks.Add(new { scenario = $"AimPrompts/{crosshairStep}", status = "pass", glyphEvidenceVersion = 1,
             info = info.Select(s => new { s.X, s.Y, s.Width, s.Ink }).ToArray(),
             help = help.Select(s => new { s.X, s.Y, s.Width, s.Ink }).ToArray() });
 

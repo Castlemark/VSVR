@@ -218,10 +218,12 @@ try {
     $result = Read-StereoHarnessResult $receipt 'Dialog Workspace'
     if ($DesktopHotbarOnly) {
         $check = @($result.checks | Where-Object { $_.scenario -eq 'DesktopHotbar' -and $_.status -eq 'pass' })
-        if ($check.Count -ne 1 -or $check[0].detail.before -eq $check[0].detail.after) {
-            throw "Desktop hotbar selection evidence missing; see $receipt."
+        if ($check.Count -ne 1 -or $check[0].detail.before -eq $check[0].detail.after -or
+            $check[0].detail.desktopBeforeAim -lt 45 -or $check[0].detail.desktopAfterAim -lt 45 -or
+            $null -eq $check[0].detail.hiddenAim -or $check[0].detail.hiddenAim -gt 20) {
+            throw "Desktop hotbar selection or crosshair evidence missing; see $receipt."
         }
-        foreach ($step in @('before', 'after')) {
+        foreach ($step in @('before', 'after', 'ungrabbed')) {
             if (-not (Test-Path -LiteralPath (Join-Path $output "desktop-hotbar-$step.png") -PathType Leaf)) {
                 throw "Desktop hotbar $step capture is missing."
             }
@@ -254,15 +256,30 @@ try {
             if ($check.Count -ne 1 -or $check[0].status -ne 'pass') {
                 throw "Expected one passing stereo receipt for $prefix/$stage; see $receipt."
             }
+            if ($AimPromptsOnly -and $stage -notin @('loading', 'front end')) {
+                if ($check[0].glyphEvidenceVersion -ne 1) {
+                    throw "Expected current Aim Prompts glyph evidence for $stage; see $receipt."
+                }
+                foreach ($kind in @('info', 'help')) {
+                    $samples = @($check[0].$kind)
+                    if ($samples.Count -ne 2 -or @($samples | Where-Object {
+                        $null -ne $_.X -and $null -ne $_.Y -and $null -ne $_.Width -and $null -ne $_.Ink
+                    }).Count -ne 2) {
+                        throw "Expected two populated Aim Prompts $kind samples for $stage; see $receipt."
+                    }
+                }
+            }
         }
     }
     if ($MinimapOnly) {
         foreach ($stage in @('ReliefFlat', 'ReliefLow', 'ReliefHigh', 'ReliefMissing', 'ReliefPannedFlat', 'ReliefPannedHigh',
-                'Hotbar', 'MapOnlyGlance', 'UnmarkedHidden', 'UnmarkedMap', 'StockOff', 'ReturnOff')) {
+                'Hotbar', 'MapOnlyGlance', 'UnmarkedHidden', 'UnmarkedMap', 'StockOff', 'ReturnOff',
+                'BeforeFallback', 'Fallback')) {
             $check = @($result.checks | Where-Object { $_.scenario -eq "GameplayMinimap/$stage" })
             if ($check.Count -ne 1 -or $check[0].status -ne 'pass' -or @($check[0].eyes).Count -ne 2 -or
                 ($stage -like 'Relief*' -and @($check[0].levelEyes).Count -ne 2) -or
-                ($stage -notlike 'Relief*' -and (@($check[0].artwork).Count -ne 2 -or @($check[0].hotbar).Count -ne 2))) {
+                ($stage -notlike 'Relief*' -and $stage -notin @('BeforeFallback', 'Fallback') -and
+                    (@($check[0].artwork).Count -ne 2 -or @($check[0].hotbar).Count -ne 2))) {
                 throw "Expected one passing two-eye receipt for GameplayMinimap/$stage; see $receipt."
             }
         }
