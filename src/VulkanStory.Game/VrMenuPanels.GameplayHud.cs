@@ -11,14 +11,18 @@ namespace VulkanStory.Game;
 
 internal sealed partial class VrMenuPanels
 {
-    private float HudRadius => DepthSettings.VrHudDistanceCm * .01f;
-    private float HotbarWidth => DepthSettings.VrHudWidthCm * .01f;
-    private float HudVerticalOffset => -HudRadius * MathF.Tan(DepthSettings.VrHudDropDegrees * (MathF.PI / 180));
+    private const float HudWidth = .90f, HudDistance = .39f, HudDropDegrees = 59f;
+    internal bool UseHudHarnessFraming { get; set; }
+    private float HudForward => UseHudHarnessFraming ? .80f : HudDistance;
+    private float HotbarWidth => UseHudHarnessFraming ? .74f : HudWidth;
+    private float HudRadius => UseHudHarnessFraming ? HudForward : HudDistance / .8f;
+    private float HudVerticalOffset =>
+        -HudForward * MathF.Tan((UseHudHarnessFraming ? 20f : HudDropDegrees) * (MathF.PI / 180));
     private Matrix4x4 GameplayHudTilt
     {
         get
         {
-            var center = new Vector3(0, HudVerticalOffset, -HudRadius - PanelRecess);
+            var center = new Vector3(0, HudVerticalOffset, -HudForward - PanelRecess);
             // Pitch about the visible row center, toward the neutral eye midpoint, not the live head pose.
             float pitch = MathF.Atan2(center.Y, -center.Z);
             return Matrix4x4.CreateTranslation(-center) * Matrix4x4.CreateRotationX(pitch) *
@@ -121,7 +125,8 @@ internal sealed partial class VrMenuPanels
         float metersPerPixel = HotbarWidth / (row.Right - row.Left);
         float angle = ((rect.Left + rect.Right) - (row.Left + row.Right)) * .5f * metersPerPixel / HudRadius;
         return (new(default, (rect.Right - rect.Left, rect.Bottom - rect.Top),
-            new(0, HudVerticalOffset + ((row.Top + row.Bottom) - (rect.Top + rect.Bottom)) * .5f * metersPerPixel, 0),
+            new(0, HudVerticalOffset + ((row.Top + row.Bottom) - (rect.Top + rect.Bottom)) * .5f * metersPerPixel,
+                HudRadius - HudForward),
             Width: (rect.Right - rect.Left) * metersPerPixel, CurveRadius: HudRadius, SurfaceOffset: depth), -angle);
     }
 

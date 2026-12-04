@@ -27,9 +27,9 @@ internal sealed class SimulatedXrRuntime : XrRuntime
 
     internal void SetHeadYaw(float yaw) => SetHeadPose(default, yaw);
 
-    internal void SetHeadPose(Vector3 position, float yaw)
+    internal void SetHeadPose(Vector3 position, float yaw, float pitch = 0)
     {
-        var heading = Quaternion.CreateFromAxisAngle(Vector3.UnitY, yaw);
+        var heading = Quaternion.CreateFromYawPitchRoll(yaw, pitch, 0);
         for (int eye = 0; eye < eyes.Length; eye++)
             eyes[eye] = eyes[eye] with
             {

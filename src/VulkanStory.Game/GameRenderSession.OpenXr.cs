@@ -53,14 +53,11 @@ internal sealed partial class GameRenderSession
         GuiScreen screen = ActiveScreen(manager);
         var xr = Device.OpenXr!;
         MenuPanels.DepthSettings = services.RendererSettings.Settings;
-        if (GameplayHotbarHarness)
-            MenuPanels.DepthSettings = GameplayHotbarScenarioSettings(MenuPanels.DepthSettings);
-        else if (GameplayHotbarItemDepthHarness || GameplaySurvivalMeterHarness || GameplayHudPriorityHarness)
+        MenuPanels.UseHudHarnessFraming = (GameplayHotbarHarness && hotbarStep != HotbarStep.FixedLayout) || GameplayHotbarItemDepthHarness ||
+            GameplaySurvivalMeterHarness || GameplayHudPriorityHarness;
+        if (GameplayHotbarItemDepthHarness || GameplaySurvivalMeterHarness || GameplayHudPriorityHarness)
             MenuPanels.DepthSettings = MenuPanels.DepthSettings with
             {
-                VrHudWidthCm = VulkanStory.Settings.RendererChoices.Range(nameof(RendererSettings.VrHudWidthCm)).Fallback,
-                VrHudDistanceCm = VulkanStory.Settings.RendererChoices.Range(nameof(RendererSettings.VrHudDistanceCm)).Fallback,
-                VrHudDropDegrees = 20,
                 VrPanelRaiseCm = 2.6f,
                 VrPanelRecessCm = 2.6f,
                 VrItemLiftCm = GameplayHotbarItemDepthHarness && hotbarDepthStep == HotbarDepthStep.ZeroLift ? 0 : 5

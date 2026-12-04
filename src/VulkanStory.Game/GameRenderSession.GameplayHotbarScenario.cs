@@ -5,6 +5,7 @@ using Vintagestory.Client.NoObf;
 using VulkanStory.Contracts;
 using VulkanStory.Render.Vulkan;
 using VulkanStory.Render.Vulkan.Graph;
+using VulkanStory.Render.Vulkan.Vr;
 
 namespace VulkanStory.Game;
 
@@ -14,7 +15,7 @@ internal sealed partial class GameRenderSession
         Environment.GetEnvironmentVariable("VULKANSTORY_GAMEPLAY_HOTBAR_HARNESS") == "1";
     private readonly HotbarEyePixels?[] hotbarEyes = new HotbarEyePixels?[2];
     private readonly List<object> hotbarChecks = [];
-    private enum HotbarStep { Empty, Icon, Count, Selection, HeadTurn, CharacterTurn, BeforeWall, NearWall, Smaller, Farther, Higher, Nearest }
+    private enum HotbarStep { Empty, Icon, Count, Selection, HeadTurn, CharacterTurn, BeforeWall, NearWall, FixedLayout }
     private HotbarStep hotbarStep;
     private int hotbarFrames;
     private ClientMain? hotbarWorld;
@@ -25,17 +26,6 @@ internal sealed partial class GameRenderSession
     private readonly List<BlockPos> hotbarWall = [];
     private HotbarEyePixels?[] previousHotbarEyes = [];
     private HotbarEyePixels?[] turnedHeadEyes = [];
-
-    private RendererSettings GameplayHotbarScenarioSettings(RendererSettings settings)
-    {
-        var defaults = new RendererSettings();
-        return settings with
-        {
-            VrHudWidthCm = hotbarStep >= HotbarStep.Smaller ? 55 : defaults.VrHudWidthCm,
-            VrHudDistanceCm = hotbarStep == HotbarStep.Nearest ? 10 : hotbarStep >= HotbarStep.Farther ? 80 : 65,
-            VrHudDropDegrees = hotbarStep >= HotbarStep.Higher ? 0 : defaults.VrHudDropDegrees
-        };
-    }
 
     private void PrepareGameplayHotbarScenario(ClientMain world)
     {
@@ -133,20 +123,23 @@ internal sealed partial class GameRenderSession
         hotbarFrames++;
         if (hotbarEyes[0] is not { } left || hotbarEyes[1] is not { } right) return null;
         Require(left.Bounds.Pixels > 1000 && right.Bounds.Pixels > 1000, "Stock hotbar absent from the final stereo eyes.");
-        // A wide arc can fill both views at 10 cm; clipped bounds no longer measure disparity.
-        if (hotbarStep == HotbarStep.Nearest)
-            Require(ChangedArtwork(left, right, .25f, .75f) > 1000,
-                "The clipped eyes show the same hotbar artwork.");
-        else
-            Require(Math.Abs(left.Bounds.CenterX - right.Bounds.CenterX) > 40,
-                "The two final eyes do not have distinct hotbar projections.");
-        if (hotbarStep is HotbarStep.Empty or HotbarStep.HeadTurn or HotbarStep.Higher)
+        Require(Math.Abs(left.Bounds.CenterX - right.Bounds.CenterX) > 40,
+            "The two final eyes do not have distinct hotbar projections.");
+        if (hotbarStep is HotbarStep.Empty or HotbarStep.HeadTurn or HotbarStep.FixedLayout)
         {
             var (panel, placement, _) = MenuPanels.GameplayHudFaceForHarness(GameplayHudBodyBasis);
             var center = Vector3.Transform(panel.ControlPoint(.5f, .5f, VrControlDepth.Flat), placement);
             var normal = Vector3.TransformNormal(Vector3.UnitZ, placement);
             Require(Vector3.Dot(normal, Vector3.Normalize(-center)) > .9999f,
                 "The hotbar face does not point toward the neutral eye midpoint.");
+            if (hotbarStep == HotbarStep.FixedLayout)
+            {
+                var edge = panel.SurfacePoint(1, .5f) - panel.SurfacePoint(.5f, .5f);
+                Require(Math.Abs(center.Z + .39f + MenuPanels.DepthSettings.VrPanelRecessCm * .01f) < .001f &&
+                    Math.Abs(center.Y + .6491f) < .002f &&
+                    Math.Abs(edge.X - .3888f) < .002f && Math.Abs(edge.Z - .1932f) < .002f,
+                    $"Unexpected fixed HUD center or curvature: {center}, {edge}.");
+            }
         }
         var world = hotbarWorld!;
         var current = hotbarEyes.ToArray();
@@ -193,34 +186,7 @@ internal sealed partial class GameRenderSession
                         $"Wall did not change the backdrop in eye {eye} ({changedBackdrop}/21 samples).");
                     details.Add(changedBackdrop);
                     break;
-                case HotbarStep.Smaller:
-                case HotbarStep.Farther:
-                    int width = bounds.Right - bounds.Left;
-                    int previousWidth = previous!.Bounds.Right - previous.Bounds.Left;
-                    Require(width < previousWidth * .85f,
-                        $"Changing HUD {hotbarStep} did not shrink its projection in eye {eye}: {previousWidth} → {width}.");
-                    details.Add(width);
-                    break;
-                case HotbarStep.Higher:
-                    Require(bounds.CenterY > previous!.Bounds.CenterY + 120,
-                        $"Vertical position did not raise the hotbar in eye {eye}.");
-                    break;
-                case HotbarStep.Nearest:
-                    Require(bounds.Left <= 2 || bounds.Right >= 3500,
-                        $"Expected the full-width curved hotbar to reach the eye {eye} image edge at 10 cm: {bounds}.");
-                    break;
             }
-        }
-        if (hotbarStep is HotbarStep.Smaller or HotbarStep.Farther)
-        {
-            int disparity = Math.Abs(left.Bounds.CenterX - right.Bounds.CenterX);
-            int previousDisparity = Math.Abs(previousHotbarEyes[0]!.Bounds.CenterX - previousHotbarEyes[1]!.Bounds.CenterX);
-            // The asymmetric eye projections contribute a fixed offset; compare the pixel shift, not its ratio.
-            Require(hotbarStep == HotbarStep.Smaller
-                    ? Math.Abs(disparity - previousDisparity) <= 16
-                    : previousDisparity - disparity >= 15,
-                $"Unexpected stereo disparity after {hotbarStep}: {previousDisparity} → {disparity}.");
-            details.Add(disparity);
         }
         var evidence = new { step = hotbarStep.ToString(), left = left.Bounds, right = right.Bounds, changed = details };
         hotbarChecks.Add(evidence);
@@ -253,7 +219,10 @@ internal sealed partial class GameRenderSession
             case HotbarStep.BeforeWall:
                 PlaceHotbarWall(world);
                 break;
-            case HotbarStep.Nearest:
+            case HotbarStep.NearWall:
+                ((SimulatedXrRuntime)Device.OpenXr!).SetHeadPose(default, 0, -MathF.PI * 59 / 180);
+                break;
+            case HotbarStep.FixedLayout:
                 return new { steps = hotbarChecks };
         }
         return null;
