@@ -4,7 +4,7 @@
 
 **Blocked by:** None (can start immediately).
 
-**Status:** claimed
+**Status:** resolved
 
 **Worktree:** `C:\Users\Marc\Git\VulkanStoryVR-remaining-hud-01`
 
