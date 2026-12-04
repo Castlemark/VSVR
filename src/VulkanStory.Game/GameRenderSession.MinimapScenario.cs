@@ -332,10 +332,11 @@ internal sealed partial class GameRenderSession
         {
             var bounds = map.Bounds;
             var render = ((ICoreClientAPI)api).Render;
-            render.Render2DTexture(texture, bounds.renderX + bounds.InnerWidth * .42,
-                bounds.renderY + bounds.InnerHeight * .42, bounds.InnerWidth * .08, bounds.InnerHeight * .08, 300);
-            render.Render2DTexture(texture, bounds.renderX + bounds.InnerWidth * .72,
-                bounds.renderY + bounds.InnerHeight * .42, bounds.InnerWidth * .08, bounds.InnerHeight * .08, 300);
+            float y = (float)(bounds.renderY + bounds.InnerHeight * .42);
+            float width = (float)(bounds.InnerWidth * .08);
+            float height = (float)(bounds.InnerHeight * .08);
+            render.Render2DTexture(texture, (float)(bounds.renderX + bounds.InnerWidth * .42), y, width, height, 300);
+            render.Render2DTexture(texture, (float)(bounds.renderX + bounds.InnerWidth * .72), y, width, height, 300);
         }
     }
 }

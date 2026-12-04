@@ -63,10 +63,10 @@ internal sealed partial class GameRenderSession
             {
                 var player = world.EntityPlayer;
                 var p = player.Pos;
-                const double distance = 16;
-                double dx = p.X + player.LocalEyePos.X - centreEyeX - distance * Math.Cos(p.Pitch) * Math.Sin(p.Yaw);
-                double dy = p.Y + player.LocalEyePos.Y - centreEyeY + distance * Math.Sin(p.Pitch);
-                double dz = p.Z + player.LocalEyePos.Z - centreEyeZ - distance * Math.Cos(p.Pitch) * Math.Cos(p.Yaw);
+                const double missDistance = 16;
+                double dx = p.X + player.LocalEyePos.X - centreEyeX - missDistance * Math.Cos(p.Pitch) * Math.Sin(p.Yaw);
+                double dy = p.Y + player.LocalEyePos.Y - centreEyeY + missDistance * Math.Sin(p.Pitch);
+                double dz = p.Z + player.LocalEyePos.Z - centreEyeZ - missDistance * Math.Cos(p.Pitch) * Math.Cos(p.Yaw);
                 crosshairMissReference = new((float)(dx * right.X + dz * right.Y), (float)dy,
                     (float)(dx * right.Y - dz * right.X));
             }

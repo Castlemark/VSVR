@@ -249,7 +249,7 @@ internal sealed partial class GameRenderSession
         RequireChatStereo(eyes, sample => sample.Second, leftSide: true);
     }
 
-    private static void RequireChatStereo(ChatEye[] eyes, Func<ChatEye, ChatInk> marker, bool leftSide)
+    private static void RequireChatStereo(ChatEye[] eyes, System.Func<ChatEye, ChatInk> marker, bool leftSide)
     {
         foreach (var sample in eyes)
         {

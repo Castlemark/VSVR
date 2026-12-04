@@ -1,4 +1,5 @@
 using System.Numerics;
+using Vintagestory.API.Client;
 using Vintagestory.Client.NoObf;
 using VulkanStory.Render.Vulkan;
 using VulkanStory.Render.Vulkan.Vr;
@@ -10,7 +11,7 @@ internal sealed partial class VrMenuPanels
     private int gameplayCrosshairQuad;
 
     internal static bool DialogTakesGameplayAim(ClientMain client) =>
-        PauseHidesGameplayHud(client) || client.api.OpenedGuis.Any(VrDialogWorkspace.Includes);
+        PauseHidesGameplayHud(client) || client.api.OpenedGuis.OfType<GuiDialog>().Any(VrDialogWorkspace.Includes);
 
     internal bool TryDrawGameplayCrosshairEye(int eye, int texture, Vector3 point, Vector2 pixels, float near, float far)
     {
