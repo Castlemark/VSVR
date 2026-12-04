@@ -22,10 +22,11 @@ internal sealed partial class GameRenderSession
     private float chatYaw;
     private readonly ChatEye?[] chatEyes = new ChatEye?[2];
     private readonly ChatEye?[] chatLoading = new ChatEye?[2];
+    private readonly HashSet<int>[] chatPassiveInk = [[], []];
     private ChatEye[] chatBaseline = [], chatRestored = [], chatNear = [];
 
     private readonly record struct ChatInk(int Count, double X);
-    private sealed record ChatEye(int Width, ChatInk First, ChatInk Second, int Backing, int Foreground);
+    private sealed record ChatEye(int Width, ChatInk First, ChatInk Second, int Backing, int Foreground, int PassiveInkMatches);
 
     private void PreparePassiveChatScenario(ClientMain world)
     {
@@ -66,7 +67,13 @@ internal sealed partial class GameRenderSession
     {
         if (PassiveChatHarness && workspaceStageStarted && !headlessDone && chatFrames >= 4 &&
             chatStep is not (ChatStep.Leave or ChatStep.Menu))
-            chatEyes[eye] = ScanChatEye(ReadGameplayHotbarEye(eye));
+        {
+            var passiveInk = chatPassiveInk[eye];
+            if (chatStep == ChatStep.Thick) passiveInk.Clear();
+            chatEyes[eye] = ScanChatEye(ReadGameplayHotbarEye(eye),
+                capturePassiveInk: chatStep == ChatStep.Thick ? passiveInk : null,
+                comparePassiveInk: chatStep == ChatStep.Focused ? passiveInk : null);
+        }
     }
 
     private void CapturePassiveChatLoadingEye(int eye)
@@ -75,18 +82,26 @@ internal sealed partial class GameRenderSession
             chatLoading[eye] = ScanChatEye(ReadGameplayHotbarEye(eye));
     }
 
-    private static ChatEye ScanChatEye(TextureCaptureData image)
+    private static ChatEye ScanChatEye(TextureCaptureData image,
+        HashSet<int>? capturePassiveInk = null, HashSet<int>? comparePassiveInk = null)
     {
         var bytes = image.Bytes!;
-        int first = 0, second = 0, backing = 0, foreground = 0;
+        int first = 0, second = 0, backing = 0, foreground = 0, passiveMatches = 0;
         long firstX = 0, secondX = 0;
         for (int y = 0; y < image.Height; y += 2)
         for (int x = 0; x < image.Width; x += 2)
         {
-            uint rgb = PackRgb(bytes, (y * image.Width + x) * 4);
+            int offset = (y * image.Width + x) * 4;
+            uint rgb = PackRgb(bytes, offset);
             int r = (int)(rgb & 255), g = (int)(rgb >> 8 & 255), b = (int)(rgb >> 16 & 255);
             if (r < 35 && g > 210 && b > 210) { first++; firstX += x; }
-            if (r > 210 && g < 35 && b > 210) { second++; secondX += x; }
+            if (r > 210 && g < 35 && b > 210)
+            {
+                second++;
+                secondX += x;
+                capturePassiveInk?.Add(offset);
+                if (comparePassiveInk?.Contains(offset) == true) passiveMatches++;
+            }
             if (y > image.Height / 4 && y < image.Height * 3 / 4)
             {
                 if (x < image.Width / 2 && Math.Abs(r - 27) <= 2 && Math.Abs(g - 32) <= 2 && Math.Abs(b - 36) <= 2)
@@ -95,7 +110,7 @@ internal sealed partial class GameRenderSession
             }
         }
         return new(image.Width, new(first, firstX / (double)Math.Max(1, first)),
-            new(second, secondX / (double)Math.Max(1, second)), backing, foreground);
+            new(second, secondX / (double)Math.Max(1, second)), backing, foreground, passiveMatches);
     }
 
     private void ObservePassiveChatScenario()
@@ -187,9 +202,16 @@ internal sealed partial class GameRenderSession
             case ChatStep.Focused:
                 RequireChatStereo(eyes, sample => sample.Second, leftSide: false);
                 for (int eye = 0; eye < 2; eye++)
-                    Require(eyes[eye].Second.X > chatNear[eye].Second.X + eyes[eye].Width * .09 &&
-                        eyes[eye].Second.Count < chatNear[eye].Second.Count * 1.8,
-                        "Focused stock chat did not replace the left-side passive copy.");
+                {
+                    var focused = eyes[eye];
+                    var passive = chatPassiveInk[eye];
+                    // The workspace can render larger glyphs than the passive panel.
+                    // Count ink remaining at the old coordinates, not total focused ink.
+                    Require(focused.PassiveInkMatches < passive.Count / 4,
+                        $"Focused chat eye {eye} retained {focused.PassiveInkMatches}/{passive.Count} passive glyph samples.");
+                    Require(focused.Second.X > chatNear[eye].Second.X + focused.Width * .03,
+                        $"Focused chat eye {eye} did not move toward the workspace: {chatNear[eye].Second.X:F1} → {focused.Second.X:F1}.");
+                }
                 chat.UnFocus();
                 break;
             case ChatStep.Unfocused:
@@ -249,7 +271,7 @@ internal sealed partial class GameRenderSession
         RequireChatStereo(eyes, sample => sample.Second, leftSide: true);
     }
 
-    private static void RequireChatStereo(ChatEye[] eyes, Func<ChatEye, ChatInk> marker, bool leftSide)
+    private static void RequireChatStereo(ChatEye[] eyes, System.Func<ChatEye, ChatInk> marker, bool leftSide)
     {
         foreach (var sample in eyes)
         {

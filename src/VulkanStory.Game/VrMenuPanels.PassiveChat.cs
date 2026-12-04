@@ -2,6 +2,7 @@ using System.Numerics;
 using Vintagestory.API.Client;
 using Vintagestory.Client.NoObf;
 using VulkanStory.Render.Vulkan.Graph;
+using VulkanStory.Render.Vulkan.Vr;
 using static VulkanStory.Render.Vulkan.VulkanDevice;
 
 namespace VulkanStory.Game;
