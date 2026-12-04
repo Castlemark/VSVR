@@ -112,7 +112,8 @@ internal sealed partial class GameRenderSession
         // The interactive screen is no longer current. Keep its last panel
         // image, but retire its pointer and button state immediately.
         frontEndSubmittedThisFrame = MenuPanels.DrawFrontEnd(panelTexture, retained: true,
-            observeEye: GameplayHudPriorityHarness ? CaptureHudPriorityLoadingEye : null);
+            observeEye: GameplayCrosshairHarness ? CaptureCrosshairFrontEndEye :
+                GameplayHudPriorityHarness ? CaptureHudPriorityLoadingEye : null);
     }
 
     private void RenderOpenXrFrontEnd(ScreenManager manager, GuiScreen screen, float delta,
@@ -162,7 +163,9 @@ internal sealed partial class GameRenderSession
         {
             frontEndSubmittedThisFrame = MenuPanels.DrawFrontEnd(openXrMirrorTexture,
                 interactive: !changed && GameInputBridge.AllowsMenuPointer(screen),
-                observeEye: GameplayHudPriorityHarness && screen is GuiScreenLoadingGame ? CaptureHudPriorityLoadingEye : null);
+                observeEye: GameplayCrosshairHarness && (screen is GuiScreenLoadingGame || crosshairStep == CrosshairStep.FrontEnd)
+                    ? CaptureCrosshairFrontEndEye : GameplayHudPriorityHarness && screen is GuiScreenLoadingGame
+                        ? CaptureHudPriorityLoadingEye : null);
         }
         finally { MenuPanels.FlattenFrontEndControls(); }
 
@@ -174,6 +177,7 @@ internal sealed partial class GameRenderSession
         Action<ScreenManager, float> render, HudFixture hudFixture)
     {
         eyeClient = null;
+        gameplayCrosshair = null;
         MenuPanels.BeginWorldCaptureFrame();
         MenuPanels.BeginGameplayHudFrame();
         if (MapReliefHarness && workspaceStage == WorkspaceScenario.MapPan) pendingMapDepthFrame = null;
@@ -239,6 +243,7 @@ internal sealed partial class GameRenderSession
                 }
                 if (composition?.Holding != true)
                 {
+                    if (GameplayCrosshairHarness) BackCrosshairScenarioEye();
                     var hudProbe = hudFixture.Enabled ? CaptureHudProbe(eye) : default;
                     var (hotbarMirror, meterMirror) = MenuPanels.GameplayHudMirror;
                     if (eye == 0 && drawDesktopMirror && !MenuPanels.HasWorldPanel &&
@@ -284,6 +289,7 @@ internal sealed partial class GameRenderSession
                         hud = MenuPanels.PrepareGameplayHud(GameplayHudBodyBasis, hudFixture.Layout, hudFixture.ForceVisible);
                     if (!MenuPanels.TryDrawGameplayHudEye(eye, hud)) return false;
                     if (hudProbe.World != null) hudProbe.Hud = ReadGameplayHotbarEye(eye);
+                    if (!TryDrawGameplayCrosshairEye(eye)) return false;
                     if (dialogPanel == null) Device.CopyOpenXrEye(eye);
                     else
                     {
@@ -299,11 +305,13 @@ internal sealed partial class GameRenderSession
                         if (beforeDialog != null) CaptureCharacterEyeAfterPanel(eye, beforeDialog);
                     }
                     if (hudFixture.Enabled) RecordHudProbe(eye, hudProbe);
+                    if (GameplayCrosshairHarness) CaptureCrosshairScenarioEye(eye);
                 }
             }
         }
         finally
         {
+            if (GameplayCrosshairHarness) RestoreCrosshairSelection();
             MenuPanels.FinishWorldCaptureFrame();
             Performance.TerrainOcclusionCull.SetStereoBounds(previousBounds);
             sharedBounds?.Clear();

@@ -66,6 +66,7 @@ internal static class OpenXrConsumerPatches
             if (GameRenderSession.SharedOpenXrShadowsEnabled)
                 CheckShadowStages(PatchProcessor.GetOriginalInstructions(WorldRender));
             CheckEntityBefore(PatchProcessor.GetOriginalInstructions(EntityBefore));
+            GameplayCrosshairHook.Validate();
             foreach (var method in LogicalFrameUpdates.Append(PoolFrame))
                 if (method?.ReturnType != typeof(void) || method.GetMethodBody() == null)
                     throw new InvalidOperationException("Official logical-frame callback changed.");
@@ -78,6 +79,7 @@ internal static class OpenXrConsumerPatches
                 prefix: new HarmonyMethod(typeof(OpenXrConsumerPatches), nameof(GameLoop)) { priority = Priority.First });
             harmony.Patch(WorldRender, transpiler: new HarmonyMethod(typeof(OpenXrConsumerPatches), nameof(WorldTranspiler)) { priority = Priority.First });
             harmony.Patch(EntityBefore, transpiler: new HarmonyMethod(typeof(OpenXrConsumerPatches), nameof(EntityBeforeTranspiler)) { priority = Priority.First });
+            GameplayCrosshairHook.Install(harmony);
             harmony.Patch(PoolFrame, prefix: new HarmonyMethod(typeof(OpenXrConsumerPatches), nameof(PoolView)) { priority = Priority.First });
             foreach (var method in LogicalFrameUpdates)
                 harmony.Patch(method, prefix: new HarmonyMethod(typeof(OpenXrConsumerPatches), nameof(LogicalFrameUpdate)) { priority = Priority.First });

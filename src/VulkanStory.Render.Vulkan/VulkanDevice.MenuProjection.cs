@@ -31,7 +31,8 @@ public sealed unsafe partial class VulkanDevice
     };
     private int menuProjectionProgram, mapDepthProbeProgram;
 
-    internal static Matrix4x4 MenuViewProjection(OpenXrEyeView view, (Vector3 Position, Quaternion Heading) anchor)
+    internal static Matrix4x4 MenuViewProjection(OpenXrEyeView view, (Vector3 Position, Quaternion Heading) anchor,
+        float near = .05f, float far = 160f)
     {
         var (origin, heading) = anchor;
         var inverseHeading = Quaternion.Inverse(heading);
@@ -39,7 +40,6 @@ public sealed unsafe partial class VulkanDevice
         var rotation = Quaternion.Concatenate(view.Orientation, inverseHeading);
         var camera = Matrix4x4.CreateTranslation(-position) *
             Matrix4x4.CreateFromQuaternion(Quaternion.Inverse(rotation));
-        const float near = .05f, far = 160f;
         // The GL shader translator performs the [-1,1] to [0,1] depth conversion.
         float l = MathF.Tan(view.AngleLeft), r = MathF.Tan(view.AngleRight);
         float b = MathF.Tan(view.AngleDown), t = MathF.Tan(view.AngleUp);
@@ -51,7 +51,7 @@ public sealed unsafe partial class VulkanDevice
 
     internal void DrawMenuProjection(int eye, ReadOnlySpan<MenuSurface> surfaces, Vector4? clear,
         (Vector3 Position, Quaternion Heading)? anchor = null, bool drawShadows = false, bool mapDepthProbe = false,
-        bool timeMapDraw = false)
+        bool timeMapDraw = false, (float Near, float Far)? clip = null)
     {
         var (width, height) = OpenXr!.EyeExtent(eye);
         const int target = PassDeclaration.DefaultFramebuffer;
@@ -62,7 +62,9 @@ public sealed unsafe partial class VulkanDevice
         }
         if (surfaces.IsEmpty) return;
         var xr = OpenXr!;
-        Matrix4x4 matrix = MenuViewProjection(xr.MenuEye(eye), anchor ?? xr.MenuAnchor);
+        Matrix4x4 matrix = clip is { } planes
+            ? MenuViewProjection(xr.Eye(eye), anchor ?? xr.MenuAnchor, planes.Near, planes.Far)
+            : MenuViewProjection(xr.MenuEye(eye), anchor ?? xr.MenuAnchor);
         ref int cachedProgram = ref (mapDepthProbe ? ref mapDepthProbeProgram : ref menuProjectionProgram);
         int program = cachedProgram == 0 ? cachedProgram = LinkMenuProjection(mapDepthProbe) : cachedProgram;
         var formats = NativeTargetFormats(target, 1) ?? throw new XrCompositionException("Menu targets unavailable");

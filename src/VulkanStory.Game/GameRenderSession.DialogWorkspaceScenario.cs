@@ -145,6 +145,11 @@ internal sealed partial class GameRenderSession
         {
             scenarioGui ??= new();
             workspaceStageStarted = true;
+            if (GameplayCrosshairHarness)
+            {
+                PrepareCrosshairScenario(world);
+                return;
+            }
             if (GameplayHudPriorityHarness)
             {
                 PrepareHudPriorityScenario(world);
@@ -452,6 +457,11 @@ internal sealed partial class GameRenderSession
         if (headlessDone || !workspaceStageStarted) return;
         try
         {
+            if (GameplayCrosshairHarness)
+            {
+                ObserveCrosshairScenario();
+                return;
+            }
             if (GameplayHudPriorityHarness)
             {
                 ObserveHudPriorityScenario();
@@ -1170,6 +1180,9 @@ internal sealed partial class GameRenderSession
         headlessDone = true;
         if (DialogWorkspaceHarness.DesktopHotbar)
             try { RestoreDesktopHotbarScenario(); }
+            catch (Exception cleanup) { error = error == null ? cleanup : new AggregateException(error, cleanup); }
+        if (GameplayCrosshairHarness)
+            try { RestoreCrosshairScenario(); }
             catch (Exception cleanup) { error = error == null ? cleanup : new AggregateException(error, cleanup); }
         if (GameplayHudPriorityHarness)
             try { RestoreHudPriorityScenario(); }

@@ -16,6 +16,7 @@ Pass -CharacterEquipmentOnly to check per-slot rendered depth on stock Character
 Pass -GameplayHotbarOnly to check the stock Gameplay HUD, its unset distance default,
 and tracked-gaze and headset-fallback visibility in the composed stereo eyes.
 Pass -GameplayHudPriorityOnly to check Gameplay HUD visibility, dialog priority and pointer input.
+Pass -GameplayCrosshairOnly to check stock reticle hit depth, clipping, and visibility in both composed eyes.
 Pass -GameplayHotbarStockIconsOnly to check stationary stock icons, decorations, and independence from Inventory item lift.
 Pass -GameplaySurvivalMetersOnly to check stock survival values, visibility, and depth shared with the hotbar.
 Pass -DesktopHotbarOnly to check desktop scroll selection and capture before/after frames with OpenXR off.
@@ -37,16 +38,17 @@ param(
     [switch]$GameplayHotbarOnly,
     [switch]$DesktopHotbarOnly,
     [switch]$GameplayHudPriorityOnly,
+    [switch]$GameplayCrosshairOnly,
     [Alias('GameplayHotbarItemDepthOnly')][switch]$GameplayHotbarStockIconsOnly,
     [switch]$GameplaySurvivalMetersOnly
 )
 $ErrorActionPreference = 'Stop'
 . "$PSScriptRoot\stereo-harness-common.ps1"
-if (($DesktopHotbarOnly -or $GameplayHotbarOnly -or $GameplayHotbarStockIconsOnly -or $GameplaySurvivalMetersOnly -or $GameplayHudPriorityOnly) -and
+$hudRoutes = @($DesktopHotbarOnly, $GameplayHotbarOnly, $GameplayHotbarStockIconsOnly,
+    $GameplaySurvivalMetersOnly, $GameplayHudPriorityOnly, $GameplayCrosshairOnly | Where-Object { $_ })
+if ($hudRoutes.Count -gt 0 -and
     ($PauseSlider -or $ControlDepthOnly -or $InventoryShelf -or $MapReliefOnly -or $CreativeShelfOnly -or
-     $CharacterPreviewOnly -or $CharacterEquipmentOnly -or
-     (@($DesktopHotbarOnly, $GameplayHotbarOnly, $GameplayHotbarStockIconsOnly, $GameplaySurvivalMetersOnly, $GameplayHudPriorityOnly |
-         Where-Object { $_ }).Count -gt 1))) {
+     $CharacterPreviewOnly -or $CharacterEquipmentOnly -or $hudRoutes.Count -gt 1)) {
     throw 'Run each Gameplay HUD check separately from the other focused routes.'
 }
 if ($HighResolutionMapMesh -and -not $MapReliefOnly) { throw 'Use -HighResolutionMapMesh with -MapReliefOnly.' }
@@ -88,10 +90,10 @@ foreach ($assembly in @($hook, $integration)) {
         -not [Text.Encoding]::Unicode.GetString($bytes, 1, $bytes.Length - 1).Contains($mode)) {
         throw "Stage a candidate with Dialog Workspace harness support: $assembly"
     }
-    if (($InventoryShelf -or $CharacterEquipmentOnly -or $GameplayHotbarOnly -or $GameplayHotbarStockIconsOnly -or
-         $GameplaySurvivalMetersOnly -or $GameplayHudPriorityOnly -or $DesktopHotbarOnly) -and
+    if (($InventoryShelf -or $CharacterEquipmentOnly -or $hudRoutes.Count -gt 0) -and
         $assembly -eq $integration) {
         $marker = if ($GameplayHudPriorityOnly) { 'VULKANSTORY_GAMEPLAY_HUD_PRIORITY_HARNESS' }
+            elseif ($GameplayCrosshairOnly) { 'VULKANSTORY_GAMEPLAY_CROSSHAIR_HARNESS' }
             elseif ($DesktopHotbarOnly) { 'VULKANSTORY_DESKTOP_HOTBAR_HARNESS' }
             elseif ($GameplayHotbarStockIconsOnly) { 'VULKANSTORY_GAMEPLAY_HOTBAR_ITEM_DEPTH_HARNESS' }
             elseif ($GameplaySurvivalMetersOnly) { 'VULKANSTORY_GAMEPLAY_SURVIVAL_METER_HARNESS' }
@@ -164,6 +166,7 @@ try {
     if ($GameplaySurvivalMetersOnly) { $info.EnvironmentVariables['VULKANSTORY_GAMEPLAY_SURVIVAL_METER_HARNESS'] = '1' }
     if ($GameplayHotbarOnly) { $info.EnvironmentVariables['VULKANSTORY_GAMEPLAY_HOTBAR_HARNESS'] = '1' }
     if ($GameplayHudPriorityOnly) { $info.EnvironmentVariables['VULKANSTORY_GAMEPLAY_HUD_PRIORITY_HARNESS'] = '1' }
+    if ($GameplayCrosshairOnly) { $info.EnvironmentVariables['VULKANSTORY_GAMEPLAY_CROSSHAIR_HARNESS'] = '1' }
     if ($GameplayHotbarStockIconsOnly) { $info.EnvironmentVariables['VULKANSTORY_GAMEPLAY_HOTBAR_ITEM_DEPTH_HARNESS'] = '1' }
     if ($ControlDepthOnly) { $info.EnvironmentVariables['VULKANSTORY_DIALOG_CONTROL_DEPTH_ONLY'] = '1' }
     if ($InventoryShelf) { $info.EnvironmentVariables['VULKANSTORY_INVENTORY_SHELF_HARNESS'] = '1' }
@@ -227,6 +230,13 @@ try {
                 $_.scenario -eq "GameplayHudPriority/$stage" -and $_.status -eq 'pass'
             })
             if ($check.Count -ne 1) { throw "Gameplay HUD priority evidence missing for $stage; see $receipt." }
+        }
+        if ($GameplayCrosshairOnly) {
+            foreach ($stage in @('NearBlock', 'FarBlock', 'NearEntity', 'HeadTurn', 'TooNear', 'Offscreen', 'Miss',
+                    'Dialog', 'Hidden', 'Pause', 'Settings', 'loading', 'front end')) {
+                $check = @($result.checks | Where-Object { $_.scenario -eq "GameplayCrosshair/$stage" -and $_.status -eq 'pass' })
+                if ($check.Count -ne 1) { throw "Crosshair stereo evidence missing for $stage; see $receipt." }
+            }
         }
     }
     if ($GameplayHotbarStockIconsOnly) {
