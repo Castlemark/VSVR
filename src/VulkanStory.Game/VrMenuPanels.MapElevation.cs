@@ -21,7 +21,7 @@ internal sealed partial class VrMenuPanels
         internal int Texture;
         internal long Refresh;
         internal VrMapHeightCache? Source;
-        internal Func<int, int, ushort[]?>? Fixture;
+        internal System.Func<int, int, ushort[]?>? Fixture;
         internal byte[]? Uploaded;
         internal (VulkanDevice.MenuHeightField Field, int Mesh, Vector4 Area, float Height)? TooltipPeak;
         internal VrMapElevationWorker.Grid? Grid;
@@ -51,7 +51,7 @@ internal sealed partial class VrMenuPanels
             (float)((view.X2 - grid.X1) / (grid.X2 - grid.X1)), 1 - (float)((view.Z1 - grid.Z1) / (grid.Z2 - grid.Z1)));
 
     private int MapElevationTexture(GuiDialog dialog, IBlockAccessor blocks, int seaLevel, VrMapHeightCapture? capture,
-        out Vector4 textureBounds, Func<int, int, ushort[]?>? fixture = null)
+        out Vector4 textureBounds, System.Func<int, int, ushort[]?>? fixture = null)
     {
         textureBounds = default;
         if (!capturedMapViews.TryGetValue(dialog, out var view)) return 0;
