@@ -147,9 +147,11 @@ internal sealed partial class VrMenuPanels
         }
         else
         {
-            float fadeElapsed = Math.Max(0, elapsed - gameplayHudHideDelay);
-            gameplayHudHideDelay = Math.Max(0, gameplayHudHideDelay - elapsed);
-            gameplayHudOpacity = Math.Max(0, gameplayHudOpacity - fadeElapsed / HudFadeOutSeconds);
+            float holdElapsed = Math.Min(elapsed, gameplayHudHideDelay);
+            gameplayHudHideDelay -= holdElapsed;
+            // A missed gaze sample during the hold must not freeze an in-progress fade-in.
+            gameplayHudOpacity = Math.Min(1, gameplayHudOpacity + holdElapsed / HudFadeInSeconds);
+            gameplayHudOpacity = Math.Max(0, gameplayHudOpacity - (elapsed - holdElapsed) / HudFadeOutSeconds);
         }
 
         bool Hits(PixelRect rect)

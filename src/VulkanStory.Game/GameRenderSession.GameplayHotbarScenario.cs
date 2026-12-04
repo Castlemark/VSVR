@@ -18,7 +18,7 @@ internal sealed partial class GameRenderSession
     private enum HotbarStep
     {
         Empty, Icon, Count, Selection, HeadTurn, CharacterTurn, BeforeWall, NearWall, FixedLayout,
-        GazeAway, FadeIn, GazeHeld, LookAwayDelay, FadeOut, Hidden, HeadFallback
+        GazeAway, FadeIn, GazeHeld, LookAwayDelay, FadeOut, Hidden, QuickReturn, ReturnSettled, HiddenAgain, HeadFallback
     }
     private HotbarStep hotbarStep;
     private bool TestingHudGaze => GameplayHotbarHarness && hotbarStep >= HotbarStep.GazeAway;
@@ -79,6 +79,9 @@ internal sealed partial class GameRenderSession
             HotbarStep.GazeHeld => 2,
             HotbarStep.LookAwayDelay => 98,
             HotbarStep.FadeOut => 4,
+            HotbarStep.QuickReturn => 0,
+            HotbarStep.ReturnSettled => 4,
+            HotbarStep.HiddenAgain => 110,
             _ => 18
         } : SettleFrames;
         if (!(GameplayHotbarHarness || GameplayHotbarItemDepthHarness) ||
@@ -249,7 +252,7 @@ internal sealed partial class GameRenderSession
     {
         var xr = (SimulatedXrRuntime)Device.OpenXr!;
         int[] visible = [left.Bounds.Pixels, right.Bounds.Pixels];
-        Require(hotbarStep is HotbarStep.GazeAway or HotbarStep.Hidden
+        Require(hotbarStep is HotbarStep.GazeAway or HotbarStep.Hidden or HotbarStep.HiddenAgain
             ? visible.All(pixels => pixels == 0)
             : visible.All(pixels => pixels > 1000), $"Unexpected HUD visibility at {hotbarStep}: {visible[0]}/{visible[1]}.");
         long[] contrast = [MeasureContrast(left), MeasureContrast(right)];
@@ -263,8 +266,7 @@ internal sealed partial class GameRenderSession
             case HotbarStep.GazeAway:
                 // Look at the HUD with the eyes while the headset is pitched above it.
                 xr.SetHeadPose(default, 0, -MathF.PI * 40 / 180);
-                xr.SimulatedGazeDirection = Vector3.Transform(-Vector3.UnitZ, Quaternion.CreateFromAxisAngle(Vector3.UnitX,
-                    -MathF.PI * 59 / 180));
+                xr.SimulatedGazeDirection = hudTargetGaze;
                 break;
             case HotbarStep.FadeIn:
                 hudFadeInContrast = contrast;
@@ -285,6 +287,17 @@ internal sealed partial class GameRenderSession
                     Require(contrast[eye] < hudFullContrast[eye] * .85, "HUD did not fade out gradually in both eyes.");
                 break;
             case HotbarStep.Hidden:
+                xr.SimulatedGazeDirection = hudTargetGaze;
+                break;
+            case HotbarStep.QuickReturn:
+                xr.SimulatedGazeDirection = -Vector3.UnitZ;
+                break;
+            case HotbarStep.ReturnSettled:
+                for (int eye = 0; eye < 2; eye++)
+                    Require(Math.Abs(contrast[eye] - hudFullContrast[eye]) < hudFullContrast[eye] * .02,
+                        "A brief gaze hit after hiding left the HUD stuck at partial opacity.");
+                break;
+            case HotbarStep.HiddenAgain:
                 xr.SetHeadPose(default, 0, -MathF.PI * 59 / 180);
                 xr.SimulatedGazeDirection = null;
                 break;
@@ -299,6 +312,8 @@ internal sealed partial class GameRenderSession
     }
 
     private long[] hudFadeInContrast = [], hudFullContrast = [];
+    private static readonly Vector3 hudTargetGaze = Vector3.Transform(-Vector3.UnitZ,
+        Quaternion.CreateFromAxisAngle(Vector3.UnitX, -MathF.PI * 59 / 180));
 
     private static float WallYaw(ClientMain world)
     {
