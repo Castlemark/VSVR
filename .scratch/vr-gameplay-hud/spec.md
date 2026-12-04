@@ -41,7 +41,7 @@ Add a display-only **Gameplay HUD** below the character's forward direction. It 
 - Render the Gameplay HUD in a separate viewport for each eye, with its own depth. Compose world, then HUD, then dialogs. World depth never occludes the HUD; the Dialog Workspace wins where it overlaps. Overlap does not reposition the HUD.
 - Use stock icons and place the survival meters on the same curved surface as the row. Keep counts and selected-slot markers legible. Inventory-only item lift, item rotation, hover effects, and press animation do not apply to the HUD.
 - Show at most one Gameplay HUD. Keep it visible beside Inventory and chests when stock rules allow. Hide it in Pause and nested settings, the front end, and loading. On return to gameplay, use current stock visibility rather than restoring a stale snapshot.
-- When stock rules allow the HUD, fade it in while looking at the row or attached meters and fade it out when looking away. Use tracked eye gaze when valid, otherwise headset direction. Gaze does not move the HUD or interact with it.
+- When stock rules allow the HUD, fade it in over 100 ms while looking at the row or attached meters. After two continuous seconds looking away, fade it out over 150 ms. Use tracked eye gaze when valid, otherwise headset direction. Gaze does not move the HUD or interact with it.
 - Do not add a HUD interaction target. The Menu Pointer cannot hit HUD slots, including while Inventory or a chest is open. Existing selection and desktop input behavior remain unchanged.
 - Keep game-specific HUD routing in the game adapter and leave the established Menu Panel and Dialog Workspace behavior intact.
 

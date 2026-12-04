@@ -34,6 +34,8 @@ internal sealed partial class VrMenuPanels
     private int gameplayHudArt;
     private bool gameplayHotbarVisible;
     private float gameplayHudOpacity;
+    private float gameplayHudHideDelay;
+    private const float HudFadeInSeconds = .10f, HudFadeOutSeconds = .15f, HudHideDelaySeconds = 2f;
 
     internal int GameplayHotbarMirror => gameplayHudArt;
 
@@ -117,11 +119,13 @@ internal sealed partial class VrMenuPanels
         if (!gameplayHotbarVisible)
         {
             gameplayHudOpacity = 0;
+            gameplayHudHideDelay = 0;
             return;
         }
         if (forceVisible)
         {
             gameplayHudOpacity = 1;
+            gameplayHudHideDelay = 0;
             return;
         }
 
@@ -136,7 +140,17 @@ internal sealed partial class VrMenuPanels
             (gameplaySurvivalMeterArt != 0 && Hits(CropHudMeter(survivalMeterBounds))) ||
             Hits(CropHudMeter(stabilityGearBounds));
         float elapsed = float.IsFinite(delta) ? Math.Clamp(delta, 0, .1f) : 0;
-        gameplayHudOpacity = Math.Clamp(gameplayHudOpacity + (looking ? elapsed / .20f : -elapsed / .30f), 0, 1);
+        if (looking)
+        {
+            gameplayHudHideDelay = HudHideDelaySeconds;
+            gameplayHudOpacity = Math.Min(1, gameplayHudOpacity + elapsed / HudFadeInSeconds);
+        }
+        else
+        {
+            float fadeElapsed = Math.Max(0, elapsed - gameplayHudHideDelay);
+            gameplayHudHideDelay = Math.Max(0, gameplayHudHideDelay - elapsed);
+            gameplayHudOpacity = Math.Max(0, gameplayHudOpacity - fadeElapsed / HudFadeOutSeconds);
+        }
 
         bool Hits(PixelRect rect)
         {
@@ -154,6 +168,7 @@ internal sealed partial class VrMenuPanels
     {
         BeginGameplayHudFrame();
         gameplayHudOpacity = 0;
+        gameplayHudHideDelay = 0;
         ReleaseHudSurface(gameplayHudFace);
         graphics.ReleaseGameplayHudCapture();
         ReleaseGameplaySurvivalMeters();

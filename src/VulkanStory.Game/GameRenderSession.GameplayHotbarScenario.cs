@@ -18,7 +18,7 @@ internal sealed partial class GameRenderSession
     private enum HotbarStep
     {
         Empty, Icon, Count, Selection, HeadTurn, CharacterTurn, BeforeWall, NearWall, FixedLayout,
-        GazeAway, FadeIn, GazeHeld, FadeOut, Hidden, HeadFallback
+        GazeAway, FadeIn, GazeHeld, LookAwayDelay, FadeOut, Hidden, HeadFallback
     }
     private HotbarStep hotbarStep;
     private bool TestingHudGaze => GameplayHotbarHarness && hotbarStep >= HotbarStep.GazeAway;
@@ -72,9 +72,17 @@ internal sealed partial class GameRenderSession
 
     private TextureCaptureData? CaptureGameplayHotbarEye(int eye)
     {
+        // Gaze timing uses 20 ms per frame in the scenario.
+        int framesBeforeCapture = TestingHudGaze ? hotbarStep switch
+        {
+            HotbarStep.FadeIn => 1,
+            HotbarStep.GazeHeld => 2,
+            HotbarStep.LookAwayDelay => 98,
+            HotbarStep.FadeOut => 4,
+            _ => 18
+        } : SettleFrames;
         if (!(GameplayHotbarHarness || GameplayHotbarItemDepthHarness) ||
-            !workspaceStageStarted || headlessDone || hotbarFrames < (TestingHudGaze &&
-                hotbarStep is not (HotbarStep.FadeIn or HotbarStep.FadeOut) ? 18 : SettleFrames)) return null;
+            !workspaceStageStarted || headlessDone || hotbarFrames < framesBeforeCapture) return null;
         // The item fixture tests decoration pixels over a known constant
         // backdrop, so time-varying scene color cannot pass those assertions.
         if (GameplayHotbarItemDepthHarness || TestingHudGaze)
@@ -263,9 +271,14 @@ internal sealed partial class GameRenderSession
                 break;
             case HotbarStep.GazeHeld:
                 for (int eye = 0; eye < 2; eye++)
-                    Require(contrast[eye] > hudFadeInContrast[eye] * 1.2, "HUD did not brighten gradually in both eyes.");
+                    Require(contrast[eye] > hudFadeInContrast[eye] * 1.5, "HUD did not brighten gradually in both eyes.");
                 hudFullContrast = contrast;
                 xr.SimulatedGazeDirection = -Vector3.UnitZ;
+                break;
+            case HotbarStep.LookAwayDelay:
+                for (int eye = 0; eye < 2; eye++)
+                    Require(Math.Abs(contrast[eye] - hudFullContrast[eye]) < hudFullContrast[eye] * .02,
+                        "HUD brightness changed before the two-second look-away delay elapsed.");
                 break;
             case HotbarStep.FadeOut:
                 for (int eye = 0; eye < 2; eye++)

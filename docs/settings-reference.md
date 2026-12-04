@@ -71,7 +71,8 @@ eye level; its position and tilt are fixed relative to the character, not the
 live head pose. The hotbar uses the shared panel
 thickness and recession settings. The meters and flat stock icons sit on the
 same curved surface as the row. **Inventory item lift** does not affect the
-hotbar. The HUD fades in when you look at it and fades out when you look away.
+hotbar. The HUD fades in over 100 ms when you look at it. When you look away,
+it waits two seconds, then fades out over 150 ms. Looking back restarts the delay.
 It uses eye tracking when available and headset direction otherwise. Pause
 hides the HUD immediately. **Panel thickness** sets the depth of
 the shaded edges behind the panel artwork; it does not move the pointer
