@@ -90,7 +90,7 @@ internal sealed partial class GameRenderSession
         // The extra read only masks the world. The assertions use projected
         // colors and locations from the final eye, not the HUD capture.
         // Parity reads native row order: the lower HUD has smaller row indices.
-        for (int y = after.Height / 5; y < after.Height / 2; y++)
+        for (int y = after.Height / 5; y < after.Height * 2 / 3; y++)
         for (int x = 0; x < after.Width; x++)
         {
             int p = (y * after.Width + x) * 4;
@@ -107,8 +107,8 @@ internal sealed partial class GameRenderSession
         }
         Require(right - left > 400, $"Eye {eye}: no stock hotbar surface in the final eye.");
         int center = (left + right) / 2;
-        for (int y = bottom + (right - left) / 16;
-            y < Math.Min(after.Height / 2, bottom + (right - left) / 5); y++)
+        for (int y = bottom + (right - left) / 24;
+            y < Math.Min(after.Height, bottom + (right - left) / 3); y++)
         for (int x = Math.Max(0, left - 64); x <= Math.Min(after.Width - 1, right + 64); x++)
         {
             int p = (y * after.Width + x) * 4;
@@ -125,7 +125,7 @@ internal sealed partial class GameRenderSession
             // strip; the curved slot row can put blue stock artwork in the scan.
             if (x < left + (right - left) * .19f && b > 95 && b > r * 1.2 && b > g * 1.2) blue[x]++;
         }
-        survivalEyes[eye] = new(left, right, MeasureFill(red), MeasureFill(olive), Measure(blue));
+        survivalEyes[eye] = new(left, right, Measure(red), MeasureFill(olive), Measure(blue));
 
         static MeterSpan Measure(int[] samples)
         {
@@ -169,7 +169,7 @@ internal sealed partial class GameRenderSession
         {
             var high = highSurvivalEyes[i]!;
             var low = eyes[i]!;
-            Require(low.Health.Width > 50 && low.Health.Width < high.Health.Width * .7 &&
+            Require(low.Health.Width > 50 && low.Health.Width < high.Health.Width * .75 &&
                 low.Satiety.Width > 50 && low.Satiety.Width < high.Satiety.Width * .7 &&
                 low.Oxygen.Width > 50,
                 $"Eye {i}: expected both fills to shrink and oxygen to show: high {high}, low {low}.");
@@ -179,8 +179,8 @@ internal sealed partial class GameRenderSession
         int satietyDisparity = left.Satiety.Right - right.Satiety.Right;
         int oxygenDisparity = left.Oxygen.Left - right.Oxygen.Left;
         Require(rowDisparity > 40 && new[] { healthDisparity, satietyDisparity, oxygenDisparity }
-            .All(d => d > rowDisparity + 2 && d < rowDisparity + 16),
-            $"Expected shallow relief above stock row disparity {rowDisparity}: " +
+            .All(d => Math.Abs(d - rowDisparity) <= 8),
+            $"Expected meter disparity near the shared curved row disparity {rowDisparity}: " +
             $"health {healthDisparity}, satiety {satietyDisparity}, oxygen {oxygenDisparity}.");
         return new { high = highSurvivalEyes, low = eyes, rowDisparity, healthDisparity, satietyDisparity, oxygenDisparity };
     }

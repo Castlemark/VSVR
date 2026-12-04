@@ -1,3 +1,4 @@
+using System.Numerics;
 using Vintagestory.API.Common;
 using Vintagestory.API.MathTools;
 using Vintagestory.Client.NoObf;
@@ -139,6 +140,14 @@ internal sealed partial class GameRenderSession
         else
             Require(Math.Abs(left.Bounds.CenterX - right.Bounds.CenterX) > 40,
                 "The two final eyes do not have distinct hotbar projections.");
+        if (hotbarStep is HotbarStep.Empty or HotbarStep.HeadTurn or HotbarStep.Higher)
+        {
+            var (panel, placement, _) = MenuPanels.GameplayHudFaceForHarness(GameplayHudBodyBasis);
+            var center = Vector3.Transform(panel.ControlPoint(.5f, .5f, VrControlDepth.Flat), placement);
+            var normal = Vector3.TransformNormal(Vector3.UnitZ, placement);
+            Require(Vector3.Dot(normal, Vector3.Normalize(-center)) > .9999f,
+                "The hotbar face does not point toward the neutral eye midpoint.");
+        }
         var world = hotbarWorld!;
         var current = hotbarEyes.ToArray();
         var details = new List<int>();

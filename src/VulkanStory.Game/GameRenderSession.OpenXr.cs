@@ -63,14 +63,7 @@ internal sealed partial class GameRenderSession
                 VrHudDropDegrees = 20,
                 VrPanelRaiseCm = 2.6f,
                 VrPanelRecessCm = 2.6f,
-                VrItemLiftCm = GameplaySurvivalMeterHarness ? 0 : 2
-            };
-        if (GameplayHotbarItemDepthHarness && hotbarDepthStep == HotbarDepthStep.NearEyeDrawFailure)
-            MenuPanels.DepthSettings = MenuPanels.DepthSettings with
-            {
-                VrHudWidthCm = 55,
-                VrHudDistanceCm = 10,
-                VrPanelRecessCm = 0
+                VrItemLiftCm = GameplayHotbarItemDepthHarness && hotbarDepthStep == HotbarDepthStep.ZeroLift ? 0 : 5
             };
         if (MapReliefHarness && MenuPanels.DepthSettings.VrHighResolutionMapMesh != HighResolutionMapMeshHarness)
             MenuPanels.DepthSettings = MenuPanels.DepthSettings with { VrHighResolutionMapMesh = HighResolutionMapMeshHarness };

@@ -67,12 +67,13 @@ BGRA sRGB runtimes are supported.
 The **VR** tab groups settings under **Headset**, **World map**, **Gameplay
 HUD**, **Panels and controls**, and **Items and previews**. **HUD size (width)**,
 **HUD distance**, and **HUD vertical position** adjust the hotbar and attached
-survival meters together without changing the desktop HUD. The HUD uses the
-same curved surface and thickness, protrusion, and recession settings as the
-VR panels. Width and relief do not shrink at short distances; a wide, close HUD
-can wrap outside the field of view. Unsupported items and items that cannot be
-projected in both eyes retain stock icons. Setting **Inventory item lift** to
-zero also uses stock icons in the HUD. The new placement is visible when you return
+survival meters together without changing the desktop HUD. The curved HUD tilts
+back toward eye level at lower positions; its position and tilt are fixed relative
+to the character, not the live head pose. The hotbar uses the shared panel
+thickness and recession settings. The meters and flat stock icons sit on the
+same curved surface as the row. **Inventory item lift** does not affect the
+hotbar. Width does not shrink at short distances; a wide, close HUD can wrap
+outside the field of view. The new placement is visible when you return
 to gameplay; Pause hides the Gameplay HUD. **Panel thickness** sets the depth of
 the shaded edges behind the panel artwork; it does not move the pointer
 surface. **3D map and elevation cache** turns relief and capture on or off

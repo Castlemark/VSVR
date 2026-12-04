@@ -14,6 +14,17 @@ internal sealed partial class VrMenuPanels
     private float HudRadius => DepthSettings.VrHudDistanceCm * .01f;
     private float HotbarWidth => DepthSettings.VrHudWidthCm * .01f;
     private float HudVerticalOffset => -HudRadius * MathF.Tan(DepthSettings.VrHudDropDegrees * (MathF.PI / 180));
+    private Matrix4x4 GameplayHudTilt
+    {
+        get
+        {
+            var center = new Vector3(0, HudVerticalOffset, -HudRadius - PanelRecess);
+            // Pitch about the visible row center, toward the neutral eye midpoint, not the live head pose.
+            float pitch = MathF.Atan2(center.Y, -center.Z);
+            return Matrix4x4.CreateTranslation(-center) * Matrix4x4.CreateRotationX(pitch) *
+                Matrix4x4.CreateTranslation(center);
+        }
+    }
     private readonly HudSurface gameplayHudFace = new();
     private (int Width, int Height, int Left, int Top, int Right, int Bottom) gameplayHudCrop;
     private int gameplayHudArt;
@@ -24,13 +35,12 @@ internal sealed partial class VrMenuPanels
     internal void BeginGameplayHudFrame()
     {
         gameplayHudArt = 0;
-        gameplayHotbarStereo = default;
         gameplayHotbarVisible = false;
         BeginGameplaySurvivalMeterFrame();
     }
 
     internal void CaptureGameplayHotbar(int eye, (int Width, int Height) extent, ClientMain client,
-        HudHotbar hotbar, float delta, Quaternion bodyBasis)
+        HudHotbar hotbar, float delta)
     {
         // Stock dispatch has already applied ShouldReceiveRenderEvents. Render once
         // on the stock canvas so scale, slot artwork, counts and selection stay stock.
@@ -39,16 +49,13 @@ internal sealed partial class VrMenuPanels
         var viewport = graphics.Stated.Viewport;
         var scissor = graphics.Stated.Scissor;
         bool scissorEnabled = graphics.Stated.ScissorEnabled;
-        var before = GameplayHotbarCrop(extent, client, hotbar);
         try
         {
             gameplayHudArt = graphics.BeginGameplayHudCapture(extent);
-            if (before is { } stereoCrop) BeginGameplayHotbarItems(stereoCrop, bodyBasis);
             hotbar.OnRenderGUI(delta);
         }
         finally
         {
-            gameplayHotbarStereo = graphics.EndHotbarItems();
             graphics.SelectWorldDialogFramebuffer(previous);
             graphics.Stated.Viewport = viewport;
             graphics.Stated.Scissor = scissor;
@@ -58,7 +65,6 @@ internal sealed partial class VrMenuPanels
         // Keep the stock capture for the desktop mirror. This gate only
         // affects the stereo projection; the frame starts with no retained HUD.
         if (PauseHidesGameplayHud(client) || GameplayHotbarCrop(extent, client, hotbar) is not { } crop) return;
-        if (before != crop) gameplayHotbarStereo = default;
         var (_, _, _, top, _, _) = crop;
         LocateGameplayStabilityGear(hotbar.Composers["hotbar"]!, extent.Width, top);
         gameplayHotbarVisible = true;
@@ -147,11 +153,13 @@ internal sealed partial class VrMenuPanels
         surface.Mesh = 0;
     }
 
-    internal (VrMenuPanelGeometry Panel, (Vector3 Position, Quaternion Heading) Anchor) GameplayHudFaceForHarness(Quaternion heading)
+    internal (VrMenuPanelGeometry Panel, Matrix4x4 Placement, (Vector3 Position, Quaternion Heading) Anchor)
+        GameplayHudFaceForHarness(Quaternion heading)
     {
         var crop = gameplayHudCrop;
         var (panel, _) = GameplayHudGeometry(crop, new(crop.Left, crop.Top, crop.Right, crop.Bottom), -PanelRecess);
-        return (panel, ((Xr.MenuEye(0).Position + Xr.MenuEye(1).Position) * .5f, heading));
+        return (panel, panel.PanelTransform * GameplayHudTilt,
+            ((Xr.MenuEye(0).Position + Xr.MenuEye(1).Position) * .5f, heading));
     }
 
     private sealed class HudSurface

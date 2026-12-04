@@ -324,7 +324,7 @@ internal sealed class RendererSettingsPanel
                 Section("Gameplay HUD");
                 Slider("HUD size (width)", "VrHudWidthCm", " cm", "Width of the hotbar and attached survival meters in VR.");
                 Slider("HUD distance", "VrHudDistanceCm", " cm", "Forward distance to the center of the curved Gameplay HUD.");
-                Slider("HUD vertical position", "VrHudDropDegrees", "°", "Angle below character forward. Zero places the HUD at eye level.");
+                Slider("HUD vertical position", "VrHudDropDegrees", "°", "Angle below character forward. The HUD tilts toward eye level without following head movement.");
                 SecondColumn();
                 Section("Panels and controls");
                 Slider("Panel thickness", "VrPanelThicknessCm", " cm",

@@ -74,26 +74,26 @@ internal sealed partial class VrMenuPanels
         var row = gameplayHudCrop;
         var bounds = new PixelRect(row.Left, row.Top, row.Right, row.Bottom);
         int count = 0;
-        Add(gameplayHudFace, bounds, gameplayHotbarStereo.Left != 0 ? gameplayHotbarStereo.Left : gameplayHudArt,
-            -PanelRecess, PanelThickness, gameplayHotbarStereo.Right);
-        AddMeters(survivalMeters, survivalMeterBounds, gameplaySurvivalMeterArt, PanelRaise);
-        AddMeters(stabilityGear, stabilityGearBounds, gameplayHudArt, -PanelRecess);
+        var tilt = GameplayHudTilt;
+        Add(gameplayHudFace, bounds, gameplayHudArt, PanelThickness);
+        AddMeters(survivalMeters, survivalMeterBounds, gameplaySurvivalMeterArt);
+        AddMeters(stabilityGear, stabilityGearBounds, gameplayHudArt);
         return gameplayHudSurfaces.AsSpan(0, count);
 
-        void AddMeters(HudSurface surface, PixelRect meter, int texture, float depth)
+        void AddMeters(HudSurface surface, PixelRect meter, int texture)
         {
             var rect = new PixelRect(Math.Max(row.Left, meter.Left), Math.Max(0, meter.Top),
                 Math.Min(row.Right, meter.Right), Math.Min(row.Top, meter.Bottom));
-            Add(surface, rect, texture, depth, 0);
+            Add(surface, rect, texture, 0);
         }
 
-        void Add(HudSurface surface, PixelRect rect, int texture, float depth, float thickness, int rightEye = 0)
+        void Add(HudSurface surface, PixelRect rect, int texture, float thickness)
         {
             if (texture == 0 || !rect.HasArea) return;
-            var (geometry, yaw) = GameplayHudGeometry(row, rect, depth);
-            var placement = Matrix4x4.CreateRotationY(yaw) * geometry.PanelTransform;
+            var (geometry, yaw) = GameplayHudGeometry(row, rect, -PanelRecess);
+            var placement = Matrix4x4.CreateRotationY(yaw) * geometry.PanelTransform * tilt;
             gameplayHudSurfaces[count++] = new(GameplayHudMesh(surface, geometry, rect, (row.Width, row.Height), thickness),
-                texture, placement, Premultiplied: true, PanelDepth: true, RightEyeTexture: rightEye);
+                texture, placement, Premultiplied: true, PanelDepth: true);
         }
     }
 

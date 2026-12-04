@@ -198,8 +198,8 @@ try {
         }
     }
     if ($GameplayHotbarItemDepthOnly) {
-        foreach ($stage in @('Empty', 'Items', 'Stationary', 'Counts', 'SelectMesh', 'MeshSelectedStationary',
-                'SelectFallback', 'FallbackSelectedStationary')) {
+        foreach ($stage in @('Empty', 'Items', 'Stationary', 'Counts', 'SelectFirst', 'FirstSelectedStationary',
+                'SelectSecond', 'SecondSelectedStationary', 'StockReference', 'ZeroLift')) {
             $check = @($result.checks | Where-Object { $_.scenario -eq "GameplayHotbarItemDepth/$stage" -and $_.status -eq 'pass' })
             if ($check.Count -ne 1 -or $check[0].detail.left.Eye -ne 0 -or $check[0].detail.right.Eye -ne 1) {
                 throw "Gameplay HUD item-depth evidence missing for $stage; see $receipt."
