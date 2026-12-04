@@ -58,6 +58,7 @@ layout(set = OPTIMUM_SET_STORAGE, binding = OPTIMUM_BINDING_PROGRAM_RECORD, scal
     vec2 baseUvOrigin;
 
     vec3 lightPosition;
+    vec2 transparentCenterOffset; // Zero except when capturing relocated VR action hints.
 };
 
 #if defined(OPTIMUM_VERTEX)
@@ -208,7 +209,7 @@ void main () {
 	}
 
 	if (transparentCenter > 0) {
-		outColor.a *= clamp(pow(length(clipPos), 2) * 15, 0, 1);
+		outColor.a *= clamp(pow(length(clipPos + transparentCenterOffset), 2) * 15, 0, 1);
 	}
 
 	if (outColor.a <= alphaTest) discard;

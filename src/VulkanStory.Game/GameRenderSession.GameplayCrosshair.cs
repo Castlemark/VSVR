@@ -37,8 +37,15 @@ internal sealed partial class GameRenderSession
         if (client.EntitySelection is { } entity)
             return entity.Position is { } entityOrigin && entity.HitPosition is { } entityHit
                 ? entityOrigin.AddCopy(entityHit) : null;
-        if (client.BlockSelection is { Position: { } block, HitPosition: { } blockHit })
+        if (client.BlockSelection is { Position: { } block, HitPosition: { } blockHit } selection)
+        {
+            // Placement can shift Position to the adjacent cell while HitPosition
+            // remains relative to the cell whose selection box was intersected.
+            if (selection.DidOffset && selection.Face is { } face)
+                return blockHit.AddCopy((double)block.X - face.Normali.X, block.InternalY - face.Normali.Y,
+                    block.Z - face.Normali.Z);
             return blockHit.AddCopy((double)block.X, block.InternalY, block.Z);
+        }
         if (!includeMiss || client.BlockSelection != null || client.EntityPlayer is not { } player)
             return null;
 

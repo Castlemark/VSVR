@@ -18,7 +18,7 @@ and tracked-gaze and headset-fallback visibility in the composed stereo eyes.
 Pass -GameplayHudPriorityOnly to check Gameplay HUD visibility, dialog priority and pointer input.
 Pass -PassiveChatOnly to check stock chat channels, character anchoring, and dialog priority in both composed eyes.
 Pass -MinimapOnly to check stock minimap gaze, map transitions, dialog priority, terrain disparity,
-Map Height, and the flat fallback for missing elevation in both composed eyes.
+Map Height, world alignment after a scripted pan, and the flat fallback for missing elevation in both composed eyes.
 Pass -GameplayCrosshairOnly to check stock reticle hit depth, clipping, and visibility in both composed eyes.
 Pass -AimPromptsOnly to check stock target information and action hints in both composed eyes.
 Pass -GameplayHotbarStockIconsOnly to check stationary stock icons, decorations, and independence from Inventory item lift.
@@ -246,17 +246,22 @@ try {
             if ($check.Count -ne 1) { throw "Gameplay HUD priority evidence missing for $stage; see $receipt." }
         }
     }
-    if ($GameplayCrosshairOnly) {
-        foreach ($stage in @('NearBlock', 'FarBlock', 'NearEntity', 'HeadTurn', 'TooNear', 'Offscreen', 'Miss',
+    if ($GameplayCrosshairOnly -or $AimPromptsOnly) {
+        $prefix = if ($AimPromptsOnly) { 'AimPrompts' } else { 'GameplayCrosshair' }
+        foreach ($stage in @('NearBlock', 'OffsetBlock', 'FarBlock', 'NearEntity', 'HelpBehind', 'HelpCenter', 'HeadTurn', 'TooNear', 'Offscreen', 'Miss',
                 'Dialog', 'Hidden', 'Pause', 'Settings', 'loading', 'front end')) {
-            $check = @($result.checks | Where-Object { $_.scenario -eq "GameplayCrosshair/$stage" -and $_.status -eq 'pass' })
-            if ($check.Count -ne 1) { throw "Crosshair stereo evidence missing for $stage; see $receipt." }
+            $check = @($result.checks | Where-Object { $_.scenario -eq "$prefix/$stage" })
+            if ($check.Count -ne 1 -or $check[0].status -ne 'pass') {
+                throw "Expected one passing stereo receipt for $prefix/$stage; see $receipt."
+            }
         }
-        if ($AimPromptsOnly) {
-            foreach ($stage in @('NearBlock', 'FarBlock', 'NearEntity', 'HeadTurn', 'TooNear', 'Offscreen', 'Miss',
-                    'Dialog', 'Hidden', 'Pause', 'Settings', 'loading', 'front end')) {
-                $check = @($result.checks | Where-Object { $_.scenario -eq "AimPrompts/$stage" -and $_.status -eq 'pass' })
-                if ($check.Count -ne 1) { throw "Aim Prompt stereo evidence missing for $stage; see $receipt." }
+        if ($MinimapOnly) {
+            foreach ($stage in @('ReliefFlat', 'ReliefLow', 'ReliefHigh', 'ReliefMissing', 'ReliefPannedFlat', 'ReliefPannedHigh')) {
+                $check = @($result.checks | Where-Object { $_.scenario -eq "GameplayMinimap/$stage" })
+                if ($check.Count -ne 1 -or $check[0].status -ne 'pass' -or
+                    @($check[0].eyes).Count -ne 2 -or @($check[0].levelEyes).Count -ne 2) {
+                    throw "Expected one passing stereo terrain receipt for GameplayMinimap/$stage; see $receipt."
+                }
             }
         }
     }

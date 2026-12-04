@@ -15,7 +15,7 @@ internal sealed partial class GameRenderSession
     private enum MinimapStep
     {
         Center, Hotbar, FirstGlance, Holding, BeforeExpiry, Leaving, Expired, Fallback, Overlap, Pointer, TurnHead,
-        Depth, ReliefFlat, ReliefLow, ReliefHigh, ReliefMissing,
+        Depth, ReliefFlat, ReliefLow, ReliefHigh, ReliefMissing, ReliefPannedFlat, ReliefPannedHigh,
         FullMap, ReturnHidden, ReturnGlance, StockOff, FullMapWhileOff, ReturnOff, Pause, Settings, Leave, Menu
     }
 
@@ -27,7 +27,7 @@ internal sealed partial class GameRenderSession
     private readonly MinimapMarker?[] minimapLoading = new MinimapMarker?[2];
     private MinimapOverlapDialog? minimapOverlap;
     private MinimapStep minimapStep;
-    private int minimapFrames, minimapMarkerTexture, fullMapMarkerTexture;
+    private int minimapFrames, minimapMarkerTexture, fullMapMarkerTexture, minimapLevelTexture;
     private ClientMain? minimapWorld;
     private WorldMapManager? minimapManager;
     private bool minimapOriginallyOpen, minimapOriginalSetting, minimapHadSetting;
@@ -45,8 +45,8 @@ internal sealed partial class GameRenderSession
         if (!minimapOriginallyOpen) minimapManager.ToggleMap(EnumDialogType.HUD);
         minimapMarkerTexture = CreateMapMarker(0xffff00ff);
         fullMapMarkerTexture = CreateMapMarker(0xff00ff00);
+        minimapLevelTexture = CreateMapMarker(0xffffff00);
         MarkScenarioMap();
-        PrepareMinimapReliefColumns(world.api.World.SeaLevel, world.api.World.BlockAccessor.MapSizeY);
         MinimapRuntime.SimulatedFrameInterval = .025f;
         MinimapRuntime.SetHeadYaw(0);
         MinimapRuntime.SimulatedGazeDirection = -Vector3.UnitZ;
@@ -69,7 +69,7 @@ internal sealed partial class GameRenderSession
         bool full = dialog!.DialogType == EnumDialogType.Dialog;
         minimapMarkedElement.mapLayers = [.. minimapOriginalLayers,
             new MinimapMarkerLayer(minimapWorld!.api, minimapManager!,
-                full ? fullMapMarkerTexture : minimapMarkerTexture, full)];
+                full ? fullMapMarkerTexture : minimapMarkerTexture, full, this)];
     }
 
     private void DetachMinimapMarker()
@@ -94,6 +94,7 @@ internal sealed partial class GameRenderSession
         var image = ReadGameplayHotbarEye(eye);
         minimapEyes[eye] = ScanMinimapMarker(image,
             minimapStep == MinimapStep.Leaving ? minimapReference[eye] : null, stride: IsMinimapReliefStep ? 1 : 3);
+        if (IsMinimapReliefStep) levelMinimapEyes[eye] = ScanMinimapMarker(image, stride: 1, level: true);
         if (minimapStep is MinimapStep.FullMap or MinimapStep.FullMapWhileOff)
             fullMapEyes[eye] = ScanMinimapMarker(image, fullMap: true);
     }
@@ -105,7 +106,7 @@ internal sealed partial class GameRenderSession
     }
 
     private static MinimapMarker ScanMinimapMarker(TextureCaptureData image, MinimapMarker? fadeReference = null,
-        bool fullMap = false, int stride = 3)
+        bool fullMap = false, int stride = 3, bool level = false)
     {
         var pixels = image.Bytes!;
         int count = 0;
@@ -115,10 +116,10 @@ internal sealed partial class GameRenderSession
         for (int x = 0; x < image.Width; x += stride)
         {
             int p = (y * image.Width + x) * 4;
-            int chroma = fullMap
-                ? pixels[p + 1] - Math.Max(pixels[p], pixels[p + 2])
-                : Math.Min(pixels[p], pixels[p + 2]) - pixels[p + 1];
-            if (chroma < 75 || Math.Abs(pixels[p] - pixels[p + 2]) > 50) continue;
+            int chroma = level ? Math.Min(pixels[p + 1], pixels[p + 2]) - pixels[p] :
+                fullMap ? pixels[p + 1] - Math.Max(pixels[p], pixels[p + 2]) :
+                Math.Min(pixels[p], pixels[p + 2]) - pixels[p + 1];
+            if (chroma < 75 || Math.Abs(pixels[level ? p + 1 : p] - pixels[p + 2]) > 50) continue;
             if (fadeReference is { } reference &&
                 Math.Abs(x / (float)image.Width - reference.X) < .06f &&
                 Math.Abs(y / (float)image.Height - reference.Y) < .025f)
@@ -196,6 +197,7 @@ internal sealed partial class GameRenderSession
                 (minimapReference[0].X - minimapReference[1].X)) > .002f,
                 "Changing shared VR panel depth did not change minimap disparity.");
         workspaceChecks.Add(new { scenario = $"GameplayMinimap/{minimapStep}", eyes = minimapEyes.ToArray(),
+            levelEyes = IsMinimapReliefStep ? levelMinimapEyes.ToArray() : null,
             fullMapEyes = full ? fullMapEyes.ToArray() : null, status = "pass" });
         minimapFrames = 0;
         var xr = MinimapRuntime;
@@ -236,7 +238,13 @@ internal sealed partial class GameRenderSession
                 xr.SetHeadYaw(0);
                 xr.SimulatedGazeDirection = Vector3.Normalize(new(.58f, 0, -1));
                 break;
+            case MinimapStep.Depth:
+                PrepareMinimapReliefColumns(minimapWorld!.api.World.SeaLevel, minimapWorld.api.World.BlockAccessor.MapSizeY);
+                break;
             case MinimapStep.ReliefMissing:
+                PanMinimapReliefView();
+                break;
+            case MinimapStep.ReliefPannedHigh:
                 FlipScenarioMap(EnumDialogType.Dialog);
                 break;
             case MinimapStep.FullMap:
@@ -289,14 +297,14 @@ internal sealed partial class GameRenderSession
             VrPanelRecessCm = changed ? 4 : 0,
             VrMapRelief = minimapStep switch
             {
-                MinimapStep.ReliefLow or MinimapStep.ReliefHigh or MinimapStep.ReliefMissing => true,
+                MinimapStep.ReliefLow or MinimapStep.ReliefHigh or MinimapStep.ReliefMissing or MinimapStep.ReliefPannedHigh => true,
                 MinimapStep.FullMap or MinimapStep.FullMapWhileOff => settings.VrMapRelief,
                 _ => false
             },
             VrMapHeightCm = minimapStep switch
             {
                 MinimapStep.ReliefLow => 10,
-                MinimapStep.ReliefHigh or MinimapStep.ReliefMissing => 40,
+                MinimapStep.ReliefHigh or MinimapStep.ReliefMissing or MinimapStep.ReliefPannedHigh => 40,
                 _ => settings.VrMapHeightCm
             }
         };
@@ -324,6 +332,11 @@ internal sealed partial class GameRenderSession
         {
             Device.DeleteTexture(fullMapMarkerTexture);
             fullMapMarkerTexture = 0;
+        }
+        if (minimapLevelTexture != 0)
+        {
+            Device.DeleteTexture(minimapLevelTexture);
+            minimapLevelTexture = 0;
         }
         if (Device.OpenXr is SimulatedXrRuntime xr)
         {
@@ -364,7 +377,8 @@ internal sealed partial class GameRenderSession
         }
     }
 
-    private sealed class MinimapMarkerLayer(ICoreClientAPI client, WorldMapManager manager, int texture, bool fullMap)
+    private sealed class MinimapMarkerLayer(ICoreClientAPI client, WorldMapManager manager, int texture, bool fullMap,
+        GameRenderSession scenario)
         : MapLayer(client, manager)
     {
         public override string Title => "Minimap scenario marker";
@@ -373,6 +387,11 @@ internal sealed partial class GameRenderSession
 
         public override void Render(GuiElementMap map, float dt)
         {
+            if (!fullMap && scenario.IsMinimapReliefStep)
+            {
+                scenario.DrawMinimapReliefMarkers(map, ((ICoreClientAPI)api).Render);
+                return;
+            }
             var bounds = map.Bounds;
             var render = ((ICoreClientAPI)api).Render;
             float y = (float)(bounds.renderY + bounds.InnerHeight * .42);

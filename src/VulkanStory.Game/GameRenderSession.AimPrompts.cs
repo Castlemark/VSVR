@@ -16,8 +16,9 @@ internal sealed partial class GameRenderSession
 
         bool help = dialog is HudElementInteractionHelp;
         var extent = RenderExtent;
-        using var placement = GameplayAimPromptHook.PlaceArtwork(dialog, composer, extent);
+        using var placement = GameplayAimPromptHook.PlaceArtwork(dialog, composer, extent, Graphics);
         int texture = Graphics.CaptureAimPromptArtwork(extent, dialog, delta, help);
+        if (placement is { Placed: false }) return;
         var b = composer.Bounds;
         var crop = new VrMenuPanels.PixelRect(
             Math.Clamp((int)Math.Floor(b.renderX), 0, extent.Width),

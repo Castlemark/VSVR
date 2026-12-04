@@ -22,7 +22,7 @@ internal static class GameplayAimPromptHook
     private static readonly AccessTools.FieldRef<GuiDialog, ICoreClientAPI> DialogApi =
         AccessTools.FieldRefAccess<GuiDialog, ICoreClientAPI>("capi");
     private static readonly ConditionalWeakTable<GuiDialog, ObservedSelection> Selections = new();
-    [ThreadStatic] private static Vec3d? captureProjection;
+    [ThreadStatic] private static CapturePlacement? capturePlacement;
 
     private sealed class ObservedSelection
     {
@@ -75,39 +75,59 @@ internal static class GameplayAimPromptHook
         return body;
     }
 
-    private static Vec3d ProjectHelp(Vec3d point, double[] projection, double[] view, int width, int height) =>
-        captureProjection ?? MatrixToolsd.Project(point, projection, view, width, height);
+    private static Vec3d ProjectHelp(Vec3d point, double[] projection, double[] view, int width, int height)
+    {
+        var stock = MatrixToolsd.Project(point, projection, view, width, height);
+        if (capturePlacement is not { } placement || stock.Z < 0) return stock;
+        if (width < 2 || height < 2 || !double.IsFinite(stock.X) || !double.IsFinite(stock.Y) ||
+            !double.IsFinite(stock.Z)) return new(0, 0, -1);
+
+        var destination = placement.Destination;
+        // Keep the stock depth gate and evaluate the stock fade where the
+        // artwork would have been drawn, not at its staging location.
+        placement.OffsetFade((float)((stock.X - destination.X) / (width / 2)),
+            (float)((stock.Y - destination.Y) / (height / 2)));
+        return new(destination.X, destination.Y, stock.Z);
+    }
 
     internal static GuiComposer? Composer(GuiDialog dialog) => dialog is HudElementInteractionHelp help
         ? Help(help).Composer : dialog.Composers["blockinfohud"];
 
-    internal static IDisposable? PlaceArtwork(GuiDialog dialog, GuiComposer composer, (int Width, int Height) extent)
+    internal static CapturePlacement? PlaceArtwork(GuiDialog dialog, GuiComposer composer,
+        (int Width, int Height) extent, GameGraphicsAdapter graphics)
     {
         if (dialog is not HudElementInteractionHelp help) return null;
-        // Stock positions this artwork above a block/entity on the desktop.
-        // Keep its draw and visibility logic, but park its pixels away from the
-        // stock screen-center fade while we capture them for stereo placement.
-        var scope = new CapturePlacement(composer.Bounds);
-        captureProjection = new(extent.Width * .25 + Help(help).ActualWidth * .5,
-            extent.Height * .75 - composer.Bounds.OuterHeight * .8, 1);
-        return scope;
+        return capturePlacement = new(composer.Bounds, graphics,
+            (extent.Width * .25 + Help(help).ActualWidth * .5,
+                extent.Height * .75 - composer.Bounds.OuterHeight * .8));
     }
 
-    private sealed class CapturePlacement(ElementBounds bounds) : IDisposable
+    internal sealed class CapturePlacement(ElementBounds bounds, GameGraphicsAdapter graphics,
+        (double X, double Y) destination) : IDisposable
     {
-        private readonly Vec3d? previous = captureProjection;
+        private readonly CapturePlacement? previous = capturePlacement;
         private readonly EnumDialogArea alignment = bounds.Alignment;
         private readonly (double X, double Y) offset = (bounds.fixedOffsetX, bounds.fixedOffsetY);
         private readonly (double X, double Y) position = (bounds.absFixedX, bounds.absFixedY);
         private readonly (double X, double Y) margin = (bounds.absMarginX, bounds.absMarginY);
+        private (int Program, int Location) fadeBinding = (0, -1);
+        internal (double X, double Y) Destination { get; } = destination;
+        internal bool Placed { get; private set; }
+
+        internal void OffsetFade(float x, float y)
+        {
+            fadeBinding = graphics.SetAimPromptFadeOffset(x, y);
+            Placed = true;
+        }
 
         public void Dispose()
         {
-            captureProjection = previous;
+            capturePlacement = previous;
             bounds.Alignment = alignment;
             (bounds.fixedOffsetX, bounds.fixedOffsetY) = offset;
             (bounds.absFixedX, bounds.absFixedY) = position;
             (bounds.absMarginX, bounds.absMarginY) = margin;
+            graphics.ResetAimPromptFadeOffset(fadeBinding);
         }
     }
 }

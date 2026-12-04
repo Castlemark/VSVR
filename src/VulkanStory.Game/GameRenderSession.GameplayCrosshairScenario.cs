@@ -15,7 +15,11 @@ internal sealed partial class GameRenderSession
     private static readonly bool ReticleHarness = DialogWorkspaceHarness.Enabled &&
         Environment.GetEnvironmentVariable("VULKANSTORY_GAMEPLAY_CROSSHAIR_HARNESS") == "1";
     private static bool GameplayCrosshairHarness => AimPromptsHarness || ReticleHarness;
-    private enum CrosshairStep { NearBlock, FarBlock, NearEntity, HeadTurn, TooNear, Offscreen, Miss, Dialog, Hidden, Pause, Settings, Leave, FrontEnd }
+    private enum CrosshairStep
+    {
+        NearBlock, OffsetBlock, FarBlock, NearEntity, HelpBehind, HelpCenter, HeadTurn, TooNear, Offscreen,
+        Miss, Dialog, Hidden, Pause, Settings, Leave, FrontEnd
+    }
     private CrosshairStep crosshairStep;
     private ClientMain? crosshairWorld;
     private CrosshairFixture? crosshairFixture, crosshairRestore;
@@ -81,7 +85,7 @@ internal sealed partial class GameRenderSession
             centreEyeZ + right.Y * lateral - right.X * distance);
         if (AimPromptsHarness)
             SetAimPromptTarget(world, hit);
-        else if (crosshairStep == CrosshairStep.NearEntity)
+        else if (IsNearCrosshairEntity)
         {
             var entity = world.EntityPlayer;
             world.EntitySelection = new()
@@ -93,11 +97,20 @@ internal sealed partial class GameRenderSession
         else
         {
             var block = hit.AsBlockPos;
-            world.BlockSelection = new()
-            {
-                Position = block, HitPosition = hit.SubCopy(block.X, block.InternalY, block.Z)
-            };
+            world.BlockSelection = CrosshairBlockSelection(block, hit);
         }
+    }
+
+    private BlockSelection CrosshairBlockSelection(BlockPos hitCell, Vec3d hit)
+    {
+        bool offset = crosshairStep == CrosshairStep.OffsetBlock;
+        var cell = hitCell.Copy();
+        if (offset) cell.Add(BlockFacing.UP);
+        return new()
+        {
+            Position = cell, Face = BlockFacing.UP, DidOffset = offset,
+            HitPosition = hit.SubCopy(hitCell.X, hitCell.InternalY, hitCell.Z)
+        };
     }
 
     private void RestoreCrosshairSelection()
@@ -109,11 +122,13 @@ internal sealed partial class GameRenderSession
         crosshairSelectionSaved = false;
     }
 
+    private bool IsNearCrosshairEntity => crosshairStep is CrosshairStep.NearEntity or CrosshairStep.HelpBehind or CrosshairStep.HelpCenter;
+
     private (float Lateral, float Vertical, float Distance) CrosshairTarget(CrosshairStep? step = null) => (step ?? crosshairStep) switch
     {
         CrosshairStep.HeadTurn when AimPromptsHarness => (-.10f, .045f, .45f),
-        CrosshairStep.NearBlock => (.065f, .045f, .3f),
-        CrosshairStep.NearEntity => (-.065f, .045f, .3f),
+        CrosshairStep.NearBlock or CrosshairStep.OffsetBlock => (.065f, .045f, .3f),
+        CrosshairStep.NearEntity or CrosshairStep.HelpBehind or CrosshairStep.HelpCenter => (-.065f, .045f, .3f),
         // Inside both optical frusta, but in front of the stock 0.1 m near
         // plane. A 1 mm point is off-screen from either eye even without depth clipping.
         CrosshairStep.TooNear => (0, 0, .06f),
@@ -195,18 +210,19 @@ internal sealed partial class GameRenderSession
                     Require(!HasCrosshair(image, x, y, 4, hostile: false), $"{crosshairStep}: eye {eye} still has a reticle.");
                     break;
                 default:
-                    locations[eye] = FindCrosshair(image, x, y, 5, crosshairStep == CrosshairStep.NearEntity ||
+                    locations[eye] = FindCrosshair(image, x, y, 5, IsNearCrosshairEntity ||
                         (AimPromptsHarness && crosshairStep is CrosshairStep.FarBlock or CrosshairStep.HeadTurn));
                     Require(depth > 0, "The fixture target should be in front of both eyes.");
                     break;
             }
-            if (AimPromptsHarness) CheckAimPromptImages();
         }
-        if (crosshairStep is CrosshairStep.NearBlock or CrosshairStep.FarBlock or CrosshairStep.NearEntity or CrosshairStep.HeadTurn or CrosshairStep.Miss)
+        if (IsNearCrosshairEntity ||
+            crosshairStep is CrosshairStep.NearBlock or CrosshairStep.OffsetBlock or CrosshairStep.FarBlock or CrosshairStep.HeadTurn or CrosshairStep.Miss)
             Require(Math.Abs(locations[0].X - locations[1].X) > 40,
                 $"{crosshairStep}: the final eyes duplicated the reticle.");
         workspaceChecks.Add(new { scenario = $"GameplayCrosshair/{crosshairStep}", status = "pass",
             locations = locations.Select(p => new { p.X, p.Y }) });
+        if (AimPromptsHarness) CheckAimPromptImages();
         Array.Clear(crosshairEyes);
         crosshairFrames = 0;
         var world = crosshairWorld!;

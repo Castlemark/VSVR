@@ -60,10 +60,18 @@ internal sealed partial class GameRenderSession
 
     private void SetAimPromptTarget(ClientMain world, Vec3d hit)
     {
-        if (crosshairStep != CrosshairStep.NearBlock)
+        if (crosshairStep is not (CrosshairStep.NearBlock or CrosshairStep.OffsetBlock))
         {
             var pos = world.EntityPlayer.Pos;
             aimFixtureEntity!.Pos.SetPos(pos.X, pos.Y, pos.Z);
+            // These are the stock hint's independent artwork anchors, not the
+            // gameplay hit that supplies the stereo placement.
+            aimFixtureEntity.HelpPosition = crosshairStep switch
+            {
+                CrosshairStep.HelpBehind => new(2 * centreEyeX - hit.X, centreEyeY, 2 * centreEyeZ - hit.Z),
+                CrosshairStep.HelpCenter => CenterHelpAnchor(world.api.Render),
+                _ => hit.AddCopy(0, .35, 0)
+            };
             world.EntitySelection = new()
             {
                 Entity = aimFixtureEntity, Position = pos.XYZ, HitPosition = hit.SubCopy(pos.X, pos.Y, pos.Z)
@@ -75,20 +83,27 @@ internal sealed partial class GameRenderSession
             for (int i = 0; i < 8 && world.BlockAccessor.GetBlock(pos).BlockId == 0; i++) pos.Down();
             var block = world.BlockAccessor.GetBlock(pos);
             Require(block.BlockId != 0, "No stock block below the Aim Prompts fixture.");
-            world.BlockSelection = new()
-            {
-                Position = pos, Block = block, Face = BlockFacing.UP,
-                HitPosition = hit.SubCopy(pos.X, pos.InternalY, pos.Z)
-            };
+            var selection = CrosshairBlockSelection(pos, hit);
+            selection.Block = block;
+            world.BlockSelection = selection;
         }
         TickAimPromptFixture();
+    }
+
+    private static Vec3d CenterHelpAnchor(IRenderAPI render)
+    {
+        var transform = Mat4d.Mul(new double[16], render.PerspectiveProjectionMat, render.PerspectiveViewMat);
+        var inverse = Mat4d.Invert(new double[16], transform);
+        var point = Mat4d.MulWithVec4(inverse, [0, 0, .5, 1]);
+        return new(point[0] / point[3], point[1] / point[3], point[2] / point[3]);
     }
 
     private void CheckAimPromptImages()
     {
         var info = new (int X, int Y, int Width, int Ink)[2];
         var help = new (int X, int Y, int Width, int Ink)[2];
-        bool showInfo = crosshairStep is CrosshairStep.NearBlock or CrosshairStep.FarBlock or CrosshairStep.NearEntity;
+        bool showInfo = IsNearCrosshairEntity ||
+            crosshairStep is CrosshairStep.NearBlock or CrosshairStep.OffsetBlock or CrosshairStep.FarBlock;
         bool showHelp = crosshairStep is CrosshairStep.NearEntity or CrosshairStep.HeadTurn;
         for (int eye = 0; eye < 2; eye++)
         {
@@ -104,8 +119,11 @@ internal sealed partial class GameRenderSession
                 Require(help[eye].Ink > 35 && help[eye].X - x < 65, $"{crosshairStep}: missing aligned action hint in eye {eye}: {help[eye]}.");
             if (!showInfo && crosshairStep is CrosshairStep.HeadTurn or CrosshairStep.Miss or CrosshairStep.Hidden)
                 Require(info[eye].Ink == 0, $"{crosshairStep}: target info leaked in eye {eye}.");
-            if (!showHelp && crosshairStep is CrosshairStep.FarBlock or CrosshairStep.Miss or CrosshairStep.Hidden)
+            if (!showHelp && crosshairStep is CrosshairStep.FarBlock or CrosshairStep.HelpBehind or CrosshairStep.Miss or CrosshairStep.Hidden)
                 Require(help[eye].Ink == 0, $"{crosshairStep}: action hints leaked in eye {eye}.");
+            if (crosshairStep == CrosshairStep.HelpCenter)
+                Require(help[eye].Ink < aimHelpReference[eye].Ink / 2,
+                    $"The stock action hint did not fade at its screen-center anchor in eye {eye}.");
             if (crosshairStep == CrosshairStep.NearEntity)
                 Require(Math.Abs(info[eye].Width - aimBlockReference[eye].Width) > 15,
                     $"Target info did not change from block to entity in eye {eye}.");
@@ -178,7 +196,8 @@ internal sealed partial class GameRenderSession
     private sealed class AimFixtureEntity : Entity, ICustomInteractionHelpPositioning
     {
         internal AimFixtureEntity() => OriginSelectionBox = SelectionBox = new(-.2f, 0, -.2f, .2f, 2, .2f);
-        public Vec3d GetInteractionHelpPosition() => Pos.XYZ;
+        internal Vec3d HelpPosition = new();
+        public Vec3d GetInteractionHelpPosition() => HelpPosition;
         public bool TransparentCenter => true;
         public override string GetName() => "Aim fixture: striped ore creature";
         public override string GetInfoText() => "Entity details: patterned mineral hide";
