@@ -50,7 +50,10 @@ The surface displaying the stock Pause dialog over the stereo world. It appears 
 ### In-game HUD
 
 **Gameplay HUD**:
-The display-only hotbar and survival status visible during play without opening a dialog.
+The in-game display for the hotbar, survival status, crosshair, aim prompts, chat messages, and minimap. It is distinct from the In-game Dialog Panels used to compose chat or view the full map.
+
+**Aim Prompts**:
+The stock action hints and block or entity information for the current gameplay target.
 
 ### Shared input
 
