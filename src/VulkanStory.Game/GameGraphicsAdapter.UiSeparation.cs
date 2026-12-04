@@ -147,7 +147,6 @@ internal sealed partial class GameGraphicsAdapter
 
     internal void ReleaseGameplayHudCapture()
     {
-        ReleaseHotbarItems();
         if (gameplayHudTarget == null) return;
         DisposeFramebufferCore(RequireLifecycleDevice(), gameplayHudTarget, disposeTextures: true);
         gameplayHudTarget = null;
@@ -311,8 +310,6 @@ internal sealed partial class GameGraphicsAdapter
         var renderer = RequireDevice();
         int target = NativeDefaultTarget;
         renderer.ClearNativeDepth(target, depth);
-        if (MirrorsHotbarItems(target))
-            foreach (var eye in hotbarStereoTargets) renderer.ClearNativeDepth(eye!.FboId, depth);
     }
     /// <summary>Closes UI redirection after failed or aborted drawing so later operations cannot remain bound to the UI target.</summary>
     internal void AbortUiScope() { RequireDevice(); CloseUiScope(); }

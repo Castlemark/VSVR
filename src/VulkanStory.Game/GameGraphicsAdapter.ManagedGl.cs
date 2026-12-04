@@ -30,9 +30,6 @@ internal sealed partial class GameGraphicsAdapter
             out string? refusal, declaration, requirePipeline: true))
             throw new InvalidOperationException("Managed GL draw refused: " + refusal);
         if (CapturesStereoShelf(target)) RefuseStereoShelf(program, "direct GL shelf draw");
-        if (primary && MirrorsHotbarItems(target))
-            RecordHotbarStereoDraw(renderer, state, target, program, mesh, 1, null, null, 0,
-                requirePipeline: true, allowProjection: false);
         StatedDraws++;
         RuntimeStats.drawCallsCount++;
     }
@@ -46,17 +43,10 @@ internal sealed partial class GameGraphicsAdapter
             uint slots = state.DrawBuffers(target);
             for (int slot = 0; slot < StatedRenderState.MaxColorAttachments; slot++)
                 if ((slots & (1u << slot)) != 0)
-                {
                     renderer.ClearGlColor(target, slot, state.SlotColorMask(slot), color, scissor, state.FramebufferSrgb);
-                    if (ReferenceEquals(state, Stated))
-                        ClearHotbarColor(renderer, target, slot, state.SlotColorMask(slot), color, scissor, state.FramebufferSrgb);
-                }
         }
         if ((mask & 0x0100) != 0 && state.DepthWrite)
-        {
             renderer.ClearGlDepth(target, depth, scissor);
-            if (ReferenceEquals(state, Stated)) ClearHotbarDepth(renderer, target, depth, scissor);
-        }
         // None of this session's render targets has a stencil attachment.
         // GL ignores clear bits for missing buffers (secondary windows request
         // color|depth|stencil even when their surface has only color).

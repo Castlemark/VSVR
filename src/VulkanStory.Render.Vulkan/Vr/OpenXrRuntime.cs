@@ -21,7 +21,6 @@ internal readonly record struct OpenXrEyeView(Vector3 Position, Quaternion Orien
 internal sealed unsafe partial class OpenXrRuntime : XrRuntime
 {
     private const string EyeGazeExtension = "XR_EXT_eye_gaze_interaction";
-    private readonly bool gazeRequested;
     private bool gazeExtensionEnabled, gazeActionsAttached;
     private ActionSet gazeActionSet;
     private Silk.NET.OpenXR.Action gazeAction;
@@ -56,15 +55,14 @@ internal sealed unsafe partial class OpenXrRuntime : XrRuntime
     private readonly PriorityQueue<(Quaternion Rotation, Vector3 Translation), (long Time, long Order)> localChanges = new();
     private long localChangeOrder;
 
-    private OpenXrRuntime(XR api, bool gazeRequested)
+    private OpenXrRuntime(XR api)
     {
         this.api = api;
-        this.gazeRequested = gazeRequested;
         menuTracking = new(() => SyncInputActions(includeMenu: true),
             ReadMenuPointer, RefreshMenuModels, ReadMenuController);
     }
 
-    internal static OpenXrRuntime Create(bool gazeRequested)
+    internal static OpenXrRuntime Create()
     {
         // The game host does not probe VulkanStory's native package directory.
         XR api;
@@ -77,7 +75,7 @@ internal sealed unsafe partial class OpenXrRuntime : XrRuntime
             api = File.Exists(path) ? new XR(new DefaultNativeContext(path)) : XR.GetApi();
         }
         else api = XR.GetApi();
-        var runtime = new OpenXrRuntime(api, gazeRequested);
+        var runtime = new OpenXrRuntime(api);
         try { runtime.CreateInstance(); return runtime; }
         catch { runtime.Dispose(); throw; }
     }
@@ -89,7 +87,7 @@ internal sealed unsafe partial class OpenXrRuntime : XrRuntime
         // renderer diagnostics are requested, so a headset failure identifies its XR object.
         if (!api.IsInstanceExtensionPresent(null, extension))
             throw new NotSupportedException("The active OpenXR runtime does not expose XR_KHR_vulkan_enable2.");
-        gazeExtensionEnabled = gazeRequested && api.IsInstanceExtensionPresent(null, EyeGazeExtension);
+        gazeExtensionEnabled = api.IsInstanceExtensionPresent(null, EyeGazeExtension);
         frameControllerEnabled = api.IsInstanceExtensionPresent(null, FrameControllerExtension);
         menuModelExtensionsEnabled = MenuModelExtensions.All(name => api.IsInstanceExtensionPresent(null, name));
         menuBatteryEnabled = menuModelExtensionsEnabled && frameControllerEnabled &&
@@ -107,7 +105,6 @@ internal sealed unsafe partial class OpenXrRuntime : XrRuntime
             byte** names = stackalloc byte*[8];
             uint extensionCount = 1;
             names[0] = (byte*)name;
-            if (gazeExtensionEnabled) names[extensionCount++] = (byte*)gazeName;
             if (frameControllerEnabled) names[extensionCount++] = (byte*)frameControllerName;
             uint baseExtensionCount = extensionCount;
             if (menuModelExtensionsEnabled)
@@ -127,33 +124,26 @@ internal sealed unsafe partial class OpenXrRuntime : XrRuntime
             Encoding.UTF8.GetBytes("VulkanStory", new Span<byte>(info.ApplicationInfo.EngineName, 128));
             info.ApplicationInfo.ApiVersion = 1ul << 48; // OpenXR 1.0, including the Vulkan enable2 extension.
             Instance created;
-            Result result = api.CreateInstance(&info, &created);
+            Result result = CreateInstanceWithOptionalGaze(&info, gazeName, &created);
             if (menuBatteryEnabled && (int)result < 0)
             {
                 Console.WriteLine("[VulkanStory] OpenXR controller battery display disabled: " + result);
                 menuBatteryEnabled = false;
                 info.EnabledExtensionCount = --extensionCount;
-                result = api.CreateInstance(&info, &created);
+                result = CreateInstanceWithOptionalGaze(&info, gazeName, &created);
             }
             if (menuModelExtensionsEnabled && (int)result < 0)
             {
                 Console.WriteLine("[VulkanStory] OpenXR controller models disabled: " + result);
                 menuModelExtensionsEnabled = false;
                 info.EnabledExtensionCount = extensionCount = baseExtensionCount;
-                result = api.CreateInstance(&info, &created);
+                result = CreateInstanceWithOptionalGaze(&info, gazeName, &created);
             }
             if (frameControllerEnabled && result == Result.ErrorExtensionNotPresent)
             {
                 frameControllerEnabled = false;
-                info.EnabledExtensionCount = --extensionCount;
-                result = api.CreateInstance(&info, &created);
-            }
-            if (extensionCount > 1 && result == Result.ErrorExtensionNotPresent)
-            {
-                gazeExtensionEnabled = false;
-                frameControllerEnabled = false;
                 info.EnabledExtensionCount = 1;
-                result = api.CreateInstance(&info, &created);
+                result = CreateInstanceWithOptionalGaze(&info, gazeName, &created);
             }
             Check(result, "xrCreateInstance");
             instance = created;
@@ -202,6 +192,23 @@ internal sealed unsafe partial class OpenXrRuntime : XrRuntime
         if (!modes.Contains(EnvironmentBlendMode.Opaque))
             throw new NotSupportedException("The active OpenXR headset does not provide opaque stereo presentation.");
         Status = RuntimeName + ": waiting for the Vulkan session.";
+    }
+
+    private Result CreateInstanceWithOptionalGaze(InstanceCreateInfo* info, nint gazeName, Instance* created)
+    {
+        if (!gazeExtensionEnabled) return api.CreateInstance(info, created);
+        info->EnabledExtensionNames[info->EnabledExtensionCount++] = (byte*)gazeName;
+        var result = api.CreateInstance(info, created);
+        --info->EnabledExtensionCount;
+        if ((int)result >= 0) return result;
+
+        // A runtime can advertise gaze but reject it at instance creation.
+        // Retry with the same controller extensions before dropping any of them.
+        var withoutGaze = api.CreateInstance(info, created);
+        if ((int)withoutGaze < 0) return result;
+        gazeExtensionEnabled = false;
+        Console.WriteLine("[VulkanStory] OpenXR eye gaze extension disabled: " + result);
+        return withoutGaze;
     }
 
     internal override V.Result CreateVulkanInstance(V.Vk vk, V.InstanceCreateInfo* createInfo, out V.Instance created)
@@ -256,8 +263,7 @@ internal sealed unsafe partial class OpenXrRuntime : XrRuntime
         CreateSwapchains();
         Status = RuntimeName + ": session created; waiting for headset readiness.";
         AttachInputActions();
-        if (gazeRequested)
-            Console.WriteLine("[VulkanStory] OpenXR eye gaze capability: " + (gazeActionsAttached ? "available" : "unavailable"));
+        Console.WriteLine("[VulkanStory] OpenXR eye gaze capability: " + (gazeActionsAttached ? "available" : "unavailable"));
         if (lossPending && !terminal) StopForLoss("session loss pending");
     }
 

@@ -11,6 +11,8 @@ internal static class DialogWorkspaceHarness
         Environment.GetEnvironmentVariable("VULKANSTORY_DIALOG_WORKSPACE_HARNESS") == "1";
     internal static readonly bool InventoryShelf = Enabled &&
         Environment.GetEnvironmentVariable("VULKANSTORY_INVENTORY_SHELF_HARNESS") == "1";
+    internal static readonly bool DesktopHotbar = Enabled &&
+        Environment.GetEnvironmentVariable("VULKANSTORY_DESKTOP_HOTBAR_HARNESS") == "1";
     private const string World = "PCVR_Disposable_Test_2026-11-06";
     private static string profile = "";
     private static string database = "";
@@ -22,10 +24,11 @@ internal static class DialogWorkspaceHarness
         database = Path.Combine(profile, "Saves", World + ".vcdbs");
         string[] args = Environment.GetCommandLineArgs();
         if (!OperatingSystem.IsWindows() || !HeadlessHarnessOptions.KeepWindowHidden ||
-            !HeadlessHarnessOptions.Stereo || HeadlessHarnessOptions.StereoEyeSize != (3504, 3504) ||
+            HeadlessHarnessOptions.Stereo == DesktopHotbar ||
+            (!DesktopHotbar && HeadlessHarnessOptions.StereoEyeSize != (3504, 3504)) ||
             HeadlessHarnessOptions.StereoRightEyeSize != default || HeadlessHarnessOptions.CommandScriptPath != null ||
             HeadlessHarnessOptions.Scenario != null || HeadlessHarnessOptions.MainMenuContext)
-            throw new InvalidOperationException("Dialog Workspace requires hidden 3504x3504 simulated stereo with no general harness scenario.");
+            throw new InvalidOperationException("Dialog Workspace requires a hidden desktop hotbar run or 3504x3504 simulated stereo, with no general harness scenario.");
         if (!string.Equals(Path.TrimEndingDirectorySeparator(Path.GetFullPath(gameDirectory)),
                 Path.Combine(appData, "Vintagestory"), StringComparison.OrdinalIgnoreCase))
             throw new InvalidOperationException("Dialog Workspace requires the normal game installation.");

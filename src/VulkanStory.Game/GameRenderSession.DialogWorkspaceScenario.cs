@@ -1168,6 +1168,9 @@ internal sealed partial class GameRenderSession
     private void FinishDialogWorkspaceScenario(Exception? error, bool requestExit = true)
     {
         headlessDone = true;
+        if (DialogWorkspaceHarness.DesktopHotbar)
+            try { RestoreDesktopHotbarScenario(); }
+            catch (Exception cleanup) { error = error == null ? cleanup : new AggregateException(error, cleanup); }
         if (GameplayHudPriorityHarness)
             try { RestoreHudPriorityScenario(); }
             catch (Exception cleanup) { error = error == null ? cleanup : new AggregateException(error, cleanup); }
@@ -1197,8 +1200,9 @@ internal sealed partial class GameRenderSession
         File.WriteAllText(path, JsonSerializer.Serialize(new
         {
             pass = error == null && workspaceStage == WorkspaceScenario.Done, error = error?.ToString(),
-            stage = workspaceStage.ToString(), input = "simulated (not SteamVR bindings or a physical controller)",
-            eyeSize = new[] { 3504, 3504 }, checks = workspaceChecks
+            stage = workspaceStage.ToString(),
+            input = DialogWorkspaceHarness.DesktopHotbar ? "desktop mouse wheel" : "simulated (not SteamVR bindings or a physical controller)",
+            eyeSize = DialogWorkspaceHarness.DesktopHotbar ? null : new[] { 3504, 3504 }, checks = workspaceChecks
         }, new JsonSerializerOptions { WriteIndented = true }));
         if (requestExit) Input.RequestWindowExit();
     }

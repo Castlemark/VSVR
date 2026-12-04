@@ -13,10 +13,12 @@ Add -HighResolutionMapMesh to check the experimental 192 x 192 mesh without chan
 Pass -CreativeShelfOnly to check the stock clipped Creative Inventory shelf.
 Pass -CharacterPreviewOnly to check the stock Character preview in stereo.
 Pass -CharacterEquipmentOnly to check per-slot rendered depth on stock Character armor.
-Pass -GameplayHotbarOnly to check the stock Gameplay HUD in the composed stereo eyes.
+Pass -GameplayHotbarOnly to check the stock Gameplay HUD, its unset distance default,
+and tracked-gaze and headset-fallback visibility in the composed stereo eyes.
 Pass -GameplayHudPriorityOnly to check Gameplay HUD visibility, dialog priority and pointer input.
-Pass -GameplayHotbarItemDepthOnly to check stationary hotbar meshes, fallback and decorations.
-Pass -GameplaySurvivalMetersOnly to check stock survival values, visibility, and stereo relief.
+Pass -GameplayHotbarItemDepthOnly to check stationary stock icons, decorations, and independence from Inventory item lift.
+Pass -GameplaySurvivalMetersOnly to check stock survival values, visibility, and depth shared with the hotbar.
+Pass -DesktopHotbarOnly to check desktop scroll selection and capture before/after frames with OpenXR off.
 #>
 [CmdletBinding()]
 param(
@@ -33,16 +35,17 @@ param(
     [switch]$CharacterPreviewOnly,
     [switch]$CharacterEquipmentOnly,
     [switch]$GameplayHotbarOnly,
+    [switch]$DesktopHotbarOnly,
     [switch]$GameplayHudPriorityOnly,
     [switch]$GameplayHotbarItemDepthOnly,
     [switch]$GameplaySurvivalMetersOnly
 )
 $ErrorActionPreference = 'Stop'
 . "$PSScriptRoot\stereo-harness-common.ps1"
-if (($GameplayHotbarOnly -or $GameplayHotbarItemDepthOnly -or $GameplaySurvivalMetersOnly -or $GameplayHudPriorityOnly) -and
+if (($DesktopHotbarOnly -or $GameplayHotbarOnly -or $GameplayHotbarItemDepthOnly -or $GameplaySurvivalMetersOnly -or $GameplayHudPriorityOnly) -and
     ($PauseSlider -or $ControlDepthOnly -or $InventoryShelf -or $MapReliefOnly -or $CreativeShelfOnly -or
      $CharacterPreviewOnly -or $CharacterEquipmentOnly -or
-     (@($GameplayHotbarOnly, $GameplayHotbarItemDepthOnly, $GameplaySurvivalMetersOnly, $GameplayHudPriorityOnly |
+     (@($DesktopHotbarOnly, $GameplayHotbarOnly, $GameplayHotbarItemDepthOnly, $GameplaySurvivalMetersOnly, $GameplayHudPriorityOnly |
          Where-Object { $_ }).Count -gt 1))) {
     throw 'Run each Gameplay HUD check separately from the other focused routes.'
 }
@@ -86,9 +89,10 @@ foreach ($assembly in @($hook, $integration)) {
         throw "Stage a candidate with Dialog Workspace harness support: $assembly"
     }
     if (($InventoryShelf -or $CharacterEquipmentOnly -or $GameplayHotbarOnly -or $GameplayHotbarItemDepthOnly -or
-         $GameplaySurvivalMetersOnly -or $GameplayHudPriorityOnly) -and
+         $GameplaySurvivalMetersOnly -or $GameplayHudPriorityOnly -or $DesktopHotbarOnly) -and
         $assembly -eq $integration) {
         $marker = if ($GameplayHudPriorityOnly) { 'VULKANSTORY_GAMEPLAY_HUD_PRIORITY_HARNESS' }
+            elseif ($DesktopHotbarOnly) { 'VULKANSTORY_DESKTOP_HOTBAR_HARNESS' }
             elseif ($GameplayHotbarItemDepthOnly) { 'VULKANSTORY_GAMEPLAY_HOTBAR_ITEM_DEPTH_HARNESS' }
             elseif ($GameplaySurvivalMetersOnly) { 'VULKANSTORY_GAMEPLAY_SURVIVAL_METER_HARNESS' }
             elseif ($GameplayHotbarOnly) { 'VULKANSTORY_GAMEPLAY_HOTBAR_HARNESS' }
@@ -109,7 +113,8 @@ if (($database.Attributes -band [IO.FileAttributes]::ReparsePoint) -or
 $dotnet = (Get-Command dotnet.exe -CommandType Application).Source
 Assert-NoStereoHarnessGame
 if ($PreflightOnly) {
-    [ordered]@{ pass = $true; childStarted = $false; world = $save; eyeSize = '3504x3504'; input = 'simulated' } |
+    $eyeSize = if (-not $DesktopHotbarOnly) { '3504x3504' }
+    [ordered]@{ pass = $true; childStarted = $false; world = $save; eyeSize = $eyeSize; input = 'simulated' } |
         ConvertTo-Json -Compress
     return
 }
@@ -163,8 +168,14 @@ try {
     if ($ControlDepthOnly) { $info.EnvironmentVariables['VULKANSTORY_DIALOG_CONTROL_DEPTH_ONLY'] = '1' }
     if ($InventoryShelf) { $info.EnvironmentVariables['VULKANSTORY_INVENTORY_SHELF_HARNESS'] = '1' }
     $info.EnvironmentVariables['VULKANSTORY_HEADLESS'] = '1'
-    $info.EnvironmentVariables['VULKANSTORY_HEADLESS_STEREO'] = '1'
-    $info.EnvironmentVariables['VULKANSTORY_HEADLESS_STEREO_SIZE'] = '3504x3504'
+    if ($DesktopHotbarOnly) {
+        $info.EnvironmentVariables['VULKANSTORY_DESKTOP_HOTBAR_HARNESS'] = '1'
+        $display = 'desktop, OpenXR off'
+    } else {
+        $info.EnvironmentVariables['VULKANSTORY_HEADLESS_STEREO'] = '1'
+        $info.EnvironmentVariables['VULKANSTORY_HEADLESS_STEREO_SIZE'] = '3504x3504'
+        $display = 'simulated 3504x3504 per eye'
+    }
     $info.EnvironmentVariables['VULKANSTORY_HEADLESS_TIMEOUT'] = "$($TimeoutSeconds - 20)"
     $info.EnvironmentVariables['VULKANSTORY_HEADLESS_FRAMES'] = $output
     $info.EnvironmentVariables['VULKANSTORY_HEADLESS_EXIT_WHEN_DONE'] = '1'
@@ -174,7 +185,7 @@ try {
     $child = [Diagnostics.Process]::Start($info)
     $stdout = $child.StandardOutput.ReadToEndAsync()
     $stderr = $child.StandardError.ReadToEndAsync()
-    Write-Host "Dialog Workspace PID $($child.Id): normal profile, $save, simulated 3504x3504 per eye."
+    Write-Host "Dialog Workspace PID $($child.Id): normal profile, $save, $display."
     try {
         if (-not $child.WaitForExit($TimeoutSeconds * 1000)) {
             Stop-Process -Id $child.Id
@@ -188,6 +199,26 @@ try {
     if ($child.ExitCode -ne 0) { throw "Owned game exited $($child.ExitCode); see $output." }
     $receipt = Join-Path $output 'dialog-workspace-result.json'
     $result = Read-StereoHarnessResult $receipt 'Dialog Workspace'
+    if ($DesktopHotbarOnly) {
+        $check = @($result.checks | Where-Object { $_.scenario -eq 'DesktopHotbar' -and $_.status -eq 'pass' })
+        if ($check.Count -ne 1 -or $check[0].detail.before -eq $check[0].detail.after) {
+            throw "Desktop hotbar selection evidence missing; see $receipt."
+        }
+        foreach ($step in @('before', 'after')) {
+            if (-not (Test-Path -LiteralPath (Join-Path $output "desktop-hotbar-$step.png") -PathType Leaf)) {
+                throw "Desktop hotbar $step capture is missing."
+            }
+        }
+    }
+    if ($GameplayHotbarOnly) {
+        foreach ($stage in @('FixedLayout', 'Farther', 'GazeAway', 'GazeHeld', 'HiddenAgain', 'HeadFallback')) {
+            $check = @($result.checks | Where-Object { $_.scenario -eq "GameplayHotbar/$stage" -and $_.status -eq 'pass' })
+            if ($check.Count -ne 1 -or
+                ($stage -in @('FixedLayout', 'HeadFallback') -and (@($check[0].detail.defaultLayout.eye) -join ',') -ne '0,1')) {
+                throw "Gameplay HUD stereo evidence missing for $stage; see $receipt."
+            }
+        }
+    }
     if ($GameplayHudPriorityOnly) {
         foreach ($stage in @('Gameplay', 'Loading', 'Pause', 'Settings', 'ResumeHidden', 'Resume', 'Inventory',
                 'Chest', 'Overlap', 'Gesture', 'Pointer', 'MainMenu')) {

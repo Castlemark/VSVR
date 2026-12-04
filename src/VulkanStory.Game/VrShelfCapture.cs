@@ -95,15 +95,11 @@ internal static class VrShelfCapture
         int color, float dt, bool shading, bool rotate, bool stackSize)
     {
         var capture = VrShelfItemDraw.Capture;
-        var hotbar = GameGraphicsAdapter.HotbarItemCapture;
-        var previousSlot = hotbar?.HotbarDrawingSlot;
         bool previous = capture?.InsideGridItemCall == true;
         if (capture != null) capture.InsideGridItemCall = true;
-        if (hotbar != null) hotbar.HotbarDrawingSlot = slot;
-        try { render.RenderItemstackToGui(slot, x, y, z, size, color, dt, shading, hotbar == null && rotate, stackSize); }
+        try { render.RenderItemstackToGui(slot, x, y, z, size, color, dt, shading, rotate, stackSize); }
         finally
         {
-            if (hotbar != null) hotbar.HotbarDrawingSlot = previousSlot;
             if (capture != null) capture.InsideGridItemCall = previous;
         }
     }

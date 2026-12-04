@@ -36,7 +36,7 @@ internal sealed partial class GameRenderSession
         {
             if (!headlessDone && headlessDeadline.Elapsed.TotalSeconds >= headlessTimeout)
                 FinishDialogWorkspaceScenario(new TimeoutException("Dialog Workspace scenario timed out."));
-            else PrepareDialogWorkspaceScenario();
+            else if (!DialogWorkspaceHarness.DesktopHotbar) PrepareDialogWorkspaceScenario();
             return;
         }
         if (HeadlessHarnessOptions.Enabled && headlessDeadline.Elapsed.TotalSeconds >= headlessTimeout)
@@ -90,7 +90,8 @@ internal sealed partial class GameRenderSession
         }
         if (DialogWorkspaceHarness.Enabled)
         {
-            ObserveDialogWorkspaceScenario();
+            if (DialogWorkspaceHarness.DesktopHotbar) ObserveDesktopHotbarScenario();
+            else ObserveDialogWorkspaceScenario();
             return;
         }
         if (ScenarioWorldCyclePending) return;

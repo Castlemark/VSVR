@@ -26,6 +26,7 @@ internal sealed partial class GameRenderSession
     private ClientMain? hotbarWorld;
     private ItemSlot? fixtureSlot;
     private ItemStack? originalStack;
+    private float unsetHudDistanceCm;
     private int originalHotbarSelection;
     private float originalHotbarYaw;
     private readonly List<BlockPos> hotbarWall = [];
@@ -34,6 +35,9 @@ internal sealed partial class GameRenderSession
 
     private void PrepareGameplayHotbarScenario(ClientMain world)
     {
+        // Exercise the same settings reader as a profile without the persisted
+        // HUD distance key, but do not modify the user's profile.
+        unsetHudDistanceCm = RendererSettingsStore.Read("{}").VrHudDistanceCm;
         hotbarWorld = world;
         var manager = world.player.InventoryManager;
         originalHotbarSelection = manager.ActiveHotbarSlotNumber;
@@ -145,18 +149,17 @@ internal sealed partial class GameRenderSession
         Require(left.Bounds.Pixels > 1000 && right.Bounds.Pixels > 1000, "Stock hotbar absent from the final stereo eyes.");
         Require(Math.Abs(left.Bounds.CenterX - right.Bounds.CenterX) > 40,
             "The two final eyes do not have distinct hotbar projections.");
-        if (hotbarStep is HotbarStep.Empty or HotbarStep.HeadTurn or HotbarStep.FixedLayout or HotbarStep.Farther)
+        if (hotbarStep is HotbarStep.Empty or HotbarStep.HeadTurn or HotbarStep.Farther)
         {
             var (panel, placement, _) = MenuPanels.GameplayHudFaceForHarness(GameplayHudBodyBasis);
             var center = Vector3.Transform(panel.ControlPoint(.5f, .5f, VrControlDepth.Flat), placement);
             var normal = Vector3.TransformNormal(Vector3.UnitZ, placement);
             Require(Vector3.Dot(normal, Vector3.Normalize(-center)) > .9999f,
                 "The hotbar face does not point toward the neutral eye midpoint.");
-            if (hotbarStep is HotbarStep.FixedLayout or HotbarStep.Farther)
+            if (hotbarStep == HotbarStep.Farther)
             {
                 var edge = panel.SurfacePoint(1, .5f) - panel.SurfacePoint(.5f, .5f);
-                float distance = hotbarStep == HotbarStep.Farther ? .80f : .39f;
-                Require(Math.Abs(center.Z + distance + MenuPanels.DepthSettings.VrPanelRecessCm * .01f) < .001f &&
+                Require(Math.Abs(center.Z + .80f + MenuPanels.DepthSettings.VrPanelRecessCm * .01f) < .001f &&
                     Math.Abs(center.Y + .6491f) < .002f &&
                     Math.Abs(edge.X - .3888f) < .002f && Math.Abs(edge.Z - .1932f) < .002f,
                     $"Unexpected fixed HUD center or curvature: {center}, {edge}.");
@@ -218,7 +221,9 @@ internal sealed partial class GameRenderSession
                     break;
             }
         }
-        var evidence = new { step = hotbarStep.ToString(), left = left.Bounds, right = right.Bounds, changed = details };
+        var defaultLayout = hotbarStep == HotbarStep.FixedLayout ? CheckDefaultHudDistance(left, right) : null;
+        var evidence = new { step = hotbarStep.ToString(), left = left.Bounds, right = right.Bounds, changed = details,
+            defaultLayout };
         hotbarChecks.Add(evidence);
         workspaceChecks.Add(new { scenario = $"GameplayHotbar/{hotbarStep}", status = "pass", detail = evidence });
         previousHotbarEyes = current;
@@ -253,7 +258,9 @@ internal sealed partial class GameRenderSession
                 ((SimulatedXrRuntime)Device.OpenXr!).SetHeadPose(default, 0, -MathF.PI * 59 / 180);
                 break;
             case HotbarStep.Farther:
-                ((SimulatedXrRuntime)Device.OpenXr!).SimulatedGazeDirection = -Vector3.UnitZ;
+                var xr = (SimulatedXrRuntime)Device.OpenXr!;
+                xr.SetHeadPose(default, 0, HudDefaultGazePitch);
+                xr.SimulatedGazeDirection = -Vector3.UnitZ;
                 break;
         }
         return null;
@@ -267,7 +274,8 @@ internal sealed partial class GameRenderSession
             ? visible.All(pixels => pixels == 0)
             : visible.All(pixels => pixels > 1000), $"Unexpected HUD visibility at {hotbarStep}: {visible[0]}/{visible[1]}.");
         long[] contrast = [MeasureContrast(left), MeasureContrast(right)];
-        var detail = new { stage = hotbarStep.ToString(), visible, contrast };
+        var defaultLayout = hotbarStep == HotbarStep.HeadFallback ? CheckDefaultHudDistance(left, right) : null;
+        var detail = new { stage = hotbarStep.ToString(), visible, contrast, defaultLayout };
         workspaceChecks.Add(new { scenario = $"GameplayHotbar/{hotbarStep}", status = "pass", detail });
         hotbarChecks.Add(detail);
         Array.Clear(hotbarEyes);
@@ -309,7 +317,7 @@ internal sealed partial class GameRenderSession
                         "A brief gaze hit after hiding left the HUD stuck at partial opacity.");
                 break;
             case HotbarStep.HiddenAgain:
-                xr.SetHeadPose(default, 0, -MathF.PI * 59 / 180);
+                xr.SetHeadPose(default, 0, HudDefaultGazePitch);
                 xr.SimulatedGazeDirection = null;
                 break;
             case HotbarStep.HeadFallback:
@@ -323,8 +331,41 @@ internal sealed partial class GameRenderSession
     }
 
     private long[] hudFadeInContrast = [], hudFullContrast = [];
+
+    private object[] CheckDefaultHudDistance(params HotbarEyePixels[] samples)
+    {
+        var xr = Device.OpenXr!;
+        // Project the spec's row center, not the renderer's settings fallback or mesh.
+        // Recession is an independent panel setting that the fixture leaves unchanged.
+        var specCenter = new Vector3(0, -.6491f, -.30f - MenuPanels.DepthSettings.VrPanelRecessCm * .01f);
+        var midpoint = (xr.MenuEye(0).Position + xr.MenuEye(1).Position) * .5f;
+        var evidence = new List<object>(samples.Length);
+        foreach (var sample in samples)
+        {
+            int eye = sample.Bounds.Eye;
+            var view = xr.MenuEye(eye);
+            var (width, height) = xr.EyeExtent(eye);
+            var point = Vector3.Transform(specCenter + midpoint - view.Position, Quaternion.Inverse(view.Orientation));
+            float left = MathF.Tan(view.AngleLeft), right = MathF.Tan(view.AngleRight);
+            float down = MathF.Tan(view.AngleDown), up = MathF.Tan(view.AngleUp);
+            float centerX = (point.X / -point.Z - left) / (right - left) * width;
+            float expectedAngle = MathF.Atan2(point.Y, -point.Z);
+            // Read the bottom edge in a narrow central stripe. Meter and gear
+            // pixels above the row cannot move this edge in the retained GL raster.
+            int row = sample.Artwork.Keys.Where(pixel => MathF.Abs(pixel % width - centerX) < 12)
+                .Select(pixel => pixel / width).DefaultIfEmpty(-1).Min();
+            float bottomAngle = MathF.Atan(down + row / (float)height * (up - down));
+            float belowCenter = expectedAngle - bottomAngle;
+            Require(row >= 0 && belowCenter is >= .005f and <= .085f,
+                $"Expected the 30 cm HUD in eye {eye}: bottom row {row}, {belowCenter:F3} rad below the spec center.");
+            evidence.Add(new { eye, row, belowCenter });
+        }
+        return evidence.ToArray();
+    }
+
+    private const float HudDefaultGazePitch = -MathF.PI * 63 / 180;
     private static readonly Vector3 hudTargetGaze = Vector3.Transform(-Vector3.UnitZ,
-        Quaternion.CreateFromAxisAngle(Vector3.UnitX, -MathF.PI * 59 / 180));
+        Quaternion.CreateFromAxisAngle(Vector3.UnitX, HudDefaultGazePitch));
 
     private static float WallYaw(ClientMain world)
     {

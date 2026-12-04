@@ -35,7 +35,7 @@ public sealed unsafe partial class VulkanDevice
             return;
         }
         if (headless) return;
-        try { OpenXr = OpenXrRuntime.Create(OpenXrFoveationEnabled); }
+        try { OpenXr = OpenXrRuntime.Create(); }
         catch (Exception error)
         {
             openXrRefusal = "OpenXR unavailable: " + error.Message;

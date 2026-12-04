@@ -58,7 +58,7 @@ internal sealed partial class GameRenderSession
         if (GameplayHotbarHarness && hotbarStep >= HotbarStep.FixedLayout)
             MenuPanels.DepthSettings = MenuPanels.DepthSettings with
             {
-                VrHudDistanceCm = hotbarStep == HotbarStep.Farther ? 80 : 39,
+                VrHudDistanceCm = hotbarStep == HotbarStep.Farther ? 80 : unsetHudDistanceCm,
                 VrPanelThicknessCm = hotbarStep == HotbarStep.FixedLayout ? 4 :
                     hotbarStep == HotbarStep.NoBacking ? 0 : MenuPanels.DepthSettings.VrPanelThicknessCm
             };

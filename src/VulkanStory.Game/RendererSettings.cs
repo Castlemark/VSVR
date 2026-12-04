@@ -352,8 +352,10 @@ internal sealed class RendererSettingsStore(string dataPath)
     /// <returns>Persisted normalized settings, or defaults when the file does not exist.</returns>
     /// <remarks>Malformed JSON and file-access failures propagate to the control/bootstrap caller.</remarks>
     internal RendererSettings Load() => File.Exists(Pathname)
-        ? (JsonSerializer.Deserialize<RendererSettings>(File.ReadAllText(Pathname), Json) ?? new RendererSettings()).Normalize()
+        ? Read(File.ReadAllText(Pathname))
         : new RendererSettings();
+    internal static RendererSettings Read(string json) =>
+        (JsonSerializer.Deserialize<RendererSettings>(json, Json) ?? new RendererSettings()).Normalize();
     /// <summary>Writes normalized JSON to a sibling temporary file and replaces the settings pathname.</summary>
     /// <param name="settings">Requested settings to persist.</param>
     /// <remarks>Creates the ModConfig directory. Serialization/file errors propagate; applying the settings belongs to the runtime control queue.</remarks>
