@@ -1,7 +1,7 @@
 {
   "format": "workbench-dashboard",
   "version": 2,
-  "revision": 1,
+  "revision": 3,
   "items": [
     {
       "id": "project-5e0353d34fd2c58755ee1e4a4f8b4ba2",
@@ -25,11 +25,14 @@
           "nextStepId": "implement-spec"
         }
       ],
-      "status": "ready",
+      "status": "awaiting-confirmation",
       "history": [],
-      "messageId": null,
+      "messageId": "05b803be-4447-44d5-b4e0-853e12f52a81",
       "error": null,
-      "updatedAt": "2026-12-03T14:59:32.109Z"
+      "updatedAt": "2026-12-03T15:01:12.529Z",
+      "targetBranch": "main",
+      "workflowBranch": "hotbar-vr",
+      "sessionId": "671041f0-033c-4127-913a-0c34092ee005"
     }
   ]
 }
