@@ -211,7 +211,8 @@ try {
         }
     }
     if ($GameplayHotbarOnly) {
-        foreach ($stage in @('FixedLayout', 'Farther', 'GazeAway', 'GazeHeld', 'HiddenAgain', 'HeadFallback')) {
+        foreach ($stage in @('FixedLayout', 'Farther', 'GazeAway', 'GazeHeld', 'HiddenAgain', 'HeadFallback',
+                'Recenter', 'SlowHold', 'SlowFade', 'SlowHidden')) {
             $check = @($result.checks | Where-Object { $_.scenario -eq "GameplayHotbar/$stage" -and $_.status -eq 'pass' })
             if ($check.Count -ne 1 -or
                 ($stage -in @('FixedLayout', 'HeadFallback') -and (@($check[0].detail.defaultLayout.eye) -join ',') -ne '0,1')) {

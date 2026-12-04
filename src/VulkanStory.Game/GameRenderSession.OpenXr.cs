@@ -38,7 +38,8 @@ internal sealed partial class GameRenderSession
     private double centreEyeX, centreEyeY, centreEyeZ;
     private bool referenceReady;
     private Quaternion referenceRotation;
-    internal Quaternion GameplayHudBodyBasis => Quaternion.Inverse(referenceRotation);
+    internal Quaternion GameplayHudBodyBasis => Quaternion.Inverse(
+        Quaternion.Concatenate(Device.OpenXr!.LocalToAnchorRotation, referenceRotation));
     private Quaternion eyeToGameRotation;
     private Performance.TerrainOcclusionCull.StereoBounds? openXrTerrainBounds;
     private static readonly AccessTools.FieldRef<ScreenManager, GuiScreen> ActiveScreen = AccessTools.FieldRefAccess<ScreenManager, GuiScreen>("CurrentScreen");
@@ -279,7 +280,7 @@ internal sealed partial class GameRenderSession
                     if (hudFixture.Enabled) CaptureHudPriorityWorld(eye, ref hudProbe);
                     if (eye == 0)
                         MenuPanels.PrepareGameplayHud(GameplayHudBodyBasis,
-                            hudFixture.Delta ?? Device.OpenXr!.FrameDeltaSeconds ?? delta,
+                            hudFixture.Delta ?? Device.OpenXr!.FrameElapsedSeconds ?? delta,
                             hudFixture.Layout, hudFixture.ForceVisible);
                     if (!MenuPanels.TryDrawGameplayHudEye(eye)) return false;
                     if (hudProbe.World != null) hudProbe.Hud = ReadGameplayHotbarEye(eye);

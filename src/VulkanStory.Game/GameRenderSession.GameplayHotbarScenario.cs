@@ -18,7 +18,8 @@ internal sealed partial class GameRenderSession
     private enum HotbarStep
     {
         Empty, Icon, Count, Selection, HeadTurn, CharacterTurn, BeforeWall, NearWall, FixedLayout, NoBacking, Farther,
-        GazeAway, FadeIn, GazeHeld, LookAwayDelay, FadeOut, Hidden, QuickReturn, ReturnSettled, HiddenAgain, HeadFallback
+        GazeAway, FadeIn, GazeHeld, LookAwayDelay, FadeOut, Hidden, QuickReturn, ReturnSettled, HiddenAgain, HeadFallback,
+        Recenter, SlowHold, SlowFade, SlowHidden
     }
     private HotbarStep hotbarStep;
     private bool TestingHudGaze => GameplayHotbarHarness && hotbarStep >= HotbarStep.GazeAway;
@@ -62,6 +63,8 @@ internal sealed partial class GameRenderSession
         if (hotbarWorld is not { } world) return;
         hotbarWorld = null;
         ((SimulatedXrRuntime)Device.OpenXr!).SimulatedGazeDirection = null;
+        ((SimulatedXrRuntime)Device.OpenXr!).SimulatedFrameInterval = null;
+        if (hudRecentered) ((SimulatedXrRuntime)Device.OpenXr!).RecenterLocalYaw(-HudRecenterYaw);
         SetRowHeadYaw(0);
         world.mouseYaw = originalHotbarYaw;
         world.player.InventoryManager.ActiveHotbarSlotNumber = originalHotbarSelection;
@@ -86,6 +89,9 @@ internal sealed partial class GameRenderSession
             HotbarStep.QuickReturn => 0,
             HotbarStep.ReturnSettled => 4,
             HotbarStep.HiddenAgain => 110,
+            HotbarStep.Recenter => 115,
+            HotbarStep.SlowHold => 8,
+            HotbarStep.SlowFade or HotbarStep.SlowHidden => 0,
             _ => 18
         } : SettleFrames;
         if (!(GameplayHotbarHarness || GameplayHotbarItemDepthHarness) ||
@@ -270,7 +276,7 @@ internal sealed partial class GameRenderSession
     {
         var xr = (SimulatedXrRuntime)Device.OpenXr!;
         int[] visible = [left.Bounds.Pixels, right.Bounds.Pixels];
-        Require(hotbarStep is HotbarStep.GazeAway or HotbarStep.Hidden or HotbarStep.HiddenAgain
+        Require(hotbarStep is HotbarStep.GazeAway or HotbarStep.Hidden or HotbarStep.HiddenAgain or HotbarStep.SlowHidden
             ? visible.All(pixels => pixels == 0)
             : visible.All(pixels => pixels > 1000), $"Unexpected HUD visibility at {hotbarStep}: {visible[0]}/{visible[1]}.");
         long[] contrast = [MeasureContrast(left), MeasureContrast(right)];
@@ -321,6 +327,34 @@ internal sealed partial class GameRenderSession
                 xr.SimulatedGazeDirection = null;
                 break;
             case HotbarStep.HeadFallback:
+                hudBeforeRecenter = [left.Bounds, right.Bounds];
+                xr.RecenterLocalYaw(HudRecenterYaw);
+                hudRecentered = true;
+                break;
+            case HotbarStep.Recenter:
+                foreach (var after in new[] { left.Bounds, right.Bounds })
+                {
+                    var before = hudBeforeRecenter[after.Eye];
+                    Require(Math.Abs(after.CenterX - before.CenterX) <= 4 && Math.Abs(after.CenterY - before.CenterY) <= 4,
+                        $"A LOCAL-space recenter moved the HUD in eye {after.Eye}: {before} -> {after}.");
+                }
+                hudFullContrast = contrast;
+                xr.SimulatedGazeDirection = Vector3.UnitZ;
+                xr.SimulatedFrameInterval = .21f;
+                break;
+            case HotbarStep.SlowHold:
+                // Nine misses at 210 ms: still fully visible at 1.89 seconds.
+                for (int eye = 0; eye < 2; eye++)
+                    Require(Math.Abs(contrast[eye] - hudFullContrast[eye]) < hudFullContrast[eye] * .02,
+                        "A slow frame shortened the two-second HUD hold.");
+                break;
+            case HotbarStep.SlowFade:
+                // At 2.10 seconds, the 150 ms fade should be in progress.
+                for (int eye = 0; eye < 2; eye++)
+                    Require(contrast[eye] < hudFullContrast[eye] * .85,
+                        "The HUD did not fade after two seconds at slow frame cadence.");
+                break;
+            case HotbarStep.SlowHidden:
                 return new { steps = hotbarChecks };
         }
         return null;
@@ -331,6 +365,9 @@ internal sealed partial class GameRenderSession
     }
 
     private long[] hudFadeInContrast = [], hudFullContrast = [];
+    private const float HudRecenterYaw = .45f;
+    private bool hudRecentered;
+    private HotbarBounds[] hudBeforeRecenter = [];
 
     private object[] CheckDefaultHudDistance(params HotbarEyePixels[] samples)
     {

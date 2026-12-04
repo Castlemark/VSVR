@@ -452,7 +452,7 @@ internal sealed unsafe partial class OpenXrRuntime : XrRuntime
             ResetCallTimings();
         }
         ShouldRender = false;
-        FrameDeltaSeconds = null;
+        FrameElapsedSeconds = null;
         long stereoEndFrame = previousStereoEndFrame;
         previousStereoEndFrame = 0;
         if (!Running || terminal) return;
@@ -490,7 +490,7 @@ internal sealed unsafe partial class OpenXrRuntime : XrRuntime
         long elapsed = previousDisplayTime != 0 && displayTime > previousDisplayTime
             ? displayTime - previousDisplayTime : frame.PredictedDisplayPeriod;
         previousDisplayTime = displayTime;
-        if (elapsed > 0) FrameDeltaSeconds = (float)Math.Min(elapsed / 1e9, .1);
+        if (elapsed > 0) FrameElapsedSeconds = (float)(elapsed / 1e9);
         // Locate and submit in the current LOCAL space. Accumulate the transform
         // back to the original space for anchored content and camera rotation.
         // Consume every due change even if this frame cannot locate usable eyes.
@@ -842,7 +842,7 @@ internal sealed unsafe partial class OpenXrRuntime : XrRuntime
         terminal = true; Running = ShouldRender = false;
         leftGaze = rightGaze = null;
         previousDisplayTime = 0;
-        FrameDeltaSeconds = null;
+        FrameElapsedSeconds = null;
         FrameStatus = "";
         // TODO(VR-01): reconnect through a fresh XR instance/session only after
         // rechecking the Vulkan device binding; never attach a new runtime blindly.

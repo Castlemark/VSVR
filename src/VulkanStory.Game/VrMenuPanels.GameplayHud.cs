@@ -189,12 +189,12 @@ internal sealed partial class VrMenuPanels
 
     private struct HudFade
     {
-        private const float FadeIn = .10f, FadeOut = .15f, Hold = 2f, MaxStep = .10f;
+        private const float FadeIn = .10f, FadeOut = .15f, Hold = 2f;
         private float opacity, holdRemaining;
 
         internal float Advance(bool looking, float delta)
         {
-            float elapsed = float.IsFinite(delta) ? Math.Clamp(delta, 0, MaxStep) : 0;
+            float elapsed = float.IsFinite(delta) ? Math.Max(0, delta) : 0;
             if (looking)
             {
                 holdRemaining = Hold;
