@@ -4,7 +4,7 @@ namespace VulkanStory.Game;
 
 internal sealed partial class GameRenderSession
 {
-    private readonly record struct HudFixture(bool Enabled, VrMenuPanels.HudLayout? Layout, float? Delta, bool ForceVisible);
+    private readonly record struct HudFixture(bool Enabled, VrMenuPanels.HudLayout? Layout, bool ForceVisible);
 
     private HudFixture ConfigureHudFixture()
     {
@@ -32,7 +32,7 @@ internal sealed partial class GameRenderSession
                 VrPanelRecessCm = 2.6f,
                 VrItemLiftCm = GameplayHotbarItemDepthHarness && hotbarDepthStep == HotbarDepthStep.ZeroLift ? 0 : 5
             };
-        return new(true, layout, TestingHudGaze && hotbarStep < HotbarStep.SlowHold ? .02f : null, !TestingHudGaze);
+        return new(true, layout, !TestingHudGaze);
     }
 
     private struct HudProbe

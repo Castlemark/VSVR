@@ -135,10 +135,12 @@ internal sealed partial class GameGraphicsAdapter
         BindWorldUiCapture(worldDialogTargets[index]);
     }
 
-    internal int CaptureGameplayHudArtwork((int Width, int Height) extent, GuiDialog dialog, float delta, bool meters = false)
+    internal enum HudCaptureKind { Hotbar, SurvivalMeters }
+
+    internal int CaptureGameplayHudArtwork((int Width, int Height) extent, GuiDialog dialog, float delta, HudCaptureKind kind)
     {
         if (!UiScopeOpen) throw new InvalidOperationException("Gameplay HUD capture requires the stock UI target.");
-        ref var target = ref (meters ? ref gameplaySurvivalMeterTarget : ref gameplayHudTarget);
+        ref var target = ref (kind == HudCaptureKind.SurvivalMeters ? ref gameplaySurvivalMeterTarget : ref gameplayHudTarget);
         if (target != null && (target.Width, target.Height) != extent) ReleaseHudTarget(ref target);
         target ??= CreateOwnedTarget(extent.Width, extent.Height, withDepth: true);
         var (previous, viewport, scissor, scissorEnabled) =

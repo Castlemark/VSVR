@@ -84,13 +84,13 @@ internal sealed partial class GameRenderSession
         {
             HotbarStep.FadeIn => 1,
             HotbarStep.GazeHeld => 2,
-            HotbarStep.LookAwayDelay => 98,
+            HotbarStep.LookAwayDelay => 99,
             HotbarStep.FadeOut => 4,
             HotbarStep.QuickReturn => 0,
             HotbarStep.ReturnSettled => 4,
             HotbarStep.HiddenAgain => 110,
             HotbarStep.Recenter => 115,
-            HotbarStep.SlowHold => 8,
+            HotbarStep.SlowHold => 9,
             HotbarStep.SlowFade or HotbarStep.SlowHidden => 0,
             _ => 18
         } : SettleFrames;
@@ -265,6 +265,7 @@ internal sealed partial class GameRenderSession
                 break;
             case HotbarStep.Farther:
                 var xr = (SimulatedXrRuntime)Device.OpenXr!;
+                xr.SimulatedFrameInterval = .02f;
                 xr.SetHeadPose(default, 0, HudDefaultGazePitch);
                 xr.SimulatedGazeDirection = -Vector3.UnitZ;
                 break;
@@ -343,7 +344,7 @@ internal sealed partial class GameRenderSession
                 xr.SimulatedFrameInterval = .21f;
                 break;
             case HotbarStep.SlowHold:
-                // Nine misses at 210 ms: still fully visible at 1.89 seconds.
+                // Nine intervals after the first miss: still fully visible at 1.89 seconds.
                 for (int eye = 0; eye < 2; eye++)
                     Require(Math.Abs(contrast[eye] - hudFullContrast[eye]) < hudFullContrast[eye] * .02,
                         "A slow frame shortened the two-second HUD hold.");

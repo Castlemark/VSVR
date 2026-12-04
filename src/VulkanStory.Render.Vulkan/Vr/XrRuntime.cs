@@ -66,6 +66,7 @@ internal abstract unsafe class XrRuntime : IDisposable
     internal abstract (int Width, int Height) EyeExtent(int eye);
     internal V.Format ColorFormat { get; private protected set; }
     internal V.Format TransferFormat => ColorFormat == V.Format.B8G8R8A8Srgb ? V.Format.B8G8R8A8Unorm : V.Format.R8G8B8A8Unorm;
+    internal double FrameTimeSeconds { get; private protected set; }
     internal float? FrameElapsedSeconds { get; private protected set; }
     internal float? FrameDeltaSeconds => FrameElapsedSeconds is { } elapsed ? Math.Clamp(elapsed, 0, .1f) : null;
     internal string Status { get; private protected set; } = "OpenXR is starting.";

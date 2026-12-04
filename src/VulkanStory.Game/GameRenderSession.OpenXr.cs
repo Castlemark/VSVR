@@ -180,6 +180,7 @@ internal sealed partial class GameRenderSession
         bool drawDesktopMirror = !Device.SuppressOpenXrDesktopMirror && !Window.RelativeMouseMode;
         int dialogMirror = 0;
         VrMenuPanels.Visuals dialogVisuals = default;
+        VrMenuPanels.PreparedHud hud = default;
         string? dialogPanel = null;
         if (SharedOpenXrShadowsEnabled)
         {
@@ -239,8 +240,9 @@ internal sealed partial class GameRenderSession
                 if (composition?.Holding != true)
                 {
                     var hudProbe = hudFixture.Enabled ? CaptureHudProbe(eye) : default;
+                    var (hotbarMirror, meterMirror) = MenuPanels.GameplayHudMirror;
                     if (eye == 0 && drawDesktopMirror && !MenuPanels.HasWorldPanel &&
-                        (MenuPanels.GameplayHotbarMirror != 0 || MenuPanels.GameplaySurvivalMeterMirror != 0))
+                        (hotbarMirror != 0 || meterMirror != 0))
                         dialogMirror = DrawWorldDialogMirror([]);
                     if (eye == 0 && MenuPanels.HasWorldPanel)
                     {
@@ -279,10 +281,8 @@ internal sealed partial class GameRenderSession
                     // yaw again here would keep the hotbar fixed to the world on a turn.
                     if (hudFixture.Enabled) CaptureHudPriorityWorld(eye, ref hudProbe);
                     if (eye == 0)
-                        MenuPanels.PrepareGameplayHud(GameplayHudBodyBasis,
-                            hudFixture.Delta ?? Device.OpenXr!.FrameElapsedSeconds ?? delta,
-                            hudFixture.Layout, hudFixture.ForceVisible);
-                    if (!MenuPanels.TryDrawGameplayHudEye(eye)) return false;
+                        hud = MenuPanels.PrepareGameplayHud(GameplayHudBodyBasis, hudFixture.Layout, hudFixture.ForceVisible);
+                    if (!MenuPanels.TryDrawGameplayHudEye(eye, hud)) return false;
                     if (hudProbe.World != null) hudProbe.Hud = ReadGameplayHotbarEye(eye);
                     if (dialogPanel == null) Device.CopyOpenXrEye(eye);
                     else
@@ -347,10 +347,9 @@ internal sealed partial class GameRenderSession
             TextureBlitRectangle bounds = new(0, 0, width, height);
             Device.BlitTextureRectangle(source, 0, 0, mirror, 0, 0, bounds, bounds,
                 width, height, width, height, null, linear: false);
-            if (MenuPanels.GameplayHotbarMirror != 0)
-                Graphics.ComposeUiImage(MenuPanels.GameplayHotbarMirror, width, height);
-            if (MenuPanels.GameplaySurvivalMeterMirror != 0)
-                Graphics.ComposeUiImage(MenuPanels.GameplaySurvivalMeterMirror, width, height);
+            var (hotbar, meters) = MenuPanels.GameplayHudMirror;
+            if (hotbar != 0) Graphics.ComposeUiImage(hotbar, width, height);
+            if (meters != 0) Graphics.ComposeUiImage(meters, width, height);
             foreach (int texture in textures) Graphics.ComposeUiImage(texture, width, height);
             return mirror;
         }

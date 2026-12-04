@@ -105,6 +105,7 @@ internal sealed class SimulatedXrRuntime : XrRuntime
         long now = Stopwatch.GetTimestamp();
         FrameElapsedSeconds = SimulatedFrameInterval ?? (previousBegin is { } previous
             ? (float)((now - previous) / (double)Stopwatch.Frequency) : (float?)null);
+        FrameTimeSeconds += FrameElapsedSeconds ?? 0;
         previousBegin = now;
         frameOpen = true;
         gazeFrame++;

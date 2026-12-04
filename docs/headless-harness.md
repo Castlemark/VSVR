@@ -101,7 +101,7 @@ item, stack count and selection changes, a headset-only turn, a character
 turn at fixed headset yaw, and a nearby stock wall. The stock-camera
 fixtures use wider framing. The layout and gaze stages use the production
 curve and check the unset 30 cm default, 80 cm placement, backing walls,
-the look-away hold at normal and slow frame cadences, quick gaze return,
+the look-away hold from the first observed miss at normal and slow frame cadences, quick gaze return,
 headset-direction fallback, and stable HUD placement after a rotational recenter.
 The scenario restores its stock selection and client-side fixtures. It
 does not change settings or measure headset comfort.

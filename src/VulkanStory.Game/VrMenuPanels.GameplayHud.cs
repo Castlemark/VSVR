@@ -41,44 +41,55 @@ internal sealed partial class VrMenuPanels
     private int gameplayHudBackingTexture;
     private readonly HudLayer[] hudLayers = new HudLayer[3];
     private readonly MenuSurface[] gameplayHudSurfaces = new MenuSurface[4];
-    private int hudSurfaceCount;
     private HudFade hudFade;
-    private (Vector3 Position, Quaternion Heading) hudAnchor;
+    private (VrMenuPanelGeometry Panel, Matrix4x4 Placement, (Vector3 Position, Quaternion Heading) Anchor) hudFaceSample;
+
+    internal readonly ref struct PreparedHud(
+        ReadOnlySpan<MenuSurface> surfaces, (Vector3 Position, Quaternion Heading) anchor)
+    {
+        internal ReadOnlySpan<MenuSurface> Surfaces { get; } = surfaces;
+        internal (Vector3 Position, Quaternion Heading) Anchor { get; } = anchor;
+    }
 
     internal void BeginGameplayHudFrame()
     {
         gameplayHudArt = 0;
         gameplayHudCrop = default;
-        hudSurfaceCount = 0;
+        hudFaceSample = default;
         BeginGameplaySurvivalMeterFrame();
     }
 
-    internal void PrepareGameplayHud(Quaternion bodyBasis, float delta, HudLayout? layoutOverride, bool forceVisible)
+    internal PreparedHud PrepareGameplayHud(Quaternion bodyBasis, HudLayout? layoutOverride, bool forceVisible)
     {
         var (extent, row) = gameplayHudCrop;
         if (!row.HasArea)
         {
             hudFade = default;
-            return;
+            return default;
         }
         var layout = layoutOverride ?? HudLayout.AtDistance(DepthSettings.VrHudDistanceCm * .01f);
         float recess = PanelRecess;
         float thickness = PanelThickness;
         var tilt = layout.Tilt(recess);
-        int layers = 0;
-        Add(gameplayHudFace, row, gameplayHudArt);
+        var (rowPanel, rowPlacement) = layout.Place(row, row, recess, tilt);
+        var rowFace = new HudLayer(gameplayHudFace, row, gameplayHudArt, rowPanel, rowPlacement);
+        int layers = 0, surfaceCount = 0;
+        hudLayers[layers++] = rowFace;
         Add(survivalMeters, CropHudMeter(survivalMeterBounds), gameplaySurvivalMeterArt);
         Add(stabilityGear, CropHudMeter(stabilityGearBounds), gameplayHudArt);
 
         var left = Xr.MenuEye(0);
         var right = Xr.MenuEye(1);
         // Rotation-only tracking keeps the eye separation but does not translate the HUD with head motion.
-        hudAnchor = ((left.Position + right.Position) * .5f, bodyBasis);
-        float opacity = forceVisible ? hudFade.ForceVisible() : hudFade.Advance(LookingAtHud(), delta);
-        if (opacity <= 0) return;
+        var anchor = ((left.Position + right.Position) * .5f, bodyBasis);
+        hudFaceSample = (rowPanel, rowPlacement, anchor);
+        float opacity = forceVisible ? hudFade.ForceVisible() :
+            hudFade.Sample(LookingAtHud(), Xr.FrameTimeSeconds, Xr.FrameDeltaSeconds ?? 0);
+        if (opacity <= 0) return default;
 
-        if (thickness > 0) Append(hudLayers[0] with { Surface = gameplayHudBacking, Texture = GameplayHudBackingTexture() }, thickness);
+        if (thickness > 0) Append(rowFace with { Surface = gameplayHudBacking, Texture = GameplayHudBackingTexture() }, thickness);
         for (int i = 0; i < layers; i++) Append(hudLayers[i], 0);
+        return new(gameplayHudSurfaces.AsSpan(0, surfaceCount), anchor);
 
         void Add(HudSurface surface, PixelRect rect, int texture)
         {
@@ -88,7 +99,7 @@ internal sealed partial class VrMenuPanels
         }
 
         void Append(HudLayer layer, float depth) =>
-            gameplayHudSurfaces[hudSurfaceCount++] = new(
+            gameplayHudSurfaces[surfaceCount++] = new(
                 GameplayHudMesh(layer.Surface, layer.Panel, layer.Rect, extent, depth), layer.Texture, layer.Placement,
                 Premultiplied: true, PanelDepth: true, Opacity: opacity);
 
@@ -103,13 +114,13 @@ internal sealed partial class VrMenuPanels
         }
     }
 
-    internal bool TryDrawGameplayHudEye(int eye)
+    internal bool TryDrawGameplayHudEye(int eye, PreparedHud hud)
     {
-        if (hudSurfaceCount == 0) return true;
+        if (hud.Surfaces.IsEmpty) return true;
         try
         {
             Device.ClearNativeDepth(PassDeclaration.DefaultFramebuffer, 1);
-            Device.DrawMenuProjection(eye, gameplayHudSurfaces.AsSpan(0, hudSurfaceCount), null, hudAnchor);
+            Device.DrawMenuProjection(eye, hud.Surfaces, null, hud.Anchor);
             return true;
         }
         catch (XrCompositionException error)
@@ -166,11 +177,7 @@ internal sealed partial class VrMenuPanels
     }
 
     internal (VrMenuPanelGeometry Panel, Matrix4x4 Placement, (Vector3 Position, Quaternion Heading) Anchor)
-        GameplayHudFaceForHarness()
-    {
-        var row = hudLayers[0];
-        return (row.Panel, row.Placement, hudAnchor);
-    }
+        GameplayHudFaceForHarness() => hudFaceSample;
 
     private readonly record struct HudLayer(HudSurface Surface, PixelRect Rect, int Texture,
         VrMenuPanelGeometry Panel, Matrix4x4 Placement)
@@ -190,27 +197,37 @@ internal sealed partial class VrMenuPanels
     private struct HudFade
     {
         private const float FadeIn = .10f, FadeOut = .15f, Hold = 2f;
-        private float opacity, holdRemaining;
+        private double? previousSample, firstMiss;
+        private float opacity, opacityAtFirstMiss;
+        private bool hasHit;
 
-        internal float Advance(bool looking, float delta)
+        internal float Sample(bool looking, double now, float frameStep)
         {
-            float elapsed = float.IsFinite(delta) ? Math.Max(0, delta) : 0;
+            float elapsed = previousSample is { } previous ? (float)Math.Max(0, now - previous) : frameStep;
+            previousSample = now;
             if (looking)
             {
-                holdRemaining = Hold;
-                return opacity = Math.Min(1, opacity + elapsed / FadeIn);
+                // A returning hit cancels the hold; it does not confirm gaze stayed away during an unsampled gap.
+                float fadeStep = !hasHit || firstMiss.HasValue ? frameStep : elapsed;
+                firstMiss = null;
+                hasHit = true;
+                return opacity = Math.Min(1, opacity + fadeStep / FadeIn);
             }
 
-            float held = Math.Min(elapsed, holdRemaining);
-            holdRemaining -= held;
-            // A brief miss must not freeze a fade-in that has already started.
-            opacity = Math.Min(1, opacity + held / FadeIn);
-            return opacity = Math.Max(0, opacity - (elapsed - held) / FadeOut);
+            if (!hasHit) return opacity = 0;
+            if (!firstMiss.HasValue)
+            {
+                firstMiss = now;
+                opacityAtFirstMiss = Math.Min(1, opacity + elapsed / FadeIn);
+            }
+            float away = (float)(now - firstMiss.Value);
+            float heldOpacity = Math.Min(1, opacityAtFirstMiss + Math.Min(away, Hold) / FadeIn);
+            return opacity = Math.Max(0, heldOpacity - Math.Max(0, away - Hold) / FadeOut);
         }
 
         internal float ForceVisible()
         {
-            holdRemaining = 0;
+            this = default;
             return opacity = 1;
         }
     }

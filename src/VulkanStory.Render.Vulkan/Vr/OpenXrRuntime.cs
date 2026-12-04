@@ -491,6 +491,7 @@ internal sealed unsafe partial class OpenXrRuntime : XrRuntime
             ? displayTime - previousDisplayTime : frame.PredictedDisplayPeriod;
         previousDisplayTime = displayTime;
         if (elapsed > 0) FrameElapsedSeconds = (float)(elapsed / 1e9);
+        FrameTimeSeconds = displayTime / 1e9;
         // Locate and submit in the current LOCAL space. Accumulate the transform
         // back to the original space for anchored content and camera rotation.
         // Consume every due change even if this frame cannot locate usable eyes.

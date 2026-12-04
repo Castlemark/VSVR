@@ -15,8 +15,7 @@ internal sealed partial class VrMenuPanels
     private readonly HudSurface survivalMeters = new();
     private readonly HudSurface stabilityGear = new();
 
-    internal int GameplayHotbarMirror => gameplayHudArt;
-    internal int GameplaySurvivalMeterMirror => gameplaySurvivalMeterArt;
+    internal (int Hotbar, int Meters) GameplayHudMirror => (gameplayHudArt, gameplaySurvivalMeterArt);
 
     private void BeginGameplaySurvivalMeterFrame()
     {
@@ -29,7 +28,7 @@ internal sealed partial class VrMenuPanels
     {
         if (eye != 0) return;
         // Stock dispatch already applied its render gate. Preserve the full capture for the desktop mirror.
-        gameplayHudArt = graphics.CaptureGameplayHudArtwork(extent, hotbar, delta);
+        gameplayHudArt = graphics.CaptureGameplayHudArtwork(extent, hotbar, delta, GameGraphicsAdapter.HudCaptureKind.Hotbar);
         if (PauseHidesGameplayHud(client) || client.player?.WorldData.CurrentGameMode == EnumGameMode.Spectator ||
             hotbar.Composers["hotbar"] is not { } artwork ||
             artwork.GetElement("hotbargrid") is not GuiElementItemSlotGridBase { SlotBounds.Length: > 0 } grid)
@@ -58,7 +57,7 @@ internal sealed partial class VrMenuPanels
     internal void CaptureGameplaySurvivalMeters(int eye, (int Width, int Height) extent, HudStatbar statbar, float delta)
     {
         if (eye != 0) return;
-        gameplaySurvivalMeterArt = graphics.CaptureGameplayHudArtwork(extent, statbar, delta, meters: true);
+        gameplaySurvivalMeterArt = graphics.CaptureGameplayHudArtwork(extent, statbar, delta, GameGraphicsAdapter.HudCaptureKind.SurvivalMeters);
         if (statbar.Composers["statbar"] is not { } composer) return;
         double pad = GuiElement.scaled(MeterFlashPadding);
         foreach (var key in StockSurvivalMeterKeys)
