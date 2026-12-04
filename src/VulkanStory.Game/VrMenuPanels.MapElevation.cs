@@ -21,6 +21,7 @@ internal sealed partial class VrMenuPanels
         internal int Texture;
         internal long Refresh;
         internal VrMapHeightCache? Source;
+        internal Func<int, int, ushort[]?>? Fixture;
         internal byte[]? Uploaded;
         internal (VulkanDevice.MenuHeightField Field, int Mesh, Vector4 Area, float Height)? TooltipPeak;
         internal VrMapElevationWorker.Grid? Grid;
@@ -33,9 +34,15 @@ internal sealed partial class VrMenuPanels
         var map = dialog.Composers.Values.Where(c => c.Enabled && c.Composed)
             .SelectMany(VrControlCapture.InteractiveElements).OfType<GuiElementMap>()
             .LastOrDefault(e => e.InsideClipBounds == null);
-        if (map == null) return;
+        if (map != null) CaptureMapView(dialog, map);
+    }
+
+    private void CaptureMapView(GuiDialog dialog, GuiElementMap map)
+    {
+        if (MapHeight <= 0) return;
         var view = map.CurrentBlockViewBounds;
-        capturedMapViews[dialog] = (view.X1, view.Z1, view.X2, view.Z2);
+        if (view.X2 > view.X1 && view.Z2 > view.Z1)
+            capturedMapViews[dialog] = (view.X1, view.Z1, view.X2, view.Z2);
     }
 
     internal static Vector4 MapTextureBounds((double X1, double Z1, double X2, double Z2) view,
@@ -44,16 +51,16 @@ internal sealed partial class VrMenuPanels
             (float)((view.X2 - grid.X1) / (grid.X2 - grid.X1)), 1 - (float)((view.Z1 - grid.Z1) / (grid.Z2 - grid.Z1)));
 
     private int MapElevationTexture(GuiDialog dialog, IBlockAccessor blocks, int seaLevel, VrMapHeightCapture? capture,
-        out Vector4 textureBounds)
+        out Vector4 textureBounds, Func<int, int, ushort[]?>? fixture = null)
     {
         textureBounds = default;
         if (!capturedMapViews.TryGetValue(dialog, out var view)) return 0;
         var cache = capture?.Cache;
-        if (!mapElevations.TryGetValue(dialog, out var image) || image.Source != cache)
+        if (!mapElevations.TryGetValue(dialog, out var image) || image.Source != cache || image.Fixture != fixture)
         {
             if (image is { Texture: not 0 }) Device.DeleteTexture(image.Texture);
             if (image != null && pendingElevation?.Image == image) pendingElevation = null;
-            mapElevations[dialog] = image = new() { Source = cache };
+            mapElevations[dialog] = image = new() { Source = cache, Fixture = fixture };
         }
         var size = (blocks.MapSizeX, blocks.MapSizeY, blocks.MapSizeZ);
         var worker = elevationWorker ??= new(ElevationSamples);
@@ -63,11 +70,13 @@ internal sealed partial class VrMenuPanels
         long now = Environment.TickCount64;
         if (!worker.Busy && (image.Grid is not { } current || !current.Covers(view, desired, margin: 4) || now >= image.Refresh))
         {
-            if (capture == null)
+            if (fixture != null)
+                snapshotMs = worker.Start(desired, size, seaLevel, fixture);
+            else if (capture == null)
                 snapshotMs = worker.Start(desired, size, seaLevel, (x, z) =>
                     blocks.GetMapChunk(x, z)?.RainHeightMap is { Length: VrMapHeightCache.ColumnSize } heights
                         ? (ushort[])heights.Clone() : null);
-            if (capture == null || capture.TryStartElevation(worker, desired, size, seaLevel, out snapshotMs))
+            if (fixture != null || capture == null || capture.TryStartElevation(worker, desired, size, seaLevel, out snapshotMs))
                 pendingElevation = (dialog, image, desired, now + 250);
         }
         int texture = covered ? image.Texture : 0;
@@ -79,6 +88,30 @@ internal sealed partial class VrMenuPanels
         }
         image.Timing = default;
         return texture;
+    }
+
+    private void PrepareMapElevation(VrMapHeightCapture? heights)
+    {
+        PruneMapElevation();
+        PublishCompletedElevation(heights?.Cache);
+    }
+
+    private Vector2 MapPhase(GuiDialog dialog, int mapSegments)
+    {
+        var view = capturedMapViews[dialog];
+        return new(VrPanelRelief.MapGridPhase(view.X1, view.X2, mapSegments),
+            VrPanelRelief.MapGridPhase(view.Z1, view.Z2, mapSegments));
+    }
+
+    private VulkanDevice.MenuHeightField MapHeightField(VrMenuPanelGeometry geometry, Vector4 textureRect,
+        int elevation, Vector4 textureBounds, Vector2 phase, int segments, Vector2 uvScale)
+    {
+        bool curved = geometry.Shape == VrMenuPanelShape.Cylinder;
+        return new(new(textureRect.X, 1 - textureRect.W, textureRect.Z, 1 - textureRect.Y),
+            MapHeight, curved, elevation, textureBounds,
+            new((phase.X - .5f) / segments, (.5f - phase.Y) / segments,
+                (curved ? geometry.Width / geometry.CurveRadius : geometry.Width) / uvScale.X,
+                geometry.Height / uvScale.Y), segments);
     }
 
     private void PublishCompletedElevation(VrMapHeightCache? source)

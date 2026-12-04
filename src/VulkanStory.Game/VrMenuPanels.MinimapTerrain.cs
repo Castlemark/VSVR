@@ -1,0 +1,63 @@
+using System.Numerics;
+using Vintagestory.API.Client;
+using static VulkanStory.Render.Vulkan.VulkanDevice;
+
+namespace VulkanStory.Game;
+
+internal sealed partial class VrMenuPanels
+{
+    private int minimapTerrainMesh;
+    private (VrMenuPanelGeometry, Vector4, PixelRect, (int, int), int) minimapTerrainKey;
+
+    private MenuSurface WithMinimapTerrain(MenuSurface surface, VrMenuPanelGeometry panel, GuiDialog dialog,
+        Vector4 viewport, PixelRect crop, (int Width, int Height) extent, ICoreClientAPI api,
+        VrMapHeightCapture? heights, Func<int, int, ushort[]?>? fixture)
+    {
+        if (MapHeight <= 0 || viewport.X < crop.Left || viewport.Y < crop.Top ||
+            viewport.Z > crop.Right || viewport.W > crop.Bottom ||
+            viewport.Z <= viewport.X || viewport.W <= viewport.Y) return surface;
+        int elevation = MapElevationTexture(dialog, api.World.BlockAccessor, api.World.SeaLevel, heights,
+            out var textureBounds, fixture);
+        if (elevation == 0) return surface;
+
+        int segments = DepthSettings.VrHighResolutionMapMesh
+            ? VrPanelRelief.HighResolutionMapSegments : VrPanelRelief.MapSegments;
+        var cropOrigin = new Vector2(crop.Left, crop.Top);
+        var cropSize = new Vector2(crop.Right - crop.Left, crop.Bottom - crop.Top);
+        var textureSize = new Vector2(extent.Width, extent.Height);
+        var uvScale = cropSize / textureSize;
+        var textureRect = viewport / new Vector4(textureSize, textureSize.X, textureSize.Y);
+        var key = (panel, viewport, crop, extent, segments);
+        if (minimapTerrainMesh == 0 || minimapTerrainKey != key)
+        {
+            var min = (new Vector2(viewport.X, viewport.Y) - cropOrigin) / cropSize;
+            var max = (new Vector2(viewport.Z, viewport.W) - cropOrigin) / cropSize;
+            var layout = new VrPanelRelief([], 0, 0, new(min, max.X, max.Y));
+            // Bake the shared panel offset into the base cylinder, preserving its angular span.
+            float radius = panel.CurveRadius - panel.SurfaceOffset;
+            var geometry = panel with { CurveRadius = radius, Width = panel.Width * radius / panel.CurveRadius,
+                ExplicitHeight = panel.Height, SurfaceOffset = 0 };
+            var mesh = layout.Mesh(geometry, VrControlDepth.Flat, shelf: false, mapPhase: new Vector2(.5f),
+                mapSegments: segments);
+            var uv = mesh.Uv!;
+            var offset = new Vector2(crop.Left / (float)extent.Width, 1 - crop.Bottom / (float)extent.Height);
+            for (int i = 0; i < uv.Length; i += 2)
+            {
+                uv[i] = offset.X + uv[i] * uvScale.X;
+                uv[i + 1] = offset.Y + uv[i + 1] * uvScale.Y;
+            }
+            int next = Device.CreateMesh(mesh, staticDraw: true);
+            ReleaseMinimapTerrain();
+            minimapTerrainMesh = next;
+            minimapTerrainKey = key;
+        }
+        return surface with { Mesh = minimapTerrainMesh, HeightField = MapHeightField(panel, textureRect, elevation,
+            textureBounds, MapPhase(dialog, segments), segments, uvScale) };
+    }
+
+    private void ReleaseMinimapTerrain()
+    {
+        if (minimapTerrainMesh != 0) Device.DeleteMesh(minimapTerrainMesh);
+        minimapTerrainMesh = 0;
+    }
+}

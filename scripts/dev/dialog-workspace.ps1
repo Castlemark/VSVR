@@ -17,7 +17,8 @@ Pass -GameplayHotbarOnly to check the stock Gameplay HUD, its unset distance def
 and tracked-gaze and headset-fallback visibility in the composed stereo eyes.
 Pass -GameplayHudPriorityOnly to check Gameplay HUD visibility, dialog priority and pointer input.
 Pass -PassiveChatOnly to check stock chat channels, character anchoring, and dialog priority in both composed eyes.
-Pass -MinimapOnly to check stock minimap gaze, map transitions and dialog priority in both composed eyes.
+Pass -MinimapOnly to check stock minimap gaze, map transitions, dialog priority, terrain disparity,
+Map Height, and the flat fallback for missing elevation in both composed eyes.
 Pass -GameplayCrosshairOnly to check stock reticle hit depth, clipping, and visibility in both composed eyes.
 Pass -AimPromptsOnly to check stock target information and action hints in both composed eyes.
 Pass -GameplayHotbarStockIconsOnly to check stationary stock icons, decorations, and independence from Inventory item lift.

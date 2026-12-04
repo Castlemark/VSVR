@@ -14,7 +14,8 @@ internal sealed partial class VrMenuPanels
     private readonly HudSurface minimapFace = new(), minimapBacking = new();
     private readonly MenuSurface[] minimapSurfaces = new MenuSurface[2];
     private HudFade minimapFade;
-    private (int Texture, (int Width, int Height) Extent, PixelRect Crop) minimapArt;
+    private (int Texture, (int Width, int Height) Extent, PixelRect Crop, GuiDialogWorldMap? Dialog,
+        Vector4 Viewport) minimapArt;
     internal int GameplayMinimapMirror { get; private set; }
 
     internal void CaptureGameplayMinimap(int eye, (int Width, int Height) extent, ClientMain client,
@@ -27,7 +28,7 @@ internal sealed partial class VrMenuPanels
         var settings = client.api.Settings.Bool;
         // Stock initially opens the minimap even if the user's profile has no explicit setting yet.
         if (settings.Exists("showMinimapHud") && !settings["showMinimapHud"]) return;
-        if (dialog.SingleComposer is not { } artwork || artwork.GetElement("mapElem") is not GuiElementMap)
+        if (dialog.SingleComposer is not { } artwork || artwork.GetElement("mapElem") is not GuiElementMap map)
             return;
 
         var bounds = artwork.Bounds;
@@ -36,19 +37,26 @@ internal sealed partial class VrMenuPanels
             Math.Clamp((int)Math.Floor(bounds.renderY), 0, extent.Height),
             Math.Clamp((int)Math.Ceiling(bounds.renderX + bounds.OuterWidth), 0, extent.Width),
             Math.Clamp((int)Math.Ceiling(bounds.renderY + bounds.OuterHeight), 0, extent.Height));
-        if (crop.HasArea) minimapArt = (image, extent, crop);
+        if (!crop.HasArea) return;
+        var viewport = map.Bounds;
+        minimapArt = (image, extent, crop, dialog,
+            new((float)viewport.renderX, (float)viewport.renderY,
+                (float)(viewport.renderX + viewport.InnerWidth), (float)(viewport.renderY + viewport.InnerHeight)));
+        CaptureMapView(dialog, map);
     }
 
-    internal PreparedHud PrepareGameplayMinimap(Quaternion bodyBasis)
+    internal PreparedHud PrepareGameplayMinimap(Quaternion bodyBasis, ClientMain? client, VrMapHeightCapture? heights,
+        Func<int, int, ushort[]?>? fixture)
     {
-        var (image, extent, crop) = minimapArt;
-        if (image == 0)
+        var (image, extent, crop, dialog, viewport) = minimapArt;
+        if (image == 0 || dialog == null)
         {
             // Stock visibility, Pause and full-map promotion cancel any previous glance.
             minimapFade = default;
             return default;
         }
 
+        if (!HasWorldPanel) PrepareMapElevation(heights);
         var panel = new VrMenuPanelGeometry(default, (crop.Right - crop.Left, crop.Bottom - crop.Top),
             Width: MinimapWidth, CurveRadius: MinimapDistance, SurfaceOffset: PanelRaise - PanelRecess);
         var placement = Matrix4x4.CreateRotationY(-MinimapRightYaw);
@@ -65,16 +73,13 @@ internal sealed partial class VrMenuPanels
         if (PanelThickness > 0)
             minimapSurfaces[count++] = new(GameplayHudMesh(minimapBacking, panel, crop, extent, PanelThickness),
                 GameplayHudBackingTexture(), placement, Premultiplied: true, PanelDepth: true, Opacity: opacity);
-        minimapSurfaces[count++] = MinimapFaceSurface(panel, crop, extent, image, placement, opacity);
+        var surface = new MenuSurface(GameplayHudMesh(minimapFace, panel, crop, extent, 0), image, placement,
+            Premultiplied: true, PanelDepth: true, Opacity: opacity);
+        if (client?.Api is ICoreClientAPI api)
+            surface = WithMinimapTerrain(surface, panel, dialog, viewport, crop, extent, api, heights, fixture);
+        minimapSurfaces[count++] = surface;
         return new(minimapSurfaces.AsSpan(0, count), ((left.Position + right.Position) * .5f, bodyBasis));
     }
-
-    // Keep passive map placement/fade independent of how its stock viewport is surfaced.
-    // Terrain relief can augment this face without adding either a dialog or a pointer target.
-    private MenuSurface MinimapFaceSurface(VrMenuPanelGeometry panel, PixelRect crop, (int Width, int Height) extent,
-        int image, Matrix4x4 placement, float opacity) =>
-        new(GameplayHudMesh(minimapFace, panel, crop, extent, 0), image, placement,
-            Premultiplied: true, PanelDepth: true, Opacity: opacity);
 
     internal bool TryDrawGameplayMinimapEye(int eye, PreparedHud minimap)
     {
@@ -94,7 +99,9 @@ internal sealed partial class VrMenuPanels
     private void ReleaseGameplayMinimap()
     {
         minimapFade = default;
+        minimapArt = default;
         ReleaseHudSurface(minimapFace);
         ReleaseHudSurface(minimapBacking);
+        ReleaseMinimapTerrain();
     }
 }
