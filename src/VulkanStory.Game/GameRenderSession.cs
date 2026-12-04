@@ -439,6 +439,7 @@ internal sealed partial class GameRenderSession : IDisposable
             VrPreviewLiftCm = next.VrPreviewLiftCm,
             VrRaisedArtworkOpacityPercent = next.VrRaisedArtworkOpacityPercent,
             VrMapHeightCm = next.VrMapHeightCm,
+            VrHudDistanceCm = next.VrHudDistanceCm,
             OpenXrFoveation = next.OpenXrFoveation,
             OpenXrFoveatedGodRays = next.OpenXrFoveatedGodRays,
             NativeShaders = next.NativeShaders,

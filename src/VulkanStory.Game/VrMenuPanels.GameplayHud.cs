@@ -11,13 +11,13 @@ namespace VulkanStory.Game;
 
 internal sealed partial class VrMenuPanels
 {
-    private const float HudWidth = .90f, HudDistance = .39f, HudDropDegrees = 59f;
+    private const float HudWidth = .90f, HudCurveRadius = .4875f, HudDropMeters = .6491f;
     internal bool UseHudHarnessFraming { get; set; }
-    private float HudForward => UseHudHarnessFraming ? .80f : HudDistance;
+    private float HudForward => UseHudHarnessFraming ? .80f : DepthSettings.VrHudDistanceCm * .01f;
     private float HotbarWidth => UseHudHarnessFraming ? .74f : HudWidth;
-    private float HudRadius => UseHudHarnessFraming ? HudForward : HudDistance / .8f;
+    private float HudRadius => UseHudHarnessFraming ? HudForward : HudCurveRadius;
     private float HudVerticalOffset =>
-        -HudForward * MathF.Tan((UseHudHarnessFraming ? 20f : HudDropDegrees) * (MathF.PI / 180));
+        UseHudHarnessFraming ? -.80f * MathF.Tan(20f * (MathF.PI / 180)) : -HudDropMeters;
     private Matrix4x4 GameplayHudTilt
     {
         get

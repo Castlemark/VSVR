@@ -17,7 +17,7 @@ internal sealed partial class GameRenderSession
     private readonly List<object> hotbarChecks = [];
     private enum HotbarStep
     {
-        Empty, Icon, Count, Selection, HeadTurn, CharacterTurn, BeforeWall, NearWall, FixedLayout, NoBacking,
+        Empty, Icon, Count, Selection, HeadTurn, CharacterTurn, BeforeWall, NearWall, FixedLayout, NoBacking, Farther,
         GazeAway, FadeIn, GazeHeld, LookAwayDelay, FadeOut, Hidden, QuickReturn, ReturnSettled, HiddenAgain, HeadFallback
     }
     private HotbarStep hotbarStep;
@@ -145,17 +145,18 @@ internal sealed partial class GameRenderSession
         Require(left.Bounds.Pixels > 1000 && right.Bounds.Pixels > 1000, "Stock hotbar absent from the final stereo eyes.");
         Require(Math.Abs(left.Bounds.CenterX - right.Bounds.CenterX) > 40,
             "The two final eyes do not have distinct hotbar projections.");
-        if (hotbarStep is HotbarStep.Empty or HotbarStep.HeadTurn or HotbarStep.FixedLayout)
+        if (hotbarStep is HotbarStep.Empty or HotbarStep.HeadTurn or HotbarStep.FixedLayout or HotbarStep.Farther)
         {
             var (panel, placement, _) = MenuPanels.GameplayHudFaceForHarness(GameplayHudBodyBasis);
             var center = Vector3.Transform(panel.ControlPoint(.5f, .5f, VrControlDepth.Flat), placement);
             var normal = Vector3.TransformNormal(Vector3.UnitZ, placement);
             Require(Vector3.Dot(normal, Vector3.Normalize(-center)) > .9999f,
                 "The hotbar face does not point toward the neutral eye midpoint.");
-            if (hotbarStep == HotbarStep.FixedLayout)
+            if (hotbarStep is HotbarStep.FixedLayout or HotbarStep.Farther)
             {
                 var edge = panel.SurfacePoint(1, .5f) - panel.SurfacePoint(.5f, .5f);
-                Require(Math.Abs(center.Z + .39f + MenuPanels.DepthSettings.VrPanelRecessCm * .01f) < .001f &&
+                float distance = hotbarStep == HotbarStep.Farther ? .80f : .39f;
+                Require(Math.Abs(center.Z + distance + MenuPanels.DepthSettings.VrPanelRecessCm * .01f) < .001f &&
                     Math.Abs(center.Y + .6491f) < .002f &&
                     Math.Abs(edge.X - .3888f) < .002f && Math.Abs(edge.Z - .1932f) < .002f,
                     $"Unexpected fixed HUD center or curvature: {center}, {edge}.");
@@ -251,7 +252,7 @@ internal sealed partial class GameRenderSession
             case HotbarStep.NearWall:
                 ((SimulatedXrRuntime)Device.OpenXr!).SetHeadPose(default, 0, -MathF.PI * 59 / 180);
                 break;
-            case HotbarStep.NoBacking:
+            case HotbarStep.Farther:
                 ((SimulatedXrRuntime)Device.OpenXr!).SimulatedGazeDirection = -Vector3.UnitZ;
                 break;
         }
