@@ -94,7 +94,7 @@ internal static class RendererChoices
         "VrMapHeightCm" => new(10, 40, 10, 1, 10),
         "VrHudWidthCm" => new(40, 90, 74, 1, 1),
         "VrHudDistanceCm" => new(10, 80, 80, 1, 1),
-        "VrHudDropDegrees" => new(0, 40, 20, 1, 1),
+        "VrHudDropDegrees" => new(0, 80, 20, 1, 1),
         _ => throw new ArgumentException("Unknown renderer range: " + key),
     };
 }

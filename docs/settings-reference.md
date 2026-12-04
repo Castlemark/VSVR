@@ -152,7 +152,7 @@ feature without restarting. Save retains it and Cancel restores the previous hin
 | `VrMapHeightCm` | 10–40 | 10 | Centimeters of terrain relief scale |
 | `VrHudWidthCm` | 40–90 | 74 | Centimeters of Gameplay HUD width |
 | `VrHudDistanceCm` | 10–80 | 80 | Centimeters forward from the headset midpoint |
-| `VrHudDropDegrees` | 0–40 | 20 | Degrees below character forward |
+| `VrHudDropDegrees` | 0–80 | 20 | Degrees below character forward |
 | `TaaSharpness` | 0–1 | 0.2 | Sharpen strength |
 | `TaaMipBias` | -2–0 | -0.5 | Extra terrain mip bias |
 | `UpscalerLodBiasOffset` | 0–1 | 1 | Strength of provider LOD bias |
@@ -207,7 +207,7 @@ choice and range definitions live in
 | `VrMapHeightCm` | float | `10f` | Terrain relief scale in centimeters, clamped to 10 through 40. |
 | `VrHudWidthCm` | float | `74f` | Gameplay HUD width in centimeters, clamped to 40 through 90. |
 | `VrHudDistanceCm` | float | `80f` | Gameplay HUD forward distance in centimeters, clamped to 10 through 80. |
-| `VrHudDropDegrees` | float | `20f` | Gameplay HUD vertical angle below character forward, clamped to 0 through 40 degrees. |
+| `VrHudDropDegrees` | float | `20f` | Gameplay HUD vertical angle below character forward, clamped to 0 through 80 degrees. |
 | `RenderScale` | float | `1f` | Requested ordinary render fraction, normalized to 0.25 through 1; an active SR plan supplies its own scale. |
 | `Taa` | bool | `false` | Requests native TAA when SR does not replace it and session readiness permits it. |
 | `TaaSharpness` | float | `.2f` | Native TAA sharpening strength, normalized to zero through one. |
