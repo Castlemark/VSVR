@@ -243,7 +243,6 @@ internal sealed partial class GameRenderSession
                 }
                 if (composition?.Holding != true)
                 {
-                    if (GameplayCrosshairHarness) BackCrosshairScenarioEye();
                     var hudProbe = hudFixture.Enabled ? CaptureHudProbe(eye) : default;
                     var (hotbarMirror, meterMirror) = MenuPanels.GameplayHudMirror;
                     if (eye == 0 && drawDesktopMirror && !MenuPanels.HasWorldPanel &&
@@ -289,6 +288,7 @@ internal sealed partial class GameRenderSession
                         hud = MenuPanels.PrepareGameplayHud(GameplayHudBodyBasis, hudFixture.Layout, hudFixture.ForceVisible);
                     if (!MenuPanels.TryDrawGameplayHudEye(eye, hud)) return false;
                     if (hudProbe.World != null) hudProbe.Hud = ReadGameplayHotbarEye(eye);
+                    if (GameplayCrosshairHarness) BackCrosshairScenarioEye();
                     if (!TryDrawGameplayCrosshairEye(eye)) return false;
                     if (dialogPanel == null) Device.CopyOpenXrEye(eye);
                     else
