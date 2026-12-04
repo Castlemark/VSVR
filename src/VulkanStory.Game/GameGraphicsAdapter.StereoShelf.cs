@@ -159,6 +159,7 @@ internal sealed partial class GameGraphicsAdapter
         out Matrix4x4 value, VrShelfItemDepth? itemDepth = null, float supportRadius = 0,
         float? equipmentAdjustment = null)
     {
+        const float minimumClearance = .15f;
         float distance = Vector3.Dot(eye, normal);
         float midpointDistance = Vector3.Dot(midpoint, normal);
         value = default;
@@ -185,7 +186,7 @@ internal sealed partial class GameGraphicsAdapter
                 nearest += Math.Max(0, frontZ - pivot.Z) * depthScale;
             }
         }
-        if (!(distance - nearest > .15f) || !(midpointDistance - nearest > .15f) ||
+        if (!(distance - nearest > minimumClearance) || !(midpointDistance - nearest > minimumClearance) ||
             !(metersPerPixelX > 0) || !(metersPerPixelY > 0))
             return false;
 

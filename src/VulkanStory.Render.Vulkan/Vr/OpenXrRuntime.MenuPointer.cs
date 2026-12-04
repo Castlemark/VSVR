@@ -29,7 +29,16 @@ internal sealed unsafe partial class OpenXrRuntime
         // OpenXR permits only one attach per session, including the existing gaze set.
         var attach = new SessionActionSetsAttachInfo { Type = StructureType.SessionActionSetsAttachInfo,
             CountActionSets = count, ActionSets = sets };
-        if (!GazeCallSucceeded(api.AttachSessionActionSets(session, &attach))) return;
+        if (!GazeCallSucceeded(api.AttachSessionActionSets(session, &attach)))
+        {
+            if (!gaze || !menu || terminal || lossPending) return;
+            // Only a successful attach fixes the session's action sets. Keep
+            // controller input available if the optional gaze set was rejected.
+            gaze = false;
+            sets[0] = menuActionSet;
+            attach.CountActionSets = 1;
+            if (!GazeCallSucceeded(api.AttachSessionActionSets(session, &attach))) return;
+        }
         gazeActionsAttached = gaze;
         menuActionsAttached = menu;
     }

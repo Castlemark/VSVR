@@ -24,12 +24,28 @@ internal sealed class SimulatedXrRuntime : XrRuntime
     private uint gazeFrame;
     internal override (Vector3 Position, Quaternion Heading) MenuAnchor => (Vector3.Zero, Quaternion.Identity);
     internal override OpenXrEyeView MenuEye(int eye) => eyes[eye];
+    internal Vector3? SimulatedGazeDirection { private get; set; }
+    internal float? SimulatedFrameInterval { private get; set; }
+    internal override Vector3? EyeGazeDirection => SimulatedGazeDirection;
 
     internal void SetHeadYaw(float yaw) => SetHeadPose(default, yaw);
 
-    internal void SetHeadPose(Vector3 position, float yaw)
+    internal void RecenterLocalYaw(float yaw)
     {
-        var heading = Quaternion.CreateFromAxisAngle(Vector3.UnitY, yaw);
+        var oldFromNew = Quaternion.CreateFromAxisAngle(Vector3.UnitY, yaw);
+        var newFromOld = Quaternion.Conjugate(oldFromNew);
+        LocalToAnchorRotation = Quaternion.Normalize(Quaternion.Concatenate(oldFromNew, LocalToAnchorRotation));
+        for (int eye = 0; eye < eyes.Length; eye++)
+            eyes[eye] = eyes[eye] with
+            {
+                Position = Vector3.Transform(eyes[eye].Position, newFromOld),
+                Orientation = Quaternion.Concatenate(eyes[eye].Orientation, newFromOld)
+            };
+    }
+
+    internal void SetHeadPose(Vector3 position, float yaw, float pitch = 0)
+    {
+        var heading = Quaternion.CreateFromYawPitchRoll(yaw, pitch, 0);
         for (int eye = 0; eye < eyes.Length; eye++)
             eyes[eye] = eyes[eye] with
             {
@@ -87,8 +103,9 @@ internal sealed class SimulatedXrRuntime : XrRuntime
         if (frameOpen) throw new InvalidOperationException("The previous simulated XR frame has not ended.");
         if (images[0] == null) throw new InvalidOperationException("The simulated XR runtime is not attached.");
         long now = Stopwatch.GetTimestamp();
-        FrameDeltaSeconds = previousBegin is { } previous
-            ? (float)Math.Clamp((now - previous) / (double)Stopwatch.Frequency, 0, .1) : null;
+        FrameElapsedSeconds = SimulatedFrameInterval ?? (previousBegin is { } previous
+            ? (float)((now - previous) / (double)Stopwatch.Frequency) : (float?)null);
+        FrameTimeSeconds += FrameElapsedSeconds ?? 0;
         previousBegin = now;
         frameOpen = true;
         gazeFrame++;
@@ -139,7 +156,7 @@ internal sealed class SimulatedXrRuntime : XrRuntime
         disposed = true;
         EndFrame();
         Running = ShouldRender = false;
-        FrameDeltaSeconds = null;
+        FrameElapsedSeconds = null;
         // The Vulkan device owner drains GPU work before releasing these images.
         for (int eye = 0; eye < images.Length; eye++)
         {

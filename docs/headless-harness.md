@@ -95,6 +95,28 @@ report records both checks by item and pose. The game can still autosave or
 save the designated disposable world during normal shutdown; the scenario
 does not disable world persistence or write equipment to that save.
 
+Use `-GameplayHotbarOnly` to check the stock Gameplay HUD in the final
+composed eye images. The receipt includes both eyes before and after stock
+item, stack count and selection changes, a headset-only turn, a character
+turn at fixed headset yaw, and a nearby stock wall. The stock-camera
+fixtures use wider framing. The layout and gaze stages use the production
+curve and check the unset 30 cm default, 80 cm placement, backing walls,
+the look-away hold from the first observed miss at normal and slow frame cadences, quick gaze return,
+headset-direction fallback, and stable HUD placement after a rotational recenter.
+The scenario restores its stock selection and client-side fixtures. It
+does not change settings or measure headset comfort.
+
+Run `-GameplayHotbarStockIconsOnly` for stationarity, decorations, and
+independence from Inventory item lift. Run `-GameplaySurvivalMetersOnly`
+for stock meter values, visibility, and depth shared with the row.
+
+Run `-GameplayHudPriorityOnly` separately to check the Gameplay HUD beside
+stock Inventory and a chest, and its absence during Pause, nested Settings,
+loading and the main menu. The receipt samples both composed eyes and verifies
+that a simulated Menu Pointer gesture over an overlapping HUD reaches a stock
+button in the foreground test dialog. The run uses the same disposable-save
+and settings guards as the other Dialog Workspace checks.
+
 ## Legacy isolated capture reference
 
 The remaining sections describe the historical isolated launcher, not options

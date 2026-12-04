@@ -20,7 +20,7 @@ public sealed unsafe partial class VulkanDevice
         bool BlendVertexAlpha = false, bool Premultiplied = false, bool PanelDepth = false, MenuShadow? Shadow = null,
         MenuShadow[]? SurfaceShadows = null, MenuHeightField? HeightField = null, int RightEyeTexture = 0,
         float ArtworkOpacityCorrection = 0, bool WritePanelDepth = true, Matrix4x4? WallSupport = null,
-        Vector4? StraightAlphaTint = null)
+        Vector4? StraightAlphaTint = null, float Opacity = 1f)
     {
         internal int TextureForEye(int eye) => eye == 1 && RightEyeTexture != 0 ? RightEyeTexture : Texture;
     }
@@ -79,6 +79,7 @@ public sealed unsafe partial class VulkanDevice
         int vertexAlphaLocation = GetUniformLocation(program, "blendVertexAlpha");
         int premultipliedLocation = GetUniformLocation(program, "premultiplied");
         int artworkOpacityLocation = GetUniformLocation(program, "artworkOpacityCorrection");
+        int opacityLocation = GetUniformLocation(program, "surfaceOpacity");
         int iconTint = GetUniformLocation(program, "iconTint");
         int projectionLocation = GetUniformLocation(program, "viewProjection");
         int wallProjection = GetUniformLocation(program, "supportProjection");
@@ -106,6 +107,7 @@ public sealed unsafe partial class VulkanDevice
                 SetUniform(program, vertexAlphaLocation, surface.BlendVertexAlpha ? 1f : 0f);
                 SetUniform(program, premultipliedLocation, surface.Premultiplied ? 1f : 0f);
                 SetUniform(program, artworkOpacityLocation, surface.ArtworkOpacityCorrection);
+                SetUniform(program, opacityLocation, surface.Opacity);
                 var tint = surface.StraightAlphaTint ?? new Vector4(0, 0, 0, -1);
                 SetUniform(program, iconTint, tint.X, tint.Y, tint.Z, tint.W);
                 SetUniform(program, shadowStyle, 0f, 0f, 0f);
@@ -318,6 +320,7 @@ public sealed unsafe partial class VulkanDevice
             uniform float blendVertexAlpha;
             uniform float premultiplied;
             uniform float artworkOpacityCorrection;
+            uniform float surfaceOpacity;
             uniform vec4 iconTint;
             uniform vec4 shadowBounds;
             uniform vec3 shadowStyle;
@@ -352,6 +355,7 @@ public sealed unsafe partial class VulkanDevice
                         outColor = texel;
                     }
                     outColor.rgb *= lightColor.rgb;
+                    outColor *= surfaceOpacity;
                     return;
                 }
                 if (opaqueTexture < 0.5 && texel.a < 0.5) discard;

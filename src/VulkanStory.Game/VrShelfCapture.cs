@@ -98,7 +98,10 @@ internal static class VrShelfCapture
         bool previous = capture?.InsideGridItemCall == true;
         if (capture != null) capture.InsideGridItemCall = true;
         try { render.RenderItemstackToGui(slot, x, y, z, size, color, dt, shading, rotate, stackSize); }
-        finally { if (capture != null) capture.InsideGridItemCall = previous; }
+        finally
+        {
+            if (capture != null) capture.InsideGridItemCall = previous;
+        }
     }
 
     private static void DrawCrossedOut(IRenderAPI render, int texture, float x, float y, float width, float height, float z, Vec4f color)

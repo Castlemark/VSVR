@@ -21,12 +21,12 @@ internal readonly record struct OpenXrEyeView(Vector3 Position, Quaternion Orien
 internal sealed unsafe partial class OpenXrRuntime : XrRuntime
 {
     private const string EyeGazeExtension = "XR_EXT_eye_gaze_interaction";
-    private readonly bool gazeRequested;
     private bool gazeExtensionEnabled, gazeActionsAttached;
     private ActionSet gazeActionSet;
     private Silk.NET.OpenXR.Action gazeAction;
     private Space gazeSpace;
     private Vector2? leftGaze, rightGaze;
+    private Vector3? gazeDirection;
 
     private readonly XR api;
     private Instance instance;
@@ -55,15 +55,14 @@ internal sealed unsafe partial class OpenXrRuntime : XrRuntime
     private readonly PriorityQueue<(Quaternion Rotation, Vector3 Translation), (long Time, long Order)> localChanges = new();
     private long localChangeOrder;
 
-    private OpenXrRuntime(XR api, bool gazeRequested)
+    private OpenXrRuntime(XR api)
     {
         this.api = api;
-        this.gazeRequested = gazeRequested;
         menuTracking = new(() => SyncInputActions(includeMenu: true),
             ReadMenuPointer, RefreshMenuModels, ReadMenuController);
     }
 
-    internal static OpenXrRuntime Create(bool gazeRequested)
+    internal static OpenXrRuntime Create()
     {
         // The game host does not probe VulkanStory's native package directory.
         XR api;
@@ -76,7 +75,7 @@ internal sealed unsafe partial class OpenXrRuntime : XrRuntime
             api = File.Exists(path) ? new XR(new DefaultNativeContext(path)) : XR.GetApi();
         }
         else api = XR.GetApi();
-        var runtime = new OpenXrRuntime(api, gazeRequested);
+        var runtime = new OpenXrRuntime(api);
         try { runtime.CreateInstance(); return runtime; }
         catch { runtime.Dispose(); throw; }
     }
@@ -88,7 +87,7 @@ internal sealed unsafe partial class OpenXrRuntime : XrRuntime
         // renderer diagnostics are requested, so a headset failure identifies its XR object.
         if (!api.IsInstanceExtensionPresent(null, extension))
             throw new NotSupportedException("The active OpenXR runtime does not expose XR_KHR_vulkan_enable2.");
-        gazeExtensionEnabled = gazeRequested && api.IsInstanceExtensionPresent(null, EyeGazeExtension);
+        gazeExtensionEnabled = api.IsInstanceExtensionPresent(null, EyeGazeExtension);
         frameControllerEnabled = api.IsInstanceExtensionPresent(null, FrameControllerExtension);
         menuModelExtensionsEnabled = MenuModelExtensions.All(name => api.IsInstanceExtensionPresent(null, name));
         menuBatteryEnabled = menuModelExtensionsEnabled && frameControllerEnabled &&
@@ -106,7 +105,6 @@ internal sealed unsafe partial class OpenXrRuntime : XrRuntime
             byte** names = stackalloc byte*[8];
             uint extensionCount = 1;
             names[0] = (byte*)name;
-            if (gazeExtensionEnabled) names[extensionCount++] = (byte*)gazeName;
             if (frameControllerEnabled) names[extensionCount++] = (byte*)frameControllerName;
             uint baseExtensionCount = extensionCount;
             if (menuModelExtensionsEnabled)
@@ -126,33 +124,26 @@ internal sealed unsafe partial class OpenXrRuntime : XrRuntime
             Encoding.UTF8.GetBytes("VulkanStory", new Span<byte>(info.ApplicationInfo.EngineName, 128));
             info.ApplicationInfo.ApiVersion = 1ul << 48; // OpenXR 1.0, including the Vulkan enable2 extension.
             Instance created;
-            Result result = api.CreateInstance(&info, &created);
+            Result result = CreateInstanceWithOptionalGaze(&info, gazeName, &created);
             if (menuBatteryEnabled && (int)result < 0)
             {
                 Console.WriteLine("[VulkanStory] OpenXR controller battery display disabled: " + result);
                 menuBatteryEnabled = false;
                 info.EnabledExtensionCount = --extensionCount;
-                result = api.CreateInstance(&info, &created);
+                result = CreateInstanceWithOptionalGaze(&info, gazeName, &created);
             }
             if (menuModelExtensionsEnabled && (int)result < 0)
             {
                 Console.WriteLine("[VulkanStory] OpenXR controller models disabled: " + result);
                 menuModelExtensionsEnabled = false;
                 info.EnabledExtensionCount = extensionCount = baseExtensionCount;
-                result = api.CreateInstance(&info, &created);
+                result = CreateInstanceWithOptionalGaze(&info, gazeName, &created);
             }
             if (frameControllerEnabled && result == Result.ErrorExtensionNotPresent)
             {
                 frameControllerEnabled = false;
-                info.EnabledExtensionCount = --extensionCount;
-                result = api.CreateInstance(&info, &created);
-            }
-            if (extensionCount > 1 && result == Result.ErrorExtensionNotPresent)
-            {
-                gazeExtensionEnabled = false;
-                frameControllerEnabled = false;
                 info.EnabledExtensionCount = 1;
-                result = api.CreateInstance(&info, &created);
+                result = CreateInstanceWithOptionalGaze(&info, gazeName, &created);
             }
             Check(result, "xrCreateInstance");
             instance = created;
@@ -201,6 +192,23 @@ internal sealed unsafe partial class OpenXrRuntime : XrRuntime
         if (!modes.Contains(EnvironmentBlendMode.Opaque))
             throw new NotSupportedException("The active OpenXR headset does not provide opaque stereo presentation.");
         Status = RuntimeName + ": waiting for the Vulkan session.";
+    }
+
+    private Result CreateInstanceWithOptionalGaze(InstanceCreateInfo* info, nint gazeName, Instance* created)
+    {
+        if (!gazeExtensionEnabled) return api.CreateInstance(info, created);
+        info->EnabledExtensionNames[info->EnabledExtensionCount++] = (byte*)gazeName;
+        var result = api.CreateInstance(info, created);
+        --info->EnabledExtensionCount;
+        if ((int)result >= 0) return result;
+
+        // A runtime can advertise gaze but reject it at instance creation.
+        // Retry with the same controller extensions before dropping any of them.
+        var withoutGaze = api.CreateInstance(info, created);
+        if ((int)withoutGaze < 0) return result;
+        gazeExtensionEnabled = false;
+        Console.WriteLine("[VulkanStory] OpenXR eye gaze extension disabled: " + result);
+        return withoutGaze;
     }
 
     internal override V.Result CreateVulkanInstance(V.Vk vk, V.InstanceCreateInfo* createInfo, out V.Instance created)
@@ -255,8 +263,7 @@ internal sealed unsafe partial class OpenXrRuntime : XrRuntime
         CreateSwapchains();
         Status = RuntimeName + ": session created; waiting for headset readiness.";
         AttachInputActions();
-        if (gazeRequested)
-            Console.WriteLine("[VulkanStory] OpenXR eye gaze capability: " + (gazeActionsAttached ? "available" : "unavailable"));
+        Console.WriteLine("[VulkanStory] OpenXR eye gaze capability: " + (gazeActionsAttached ? "available" : "unavailable"));
         if (lossPending && !terminal) StopForLoss("session loss pending");
     }
 
@@ -434,6 +441,7 @@ internal sealed unsafe partial class OpenXrRuntime : XrRuntime
     {
         if (frameOpen) throw new InvalidOperationException("The previous OpenXR frame has not ended.");
         leftGaze = rightGaze = null;
+        gazeDirection = null;
         menuTracking.ClearFrame();
         var pacing = Pacing;
         if (pacing is not null) pacing.Sample = default;
@@ -444,7 +452,7 @@ internal sealed unsafe partial class OpenXrRuntime : XrRuntime
             ResetCallTimings();
         }
         ShouldRender = false;
-        FrameDeltaSeconds = null;
+        FrameElapsedSeconds = null;
         long stereoEndFrame = previousStereoEndFrame;
         previousStereoEndFrame = 0;
         if (!Running || terminal) return;
@@ -482,7 +490,8 @@ internal sealed unsafe partial class OpenXrRuntime : XrRuntime
         long elapsed = previousDisplayTime != 0 && displayTime > previousDisplayTime
             ? displayTime - previousDisplayTime : frame.PredictedDisplayPeriod;
         previousDisplayTime = displayTime;
-        if (elapsed > 0) FrameDeltaSeconds = (float)Math.Min(elapsed / 1e9, .1);
+        if (elapsed > 0) FrameElapsedSeconds = (float)(elapsed / 1e9);
+        FrameTimeSeconds = displayTime / 1e9;
         // Locate and submit in the current LOCAL space. Accumulate the transform
         // back to the original space for anchored content and camera rotation.
         // Consume every due change even if this frame cannot locate usable eyes.
@@ -552,6 +561,7 @@ internal sealed unsafe partial class OpenXrRuntime : XrRuntime
         // The extension supplies a combined ray, not fixation depth. Project its
         // direction at infinity instead of inventing a depth-dependent stereo offset.
         Vector3 direction = Vector3.Transform(-Vector3.UnitZ, orientation);
+        gazeDirection = direction;
         leftGaze = ProjectGaze(direction, views[0]);
         rightGaze = ProjectGaze(direction, views[1]);
     }
@@ -586,10 +596,14 @@ internal sealed unsafe partial class OpenXrRuntime : XrRuntime
 
     internal override bool HasEyeTracking => gazeActionsAttached;
 
+    private bool CanReadGaze => frameOpen && Running && ShouldRender && !terminal && !lossPending &&
+        state == SessionState.Focused;
+    internal override Vector3? EyeGazeDirection => CanReadGaze ? gazeDirection : null;
+
     internal override bool TryGetEyeGaze(int eye, out Vector2 uv)
     {
         uv = default;
-        if (!frameOpen || !Running || !ShouldRender || terminal || lossPending || state != SessionState.Focused)
+        if (!CanReadGaze)
             return false;
         Vector2? gaze = eye switch { 0 => leftGaze, 1 => rightGaze, _ => null };
         if (gaze is not Vector2 current) return false;
@@ -829,7 +843,7 @@ internal sealed unsafe partial class OpenXrRuntime : XrRuntime
         terminal = true; Running = ShouldRender = false;
         leftGaze = rightGaze = null;
         previousDisplayTime = 0;
-        FrameDeltaSeconds = null;
+        FrameElapsedSeconds = null;
         FrameStatus = "";
         // TODO(VR-01): reconnect through a fresh XR instance/session only after
         // rechecking the Vulkan device binding; never attach a new runtime blindly.

@@ -66,7 +66,9 @@ internal abstract unsafe class XrRuntime : IDisposable
     internal abstract (int Width, int Height) EyeExtent(int eye);
     internal V.Format ColorFormat { get; private protected set; }
     internal V.Format TransferFormat => ColorFormat == V.Format.B8G8R8A8Srgb ? V.Format.B8G8R8A8Unorm : V.Format.R8G8B8A8Unorm;
-    internal float? FrameDeltaSeconds { get; private protected set; }
+    internal double FrameTimeSeconds { get; private protected set; }
+    internal float? FrameElapsedSeconds { get; private protected set; }
+    internal float? FrameDeltaSeconds => FrameElapsedSeconds is { } elapsed ? Math.Clamp(elapsed, 0, .1f) : null;
     internal string Status { get; private protected set; } = "OpenXR is starting.";
     internal string RuntimeName { get; private protected set; } = "";
     internal string FrameStatus { get; private protected set; } = "Waiting for session readiness.";
@@ -102,6 +104,7 @@ internal abstract unsafe class XrRuntime : IDisposable
     internal abstract void BeginFrame();
     internal abstract OpenXrEyeView Eye(int eye);
     internal virtual bool HasEyeTracking => false;
+    internal virtual Vector3? EyeGazeDirection => null;
     // Render-owner query for the current focused renderable frame (0 = left, 1 = right).
     // UV is normalized submitted-eye raster space (top-left origin), or default on failure.
     internal virtual bool TryGetEyeGaze(int eye, out Vector2 uv)

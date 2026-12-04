@@ -38,7 +38,7 @@ internal sealed partial class GameRenderSession
         GesturePanel, HoldDuringReflow, InterruptedRelease, FreshPress, ClearGesturePanels,
         MoveToInventory, Retake, Return, OpenFourPanelMap, OpenFourPanelCharacter, PrepareFourPanelProspecting,
         FourPanelProspecting, CloseFourPanelProspecting, RestoreFourPanelProspecting, Restore, Closed, LeavePause, SaveAndLeave, Done,
-        MapPan
+        MapPan, GameplayHotbar, GameplaySurvivalMeters
     }
     private WorkspaceScenario workspaceStage;
     private static readonly bool workspaceDepthOnly =
@@ -145,6 +145,29 @@ internal sealed partial class GameRenderSession
         {
             scenarioGui ??= new();
             workspaceStageStarted = true;
+            if (GameplayHudPriorityHarness)
+            {
+                PrepareHudPriorityScenario(world);
+                return;
+            }
+            if (GameplayHotbarItemDepthHarness)
+            {
+                workspaceStage = WorkspaceScenario.GameplayHotbar;
+                PrepareGameplayHotbarItemDepthScenario(world);
+                return;
+            }
+            if (GameplaySurvivalMeterHarness)
+            {
+                workspaceStage = WorkspaceScenario.GameplaySurvivalMeters;
+                PrepareGameplaySurvivalMeterScenario(world);
+                return;
+            }
+            if (GameplayHotbarHarness)
+            {
+                workspaceStage = WorkspaceScenario.GameplayHotbar;
+                PrepareGameplayHotbarScenario(world);
+                return;
+            }
             if (WorkspaceControlDepthScenario)
             {
                 PrepareWorkspaceControlDepth(world);
@@ -429,6 +452,11 @@ internal sealed partial class GameRenderSession
         if (headlessDone || !workspaceStageStarted) return;
         try
         {
+            if (GameplayHudPriorityHarness)
+            {
+                ObserveHudPriorityScenario();
+                return;
+            }
             if (workspaceStage == WorkspaceScenario.SaveAndLeave)
             {
                 if (!frontEndSubmittedThisFrame || platform.IsServerRunning ||
@@ -448,6 +476,15 @@ internal sealed partial class GameRenderSession
             if (WorkspaceStockMotionScenario) detail = ObserveWorkspaceStockMotion();
             switch (workspaceStage)
             {
+                case WorkspaceScenario.GameplaySurvivalMeters:
+                    detail = ObserveGameplaySurvivalMeterScenario();
+                    if (detail == null) return;
+                    break;
+                case WorkspaceScenario.GameplayHotbar:
+                    detail = GameplayHotbarItemDepthHarness
+                        ? ObserveGameplayHotbarItemDepthScenario() : ObserveGameplayHotbarScenario();
+                    if (detail == null) return;
+                    break;
                 case WorkspaceScenario.World:
                     Require(!MenuPanels.HasWorldPanel, "Unexpected interactive workspace before the scenario.");
                     break;
@@ -831,6 +868,8 @@ internal sealed partial class GameRenderSession
             workspaceStage = (DialogWorkspaceHarness.InventoryShelf, workspaceDepthOnly, workspaceStage) switch
             {
                 (_, _, WorkspaceScenario.World) when MapReliefHarness => WorkspaceScenario.Map,
+                (_, _, WorkspaceScenario.GameplaySurvivalMeters) => WorkspaceScenario.Done,
+                (_, _, WorkspaceScenario.GameplayHotbar) => WorkspaceScenario.Done,
                 (_, _, WorkspaceScenario.MapZoom) when MapReliefHarness => WorkspaceScenario.MapPan,
                 (_, _, WorkspaceScenario.MapPan) => WorkspaceScenario.Done,
                 (_, _, WorkspaceScenario.World) when CreativeShelfHarness => WorkspaceScenario.PrepareInventory,
@@ -1129,6 +1168,21 @@ internal sealed partial class GameRenderSession
     private void FinishDialogWorkspaceScenario(Exception? error, bool requestExit = true)
     {
         headlessDone = true;
+        if (DialogWorkspaceHarness.DesktopHotbar)
+            try { RestoreDesktopHotbarScenario(); }
+            catch (Exception cleanup) { error = error == null ? cleanup : new AggregateException(error, cleanup); }
+        if (GameplayHudPriorityHarness)
+            try { RestoreHudPriorityScenario(); }
+            catch (Exception cleanup) { error = error == null ? cleanup : new AggregateException(error, cleanup); }
+        if (GameplayHotbarItemDepthHarness)
+            try { RestoreGameplayHotbarItemDepthScenario(); }
+            catch (Exception cleanup) { error = error == null ? cleanup : new AggregateException(error, cleanup); }
+        if (GameplaySurvivalMeterHarness)
+            try { RestoreGameplaySurvivalMeterScenario(); }
+            catch (Exception cleanup) { error = error == null ? cleanup : new AggregateException(error, cleanup); }
+        if (GameplayHotbarHarness)
+            try { RestoreGameplayHotbarScenario(); }
+            catch (Exception cleanup) { error = error == null ? cleanup : new AggregateException(error, cleanup); }
         if (menuPanels != null) menuPanels.EquipmentFixtureForHarness = null;
         if (centeredEquipmentEvidence != null) SetRowHeadYaw(0);
         menuPanels?.RestorePauseSliderHarness();
@@ -1146,8 +1200,9 @@ internal sealed partial class GameRenderSession
         File.WriteAllText(path, JsonSerializer.Serialize(new
         {
             pass = error == null && workspaceStage == WorkspaceScenario.Done, error = error?.ToString(),
-            stage = workspaceStage.ToString(), input = "simulated (not SteamVR bindings or a physical controller)",
-            eyeSize = new[] { 3504, 3504 }, checks = workspaceChecks
+            stage = workspaceStage.ToString(),
+            input = DialogWorkspaceHarness.DesktopHotbar ? "desktop mouse wheel" : "simulated (not SteamVR bindings or a physical controller)",
+            eyeSize = DialogWorkspaceHarness.DesktopHotbar ? null : new[] { 3504, 3504 }, checks = workspaceChecks
         }, new JsonSerializerOptions { WriteIndented = true }));
         if (requestExit) Input.RequestWindowExit();
     }

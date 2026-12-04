@@ -38,6 +38,8 @@ internal sealed partial class GameRenderSession
     private double centreEyeX, centreEyeY, centreEyeZ;
     private bool referenceReady;
     private Quaternion referenceRotation;
+    internal Quaternion GameplayHudBodyBasis => Quaternion.Inverse(
+        Quaternion.Concatenate(Device.OpenXr!.LocalToAnchorRotation, referenceRotation));
     private Quaternion eyeToGameRotation;
     private Performance.TerrainOcclusionCull.StereoBounds? openXrTerrainBounds;
     private static readonly AccessTools.FieldRef<ScreenManager, GuiScreen> ActiveScreen = AccessTools.FieldRefAccess<ScreenManager, GuiScreen>("CurrentScreen");
@@ -70,19 +72,22 @@ internal sealed partial class GameRenderSession
             {
                 // Let the stock screen finish the transition once, without stereo replay.
                 MenuPanels.ResetWorldDialog();
+                MenuPanels.ReleaseGameplayHud();
                 xr.SuppressFrame();
                 return false;
             }
             if (!worldGuiReady)
             {
                 MenuPanels.ResetWorldDialog();
+                MenuPanels.ReleaseGameplayHud();
                 // Allow the stock desktop frame to advance without drawing a
                 // premature world image into the retained loading panel.
                 render(manager, delta);
                 PresentRetainedFrontEnd();
                 return true;
             }
-            worldPairCopiedThisFrame = RenderOpenXrWorld(manager, screen, delta, render);
+            var hudFixture = ConfigureHudFixture();
+            worldPairCopiedThisFrame = RenderOpenXrWorld(manager, screen, delta, render, hudFixture);
             if (!worldPairCopiedThisFrame && frontEndPanelRetained && xr.ShouldRender)
             {
                 xr.DiscardProjection();
@@ -92,6 +97,7 @@ internal sealed partial class GameRenderSession
         }
 
         MenuPanels.ResetWorldDialog();
+        MenuPanels.ReleaseGameplayHud();
         RenderOpenXrFrontEnd(manager, screen, delta, render);
         return true;
     }
@@ -105,7 +111,8 @@ internal sealed partial class GameRenderSession
         finally { Device.SelectOpenXrMenuFramebuffer(null); }
         // The interactive screen is no longer current. Keep its last panel
         // image, but retire its pointer and button state immediately.
-        frontEndSubmittedThisFrame = MenuPanels.DrawFrontEnd(panelTexture, retained: true);
+        frontEndSubmittedThisFrame = MenuPanels.DrawFrontEnd(panelTexture, retained: true,
+            observeEye: GameplayHudPriorityHarness ? CaptureHudPriorityLoadingEye : null);
     }
 
     private void RenderOpenXrFrontEnd(ScreenManager manager, GuiScreen screen, float delta,
@@ -154,7 +161,8 @@ internal sealed partial class GameRenderSession
         try
         {
             frontEndSubmittedThisFrame = MenuPanels.DrawFrontEnd(openXrMirrorTexture,
-                interactive: !changed && GameInputBridge.AllowsMenuPointer(screen));
+                interactive: !changed && GameInputBridge.AllowsMenuPointer(screen),
+                observeEye: GameplayHudPriorityHarness && screen is GuiScreenLoadingGame ? CaptureHudPriorityLoadingEye : null);
         }
         finally { MenuPanels.FlattenFrontEndControls(); }
 
@@ -163,14 +171,16 @@ internal sealed partial class GameRenderSession
     }
 
     private bool RenderOpenXrWorld(ScreenManager manager, GuiScreen screen, float delta,
-        Action<ScreenManager, float> render)
+        Action<ScreenManager, float> render, HudFixture hudFixture)
     {
         eyeClient = null;
         MenuPanels.BeginWorldCaptureFrame();
+        MenuPanels.BeginGameplayHudFrame();
         if (MapReliefHarness && workspaceStage == WorkspaceScenario.MapPan) pendingMapDepthFrame = null;
         bool drawDesktopMirror = !Device.SuppressOpenXrDesktopMirror && !Window.RelativeMouseMode;
         int dialogMirror = 0;
         VrMenuPanels.Visuals dialogVisuals = default;
+        VrMenuPanels.PreparedHud hud = default;
         string? dialogPanel = null;
         if (SharedOpenXrShadowsEnabled)
         {
@@ -229,6 +239,11 @@ internal sealed partial class GameRenderSession
                 }
                 if (composition?.Holding != true)
                 {
+                    var hudProbe = hudFixture.Enabled ? CaptureHudProbe(eye) : default;
+                    var (hotbarMirror, meterMirror) = MenuPanels.GameplayHudMirror;
+                    if (eye == 0 && drawDesktopMirror && !MenuPanels.HasWorldPanel &&
+                        (hotbarMirror != 0 || meterMirror != 0))
+                        dialogMirror = DrawWorldDialogMirror([]);
                     if (eye == 0 && MenuPanels.HasWorldPanel)
                     {
                         dialogPanel = VrMenuPanels.WorldPanelName;
@@ -261,6 +276,14 @@ internal sealed partial class GameRenderSession
                             MeasureMapPanDepth(dialogVisuals);
                         if (drawDesktopMirror) dialogMirror = DrawWorldDialogMirror(dialogTextures);
                     }
+                    // In tracking space the body basis is fixed: the world views already
+                    // apply game mouse yaw on top of each tracked eye pose. Applying game
+                    // yaw again here would keep the hotbar fixed to the world on a turn.
+                    if (hudFixture.Enabled) CaptureHudPriorityWorld(eye, ref hudProbe);
+                    if (eye == 0)
+                        hud = MenuPanels.PrepareGameplayHud(GameplayHudBodyBasis, hudFixture.Layout, hudFixture.ForceVisible);
+                    if (!MenuPanels.TryDrawGameplayHudEye(eye, hud)) return false;
+                    if (hudProbe.World != null) hudProbe.Hud = ReadGameplayHotbarEye(eye);
                     if (dialogPanel == null) Device.CopyOpenXrEye(eye);
                     else
                     {
@@ -275,6 +298,7 @@ internal sealed partial class GameRenderSession
                         if (MapReliefHarness) DialogWorkspaceMapTrace.RecordEye(eye, dialogVisuals.Panels);
                         if (beforeDialog != null) CaptureCharacterEyeAfterPanel(eye, beforeDialog);
                     }
+                    if (hudFixture.Enabled) RecordHudProbe(eye, hudProbe);
                 }
             }
         }
@@ -323,6 +347,9 @@ internal sealed partial class GameRenderSession
             TextureBlitRectangle bounds = new(0, 0, width, height);
             Device.BlitTextureRectangle(source, 0, 0, mirror, 0, 0, bounds, bounds,
                 width, height, width, height, null, linear: false);
+            var (hotbar, meters) = MenuPanels.GameplayHudMirror;
+            if (hotbar != 0) Graphics.ComposeUiImage(hotbar, width, height);
+            if (meters != 0) Graphics.ComposeUiImage(meters, width, height);
             foreach (int texture in textures) Graphics.ComposeUiImage(texture, width, height);
             return mirror;
         }

@@ -20,6 +20,7 @@ internal sealed partial class GameGraphicsAdapter
     private bool uiComposeFailed;
     internal bool UiScopeOpen => Stated.UiImageFramebuffer > 0 && !capturingControl;
     private readonly List<FrameBufferRef> worldDialogTargets = [];
+    private FrameBufferRef? gameplayHudTarget, gameplaySurvivalMeterTarget;
     private FrameBufferRef? separatedControl, controlForeground;
     private bool capturingControl;
     private int controlParentFramebuffer, controlDepthAttachment;
@@ -131,7 +132,49 @@ internal sealed partial class GameGraphicsAdapter
             var (width, height) = extent;
             worldDialogTargets.Add(CreateOwnedTarget(width, height, withDepth: true));
         }
-        var target = worldDialogTargets[index];
+        BindWorldUiCapture(worldDialogTargets[index]);
+    }
+
+    internal enum HudCaptureKind { Hotbar, SurvivalMeters }
+
+    internal int CaptureGameplayHudArtwork((int Width, int Height) extent, GuiDialog dialog, float delta, HudCaptureKind kind)
+    {
+        if (!UiScopeOpen) throw new InvalidOperationException("Gameplay HUD capture requires the stock UI target.");
+        ref var target = ref (kind == HudCaptureKind.SurvivalMeters ? ref gameplaySurvivalMeterTarget : ref gameplayHudTarget);
+        if (target != null && (target.Width, target.Height) != extent) ReleaseHudTarget(ref target);
+        target ??= CreateOwnedTarget(extent.Width, extent.Height, withDepth: true);
+        var (previous, viewport, scissor, scissorEnabled) =
+            (Stated.UiImageFramebuffer, Stated.Viewport, Stated.Scissor, Stated.ScissorEnabled);
+        try
+        {
+            BindWorldUiCapture(target);
+            dialog.OnRenderGUI(delta);
+            return target.ColorTextureIds[0];
+        }
+        finally
+        {
+            SelectWorldDialogFramebuffer(previous);
+            Stated.Viewport = viewport;
+            Stated.Scissor = scissor;
+            Stated.ScissorEnabled = scissorEnabled;
+        }
+    }
+
+    internal void ReleaseGameplayHudCaptures()
+    {
+        ReleaseHudTarget(ref gameplayHudTarget);
+        ReleaseHudTarget(ref gameplaySurvivalMeterTarget);
+    }
+
+    private void ReleaseHudTarget(ref FrameBufferRef? target)
+    {
+        if (target == null) return;
+        DisposeFramebufferCore(RequireLifecycleDevice(), target, disposeTextures: true);
+        target = null;
+    }
+
+    private void BindWorldUiCapture(FrameBufferRef target)
+    {
         var renderer = RequireDevice();
         renderer.ClearNativeColor(target.FboId, 0, 0, 0, 0, 0);
         renderer.ClearNativeDepth(target.FboId, 1);
@@ -283,8 +326,12 @@ internal sealed partial class GameGraphicsAdapter
         }
         finally { renderer.EndNativePass(); }
     }
-    internal void ClearUiOrDefaultDepth(float depth) =>
-        RequireDevice().ClearNativeDepth(NativeDefaultTarget, depth);
+    internal void ClearUiOrDefaultDepth(float depth)
+    {
+        var renderer = RequireDevice();
+        int target = NativeDefaultTarget;
+        renderer.ClearNativeDepth(target, depth);
+    }
     /// <summary>Closes UI redirection after failed or aborted drawing so later operations cannot remain bound to the UI target.</summary>
     internal void AbortUiScope() { RequireDevice(); CloseUiScope(); }
     internal void ReloadUiProgram()

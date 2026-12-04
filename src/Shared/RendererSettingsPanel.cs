@@ -323,6 +323,8 @@ internal sealed class RendererSettingsPanel
                     "Use a 192 x 192 terrain mesh instead of 96 x 96. This does not change the height texture resolution.");
                 SecondColumn();
                 Section("Panels and controls");
+                Slider("HUD distance", "VrHudDistanceCm", " cm",
+                    "Move the hotbar forward or back without changing its height or curvature.");
                 Slider("Panel thickness", "VrPanelThicknessCm", " cm",
                     "Depth of the panel edges behind the artwork. Zero makes the panels thin again.");
                 Switch("VR control depth (experimental)", "VrControlDepth",

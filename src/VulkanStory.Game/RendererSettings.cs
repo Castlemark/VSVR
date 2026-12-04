@@ -22,6 +22,7 @@ internal sealed record RendererSettings
     public float VrPreviewLiftCm { get; init; } = RendererChoices.Range(nameof(VrPreviewLiftCm)).Fallback;
     public float VrRaisedArtworkOpacityPercent { get; init; } = RendererChoices.Range(nameof(VrRaisedArtworkOpacityPercent)).Fallback;
     public float VrMapHeightCm { get; init; } = RendererChoices.Range(nameof(VrMapHeightCm)).Fallback;
+    public float VrHudDistanceCm { get; init; } = RendererChoices.Range(nameof(VrHudDistanceCm)).Fallback;
     /// <summary>Enables eye-tracked or fixed foveation when starting an OpenXR renderer.</summary>
     public bool OpenXrFoveation { get; init; } = true;
     /// <summary>Reduces god-ray taps in the outer ring when OpenXR foveation is active.</summary>
@@ -239,6 +240,7 @@ internal sealed record RendererSettings
             VrPreviewLiftCm = RendererChoices.Range(nameof(VrPreviewLiftCm)).Clamp(VrPreviewLiftCm),
             VrRaisedArtworkOpacityPercent = RendererChoices.Range(nameof(VrRaisedArtworkOpacityPercent)).Clamp(VrRaisedArtworkOpacityPercent),
             VrMapHeightCm = RendererChoices.Range(nameof(VrMapHeightCm)).Clamp(VrMapHeightCm),
+            VrHudDistanceCm = RendererChoices.Range(nameof(VrHudDistanceCm)).Clamp(VrHudDistanceCm),
             TaaSharpness = RendererChoices.Range(nameof(TaaSharpness)).Clamp(TaaSharpness),
             TaaMipBias = RendererChoices.Range(nameof(TaaMipBias)).Clamp(TaaMipBias),
             Upscaler = provider, UpscalerQuality = quality,
@@ -350,8 +352,10 @@ internal sealed class RendererSettingsStore(string dataPath)
     /// <returns>Persisted normalized settings, or defaults when the file does not exist.</returns>
     /// <remarks>Malformed JSON and file-access failures propagate to the control/bootstrap caller.</remarks>
     internal RendererSettings Load() => File.Exists(Pathname)
-        ? (JsonSerializer.Deserialize<RendererSettings>(File.ReadAllText(Pathname), Json) ?? new RendererSettings()).Normalize()
+        ? Read(File.ReadAllText(Pathname))
         : new RendererSettings();
+    internal static RendererSettings Read(string json) =>
+        (JsonSerializer.Deserialize<RendererSettings>(json, Json) ?? new RendererSettings()).Normalize();
     /// <summary>Writes normalized JSON to a sibling temporary file and replaces the settings pathname.</summary>
     /// <param name="settings">Requested settings to persist.</param>
     /// <remarks>Creates the ModConfig directory. Serialization/file errors propagate; applying the settings belongs to the runtime control queue.</remarks>

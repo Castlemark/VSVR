@@ -45,7 +45,8 @@ internal sealed partial class GameGraphicsAdapter
                 if ((slots & (1u << slot)) != 0)
                     renderer.ClearGlColor(target, slot, state.SlotColorMask(slot), color, scissor, state.FramebufferSrgb);
         }
-        if ((mask & 0x0100) != 0 && state.DepthWrite) renderer.ClearGlDepth(target, depth, scissor);
+        if ((mask & 0x0100) != 0 && state.DepthWrite)
+            renderer.ClearGlDepth(target, depth, scissor);
         // None of this session's render targets has a stencil attachment.
         // GL ignores clear bits for missing buffers (secondary windows request
         // color|depth|stencil even when their surface has only color).
