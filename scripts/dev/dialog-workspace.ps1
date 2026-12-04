@@ -16,6 +16,7 @@ Pass -CharacterEquipmentOnly to check per-slot rendered depth on stock Character
 Pass -GameplayHotbarOnly to check the stock Gameplay HUD, its unset distance default,
 and tracked-gaze and headset-fallback visibility in the composed stereo eyes.
 Pass -GameplayHudPriorityOnly to check Gameplay HUD visibility, dialog priority and pointer input.
+Pass -PassiveChatOnly to check stock chat channels, character anchoring, and dialog priority in both composed eyes.
 Pass -GameplayHotbarStockIconsOnly to check stationary stock icons, decorations, and independence from Inventory item lift.
 Pass -GameplaySurvivalMetersOnly to check stock survival values, visibility, and depth shared with the hotbar.
 Pass -DesktopHotbarOnly to check desktop scroll selection and capture before/after frames with OpenXR off.
@@ -37,15 +38,16 @@ param(
     [switch]$GameplayHotbarOnly,
     [switch]$DesktopHotbarOnly,
     [switch]$GameplayHudPriorityOnly,
+    [switch]$PassiveChatOnly,
     [Alias('GameplayHotbarItemDepthOnly')][switch]$GameplayHotbarStockIconsOnly,
     [switch]$GameplaySurvivalMetersOnly
 )
 $ErrorActionPreference = 'Stop'
 . "$PSScriptRoot\stereo-harness-common.ps1"
-if (($DesktopHotbarOnly -or $GameplayHotbarOnly -or $GameplayHotbarStockIconsOnly -or $GameplaySurvivalMetersOnly -or $GameplayHudPriorityOnly) -and
+if (($DesktopHotbarOnly -or $GameplayHotbarOnly -or $GameplayHotbarStockIconsOnly -or $GameplaySurvivalMetersOnly -or $GameplayHudPriorityOnly -or $PassiveChatOnly) -and
     ($PauseSlider -or $ControlDepthOnly -or $InventoryShelf -or $MapReliefOnly -or $CreativeShelfOnly -or
      $CharacterPreviewOnly -or $CharacterEquipmentOnly -or
-     (@($DesktopHotbarOnly, $GameplayHotbarOnly, $GameplayHotbarStockIconsOnly, $GameplaySurvivalMetersOnly, $GameplayHudPriorityOnly |
+     (@($DesktopHotbarOnly, $GameplayHotbarOnly, $GameplayHotbarStockIconsOnly, $GameplaySurvivalMetersOnly, $GameplayHudPriorityOnly, $PassiveChatOnly |
          Where-Object { $_ }).Count -gt 1))) {
     throw 'Run each Gameplay HUD check separately from the other focused routes.'
 }
@@ -89,9 +91,10 @@ foreach ($assembly in @($hook, $integration)) {
         throw "Stage a candidate with Dialog Workspace harness support: $assembly"
     }
     if (($InventoryShelf -or $CharacterEquipmentOnly -or $GameplayHotbarOnly -or $GameplayHotbarStockIconsOnly -or
-         $GameplaySurvivalMetersOnly -or $GameplayHudPriorityOnly -or $DesktopHotbarOnly) -and
+         $GameplaySurvivalMetersOnly -or $GameplayHudPriorityOnly -or $PassiveChatOnly -or $DesktopHotbarOnly) -and
         $assembly -eq $integration) {
         $marker = if ($GameplayHudPriorityOnly) { 'VULKANSTORY_GAMEPLAY_HUD_PRIORITY_HARNESS' }
+            elseif ($PassiveChatOnly) { 'VULKANSTORY_PASSIVE_CHAT_HARNESS' }
             elseif ($DesktopHotbarOnly) { 'VULKANSTORY_DESKTOP_HOTBAR_HARNESS' }
             elseif ($GameplayHotbarStockIconsOnly) { 'VULKANSTORY_GAMEPLAY_HOTBAR_ITEM_DEPTH_HARNESS' }
             elseif ($GameplaySurvivalMetersOnly) { 'VULKANSTORY_GAMEPLAY_SURVIVAL_METER_HARNESS' }
@@ -164,6 +167,7 @@ try {
     if ($GameplaySurvivalMetersOnly) { $info.EnvironmentVariables['VULKANSTORY_GAMEPLAY_SURVIVAL_METER_HARNESS'] = '1' }
     if ($GameplayHotbarOnly) { $info.EnvironmentVariables['VULKANSTORY_GAMEPLAY_HOTBAR_HARNESS'] = '1' }
     if ($GameplayHudPriorityOnly) { $info.EnvironmentVariables['VULKANSTORY_GAMEPLAY_HUD_PRIORITY_HARNESS'] = '1' }
+    if ($PassiveChatOnly) { $info.EnvironmentVariables['VULKANSTORY_PASSIVE_CHAT_HARNESS'] = '1' }
     if ($GameplayHotbarStockIconsOnly) { $info.EnvironmentVariables['VULKANSTORY_GAMEPLAY_HOTBAR_ITEM_DEPTH_HARNESS'] = '1' }
     if ($ControlDepthOnly) { $info.EnvironmentVariables['VULKANSTORY_DIALOG_CONTROL_DEPTH_ONLY'] = '1' }
     if ($InventoryShelf) { $info.EnvironmentVariables['VULKANSTORY_INVENTORY_SHELF_HARNESS'] = '1' }
@@ -227,6 +231,14 @@ try {
                 $_.scenario -eq "GameplayHudPriority/$stage" -and $_.status -eq 'pass'
             })
             if ($check.Count -ne 1) { throw "Gameplay HUD priority evidence missing for $stage; see $receipt." }
+        }
+    }
+    if ($PassiveChatOnly) {
+        foreach ($stage in @('Closed', 'Loading', 'FirstMessage', 'AlternateChannel', 'Updated', 'HeadTurn',
+                'CharacterTurn', 'Near', 'Thick', 'Focused', 'Unfocused', 'OverlapReference', 'Overlap', 'Gesture',
+                'Pause', 'Settings', 'Menu')) {
+            $check = @($result.checks | Where-Object { $_.scenario -eq "PassiveChat/$stage" -and $_.status -eq 'pass' })
+            if ($check.Count -ne 1) { throw "Passive chat stereo evidence missing for $stage; see $receipt." }
         }
     }
     if ($GameplayHotbarStockIconsOnly) {

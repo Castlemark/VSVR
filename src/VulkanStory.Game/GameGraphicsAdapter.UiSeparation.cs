@@ -139,8 +139,13 @@ internal sealed partial class GameGraphicsAdapter
 
     internal int CaptureGameplayHudArtwork((int Width, int Height) extent, GuiDialog dialog, float delta, HudCaptureKind kind)
     {
-        if (!UiScopeOpen) throw new InvalidOperationException("Gameplay HUD capture requires the stock UI target.");
         ref var target = ref (kind == HudCaptureKind.SurvivalMeters ? ref gameplaySurvivalMeterTarget : ref gameplayHudTarget);
+        return CaptureGameplayHudArtwork(extent, dialog, delta, ref target);
+    }
+
+    private int CaptureGameplayHudArtwork((int Width, int Height) extent, GuiDialog dialog, float delta, ref FrameBufferRef? target)
+    {
+        if (!UiScopeOpen) throw new InvalidOperationException("Gameplay HUD capture requires the stock UI target.");
         if (target != null && (target.Width, target.Height) != extent) ReleaseHudTarget(ref target);
         target ??= CreateOwnedTarget(extent.Width, extent.Height, withDepth: true);
         var (previous, viewport, scissor, scissorEnabled) =
@@ -164,6 +169,7 @@ internal sealed partial class GameGraphicsAdapter
     {
         ReleaseHudTarget(ref gameplayHudTarget);
         ReleaseHudTarget(ref gameplaySurvivalMeterTarget);
+        ReleaseHudTarget(ref passiveChatTarget);
     }
 
     private void ReleaseHudTarget(ref FrameBufferRef? target)

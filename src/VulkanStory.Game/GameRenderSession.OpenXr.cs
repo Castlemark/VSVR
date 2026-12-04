@@ -87,6 +87,7 @@ internal sealed partial class GameRenderSession
                 return true;
             }
             var hudFixture = ConfigureHudFixture();
+            ConfigurePassiveChatDepth();
             worldPairCopiedThisFrame = RenderOpenXrWorld(manager, screen, delta, render, hudFixture);
             if (!worldPairCopiedThisFrame && frontEndPanelRetained && xr.ShouldRender)
             {
@@ -112,7 +113,8 @@ internal sealed partial class GameRenderSession
         // The interactive screen is no longer current. Keep its last panel
         // image, but retire its pointer and button state immediately.
         frontEndSubmittedThisFrame = MenuPanels.DrawFrontEnd(panelTexture, retained: true,
-            observeEye: GameplayHudPriorityHarness ? CaptureHudPriorityLoadingEye : null);
+            observeEye: PassiveChatHarness ? CapturePassiveChatLoadingEye :
+                GameplayHudPriorityHarness ? CaptureHudPriorityLoadingEye : null);
     }
 
     private void RenderOpenXrFrontEnd(ScreenManager manager, GuiScreen screen, float delta,
@@ -162,7 +164,10 @@ internal sealed partial class GameRenderSession
         {
             frontEndSubmittedThisFrame = MenuPanels.DrawFrontEnd(openXrMirrorTexture,
                 interactive: !changed && GameInputBridge.AllowsMenuPointer(screen),
-                observeEye: GameplayHudPriorityHarness && screen is GuiScreenLoadingGame ? CaptureHudPriorityLoadingEye : null);
+                observeEye: screen is GuiScreenLoadingGame
+                    ? PassiveChatHarness ? CapturePassiveChatLoadingEye :
+                        GameplayHudPriorityHarness ? CaptureHudPriorityLoadingEye : null
+                    : null);
         }
         finally { MenuPanels.FlattenFrontEndControls(); }
 
@@ -181,6 +186,7 @@ internal sealed partial class GameRenderSession
         int dialogMirror = 0;
         VrMenuPanels.Visuals dialogVisuals = default;
         VrMenuPanels.PreparedHud hud = default;
+        VrMenuPanels.PreparedHud chat = default;
         string? dialogPanel = null;
         if (SharedOpenXrShadowsEnabled)
         {
@@ -281,9 +287,13 @@ internal sealed partial class GameRenderSession
                     // yaw again here would keep the hotbar fixed to the world on a turn.
                     if (hudFixture.Enabled) CaptureHudPriorityWorld(eye, ref hudProbe);
                     if (eye == 0)
+                    {
                         hud = MenuPanels.PrepareGameplayHud(GameplayHudBodyBasis, hudFixture.Layout, hudFixture.ForceVisible);
+                        chat = MenuPanels.PreparePassiveChat(GameplayHudBodyBasis);
+                    }
                     if (!MenuPanels.TryDrawGameplayHudEye(eye, hud)) return false;
                     if (hudProbe.World != null) hudProbe.Hud = ReadGameplayHotbarEye(eye);
+                    if (!MenuPanels.TryDrawPassiveChatEye(eye, chat)) return false;
                     if (dialogPanel == null) Device.CopyOpenXrEye(eye);
                     else
                     {
@@ -299,6 +309,7 @@ internal sealed partial class GameRenderSession
                         if (beforeDialog != null) CaptureCharacterEyeAfterPanel(eye, beforeDialog);
                     }
                     if (hudFixture.Enabled) RecordHudProbe(eye, hudProbe);
+                    CapturePassiveChatEye(eye);
                 }
             }
         }

@@ -57,6 +57,7 @@ internal sealed partial class VrMenuPanels
         gameplayHudCrop = default;
         hudFaceSample = default;
         BeginGameplaySurvivalMeterFrame();
+        BeginPassiveChatFrame();
     }
 
     internal PreparedHud PrepareGameplayHud(Quaternion bodyBasis, HudLayout? layoutOverride, bool forceVisible)
@@ -139,6 +140,7 @@ internal sealed partial class VrMenuPanels
         gameplayHudBackingTexture = 0;
         ReleaseHudSurface(survivalMeters);
         ReleaseHudSurface(stabilityGear);
+        ReleasePassiveChat();
         graphics.ReleaseGameplayHudCaptures();
     }
 

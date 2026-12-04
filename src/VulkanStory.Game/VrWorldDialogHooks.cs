@@ -175,6 +175,8 @@ internal static class VrWorldDialogHooks
         {
             if (dialog is HudHotbar hotbar)
                 session.MenuPanels.CaptureGameplayHotbar(session.OpenXrEye, session.RenderExtent, client, hotbar, delta);
+            else if (dialog is HudDialogChat chat && chat.DialogType == EnumDialogType.HUD)
+                session.MenuPanels.CapturePassiveChat(session.OpenXrEye, session.RenderExtent, client, chat, delta);
             else if (dialog is HudStatbar statbar)
             {
                 if (session.OpenXrEye == 0) session.UpdateSurvivalMeterFixture(statbar);

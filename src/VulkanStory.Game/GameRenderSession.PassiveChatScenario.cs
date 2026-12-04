@@ -1,0 +1,312 @@
+using Vintagestory.API.Client;
+using Vintagestory.API.Common;
+using Vintagestory.Client;
+using Vintagestory.Client.NoObf;
+using VulkanStory.Contracts;
+
+namespace VulkanStory.Game;
+
+internal sealed partial class GameRenderSession
+{
+    private static readonly bool PassiveChatHarness = DialogWorkspaceHarness.Enabled &&
+        Environment.GetEnvironmentVariable("VULKANSTORY_PASSIVE_CHAT_HARNESS") == "1";
+    private enum ChatStep { Closed, FirstMessage, AlternateChannel, Updated, HeadTurn, CharacterTurn, Near, Thick,
+        Focused, Unfocused, OverlapReference, Overlap, Gesture, Pause, Settings, Leave, Menu }
+    private ChatStep chatStep;
+    private int chatFrames;
+    private ClientMain? chatWorld;
+    private HudDialogChat? stockChat;
+    private ChatOverlapDialog? chatOverlap;
+    private bool chatWasOpen, chatWasFocused;
+    private int chatGroup;
+    private float chatYaw;
+    private readonly ChatEye?[] chatEyes = new ChatEye?[2];
+    private readonly ChatEye?[] chatLoading = new ChatEye?[2];
+    private ChatEye[] chatBaseline = [], chatRestored = [], chatNear = [];
+
+    private readonly record struct ChatInk(int Count, double X);
+    private sealed record ChatEye(int Width, ChatInk First, ChatInk Second, int Backing, int Foreground);
+
+    private void PreparePassiveChatScenario(ClientMain world)
+    {
+        chatWorld = world;
+        stockChat = scenarioGui!.LoadedGuis(world)!.OfType<HudDialogChat>().Single();
+        chatWasOpen = stockChat.IsOpened();
+        chatWasFocused = stockChat.Focused;
+        chatGroup = world.currentGroupid;
+        chatYaw = world.mouseYaw;
+        stockChat.DoClose();
+        AddChatFixtureMessage("#00FFFF", "STEREO CHAT HISTORY ALPHA");
+        stockChat.DoClose(); // Do not let Auto Chat open it until the closed sample is taken.
+    }
+
+    private void AddChatFixtureMessage(string color, string text, int? group = null) =>
+        chatWorld!.eventManager.TriggerNewServerChatLine(group ?? chatWorld.currentGroupid,
+            $"<font color=\"{color}\">{text}</font>", EnumChatType.OthersMessage, null);
+
+    private void SelectChatFixtureGroup(int group)
+    {
+        var tabs = stockChat!.Composers["chat"].GetHorizontalTabs("tabs");
+        tabs.SetValue(Array.FindIndex(tabs.tabs, tab => tab.DataInt == group));
+    }
+
+    private void ConfigurePassiveChatDepth()
+    {
+        if (!PassiveChatHarness || chatWorld == null || chatStep >= ChatStep.Leave) return;
+        bool near = chatStep >= ChatStep.Near;
+        MenuPanels.DepthSettings = MenuPanels.DepthSettings with
+        {
+            VrPanelRaiseCm = near ? 5 : 0,
+            VrPanelRecessCm = near ? 0 : 5,
+            VrPanelThicknessCm = chatStep >= ChatStep.Thick ? 8 : 0
+        };
+    }
+
+    private void CapturePassiveChatEye(int eye)
+    {
+        if (PassiveChatHarness && workspaceStageStarted && !headlessDone && chatFrames >= 4 &&
+            chatStep is not (ChatStep.Leave or ChatStep.Menu))
+            chatEyes[eye] = ScanChatEye(ReadGameplayHotbarEye(eye));
+    }
+
+    private void CapturePassiveChatLoadingEye(int eye)
+    {
+        if (PassiveChatHarness && !workspaceStageStarted && chatLoading[eye] == null)
+            chatLoading[eye] = ScanChatEye(ReadGameplayHotbarEye(eye));
+    }
+
+    private static ChatEye ScanChatEye(TextureCaptureData image)
+    {
+        var bytes = image.Bytes!;
+        int first = 0, second = 0, backing = 0, foreground = 0;
+        long firstX = 0, secondX = 0;
+        for (int y = 0; y < image.Height; y += 2)
+        for (int x = 0; x < image.Width; x += 2)
+        {
+            uint rgb = PackRgb(bytes, (y * image.Width + x) * 4);
+            int r = (int)(rgb & 255), g = (int)(rgb >> 8 & 255), b = (int)(rgb >> 16 & 255);
+            if (r < 35 && g > 210 && b > 210) { first++; firstX += x; }
+            if (r > 210 && g < 35 && b > 210) { second++; secondX += x; }
+            if (y > image.Height / 4 && y < image.Height * 3 / 4)
+            {
+                if (x < image.Width / 2 && Math.Abs(r - 27) <= 2 && Math.Abs(g - 32) <= 2 && Math.Abs(b - 36) <= 2)
+                    backing++;
+                if (r < 30 && g > 225 && b < 30) foreground++;
+            }
+        }
+        return new(image.Width, new(first, firstX / (double)Math.Max(1, first)),
+            new(second, secondX / (double)Math.Max(1, second)), backing, foreground);
+    }
+
+    private void ObservePassiveChatScenario()
+    {
+        if (chatStep == ChatStep.Menu)
+        {
+            if (!frontEndSubmittedThisFrame || platform.IsServerRunning ||
+                ClientProgram.screenManager is not { } manager || ActiveScreen(manager) is not { ShowMainMenu: true }) return;
+            for (int eye = 0; eye < 2; eye++)
+            {
+                Device.SelectOpenXrDefaultFramebuffer(eye);
+                try { RequireNoChatInk(ScanChatEye(ReadGameplayHotbarEye(eye)), "front end"); }
+                finally { Device.SelectOpenXrDefaultFramebuffer(0); }
+            }
+            RecordChatCheck("Menu", new { eyes = 2 });
+            workspaceStage = WorkspaceScenario.Done;
+            FinishDialogWorkspaceScenario(null);
+            return;
+        }
+        if (!worldPairCopiedThisFrame) return;
+        if (chatStep == ChatStep.Leave)
+        {
+            ClickHudPriorityPauseButton("OnLeaveWorld");
+            chatStep = ChatStep.Menu;
+            return;
+        }
+        chatFrames++;
+        if (chatEyes.Any(sample => sample == null)) return;
+        var eyes = chatEyes.Select(sample => sample!).ToArray();
+        var world = chatWorld!;
+        var chat = stockChat!;
+        switch (chatStep)
+        {
+            case ChatStep.Closed:
+                foreach (var sample in eyes) RequireNoChatInk(sample, "closed stock chat");
+                foreach (var sample in chatLoading) RequireNoChatInk(sample ??
+                    throw new InvalidOperationException("No composed loading eye was sampled."), "loading");
+                RecordChatCheck("Loading", new { eyes = 2 });
+                Require(chat.TryOpen(), "Stock chat did not open.");
+                chat.UnFocus();
+                break;
+            case ChatStep.FirstMessage:
+                RequireChatStereo(eyes, sample => sample.First, leftSide: true);
+                foreach (var sample in eyes) Require(sample.Second.Count < 20, "Future message appeared before delivery.");
+                int alternate = chat.Composers["chat"].GetHorizontalTabs("tabs").tabs.First(tab => tab.DataInt != chatGroup).DataInt;
+                AddChatFixtureMessage("#FF00FF", "STEREO CHAT CHANNEL BRAVO", alternate);
+                SelectChatFixtureGroup(alternate);
+                break;
+            case ChatStep.AlternateChannel:
+                RequireChatStereo(eyes, sample => sample.Second, leftSide: true);
+                foreach (var sample in eyes) Require(sample.First.Count < 20, "Passive chat mixed two stock channels.");
+                SelectChatFixtureGroup(chatGroup);
+                AddChatFixtureMessage("#FF00FF", "STEREO CHAT HISTORY BRAVO");
+                break;
+            case ChatStep.Updated:
+                RequirePassiveChat(eyes);
+                chatBaseline = eyes;
+                SetRowHeadYaw(.17f);
+                break;
+            case ChatStep.HeadTurn:
+                RequirePassiveChat(eyes);
+                for (int eye = 0; eye < 2; eye++)
+                    Require(eyes[eye].Second.X > chatBaseline[eye].Second.X + eyes[eye].Width * .04,
+                        "A head-only glance did not move the image of the character-anchored chat toward center.");
+                SetRowHeadYaw(0);
+                world.mouseYaw += .5f;
+                break;
+            case ChatStep.CharacterTurn:
+                RequirePassiveChat(eyes);
+                for (int eye = 0; eye < 2; eye++)
+                    Require(Math.Abs(eyes[eye].Second.X - chatBaseline[eye].Second.X) < eyes[eye].Width * .02,
+                        "Chat did not follow the character's turn.");
+                world.mouseYaw = chatYaw;
+                break;
+            case ChatStep.Near:
+                RequirePassiveChat(eyes);
+                Require(ChatDisparity(eyes) > ChatDisparity(chatBaseline) + 2,
+                    "Shared protrusion and recession did not change chat's stereo depth.");
+                chatNear = eyes;
+                break;
+            case ChatStep.Thick:
+                RequirePassiveChat(eyes);
+                for (int eye = 0; eye < 2; eye++)
+                    Require(eyes[eye].Backing > chatNear[eye].Backing + 30,
+                        "Shared thickness did not add visible chat backing.");
+                world.api.Gui.RequestFocus(chat);
+                chat.Composers["chat"].FocusElement(0);
+                break;
+            case ChatStep.Focused:
+                RequireChatStereo(eyes, sample => sample.Second, leftSide: false);
+                for (int eye = 0; eye < 2; eye++)
+                    Require(eyes[eye].Second.X > chatNear[eye].Second.X + eyes[eye].Width * .09 &&
+                        eyes[eye].Second.Count < chatNear[eye].Second.Count * 1.8,
+                        "Focused stock chat did not replace the left-side passive copy.");
+                chat.UnFocus();
+                break;
+            case ChatStep.Unfocused:
+                RequirePassiveChat(eyes);
+                SetRowHeadYaw(.39f);
+                break;
+            case ChatStep.OverlapReference:
+                RequireChatStereo(eyes, sample => sample.Second, leftSide: false);
+                chatRestored = eyes;
+                chatOverlap = new(world.api);
+                world.RegisterDialog(chatOverlap);
+                Require(chatOverlap.TryOpen(), "The unrelated overlap dialog did not open.");
+                break;
+            case ChatStep.Overlap:
+                for (int eye = 0; eye < 2; eye++)
+                {
+                    int ink = eyes[eye].First.Count + eyes[eye].Second.Count;
+                    int beforeOverlap = chatRestored[eye].First.Count + chatRestored[eye].Second.Count;
+                    Require(eyes[eye].Foreground > 100 && ink > 30 && ink < beforeOverlap * .9,
+                        $"Eye {eye} did not retain partially covered passive chat behind the foreground dialog.");
+                }
+                MenuPanels.QueueWorkspaceControlSampleForHarness(chatOverlap!, chatOverlap!.Button, 0, 1, 0);
+                break;
+            case ChatStep.Gesture:
+                Require(chatOverlap!.Clicks == 1, "Menu Pointer gesture did not reach the foreground button.");
+                RemoveChatOverlap();
+                SetRowHeadYaw(0);
+                OpenHudPriorityPause(world);
+                break;
+            case ChatStep.Pause:
+                foreach (var sample in eyes) RequireNoChatInk(sample, "Pause");
+                ClickHudPriorityPauseButton("OpenSettingsMenu");
+                break;
+            case ChatStep.Settings:
+                if (workspacePause!.SingleComposer.DialogName == "escapemenu" && chatFrames < 15) return;
+                Require(workspacePause.SingleComposer.DialogName != "escapemenu", "Nested settings never opened.");
+                foreach (var sample in eyes) RequireNoChatInk(sample, "nested settings");
+                Require(workspacePause.OnEscapePressed() && !workspacePause.IsOpened(), "Stock settings did not close.");
+                RestorePassiveChatScenario();
+                OpenHudPriorityPause(world);
+                break;
+        }
+        RecordChatCheck(chatStep.ToString(), eyes);
+        Array.Clear(chatEyes);
+        chatFrames = 0;
+        chatStep++;
+    }
+
+    private static void RequireNoChatInk(ChatEye eye, string screen) =>
+        Require(eye.First.Count < 20 && eye.Second.Count < 20, $"{screen} contained chat fixture colors: {eye}.");
+
+    private static double ChatDisparity(ChatEye[] eyes) => Math.Abs(eyes[0].Second.X - eyes[1].Second.X);
+
+    private static void RequirePassiveChat(ChatEye[] eyes)
+    {
+        RequireChatStereo(eyes, sample => sample.First, leftSide: true);
+        RequireChatStereo(eyes, sample => sample.Second, leftSide: true);
+    }
+
+    private static void RequireChatStereo(ChatEye[] eyes, Func<ChatEye, ChatInk> marker, bool leftSide)
+    {
+        foreach (var sample in eyes)
+        {
+            var ink = marker(sample);
+            Require(ink.Count > 30 && (!leftSide || ink.X < sample.Width * .48), $"Missing chat artwork: {sample}.");
+        }
+        Require(Math.Abs(marker(eyes[0]).X - marker(eyes[1]).X) > 10, "Chat rendered with identical eye positions.");
+    }
+
+    private void RecordChatCheck(string step, object detail) =>
+        workspaceChecks.Add(new { scenario = $"PassiveChat/{step}", status = "pass", detail });
+
+    private void RemoveChatOverlap()
+    {
+        if (chatOverlap is not { } dialog) return;
+        dialog.TryClose();
+        chatWorld!.UnregisterDialog(dialog);
+        dialog.Dispose();
+        chatOverlap = null;
+    }
+
+    private void RestorePassiveChatScenario()
+    {
+        if (chatWorld is not { disposed: false } world) return;
+        RemoveChatOverlap();
+        if (workspacePause?.IsOpened() == true) workspacePause.TryClose();
+        SetRowHeadYaw(0);
+        world.mouseYaw = chatYaw;
+        if (world.currentGroupid != chatGroup) SelectChatFixtureGroup(chatGroup);
+        if (!chatWasOpen) stockChat!.DoClose();
+        else
+        {
+            if (!stockChat!.IsOpened()) stockChat.TryOpen();
+            if (chatWasFocused) world.api.Gui.RequestFocus(stockChat);
+        }
+        chatWorld = null;
+    }
+
+    private sealed class ChatOverlapDialog(ICoreClientAPI api) : GuiDialog(api)
+    {
+        public override string ToggleKeyCombinationCode => null!;
+        internal int Clicks { get; private set; }
+        internal GuiElement Button => SingleComposer.GetElement("overlap");
+
+        public override void OnGuiOpened()
+        {
+            base.OnGuiOpened();
+            SingleComposer = capi.Gui.CreateCompo("passive-chat-overlap-fixture", ElementBounds.Fixed(245, 180, 200, 270))
+                .AddStaticCustomDraw(ElementBounds.Fixed(0, 135, 200, 135), (context, _, bounds) =>
+                {
+                    context.SetSourceRGB(0, 1, 0);
+                    context.Rectangle(bounds.bgDrawX, bounds.bgDrawY, bounds.InnerWidth, bounds.InnerHeight);
+                    context.Fill();
+                })
+                .AddSmallButton("Overlap", () => { Clicks++; return true; }, ElementBounds.Fixed(54, 153, 92, 35),
+                    key: "overlap")
+                .Compose();
+        }
+    }
+}
