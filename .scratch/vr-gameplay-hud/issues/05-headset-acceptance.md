@@ -4,13 +4,13 @@
 
 **Blocked by:** 02: Show survival meters with shallow stereo relief; 03: Give hotbar items stationary 3D depth; 04: Preserve HUD visibility and dialog priority.
 
-**Status:** claimed
+**Status:** resolved
 
 - [x] Obtain approval before deployment and headset validation. Use the normal Vintage Story installation and existing profile, following the full build and scripted installation workflow.
-- [ ] Confirm that a downward glance is enough to read the hotbar, active slot, counts and survival meters without crowding the main view.
-- [ ] Confirm that head-only movement does not drag the HUD, character turns carry it around, and nearby terrain does not cover it.
-- [ ] Confirm that the HUD stays visible and display-only beside item dialogs, yields visually to overlapping dialogs, and disappears during Pause and when leaving gameplay.
-- [ ] If layout tuning is needed, recheck comfort and the affected simulated stereo checks with the tuned layout. A simulated pass alone does not count as headset acceptance.
+- [x] Confirm that a downward glance is enough to read the hotbar, active slot, counts and survival meters without crowding the main view.
+- [x] Confirm that head-only movement does not drag the HUD, character turns carry it around, and nearby terrain does not cover it.
+- [x] Confirm that the HUD stays visible and display-only beside item dialogs, yields visually to overlapping dialogs, and disappears during Pause and when leaving gameplay.
+- [x] If layout tuning is needed, recheck comfort and the affected simulated stereo checks with the tuned layout. A simulated pass alone does not count as headset acceptance.
 
 ## Result
 
@@ -71,3 +71,15 @@ The user clarified that the restored distance slider is for the hotbar, not Inve
 The approved scripted swap installed `7778593` without launching the game or changing settings. Rollback backup: `artifacts\hotbar-distance-7778593-deploy-backup` in the main checkout. Ticket 05 remains claimed pending headset acceptance.
 
 The user reported that the hotbar looked perfect at their current depth and asked to make it the default. The saved depth was 30 cm. Candidate `8a5d11e` sets the default to 30 cm without changing existing saved values, the 10–80 cm range, the vertical offset, or curvature. The Windows package and all four simulated routes passed (`artifacts\ticket05-hud-default-30` in the ticket 04 checkout). The candidate has not been installed.
+
+The user explicitly confirmed that all listed headset checks work as expected on installed `7778593` with their saved 30 cm distance. This supersedes the earlier discomfort report for the accepted layout. It does not constitute a headset run of `8a5d11e` or a test of the unset-setting default. The headset checklist is complete; whole-spec review follow-up remains open.
+
+## Whole-spec review
+
+Reviewed `283a817...4991948` against the current spec. Standards findings: the harness help still describes superseded meter relief and item fallback checks, and unreachable 3D item replay remains wired into shared draw entry points. Spec findings: foveation currently gates the eye-gaze request; the HUD clears the existing eye depth instead of using its own attachment; the simulated fixed-layout route overrides the 30 cm default; and the automated routes do not directly verify desktop HUD presentation and interaction. These are review findings, not new headset reports. The accepted installation was not changed.
+
+The user approved keeping the headset-accepted depth path and replacing the dedicated attachment requirement with per-eye composition behavior. Terrain occlusion and dialog priority requirements are unchanged.
+
+Review fixes landed in `f477031` on `hotbar-vr`. The full Windows package and all four simulated OpenXR routes passed, including the actual unset 30 cm default in both eyes and headset-direction fallback. The guarded desktop run with OpenXR off confirmed that mouse-wheel input selected slot 1 from slot 2; visual inspection of the before/after captures confirmed one bottom-aligned stock hotbar, visible meters, and the matching highlight change. Package, captures and receipts: `artifacts/ticket05-review-01` in the ticket 04 checkout. The final package was not installed; real eye tracking with foveation off remains unverified on hardware.
+
+All four temporary ticket worktree tips are integrated. Ordinary `git worktree remove` refused each checkout because it contains SDK submodules. No removals were forced; the worktree entries and validation artifacts remain.

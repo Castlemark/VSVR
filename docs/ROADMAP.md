@@ -75,7 +75,6 @@ Current release: [v0.1.5](https://github.com/KillerPixelCrew/VulkanStory/release
 - **REN-10:** Additional Vulkan correctness defects in supported attachment, shader translation, mod API and provider transition paths.
 - **VR map relief:** Slight wobble was reported with the full-color map on the older viewport-aligned build. This report does not cover the world-anchored build.
 - **VR Character equipment:** The 20 mm relief build restored a 3D appearance, but items looked flatter than ordinary inventory and appeared to slide over the slots when the viewer moved their head.
-- **VR Gameplay HUD:** A headset tester reported a cross-eyed sensation and headache when looking at the hotbar. Inventory and other VR dialogs did not cause the same sensation.
 
 ## Planned
 
