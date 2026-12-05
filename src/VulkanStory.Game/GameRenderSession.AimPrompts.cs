@@ -6,19 +6,29 @@ namespace VulkanStory.Game;
 internal sealed partial class GameRenderSession
 {
     private VrMenuPanels.AimPrompt gameplayAimInfo, gameplayAimHelp;
+    private int gameplayAimInfoMirror;
+    private bool captureGameplayAimMirror;
 
     internal void CaptureGameplayAimPrompt(ClientMain client, GuiDialog dialog, float delta)
     {
-        if (OpenXrEye != 0 || !eyeCameraApplied || !ReferenceEquals(eyeClient, client) || ReticleHarness ||
-            VrMenuPanels.DialogTakesGameplayAim(client) || !GameplayAimPromptHook.IsCurrent(dialog, client) ||
-            GameplayAimPoint(client, includeMiss: false) is not { } point ||
-            GameplayAimPromptHook.Composer(dialog) is not { Composed: true, Enabled: true } composer) return;
+        if (OpenXrEye != 0 || !ReferenceEquals(eyeClient, client)) return;
 
         bool help = dialog is HudElementInteractionHelp;
         var extent = RenderExtent;
+        // Target info has no staging transform. Share its stock-position
+        // capture, but let stock render it for the mirror even without stereo aim.
+        if (!help && captureGameplayAimMirror)
+            gameplayAimInfoMirror = Graphics.CaptureAimPromptArtwork(extent, dialog, delta, help: false);
+
+        if (!eyeCameraApplied || ReticleHarness || VrMenuPanels.DialogTakesGameplayAim(client) ||
+            !GameplayAimPromptHook.IsCurrent(dialog, client) ||
+            GameplayAimPoint(client, includeMiss: false) is not { } point ||
+            GameplayAimPromptHook.Composer(dialog) is not { Composed: true, Enabled: true } composer) return;
+
         using var placement = GameplayAimPromptHook.PlaceArtwork(dialog, composer, extent, Graphics,
             AimPromptsHarness && crosshairStep == CrosshairStep.HelpCenter);
-        int texture = Graphics.CaptureAimPromptArtwork(extent, dialog, delta, help);
+        int texture = !help && gameplayAimInfoMirror != 0
+            ? gameplayAimInfoMirror : Graphics.CaptureAimPromptArtwork(extent, dialog, delta, help);
         if (placement is { Placed: false }) return;
         var b = composer.Bounds;
         var crop = new VrMenuPanels.PixelRect(

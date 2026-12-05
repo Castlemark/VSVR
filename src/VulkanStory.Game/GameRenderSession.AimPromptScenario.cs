@@ -23,6 +23,8 @@ internal sealed partial class GameRenderSession
     private readonly (int X, int Y, int Width, int Ink)[] aimHelpReference = new (int, int, int, int)[2];
     private AimFixtureEntity? aimFixtureEntity;
     private AimFixtureEntity? aimAlternateEntity;
+    private bool AimMirrorProbe => AimPromptsHarness && crosshairStep == CrosshairStep.MirrorTargetInfo &&
+        crosshairWorld != null && !headlessDone;
     private static Action<float> BindAimFixtureTick(GuiDialog dialog) =>
         AccessTools.DeclaredMethod(dialog.GetType(), "Every15ms", [typeof(float)]).CreateDelegate<Action<float>>(dialog);
 
@@ -105,6 +107,21 @@ internal sealed partial class GameRenderSession
 
     private void CheckAimPromptImages()
     {
+        if (crosshairStep == CrosshairStep.MirrorTargetInfo)
+        {
+            var mirror = Device.ReadTextureForParity(openXrMirrorTexture)
+                ?? throw new InvalidOperationException("No composed simulated desktop mirror for target information.");
+            var ink = ReadStockLabel(mirror);
+            Require(ink.Ink > 35, $"Stock target information disappeared from the mirror: {ink}.");
+            var stereoStockInk = crosshairEyes.Select(image => ReadStockLabel(image!).Ink).ToArray();
+            Require(stereoStockInk.All(count => count == 0), "The flat stock label leaked into a composed eye.");
+            workspaceChecks.Add(new { scenario = "AimPrompts/MirrorTargetInfo", status = "pass",
+                mirrorInk = ink.Ink, stereoStockInk });
+            return;
+
+            static (int X, int Y, int Width, int Ink) ReadStockLabel(TextureCaptureData image) =>
+                AimInk(image, image.Width * 2 / 5, image.Height * 4 / 5, image.Width * 3 / 5, image.Height);
+        }
         var info = new (int X, int Y, int Width, int Ink)[2];
         var help = new (int X, int Y, int Width, int Ink)[2];
         double[]? targetChange = crosshairStep is CrosshairStep.NearEntity or CrosshairStep.HeadTurn ? new double[2] : null;
@@ -128,8 +145,8 @@ internal sealed partial class GameRenderSession
             if (!showHelp && crosshairStep is CrosshairStep.FarBlock or CrosshairStep.HelpBehind or CrosshairStep.Miss or CrosshairStep.Hidden)
                 Require(help[eye].Ink == 0, $"{crosshairStep}: action hints leaked in eye {eye}.");
             if (crosshairStep == CrosshairStep.HelpCenter)
-                Require(help[eye].Ink < aimHelpReference[eye].Ink / 2,
-                    $"The stock action hint did not fade at its screen-center anchor in eye {eye}.");
+                Require(help[eye].Ink > 35 && help[eye].X - x < 65 && help[eye].Ink < aimHelpReference[eye].Ink / 2,
+                    $"Expected a visible, aligned and faded action hint in eye {eye}: {help[eye]}.");
             if (crosshairStep == CrosshairStep.NearBlock)
                 aimBlockGlyphs[eye] = AimGlyphs(image, info[eye], y + 110);
             if (crosshairStep == CrosshairStep.NearEntity)
@@ -151,7 +168,7 @@ internal sealed partial class GameRenderSession
             }
         }
         if (showInfo) CheckDisparity(info);
-        if (showHelp) CheckDisparity(help);
+        if (showHelp || crosshairStep == CrosshairStep.HelpCenter) CheckDisparity(help);
         if (crosshairStep == CrosshairStep.NearEntity)
             help.CopyTo(aimHelpReference, 0);
 

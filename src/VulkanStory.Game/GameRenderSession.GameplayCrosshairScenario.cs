@@ -18,7 +18,7 @@ internal sealed partial class GameRenderSession
     private enum CrosshairStep
     {
         NearBlock, OffsetBlock, FarBlock, NearEntity, HelpBehind, HelpCenter, HeadTurn, TooNear, Offscreen,
-        Miss, Dialog, Hidden, Pause, Settings, Leave, FrontEnd
+        Miss, Dialog, Hidden, MirrorTargetInfo, Pause, Settings, Leave, FrontEnd
     }
     private CrosshairStep crosshairStep;
     private ClientMain? crosshairWorld;
@@ -54,7 +54,7 @@ internal sealed partial class GameRenderSession
         if (OpenXrEye < 0 || !eyeCameraApplied || crosshairWorld is not { } world) return;
         // A hidden SDL window cannot capture a physical mouse. Supply the
         // same stock grab state before and during dialog takeover at draw time.
-        CrosshairFixtureMouseGrabbed = true;
+        CrosshairFixtureMouseGrabbed = crosshairStep != CrosshairStep.MirrorTargetInfo;
         if (crosshairStep == CrosshairStep.Dialog)
             crosshairDialogRetainedGrab = world.MouseGrabbed;
         crosshairSavedBlock = world.BlockSelection;
@@ -206,7 +206,7 @@ internal sealed partial class GameRenderSession
                     var ink = FirstCrosshairInk(image);
                     Require(ink == null, $"{crosshairStep}: eye {eye} retained bright pixels on the reticle backdrop at {ink}.");
                     break;
-                case CrosshairStep.Dialog or CrosshairStep.Hidden or CrosshairStep.Pause or CrosshairStep.Settings:
+                case CrosshairStep.Dialog or CrosshairStep.Hidden or CrosshairStep.MirrorTargetInfo or CrosshairStep.Pause or CrosshairStep.Settings:
                     Require(!HasEitherCrosshair(image, x, y), $"{crosshairStep}: eye {eye} still has a reticle.");
                     break;
                 default:
@@ -243,6 +243,11 @@ internal sealed partial class GameRenderSession
                 break;
             case CrosshairStep.Hidden:
                 world.ShouldRender2DOverlays = true;
+                if (AimPromptsHarness) break;
+                crosshairStep = CrosshairStep.Pause;
+                OpenHudPriorityPause(world);
+                break;
+            case CrosshairStep.MirrorTargetInfo:
                 OpenHudPriorityPause(world);
                 break;
             case CrosshairStep.Pause:

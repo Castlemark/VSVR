@@ -287,8 +287,34 @@ try {
                 }
             }
         }
+        if ($AimPromptsOnly) {
+            $mirror = @($result.checks | Where-Object { $_.scenario -eq 'AimPrompts/MirrorTargetInfo' })
+            if ($mirror.Count -ne 1 -or $mirror[0].status -ne 'pass' -or $mirror[0].mirrorInk -le 35 -or
+                ($mirror[0].stereoStockInk -join ',') -ne '0,0') {
+                throw "Expected stock target information in the mirror only at its flat coordinates; see $receipt."
+            }
+            $faded = @($result.checks | Where-Object { $_.scenario -eq 'AimPrompts/HelpCenter' })[0].help
+            $normal = @($result.checks | Where-Object { $_.scenario -eq 'AimPrompts/NearEntity' })[0].help
+            for ($eye = 0; $eye -lt 2; $eye++) {
+                if ($faded[$eye].Ink -le 35 -or $faded[$eye].Ink -ge [math]::Floor($normal[$eye].Ink / 2)) {
+                    throw "Expected visible, attenuated hint ink in both eyes; see $receipt."
+                }
+            }
+        }
     }
     if ($MinimapOnly) {
+        foreach ($stage in @('UnmarkedControl', 'Loading', 'Menu')) {
+            $check = @($result.checks | Where-Object { $_.scenario -eq "GameplayMinimap/$stage" })
+            $samples = @($check[0].transition)
+            if ($check.Count -ne 1 -or $check[0].status -ne 'pass' -or $samples.Count -ne 2 -or
+                ($samples.eye -join ',') -ne '0,1' -or @($samples | Where-Object {
+                    $_.reference -le 100 -or $null -eq $_.matches -or $_.matches -lt 0 -or $_.matches -gt $_.reference -or
+                    ($stage -eq 'UnmarkedControl' -and $_.matches * 4 -lt $_.reference * 3) -or
+                    ($stage -ne 'UnmarkedControl' -and $_.matches * 20 -ge $_.reference)
+                }).Count -ne 0) {
+                throw "Expected qualified unmarked minimap artwork evidence for $stage; see $receipt."
+            }
+        }
         foreach ($stage in @('ReliefFlat', 'ReliefLow', 'ReliefHigh', 'ReliefMissing', 'ReliefMixed', 'ReliefPannedFlat', 'ReliefPannedHigh',
                 'Hotbar', 'MapOnlyGlance', 'UnmarkedHidden', 'UnmarkedMap', 'StockOff', 'ReturnOff',
                 'BeforeFallback', 'Fallback', 'FullMap', 'FirstGlance', 'BriefGlance', 'BriefHold', 'BeforeExpiry', 'Leaving',

@@ -33,7 +33,9 @@ internal sealed partial class GameRenderSession
     private MinimapMarker[] minimapOverlapReference = [];
     private readonly MinimapMarker[] minimapPauseReference = new MinimapMarker[2];
     private readonly List<float[]> minimapPauseSamples = [];
-    private readonly MinimapMarker?[] minimapLoading = new MinimapMarker?[2];
+    private readonly TextureCaptureData?[] minimapLoading = new TextureCaptureData?[2];
+    private readonly Dictionary<int, uint>?[] unmarkedMinimapArtwork = new Dictionary<int, uint>?[2];
+    private readonly MinimapTransitionSample[] unmarkedMinimapControl = new MinimapTransitionSample[2];
     private MinimapOverlapDialog? minimapOverlap;
     private MinimapStep minimapStep;
     private int minimapFrames, minimapMarkerTexture, fullMapMarkerTexture, minimapLevelTexture;
@@ -104,9 +106,15 @@ internal sealed partial class GameRenderSession
 
     private void RecordMinimapEye(int eye)
     {
+        bool referenceFrame = minimapStep == MinimapStep.UnmarkedMap && minimapFrames + 2 == MinimapSampleFrame;
         if (!MinimapHarness || !workspaceStageStarted || headlessDone ||
-            (!MinimapFadeProbe && !MinimapPauseProbe && minimapFrames + 1 < MinimapSampleFrame)) return;
+            (!referenceFrame && !MinimapFadeProbe && !MinimapPauseProbe && minimapFrames + 1 < MinimapSampleFrame)) return;
         var image = ReadGameplayHotbarEye(eye);
+        if (referenceFrame)
+        {
+            unmarkedMinimapArtwork[eye] = SampleUnmarkedMinimap(image);
+            return;
+        }
         minimapEyes[eye] = ScanMinimapMarker(image,
             fadeProbe: MinimapFadeProbe || minimapStep is MinimapStep.Holding or MinimapStep.BeforeExpiry,
             stride: IsMinimapReliefStep ? 1 : 3);
@@ -128,6 +136,8 @@ internal sealed partial class GameRenderSession
                 : CountAgainstBackdrop(image, .65f, .42f, .86f, .58f, threshold);
             minimapHotbarPixels[eye] = CountAgainstBackdrop(image, .30f, .15f, .60f, .38f);
         }
+        if (minimapStep == MinimapStep.UnmarkedMap)
+            unmarkedMinimapControl[eye] = CheckMinimapTransitionEye(image, eye, "visible unmarked minimap", visible: true);
         if (MinimapDepthProbe)
         {
             var (x, y, _) = ExpectedCrosshair(eye, image);
@@ -163,7 +173,39 @@ internal sealed partial class GameRenderSession
     private void CaptureMinimapLoadingEye(int eye)
     {
         if (!workspaceStageStarted && !headlessDone && minimapLoading[eye] == null)
-            minimapLoading[eye] = ScanMinimapMarker(ReadGameplayHotbarEye(eye));
+            minimapLoading[eye] = ReadGameplayHotbarEye(eye);
+    }
+
+    private static Dictionary<int, uint> SampleUnmarkedMinimap(TextureCaptureData image)
+    {
+        var artwork = new Dictionary<int, uint>();
+        var bytes = image.Bytes!;
+        for (int y = (int)(.42f * image.Height); y < .58f * image.Height; y += 3)
+        for (int x = (int)(.65f * image.Width); x < .86f * image.Width; x += 3)
+        {
+            int p = (y * image.Width + x) * 4;
+            // Use colored stock artwork, not the black fixture backdrop or
+            // neutral backing and text also found in the menu.
+            int max = Math.Max(bytes[p], Math.Max(bytes[p + 1], bytes[p + 2]));
+            int min = Math.Min(bytes[p], Math.Min(bytes[p + 1], bytes[p + 2]));
+            if (max >= 40 && max - min >= 24) artwork.Add(p, PackRgb(bytes, p));
+        }
+        return artwork;
+    }
+
+    private sealed record MinimapTransitionSample(int eye, int reference, int matches);
+
+    private MinimapTransitionSample CheckMinimapTransitionEye(TextureCaptureData image, int eye, string where,
+        bool visible = false)
+    {
+        var reference = unmarkedMinimapArtwork[eye] ??
+            throw new InvalidOperationException($"No visible unmarked minimap reference for eye {eye}.");
+        Require(reference.Count > 100, $"Not enough visible stock minimap artwork for eye {eye}: {reference.Count}.");
+        var bytes = image.Bytes!;
+        int matches = reference.Count(pair => !RgbChanged(pair.Value, PackRgb(bytes, pair.Key), 12));
+        Require(visible ? matches * 4 >= reference.Count * 3 : matches * 20 < reference.Count,
+            $"Unexpected stock minimap artwork in {where}, eye {eye}: {matches}/{reference.Count} samples.");
+        return new(eye, reference.Count, matches);
     }
 
     private static float PauseMarkerStrength(TextureCaptureData image, MinimapMarker reference)
@@ -214,13 +256,14 @@ internal sealed partial class GameRenderSession
         {
             if (!frontEndSubmittedThisFrame || platform.IsServerRunning ||
                 ClientProgram.screenManager is not { } manager || ActiveScreen(manager) is not { ShowMainMenu: true }) return;
+            var transition = new MinimapTransitionSample[2];
             for (int eye = 0; eye < 2; eye++)
             {
                 Device.SelectOpenXrDefaultFramebuffer(eye);
-                try { Require(ScanMinimapMarker(ReadGameplayHotbarEye(eye)).Count < 4, "Minimap leaked into the front end."); }
+                try { transition[eye] = CheckMinimapTransitionEye(ReadGameplayHotbarEye(eye), eye, "front end"); }
                 finally { Device.SelectOpenXrDefaultFramebuffer(0); }
             }
-            workspaceChecks.Add(new { scenario = "GameplayMinimap/Menu", status = "pass" });
+            workspaceChecks.Add(new { scenario = "GameplayMinimap/Menu", status = "pass", transition });
             workspaceStage = WorkspaceScenario.Done;
             FinishDialogWorkspaceScenario(null);
             return;
@@ -314,8 +357,6 @@ internal sealed partial class GameRenderSession
         switch (minimapStep++)
         {
             case MinimapStep.Center:
-                Require(minimapLoading.All(eye => eye is { Count: < 4 }), "No clean composed loading eyes were observed.");
-                workspaceChecks.Add(new { scenario = "GameplayMinimap/Loading", status = "pass" });
                 xr.SimulatedGazeDirection = Vector3.Normalize(new(0, -MinimapHotbarFixture.Drop, -MinimapHotbarFixture.Forward));
                 break;
             case MinimapStep.Hotbar:
@@ -332,6 +373,13 @@ internal sealed partial class GameRenderSession
                 xr.SimulatedGazeDirection = Vector3.Normalize(new(.58f, 0, -1));
                 break;
             case MinimapStep.UnmarkedMap:
+                Require(minimapLoading.All(image => image != null), "No composed loading eyes were observed.");
+                var loadingTransition = minimapLoading.Select((image, eye) =>
+                    CheckMinimapTransitionEye(image!, eye, "loading")).ToArray();
+                workspaceChecks.Add(new { scenario = "GameplayMinimap/Loading", status = "pass", transition = loadingTransition });
+                workspaceChecks.Add(new { scenario = "GameplayMinimap/UnmarkedControl", status = "pass",
+                    transition = unmarkedMinimapControl.ToArray() });
+                Array.Clear(minimapLoading);
                 FlipScenarioMap(EnumDialogType.HUD, mark: false);
                 break;
             case MinimapStep.Expired:

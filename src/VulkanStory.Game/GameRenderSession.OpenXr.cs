@@ -187,10 +187,12 @@ internal sealed partial class GameRenderSession
         eyeClient = null;
         gameplayCrosshair = null;
         gameplayAimInfo = gameplayAimHelp = default;
+        gameplayAimInfoMirror = 0;
         MenuPanels.BeginWorldCaptureFrame();
         MenuPanels.BeginGameplayHudFrame();
         if (MapReliefHarness && workspaceStage == WorkspaceScenario.MapPan) pendingMapDepthFrame = null;
         bool drawDesktopMirror = !Device.SuppressOpenXrDesktopMirror && !Window.RelativeMouseMode;
+        captureGameplayAimMirror = drawDesktopMirror;
         int dialogMirror = 0;
         VrMenuPanels.Visuals dialogVisuals = default;
         VrMenuPanels.PreparedHud hud = default;
@@ -229,6 +231,7 @@ internal sealed partial class GameRenderSession
                 }
                 else render(manager, eye == 0 ? delta : 0);
                 Device.SetXrFoveationEye(-1);
+                if (AimMirrorProbe) ClearOpenXrScreen();
                 Graphics.ComposeUiTarget();
                 if (!ReferenceEquals(screen, ActiveScreen(manager)))
                 {
@@ -257,7 +260,7 @@ internal sealed partial class GameRenderSession
                     var (hotbarMirror, meterMirror) = MenuPanels.GameplayHudMirror;
                     if (eye == 0 && drawDesktopMirror && !MenuPanels.HasWorldPanel &&
                         (hotbarMirror != 0 || meterMirror != 0 || MenuPanels.GameplayMinimapMirror != 0 ||
-                            MenuPanels.PassiveChatMirror != 0))
+                            MenuPanels.PassiveChatMirror != 0 || gameplayAimInfoMirror != 0 || AimMirrorProbe))
                         dialogMirror = DrawWorldDialogMirror([]);
                     if (eye == 0 && MenuPanels.HasWorldPanel)
                     {
@@ -385,6 +388,7 @@ internal sealed partial class GameRenderSession
             if (meters != 0) Graphics.ComposeUiImage(meters, width, height);
             if (MenuPanels.GameplayMinimapMirror is > 0 and var minimap) Graphics.ComposeUiImage(minimap, width, height);
             if (MenuPanels.PassiveChatMirror is > 0 and var chat) Graphics.ComposeUiImage(chat, width, height);
+            if (gameplayAimInfoMirror != 0) Graphics.ComposeUiImage(gameplayAimInfoMirror, width, height);
             foreach (int texture in textures) Graphics.ComposeUiImage(texture, width, height);
             return mirror;
         }
