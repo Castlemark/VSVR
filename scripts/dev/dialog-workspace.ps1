@@ -324,7 +324,7 @@ try {
             }
         }
         foreach ($stage in @('ReliefFlat', 'ReliefLow', 'ReliefHigh', 'ReliefMissing', 'ReliefMixed', 'ReliefPannedFlat', 'ReliefPannedHigh',
-                'Hotbar', 'MapOnlyGlance', 'UnmarkedHidden', 'UnmarkedMap', 'StockOff', 'ReturnOff',
+                'Hotbar', 'BeforeMapOnly', 'MapOnlyGlance', 'UnmarkedHidden', 'UnmarkedMap', 'StockOff', 'ReturnOff',
                 'SettingEnabledWhileOpen', 'SettingDisabledWhileOpen',
                 'BeforeFallback', 'Fallback', 'FullMap', 'FirstGlance', 'BriefGlance', 'BriefHold', 'BeforeExpiry', 'Leaving',
                 'DepthBaseline', 'DepthBacking', 'Depth', 'GazeBoundaryMiss', 'GazeBoundaryHit', 'BeforePause', 'Pause', 'Settings')) {
@@ -334,6 +334,19 @@ try {
                 ($stage -notlike 'Relief*' -and $stage -notin @('Fallback', 'GazeBoundaryMiss', 'GazeBoundaryHit', 'BeforePause', 'Pause', 'Settings') -and
                     (@($check[0].artwork).Count -ne 2 -or @($check[0].hotbar).Count -ne 2))) {
                 throw "Expected one passing two-eye receipt for GameplayMinimap/$stage; see $receipt."
+            }
+            if ($stage -in @('Hotbar', 'BeforeMapOnly', 'MapOnlyGlance')) {
+                $probe = $check[0]
+                $mapMatch = @($probe.artwork | Where-Object {
+                    $null -ne $_ -and (($stage -eq 'MapOnlyGlance' -and $_ -gt 100) -or ($stage -ne 'MapOnlyGlance' -and $_ -eq 0))
+                })
+                $hotbarMatch = @($probe.hotbar | Where-Object {
+                    $null -ne $_ -and (($stage -eq 'Hotbar' -and $_ -gt 100) -or ($stage -ne 'Hotbar' -and $_ -eq 0))
+                })
+                if ($null -eq $probe.hotbarDistanceCm -or $probe.hotbarDistanceCm -lt 10 -or $probe.hotbarDistanceCm -gt 80 -or
+                    $mapMatch.Count -ne 2 -or $hotbarMatch.Count -ne 2) {
+                    throw "Expected independent two-eye visibility at the settings-driven hotbar distance for $stage; see $receipt."
+                }
             }
             if ($stage -in @('SettingEnabledWhileOpen', 'SettingDisabledWhileOpen')) {
                 $enabled = $stage -eq 'SettingEnabledWhileOpen'

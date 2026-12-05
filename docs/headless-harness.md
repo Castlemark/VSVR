@@ -137,6 +137,9 @@ Run `-PassiveChatOnly` for passive and focused chat transitions and to verify
 stock chat and the foreground dialog in the simulated desktop mirror. Use
 `-MinimapOnly` for independent gaze, fade samples at 25 ms intervals, and a
 fresh headset-direction reveal after the map region returns to black in both eyes.
+The independence checks keep both surfaces in view and use the settings-driven
+hotbar layout. Looking at each surface reveals only that surface in both eyes;
+both must be hidden before the map-only glance.
 An offset gaze origin reveals the minimap with a direction that misses from
 the headset midpoint. The minimap keeps the existing gaze tolerance.
 It verifies that a one-frame glance finishes fading in during the look-away hold,

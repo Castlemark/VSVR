@@ -299,7 +299,8 @@ internal sealed partial class GameRenderSession
                     if (eye == 0)
                     {
                         hud = MenuPanels.PrepareGameplayHud(GameplayHudBodyBasis,
-                            MinimapHarness ? MinimapHotbarFixture : hudFixture.Layout, hudFixture.ForceVisible);
+                            MinimapHarness && !MinimapGazeIndependenceProbe ? MinimapHotbarFixture : hudFixture.Layout,
+                            hudFixture.ForceVisible);
                         chat = MenuPanels.PreparePassiveChat(GameplayHudBodyBasis);
                         minimap = MenuPanels.PrepareGameplayMinimap(GameplayHudBodyBasis, eyeClient, mapHeightCapture,
                             MinimapScenarioElevation);
