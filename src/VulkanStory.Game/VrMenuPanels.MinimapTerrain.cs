@@ -64,8 +64,6 @@ internal sealed partial class VrMenuPanels
         float band = MathF.Max(textureBounds.Z - textureBounds.X, textureBounds.W - textureBounds.Y) *
             ElevationSamples / segments + 2;
         var field = MapHeightField(panel, textureRect, elevation.Texture, textureBounds, elevation.Phase, segments, uvScale);
-        // A rotated sample grid cannot use the north-up mesh's per-axis world alignment.
-        if (surface.MapSampling.HasValue) field = field with { ProbeGridShift = default };
         return surface with { Mesh = minimapTerrainMesh, HeightField = field with { MissingElevationBand = band } };
     }
 

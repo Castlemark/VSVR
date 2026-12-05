@@ -233,6 +233,9 @@ Lifetimes:
   moves, filters the height texture linearly, and clamps its edges, without
   changing how it samples the map artwork. Height tapers to zero in the outer
   0.5% of the viewport, sampled on the existing mesh without extra subdivisions.
+  The heading-up minimap applies its rotation after that same world-grid
+  alignment, then clips the projected terrain to the fixed frame. Pinnable
+  markers use the source grid for height and the same rotation for placement.
   The experimental mesh option uses 192-by-192 subdivisions with the same
   height texture. Player and waypoint icons are rigid badges on stems
   anchored to the relief; the coordinate tooltip is a flat overlay positioned

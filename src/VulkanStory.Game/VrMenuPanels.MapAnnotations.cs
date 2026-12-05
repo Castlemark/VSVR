@@ -129,9 +129,6 @@ internal sealed partial class VrMenuPanels
         var panel = surface.Model ?? Matrix4x4.Identity;
         var extent = new Vector2(geometry.Extent.Width, geometry.Extent.Height);
         var sampling = surface.MapSampling;
-        var mapToDisplay = Matrix3x2.Identity;
-        if (sampling is { } projection && !Matrix3x2.Invert(projection.DisplayToMap, out mapToDisplay))
-            throw new InvalidOperationException("Heading-up minimap sampling is not invertible.");
         foreach (var icon in icons)
         {
             var raster = new Vector2(icon.RasterModel.M41, icon.RasterModel.M42);
@@ -139,16 +136,16 @@ internal sealed partial class VrMenuPanels
             // Pinned stock waypoints already clamp their anchor inside the viewport.
             if (Vector2.Clamp(pivot, min, max) != pivot) continue;
             var mapUv = (pivot - min) / (max - min);
-            if (sampling.HasValue)
+            if (sampling is { } projection)
             {
-                mapUv = Vector2.Transform(mapUv, mapToDisplay);
-                if (Vector2.Clamp(mapUv, Vector2.Zero, Vector2.One) != mapUv) continue;
-                pivot = min + mapUv * (max - min);
+                var displayUv = Vector2.Transform(mapUv, projection.MapToDisplay);
+                if (Vector2.Clamp(displayUv, Vector2.Zero, Vector2.One) != displayUv) continue;
+                pivot = min + displayUv * (max - min);
             }
             var origin = geometry.ControlPoint(pivot.X, pivot.Y, VrControlDepth.Flat);
             var normal = geometry.InwardNormal(origin + geometry.Offset);
             float elevation = surface.HeightField is { } field && mapElevations[dialog].Uploaded is { } pixels
-                ? MapPinElevation(pixels, field, mapUv, sampling?.DisplayToMap) : 0;
+                ? MapPinElevation(pixels, field, mapUv, sampling?.MapToDisplay) : 0;
             const float stemLength = .026f, embed = .008f;
             var foot = origin + normal * (elevation - embed);
             var head = origin + normal * (elevation + stemLength);
@@ -235,7 +232,7 @@ internal sealed partial class VrMenuPanels
             .5f - field.ProbeGridShift.Y * field.ProbeGridSegments);
 
     internal static float MapPinElevation(ReadOnlySpan<byte> pixels, VulkanDevice.MenuHeightField field, Vector2 mapUv,
-        Matrix3x2? displayToMap = null)
+        Matrix3x2? mapToDisplay = null)
     {
         var bounds = field.ProbeTextureBounds ?? new Vector4(0, 0, 1, 1);
         int segments = field.ProbeGridSegments;
@@ -243,11 +240,11 @@ internal sealed partial class VrMenuPanels
         var (left, right, tx) = Cell(mapUv.X, phase.X, segments);
         var (top, bottom, ty) = Cell(mapUv.Y, phase.Y, segments);
         float band = field.MissingElevationBand;
-        float a = MapVertexHeight(pixels, bounds, left, top, band, displayToMap);
-        float b = MapVertexHeight(pixels, bounds, right, bottom, band, displayToMap);
+        float a = MapVertexHeight(pixels, bounds, left, top, band, mapToDisplay);
+        float b = MapVertexHeight(pixels, bounds, right, bottom, band, mapToDisplay);
         // The map mesh splits its quads along the top-left/bottom-right diagonal.
-        float c = tx > ty ? MapVertexHeight(pixels, bounds, right, top, band, displayToMap)
-            : MapVertexHeight(pixels, bounds, left, bottom, band, displayToMap);
+        float c = tx > ty ? MapVertexHeight(pixels, bounds, right, top, band, mapToDisplay)
+            : MapVertexHeight(pixels, bounds, left, bottom, band, mapToDisplay);
         return (a * (1 - Math.Max(tx, ty)) + b * Math.Min(tx, ty) + c * MathF.Abs(tx - ty)) * field.Height;
 
         static (float Min, float Max, float Fraction) Cell(float u, float phase, int segments)
@@ -260,15 +257,12 @@ internal sealed partial class VrMenuPanels
     }
 
     private static float MapVertexHeight(ReadOnlySpan<byte> rgba, Vector4 bounds, float u, float v, float missingBand = 0,
-        Matrix3x2? displayToMap = null)
+        Matrix3x2? mapToDisplay = null)
     {
-        float edge = Math.Min(Math.Min(u, 1 - u), Math.Min(v, 1 - v));
+        if (u <= 0 || u >= 1 || v <= 0 || v >= 1) return 0;
+        var display = mapToDisplay is { } projection ? Vector2.Transform(new(u, v), projection) : new Vector2(u, v);
+        float edge = Math.Min(Math.Min(display.X, 1 - display.X), Math.Min(display.Y, 1 - display.Y));
         if (edge <= 0) return 0;
-        if (displayToMap is { } sampling)
-        {
-            var source = Vector2.Transform(new(u, v), sampling);
-            (u, v) = (source.X, source.Y);
-        }
         const int n = ElevationSamples;
         float x = Math.Clamp(float.Lerp(bounds.X, bounds.Z, u) * n - .5f, 0, n - 1);
         float y = Math.Clamp(float.Lerp(bounds.W, bounds.Y, v) * n - .5f, 0, n - 1);

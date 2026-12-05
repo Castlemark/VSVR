@@ -16,7 +16,9 @@ public sealed unsafe partial class VulkanDevice
     internal readonly record struct MenuHeightField(Vector4 Bounds, float Height, bool Curved, int Texture,
         Vector4? ProbeTextureBounds = null, Vector4 ProbeGridShift = default, int ProbeGridSegments = 0,
         float MissingElevationBand = 0);
-    internal readonly record struct MenuMapSampling(Vector4 Bounds, Matrix3x2 DisplayToMap, float RasterYaw);
+    internal enum MenuMapRegion { Whole, Frame, Relief }
+    internal readonly record struct MenuMapSampling(Vector4 Bounds, Matrix3x2 DisplayToMap, Matrix3x2 MapToDisplay,
+        float RasterYaw, MenuMapRegion Region = MenuMapRegion.Whole);
     // ArtworkOpacityCorrection is normalized, with vertex alpha as its mask on premultiplied surfaces.
     internal readonly record struct MenuSurface(int Mesh, int Texture, Matrix4x4? Model = null, bool Opaque = false,
         bool BlendVertexAlpha = false, bool Premultiplied = false, bool PanelDepth = false, MenuShadow? Shadow = null,
@@ -109,6 +111,7 @@ public sealed unsafe partial class VulkanDevice
         int mapSampleBounds = GetUniformLocation(program, "mapSampleBounds");
         int mapSampleX = GetUniformLocation(program, "mapSampleX");
         int mapSampleY = GetUniformLocation(program, "mapSampleY");
+        int mapRegion = GetUniformLocation(program, "mapRegion");
         try
         {
             if (!BeginNativePass(new NativePassDescription
@@ -173,12 +176,13 @@ public sealed unsafe partial class VulkanDevice
                 if (surface.MapSampling is { } sampling)
                 {
                     var b = sampling.Bounds;
-                    var t = sampling.DisplayToMap;
+                    var t = sampling.Region == MenuMapRegion.Relief ? sampling.MapToDisplay : sampling.DisplayToMap;
                     SetUniform(program, mapSampleBounds, b.X, b.Y, b.Z, b.W);
                     SetUniform(program, mapSampleX, t.M11, t.M21, t.M31);
                     SetUniform(program, mapSampleY, t.M12, t.M22, t.M32);
                 }
                 else SetUniform(program, mapSampleBounds, 0f, 0f, 0f, 0f);
+                SetUniform(program, mapRegion, (float)(surface.MapSampling?.Region ?? MenuMapRegion.Whole));
                 SetUniform(program, wallEnabled, surface.WallSupport.HasValue ? 1f : 0f);
                 if (surface.WallSupport is { } support)
                 {
@@ -276,6 +280,10 @@ public sealed unsafe partial class VulkanDevice
             uniform vec4 mapSampleBounds;
             uniform vec3 mapSampleX;
             uniform vec3 mapSampleY;
+            uniform float mapRegion;
+            bool insideMap(vec2 uv) {
+                return all(greaterThanEqual(uv, mapSampleBounds.xy)) && all(lessThan(uv, mapSampleBounds.zw));
+            }
             vec2 sampleMap(vec2 uv) {
                 // The map transform is authored in top-left raster coordinates.
                 vec3 point = vec3(uv.x, 1.0 - uv.y, 1.0);
@@ -299,6 +307,7 @@ public sealed unsafe partial class VulkanDevice
             uniform float probeGridSegments;
             {{mapSampling}}
             out vec2 texCoord;
+            out vec2 displayCoord;
             out vec4 lightColor;
             flat out float controlWall;
             const float edgeFade = {{MapEdgeFade}};
@@ -329,16 +338,23 @@ public sealed unsafe partial class VulkanDevice
                     rest.y += offset.y * probeGridShift.w;
                 }
                 texCoord = mappedUv;
+                displayCoord = mappedUv;
+                if (mapRegion == 2.0) {
+                    // Move the already world-aligned geometry, not its height samples.
+                    vec2 extent = heightBounds.zw - heightBounds.xy;
+                    displayCoord = heightBounds.xy + sampleMap((mappedUv - heightBounds.xy) / extent) * extent;
+                    rest.xy += (displayCoord - mappedUv) * probeGridShift.zw;
+                }
                 vec3 p = rest;
                 float meters = 0.0;
                 if (heightStyle.x > 0.0 && tint.r == 1.0 &&
                     all(greaterThan(mappedUv, heightBounds.xy)) && all(lessThan(mappedUv, heightBounds.zw))) {
                     vec2 size = heightBounds.zw - heightBounds.xy;
                     vec2 mapUv = (mappedUv - heightBounds.xy) / size;
-                    vec2 sourceUv = mapSampleBounds.z > mapSampleBounds.x ? sampleMap(mapUv) : mapUv;
-                    vec2 sampleUv = mix(probeTextureBounds.xy, probeTextureBounds.zw, sourceUv);
+                    vec2 sampleUv = mix(probeTextureBounds.xy, probeTextureBounds.zw, mapUv);
                     vec3 elevationOffsets = textureLod(elevation, sampleUv, 0.0).rgb;
-                    vec2 edge = min(mapUv, 1.0 - mapUv);
+                    vec2 edgeUv = (displayCoord - heightBounds.xy) / size;
+                    vec2 edge = min(edgeUv, 1.0 - edgeUv);
                     float taper = smoothstep(0.0, edgeFade, min(edge.x, edge.y));
                     if (heightStyle.z > 0.0)
                         taper *= smoothstep(heightStyle.z, heightStyle.z + 1.0, elevationOffsets.b * 255.0);
@@ -356,6 +372,7 @@ public sealed unsafe partial class VulkanDevice
         ShaderStageDefinition fragment = new() { Type = ShaderStageType.FragmentShader, Code = $$"""
             #version 330
             in vec2 texCoord;
+            in vec2 displayCoord;
             in vec4 lightColor;
             flat in float controlWall;
             uniform sampler2D albedo;
@@ -382,8 +399,9 @@ public sealed unsafe partial class VulkanDevice
                     return;
                 }
                 vec2 artworkUv = texCoord;
-                if (mapSampleBounds.z > mapSampleBounds.x &&
-                    all(greaterThanEqual(texCoord, mapSampleBounds.xy)) && all(lessThan(texCoord, mapSampleBounds.zw))) {
+                if (mapRegion == 2.0 && !insideMap(displayCoord)) discard;
+                if (mapRegion == 1.0 && insideMap(texCoord)) discard;
+                if (mapRegion == 0.0 && insideMap(texCoord)) {
                     vec2 size = mapSampleBounds.zw - mapSampleBounds.xy;
                     artworkUv = mapSampleBounds.xy + sampleMap((texCoord - mapSampleBounds.xy) / size) * size;
                 }

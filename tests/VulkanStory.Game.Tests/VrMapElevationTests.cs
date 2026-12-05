@@ -311,6 +311,23 @@ public sealed class VrMapElevationTests
     }
 
     [Fact]
+    public void TurningTheMinimapDoesNotMoveAPinToADifferentTerrainHeight()
+    {
+        int size = VrMenuPanels.ElevationSamples;
+        var pixels = new byte[size * size * 4];
+        for (int y = 0; y < size; y++)
+        for (int x = 0; x < size / 2; x++)
+            pixels[(y * size + x) * 4] = 255;
+        var field = new VulkanStory.Render.Vulkan.VulkanDevice.MenuHeightField(new(0, 0, 1, 1), .4f, false, 1,
+            ProbeGridSegments: 96);
+        var source = new Vector2(.25f, .5f);
+        var halfTurn = Matrix3x2.CreateRotation(MathF.PI, new Vector2(.5f));
+
+        Assert.Equal(.4f, VrMenuPanels.MapPinElevation(pixels, field, source, Matrix3x2.Identity), precision: 4);
+        Assert.Equal(.4f, VrMenuPanels.MapPinElevation(pixels, field, source, halfTurn), precision: 4);
+    }
+
+    [Fact]
     public void VisibleMapPeakUsesTheDisplayedTerrainNotTheSliderOrThePaddedTexture()
     {
         int size = VrMenuPanels.ElevationSamples;

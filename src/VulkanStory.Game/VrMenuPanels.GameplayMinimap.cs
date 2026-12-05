@@ -84,13 +84,24 @@ internal sealed partial class VrMenuPanels
         if (client?.EntityPlayer is { } player && float.IsFinite(player.Pos.Yaw) &&
             mapSize.X > 1 && mapSize.Y > 1)
         {
-            float yaw = player.Pos.Yaw;
+            // Turn the map and its directional markers together to face the far edge.
+            float rasterYaw = player.Pos.Yaw - MathF.PI;
+            var displayToMap = HeadingUpMinimapSampling(mapSize, rasterYaw);
+            if (!Matrix3x2.Invert(displayToMap, out var mapToDisplay))
+                throw new InvalidOperationException("Heading-up minimap sampling is not invertible.");
             surface = surface with { MapSampling = new(
                 new(viewport.X / extent.Width, 1 - viewport.W / extent.Height,
-                    viewport.Z / extent.Width, 1 - viewport.Y / extent.Height), HeadingUpMinimapSampling(mapSize, yaw), yaw) };
+                    viewport.Z / extent.Width, 1 - viewport.Y / extent.Height),
+                displayToMap, mapToDisplay, rasterYaw) };
         }
+        var frame = surface;
         if (client?.Api is ICoreClientAPI api)
             surface = WithMinimapTerrain(surface, face.Panel, dialog, viewport, crop, extent, api, heights, fixture);
+        if (surface.HeightField.HasValue && surface.MapSampling is { } sampling)
+        {
+            minimapSurfaces.Add(frame with { MapSampling = sampling with { Region = MenuMapRegion.Frame } });
+            surface = surface with { MapSampling = sampling with { Region = MenuMapRegion.Relief } };
+        }
         minimapSurfaces.Add(surface);
         var origin = new Vector2(crop.Left, crop.Top);
         var size = new Vector2(face.Panel.Extent.Width, face.Panel.Extent.Height);
