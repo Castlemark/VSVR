@@ -33,6 +33,7 @@ internal sealed class VrDialogWorkspace
         if (extent == Extent) return false;
         positions.Clear();
         Extent = extent;
+        InvalidateLayout();
         return true;
     }
 
@@ -46,6 +47,11 @@ internal sealed class VrDialogWorkspace
     private float slideElapsed;
     private bool opened;
     internal bool HasPendingOpen => opened;
+    internal uint LayoutRevision { get; private set; }
+
+    // In-flight stock callbacks can replace content on the same modal before its geometry changes.
+    internal void InvalidateLayout() => LayoutRevision++;
+
     internal readonly record struct Panel(GuiDialog Dialog, VrMenuPanelGeometry Geometry, RasterBounds Bounds);
     internal readonly record struct RasterBounds(double Left, double Top, double Right, double Bottom)
     {
@@ -259,6 +265,7 @@ internal sealed class VrDialogWorkspace
         dialogs.Insert(dialogs.Count / 2, dialog);
         // A dialog opened behind a modal must not move an already anchored row.
         if (Modal == null || canvasGeometry == null) opened = true;
+        if (Modal == null) InvalidateLayout();
         return true;
     }
 
@@ -268,6 +275,7 @@ internal sealed class VrDialogWorkspace
         if (dialog != null && canvasGeometry != null) opened = false;
         Modal = dialog;
         modalGeometry = modalCanvas = null;
+        InvalidateLayout();
         return true;
     }
 
@@ -288,7 +296,12 @@ internal sealed class VrDialogWorkspace
     {
         bool rebased = Rebase(rotation, translation);
         // The obscured row keeps its last visible pose and does not advance under a modal.
-        if (Modal is { } modal) return ArrangeModal(modal, left, right) || rebased;
+        if (Modal is { } modal)
+        {
+            bool modalChanged = ArrangeModal(modal, left, right) || rebased;
+            if (modalChanged) InvalidateLayout();
+            return modalChanged;
+        }
         if (dialogs.Count == 0) return false;
         var oldCanvas = canvasGeometry;
         if (opened || canvasGeometry == null)
@@ -308,7 +321,11 @@ internal sealed class VrDialogWorkspace
             (targetPanels, candidatePanels) = (candidatePanels, targetPanels);
             slideElapsed = 0;
         }
-        else if (slideStartPoses.Count == 0 || delta <= 0) return rebased;
+        else if (slideStartPoses.Count == 0 || delta <= 0)
+        {
+            if (rebased) InvalidateLayout();
+            return rebased;
+        }
         else slideElapsed += delta;
 
         float progress = Math.Min(1, slideElapsed / SlideSeconds);
@@ -321,6 +338,7 @@ internal sealed class VrDialogWorkspace
                 : target);
         }
         // The pointer needs invalidation on reflow or rebase, not on ordinary animation ticks.
+        if (changed || rebased) InvalidateLayout();
         return changed || rebased;
     }
 
@@ -486,6 +504,7 @@ internal sealed class VrDialogWorkspace
         if (dialogs.RemoveAll(dialog => !Includes(dialog) || !dialog.ShouldReceiveRenderEvents()) == 0) return false;
         visiblePanels.RemoveAll(panel => !Contains(panel.Dialog) || !panel.Dialog.ShouldReceiveRenderEvents());
         if (dialogs.Count == 0) ClearLayout();
+        if (Modal == null) InvalidateLayout();
         return true;
     }
 
@@ -496,14 +515,17 @@ internal sealed class VrDialogWorkspace
         if (!dialogs.Remove(dialog)) return closedModal;
         visiblePanels.RemoveAll(panel => ReferenceEquals(panel.Dialog, dialog));
         if (dialogs.Count == 0) ClearLayout();
+        if (Modal == null && !closedModal) InvalidateLayout();
         return true;
     }
 
     internal void Reset()
     {
+        bool hadLayout = dialogs.Count != 0 || canvasGeometry != null;
         SetModal(null);
         dialogs.Clear();
         ClearLayout();
+        if (hadLayout) InvalidateLayout();
     }
 
     private void ClearLayout()

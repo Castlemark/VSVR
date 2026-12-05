@@ -88,7 +88,7 @@ internal sealed partial class VrMenuPanels
         return true;
     }
 
-    private void RecordPauseSliderEye(int eye, Visuals visuals)
+    internal void RecordPauseSliderEye(int eye, Visuals visuals)
     {
         if (pauseSlider is not { } slider || PauseSliderDone) return;
         var sliderCapture = worldControl is WorldWidgetCapture capture && ReferenceEquals(capture.Widget, slider)

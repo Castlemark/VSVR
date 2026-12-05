@@ -13,9 +13,12 @@ internal sealed partial class VrMenuPanels
     internal static bool DialogTakesGameplayAim(ClientMain client) =>
         PauseHidesGameplayHud(client) || client.api.OpenedGuis.OfType<GuiDialog>().Any(VrDialogWorkspace.Includes);
 
-    internal bool TryDrawGameplayAimEye(int eye, (int Texture, Vector3 Point, Vector2 Pixels)? crosshair,
-        AimPrompt info, AimPrompt help, float near, float far)
+    internal readonly record struct GameplayAimVisuals((int Texture, Vector3 Point, Vector2 Pixels)? Crosshair,
+        AimPrompt Info, AimPrompt Help, float Near, float Far);
+
+    internal bool TryDrawGameplayAimEye(int eye, GameplayAimVisuals aim)
     {
+        var (crosshair, info, help, near, far) = aim;
         if (crosshair == null && info.Texture == 0 && help.Texture == 0) return true;
         var view = Xr.Eye(eye);
         var orientation = Matrix4x4.CreateFromQuaternion(view.Orientation);

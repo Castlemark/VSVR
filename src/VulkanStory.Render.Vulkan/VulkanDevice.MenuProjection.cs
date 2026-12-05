@@ -50,6 +50,15 @@ public sealed unsafe partial class VulkanDevice
             0, 0, -2 * near * far / (far - near), 0);
     }
 
+    private int[] menuProjectionReadScratch = [];
+
+    private Span<int> MenuProjectionReadScratch(int capacity)
+    {
+        if (menuProjectionReadScratch.Length < capacity)
+            Array.Resize(ref menuProjectionReadScratch, Math.Max(capacity, menuProjectionReadScratch.Length * 2));
+        return menuProjectionReadScratch.AsSpan(0, capacity);
+    }
+
     internal void DrawMenuProjection(int eye, ReadOnlySpan<MenuSurface> surfaces, Vector4? clear,
         (Vector3 Position, Quaternion Heading)? anchor = null, bool drawShadows = false, bool mapDepthProbe = false,
         bool timeMapDraw = false, (float Near, float Far)? clip = null)
@@ -70,7 +79,7 @@ public sealed unsafe partial class VulkanDevice
         int program = cachedProgram == 0 ? cachedProgram = LinkMenuProjection(mapDepthProbe) : cachedProgram;
         var formats = NativeTargetFormats(target, 1) ?? throw new XrCompositionException("Menu targets unavailable");
         int capacity = surfaces.Length * (drawShadows ? 3 : 2);
-        Span<int> reads = capacity <= 96 ? stackalloc int[capacity] : new int[capacity];
+        Span<int> reads = capacity <= 96 ? stackalloc int[capacity] : MenuProjectionReadScratch(capacity);
         int readCount = surfaces.Length;
         for (int i = 0; i < surfaces.Length; i++) reads[i] = surfaces[i].TextureForEye(eye);
         foreach (var surface in surfaces)
@@ -127,6 +136,7 @@ public sealed unsafe partial class VulkanDevice
                     blend.Enabled = true;
                     blend.WriteMask &= ~ColorComponentFlags.ABit;
                 }
+
                 var pipeline = RequestNativePipeline(new NativePipelineDescription
                 {
                     ProgramId = program, Targets = formats, VertexLayoutId = NativeMeshLayoutId(surface.Mesh),

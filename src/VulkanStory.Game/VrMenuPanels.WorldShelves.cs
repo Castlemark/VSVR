@@ -23,7 +23,7 @@ internal sealed partial class VrMenuPanels
         if (widget == null && !suppressWorldHover && ReferenceEquals(dialog, menuRay?.Dialog) && !input.WorldPointerPressed)
             StockControlPose(null, null, default, world: true, 0);
         var pose = widget != null ? WorldControlPose(dialog, widget, held, geometry) : default;
-        var draw = new ShelfDraw(worldPointerRevision, []);
+        var draw = new ShelfDraw(workspace.LayoutRevision, []);
         var layers = draw.Layers;
         var extent = geometry.Extent;
         bool splitOpen = false;
@@ -178,7 +178,7 @@ internal sealed partial class VrMenuPanels
     {
         if (!dialogShelfLayers.TryGetValue(dialog, out var draw) || draw.Layers.Count == 0) return;
         VulkanDevice.MenuSurface panel = dialogSurfaces[^1] with { SurfaceShadows = null };
-        var (selected, held) = draw.PointerRevision == worldPointerRevision && !suppressWorldHover && menuRay is { } ray
+        var (selected, held) = draw.PointerRevision == workspace.LayoutRevision && !suppressWorldHover && menuRay is { } ray
             ? SelectWorldControl(dialog, ray) : default;
         VulkanDevice.MenuSurface? raised = null;
         foreach (var layer in draw.Layers)

@@ -48,7 +48,7 @@ public sealed class PassDeclaration
     public uint ColorSlots = uint.MaxValue;
 
     /// <summary>Texture ids the pass samples (not its own attachments), pre-transitioned at pass entry.</summary>
-    public int[] Reads = Array.Empty<int>();
+    public ReadOnlyMemory<int> Reads;
 
     /// <summary>
     /// Bit i: colour slot i is plainly written over its whole extent by the pass
@@ -143,7 +143,7 @@ internal sealed class FrameGraph
     /// frame. <paramref name="declared" /> is false for a scope no declaration
     /// covered (the inference path inside a graph frame).
     /// </summary>
-    public int OpenRasterPass(int nameId, List<AttachmentUse> attachments, int[]? reads, int width, int height,
+    public int OpenRasterPass(int nameId, List<AttachmentUse> attachments, ReadOnlySpan<int> reads, int width, int height,
         int formatsId, bool declared)
     {
         PassSignature signature = GetScratchSignature(_rasterScratch);
@@ -154,10 +154,10 @@ internal sealed class FrameGraph
         if (signature.Attachments.Length != attachments.Count)
             signature.Attachments = new AttachmentUse[attachments.Count];
         attachments.CopyTo(signature.Attachments);
-        int readCount = reads?.Length ?? 0;
+        int readCount = reads.Length;
         if (signature.Reads.Length != readCount)
             signature.Reads = readCount == 0 ? Array.Empty<int>() : new int[readCount];
-        reads?.CopyTo(signature.Reads, 0);
+        reads.CopyTo(signature.Reads);
         return OpenPass(signature, declared);
     }
 

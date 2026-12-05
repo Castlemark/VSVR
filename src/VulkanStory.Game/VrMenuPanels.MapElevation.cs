@@ -51,11 +51,12 @@ internal sealed partial class VrMenuPanels
         new((float)((view.X1 - grid.X1) / (grid.X2 - grid.X1)), 1 - (float)((view.Z2 - grid.Z1) / (grid.Z2 - grid.Z1)),
             (float)((view.X2 - grid.X1) / (grid.X2 - grid.X1)), 1 - (float)((view.Z1 - grid.Z1) / (grid.Z2 - grid.Z1)));
 
-    private int MapElevationTexture(GuiDialog dialog, IBlockAccessor blocks, int seaLevel, VrMapHeightCapture? capture,
-        out Vector4 textureBounds, System.Func<int, int, ushort[]?>? fixture = null, bool trackMissingEdges = false)
+    private readonly record struct MapElevationSample(int Texture, Vector4 Bounds, Vector2 Phase);
+
+    private MapElevationSample? SampleMapElevation(GuiDialog dialog, IBlockAccessor blocks, int seaLevel,
+        VrMapHeightCapture? capture, int segments, System.Func<int, int, ushort[]?>? fixture = null, bool trackMissingEdges = false)
     {
-        textureBounds = default;
-        if (!capturedMapViews.TryGetValue(dialog, out var view)) return 0;
+        if (!capturedMapViews.TryGetValue(dialog, out var view)) return null;
         var cache = capture?.Cache;
         if (!mapElevations.TryGetValue(dialog, out var image) || image.Source != cache || image.Fixture != fixture)
         {
@@ -67,7 +68,7 @@ internal sealed partial class VrMenuPanels
         var worker = elevationWorker ??= new(ElevationSamples);
         var desired = VrMapElevationWorker.Grid.Around(view, ElevationSamples) with { TrackMissingEdges = trackMissingEdges };
         // A chunk must span at least one texel to guarantee it is represented in the validity mask.
-        if (trackMissingEdges && Math.Max(desired.StepX, desired.StepZ) > GlobalConstants.ChunkSize) return 0;
+        if (trackMissingEdges && Math.Max(desired.StepX, desired.StepZ) > GlobalConstants.ChunkSize) return null;
         double snapshotMs = 0;
         bool covered = image.Grid is { } grid && (!trackMissingEdges || grid.TrackMissingEdges) && grid.Covers(view, desired);
         long now = Environment.TickCount64;
@@ -84,14 +85,15 @@ internal sealed partial class VrMenuPanels
                 pendingElevation = (dialog, image, desired, now + 250);
         }
         int texture = covered ? image.Texture : 0;
-        if (texture != 0) textureBounds = image.Grid!.Value.TextureBounds(view);
         if (DialogWorkspaceMapTrace.Active)
         {
             var (fillMs, uploadMs, ageMs) = image.Timing;
             DialogWorkspaceMapTrace.RecordHeight(view, texture, fillMs, uploadMs, snapshotMs, ageMs, image.Grid?.Bounds);
         }
         image.Timing = default;
-        return texture;
+        return texture == 0 ? null : new(texture, image.Grid!.Value.TextureBounds(view), new(
+            VrPanelRelief.MapGridPhase(view.X1, view.X2, segments),
+            VrPanelRelief.MapGridPhase(view.Z1, view.Z2, segments)));
     }
 
     private void BeginMapCaptureFrame() => capturedMapViews.Clear();
@@ -108,13 +110,6 @@ internal sealed partial class VrMenuPanels
             if (HasWorldPanel) EndPointer(enteringGameplay: true);
             return composer.Drop(Xr, "Map relief", null, "prepare elevation", error);
         }
-    }
-
-    private Vector2 MapPhase(GuiDialog dialog, int mapSegments)
-    {
-        var view = capturedMapViews[dialog];
-        return new(VrPanelRelief.MapGridPhase(view.X1, view.X2, mapSegments),
-            VrPanelRelief.MapGridPhase(view.Z1, view.Z2, mapSegments));
     }
 
     private VulkanDevice.MenuHeightField MapHeightField(VrMenuPanelGeometry geometry, Vector4 textureRect,

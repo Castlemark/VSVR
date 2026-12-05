@@ -143,6 +143,7 @@ internal sealed partial class GameGraphicsAdapter
         if (!UiScopeOpen) throw new InvalidOperationException("Gameplay HUD capture requires the stock UI target.");
         if (target != null && (target.Width, target.Height) != extent) ReleaseHudTarget(ref target);
         target ??= CreateOwnedTarget(extent.Width, extent.Height, withDepth: true);
+        using var timing = RequireDevice().BeginGpuSection("xr_hud_capture");
         using var state = SaveWorldUiCaptureState();
         BindWorldUiCapture(target);
         dialog.OnRenderGUI(delta);

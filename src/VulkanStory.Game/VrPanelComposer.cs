@@ -30,14 +30,42 @@ internal sealed class VrPanelComposer(Action<string> logError, VrPanelComposer.D
             device.DrawMenuProjection(eye, visuals.Pointer, null, visuals.Anchor);
         }, device.CopyOpenXrEye) { }
 
-    internal bool TryDrawHud(VulkanDevice device, XrRuntime xr, int eye, VrMenuPanels.PreparedHud minimap,
-        VrMenuPanels.PreparedHud hotbar, VrMenuPanels.PreparedHud chat, Action<bool>? observeHotbar = null)
+    internal interface IWorldEyeObserver
     {
-        if (!TryDrawHudLayer(device, xr, eye, minimap, "compose minimap")) return false;
-        observeHotbar?.Invoke(false);
-        if (!TryDrawHudLayer(device, xr, eye, hotbar, "compose hotbar")) return false;
-        observeHotbar?.Invoke(true);
-        return TryDrawHudLayer(device, xr, eye, chat, "compose passive chat");
+        void BeforeHud(int eye);
+        void ObserveHotbar(int eye, bool drawn);
+        void BeforeAim(int eye);
+        void BeforeDialog(int eye, VrMenuPanels.Visuals visuals);
+        void AfterDialog(int eye, VrMenuPanels.Visuals visuals);
+        void AfterEye(int eye);
+    }
+
+    internal enum WorldEyeResult { Composed, HudFailed, DialogFailed }
+
+    internal WorldEyeResult ComposeWorldEye(VulkanDevice device, XrRuntime xr, int eye,
+        VrMenuPanels.PreparedHud minimap, VrMenuPanels.PreparedHud hotbar, VrMenuPanels.PreparedHud chat,
+        VrMenuPanels panels, VrMenuPanels.GameplayAimVisuals aim, VrMenuPanels.Visuals dialog, bool hasDialog,
+        IWorldEyeObserver? observer)
+    {
+        observer?.BeforeHud(eye);
+        if (!TryDrawHudLayer(device, xr, eye, minimap, "compose minimap")) return WorldEyeResult.HudFailed;
+        observer?.ObserveHotbar(eye, drawn: false);
+        if (!TryDrawHudLayer(device, xr, eye, hotbar, "compose hotbar")) return WorldEyeResult.HudFailed;
+        observer?.ObserveHotbar(eye, drawn: true);
+        if (!TryDrawHudLayer(device, xr, eye, chat, "compose passive chat")) return WorldEyeResult.HudFailed;
+        observer?.BeforeAim(eye);
+        if (!panels.TryDrawGameplayAimEye(eye, aim)) return WorldEyeResult.HudFailed;
+
+        if (hasDialog)
+        {
+            observer?.BeforeDialog(eye, dialog);
+            if (!TryEye(xr, VrMenuPanels.WorldPanelName, eye, dialog)) return WorldEyeResult.DialogFailed;
+            observer?.AfterDialog(eye, dialog);
+        }
+        else if (!TryCopyEye(xr, "Gameplay HUD", eye)) return WorldEyeResult.HudFailed;
+
+        observer?.AfterEye(eye);
+        return WorldEyeResult.Composed;
     }
 
     private bool TryDrawHudLayer(VulkanDevice device, XrRuntime xr, int eye, VrMenuPanels.PreparedHud hud, string stage)
@@ -62,7 +90,7 @@ internal sealed class VrPanelComposer(Action<string> logError, VrPanelComposer.D
         return true;
     }
 
-    internal bool TryCopyEye(XrRuntime xr, string panel, int eye)
+    private bool TryCopyEye(XrRuntime xr, string panel, int eye)
     {
         try
         {

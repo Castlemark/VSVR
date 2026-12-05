@@ -190,7 +190,7 @@ internal sealed partial class GameRenderSession
         gameplayAimInfoMirror = 0;
         MenuPanels.BeginWorldCaptureFrame();
         MenuPanels.BeginGameplayHudFrame();
-        if (MapReliefHarness && workspaceStage == WorkspaceScenario.MapPan) pendingMapDepthFrame = null;
+        var observer = PrepareWorldEyeObserver(hudFixture);
         bool drawDesktopMirror = !Device.SuppressOpenXrDesktopMirror && !Window.RelativeMouseMode;
         captureGameplayAimMirror = drawDesktopMirror;
         int dialogMirror = 0;
@@ -198,7 +198,7 @@ internal sealed partial class GameRenderSession
         VrMenuPanels.PreparedHud hud = default;
         VrMenuPanels.PreparedHud chat = default;
         VrMenuPanels.PreparedHud minimap = default;
-        string? dialogPanel = null;
+        bool hasDialog = false;
         if (SharedOpenXrShadowsEnabled)
         {
             farOpenXrShadow = default;
@@ -264,11 +264,11 @@ internal sealed partial class GameRenderSession
                         dialogMirror = DrawWorldDialogMirror([]);
                     if (eye == 0 && MenuPanels.HasWorldPanel)
                     {
-                        dialogPanel = VrMenuPanels.WorldPanelName;
-                        bool probeAnchoredMap = MapReliefHarness && workspaceStage == WorkspaceScenario.MapPan;
+                        hasDialog = true;
+                        bool probeAnchoredMap = observer?.ProbeAnchoredMap == true;
                         if (!MenuPanels.TryPrepareWorldVisuals(eyeClient, mapHeightCapture, out dialogVisuals, out var dialogTextures,
                                 probeAnchoredMap)) return false;
-                        if (DialogWorkspaceHarness.Enabled) ObservePreparedDialog(dialogVisuals, probeAnchoredMap);
+                        if (observer != null) ObservePreparedDialog(dialogVisuals, probeAnchoredMap);
                         if (drawDesktopMirror) dialogMirror = DrawWorldDialogMirror(dialogTextures);
                     }
                     // In tracking space the body basis is fixed: the world views already
@@ -277,39 +277,19 @@ internal sealed partial class GameRenderSession
                     if (eye == 0)
                     {
                         var view = MenuPanels.ResolveHudView(GameplayHudBodyBasis);
-                        hud = MenuPanels.PrepareGameplayHud(view,
-                            MinimapHarness && !MinimapGazeIndependenceProbe ? MinimapHotbarFixture : hudFixture.Layout,
-                            hudFixture.ForceVisible);
+                        hud = MenuPanels.PrepareGameplayHud(view, observer?.Layout, observer?.ForceVisible == true);
                         chat = MenuPanels.PreparePassiveChat(view);
                         minimap = MenuPanels.PrepareGameplayMinimap(view, eyeClient, mapHeightCapture,
-                            MinimapScenarioElevation);
+                            observer?.Elevation);
                     }
-                    if (MinimapArtworkProbe)
-                        Device.ClearNativeColor(PassDeclaration.DefaultFramebuffer, 0, 0, 0, 0, 1);
-                    HudProbe hudProbe = default;
-                    if (!(hudFixture.Enabled
-                        ? TryDrawHudWithProbe(eye, minimap, hud, chat, out hudProbe)
-                        : MenuPanels.TryDrawHud(eye, minimap, hud, chat))) return false;
-                    if (GameplayCrosshairHarness && !AimMirrorProbe) BackCrosshairScenarioEye();
-                    if (!TryDrawGameplayAimEye(eye)) return false;
-                    if (dialogPanel == null)
+                    var result = MenuPanels.ComposeWorldEye(eye, minimap, hud, chat, GameplayAimForEye(),
+                        dialogVisuals, hasDialog, observer);
+                    if (result != VrPanelComposer.WorldEyeResult.Composed)
                     {
-                        if (!MenuPanels.TryFinishGameplayEye(eye)) return false;
+                        if (result == VrPanelComposer.WorldEyeResult.DialogFailed && dialogMirror != 0)
+                            openXrMirrorTexture = dialogMirror;
+                        return false;
                     }
-                    else
-                    {
-                        var beforeDialog = CaptureCharacterEyeBeforePanel();
-                        var equipmentEye = CaptureEquipmentEyeReferences(eye, dialogVisuals);
-                        if (!MenuPanels.TryComposeWorldEye(eye, dialogVisuals, dialogPanel))
-                        {
-                            if (dialogMirror != 0) openXrMirrorTexture = dialogMirror;
-                            return false;
-                        }
-                        VerifyEquipmentComposedEye(eye, equipmentEye);
-                        if (MapReliefHarness) DialogWorkspaceMapTrace.RecordEye(eye, dialogVisuals.Panels);
-                        if (beforeDialog != null) CaptureCharacterEyeAfterPanel(eye, beforeDialog);
-                    }
-                    if (DialogWorkspaceHarness.Enabled) ObserveComposedWorldEye(eye, hudFixture, hudProbe);
                 }
             }
         }
@@ -350,6 +330,7 @@ internal sealed partial class GameRenderSession
 
     private int DrawWorldDialogMirror(IReadOnlyList<int> textures)
     {
+        using var timing = Device.BeginGpuSection("xr_ui_mirror");
         var (width, height) = Device.OpenXr!.EyeExtent(0);
         int source = Device.DefaultColorTextureId;
         Device.SelectOpenXrCompositionScratch(0);

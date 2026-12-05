@@ -16,12 +16,11 @@ internal sealed partial class VrMenuPanels
         if (MapHeight <= 0 || viewport.X < crop.Left || viewport.Y < crop.Top ||
             viewport.Z > crop.Right || viewport.W > crop.Bottom ||
             viewport.Z <= viewport.X || viewport.W <= viewport.Y) return surface;
-        int elevation = MapElevationTexture(dialog, api.World.BlockAccessor, api.World.SeaLevel, heights,
-            out var textureBounds, fixture, trackMissingEdges: true);
-        if (elevation == 0) return surface;
-
         int segments = DepthSettings.VrHighResolutionMapMesh
             ? VrPanelRelief.HighResolutionMapSegments : VrPanelRelief.MapSegments;
+        if (SampleMapElevation(dialog, api.World.BlockAccessor, api.World.SeaLevel, heights, segments,
+            fixture, trackMissingEdges: true) is not { } elevation) return surface;
+        var textureBounds = elevation.Bounds;
         var cropOrigin = new Vector2(crop.Left, crop.Top);
         var cropSize = new Vector2(crop.Right - crop.Left, crop.Bottom - crop.Top);
         var textureSize = new Vector2(extent.Width, extent.Height);
@@ -55,7 +54,7 @@ internal sealed partial class VrMenuPanels
         // to reach a missing sample center and one for the filtered distance texture footprint.
         float band = MathF.Max(textureBounds.Z - textureBounds.X, textureBounds.W - textureBounds.Y) *
             ElevationSamples / segments + 2;
-        var field = MapHeightField(panel, textureRect, elevation, textureBounds, MapPhase(dialog, segments), segments, uvScale);
+        var field = MapHeightField(panel, textureRect, elevation.Texture, textureBounds, elevation.Phase, segments, uvScale);
         return surface with { Mesh = minimapTerrainMesh, HeightField = field with { MissingElevationBand = band } };
     }
 

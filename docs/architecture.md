@@ -457,7 +457,8 @@ temporal reconstruction (TAA or vendor SR), display-resolution post-processing,
 HUD-free scene capture, separately composited UI, final composition, presentation
 or frame generation. Screenshots read the completed composition.
 
-OpenXR replays this per-draw world path for each eye, including shadows. Shared
+OpenXR replays this per-draw world path for each eye. Eligible shadow cascades
+are shared by default; remaining shadow draws are replayed. Shared
 world updates, animation and particle ticks advance once per logical frame;
 view-dependent visibility and drawing use each eye's pose and projection. The
 second replay uses zero delta time for render callbacks. Each completed raster
@@ -466,13 +467,16 @@ primary desktop presentation, even on frames without a submitted layer.
 Gameplay HUD artwork capture owns one retained target per stock artwork slot
 and shares framebuffer state restoration with Dialog Workspace capture.
 Headset visibility does not decide whether stock-layout desktop mirror
-artwork is captured. HUD panel projection keeps separate depth scopes, and
-the minimap and full map share elevation publication and pruning without
-sharing visibility or layout policy.
+artwork is captured. One world-eye composer orders the minimap, hotbar and
+meters, passive chat, gameplay aim, and Dialog Workspace before eye copy,
+without merging their depth scopes. The workspace owns the layout revision
+used to reject stale pointer samples; ordinary slide animation does not
+invalidate it. The minimap and full map share elevation publication and pruning,
+and each projected sample keeps its texture, bounds and grid phase together
+without sharing visibility or layout policy.
 Temporal reconstruction, frame
 generation and vendor latency pacing stay inactive in stereo, retaining saved
-desktop settings. Multiview, shared shadow
-maps, direct XR composition and late pose sampling remain planned. See
+desktop settings. Multiview, direct XR composition and late pose sampling remain planned. See
 [stereo rendering](rendering.md#stereo-rendering) and the
 [simulated stereo harness](headless-harness.md#simulated-stereo).
 

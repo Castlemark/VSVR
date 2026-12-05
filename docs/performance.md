@@ -63,6 +63,19 @@ Command counts do not establish object counts, duplicate drawing or GPU time.
 Stereo includes both eye passes. See the
 [harness guide](headless-harness.md#scene-draw-observations) for observations.
 
+## OpenXR UI capture
+
+With [GPU timestamp profiling](vulkanstory-vr-v1-spec.md) enabled, `xr_hud_capture`
+attributes stock HUD capture on the graphics queue, `xr_dialog_capture`
+attributes stock dialog capture (including nested control and shelf artwork),
+and `xr_ui_mirror` attributes the desktop UI mirror blit chain. These sections
+exclude per-eye panel projection and do not measure CPU replay or allocation.
+Compare warmed samples with the same render settings and scene: gameplay with
+HUD visible, the full map with pins, and a dialog with a populated Depth Shelf.
+Control mirror visibility separately; a run without the mirror cannot measure
+its cost. Use a CPU trace separately if capture time or allocations warrant
+investigation. Profile before changing capture extents or merging passes.
+
 ## Visibility and shadows
 
 | Feature | Work changed |
@@ -102,7 +115,7 @@ snapshot outside the lock. Published hierarchy storage cannot be reused while
 a reader still uses it. Size/world changes discard or rebuild it. Stereo captures
 and queries separate CPU depth pyramids for each eye, with that eye's camera
 position used for movement padding. World updates advance once per frame while
-visibility and draws, including shadows, run per eye.
+visibility and draws run per eye, except that eligible shadow cascades are shared.
 
 ## Streaming and world generation
 

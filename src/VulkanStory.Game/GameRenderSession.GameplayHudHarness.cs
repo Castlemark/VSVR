@@ -1,4 +1,5 @@
 using VulkanStory.Contracts;
+using VulkanStory.Render.Vulkan.Graph;
 
 namespace VulkanStory.Game;
 
@@ -40,26 +41,85 @@ internal sealed partial class GameRenderSession
         internal TextureCaptureData? Survival, Hotbar, World, Hud;
     }
 
-    private bool TryDrawHudWithProbe(int eye, VrMenuPanels.PreparedHud minimap, VrMenuPanels.PreparedHud hotbar,
-        VrMenuPanels.PreparedHud chat, out HudProbe result)
-    {
-        HudProbe probe = default;
-        bool composed = MenuPanels.TryDrawHud(eye, minimap, hotbar, chat, ObserveHotbar);
-        result = probe;
-        return composed;
+    private WorldEyeObserver? worldEyeObserver;
 
-        void ObserveHotbar(bool drawn)
+    private WorldEyeObserver? PrepareWorldEyeObserver(HudFixture fixture)
+    {
+        if (!DialogWorkspaceHarness.Enabled) return null;
+        var observer = worldEyeObserver ??= new(this);
+        observer.Reset(fixture);
+        return observer;
+    }
+
+    private sealed class WorldEyeObserver(GameRenderSession session) : VrPanelComposer.IWorldEyeObserver
+    {
+        private HudFixture fixture;
+        private HudProbe probe;
+        private TextureCaptureData? beforeDialog;
+        private VrMenuPanels.EquipmentEyeProbe? equipment;
+
+        internal bool ProbeAnchoredMap { get; private set; }
+        internal VrMenuPanels.HudLayout? Layout { get; private set; }
+        internal bool ForceVisible => fixture.ForceVisible;
+        internal Func<int, int, ushort[]?>? Elevation => session.MinimapScenarioElevation;
+
+        internal void Reset(HudFixture next)
         {
+            fixture = next;
+            ProbeAnchoredMap = MapReliefHarness && session.workspaceStage == WorkspaceScenario.MapPan;
+            if (ProbeAnchoredMap) session.pendingMapDepthFrame = null;
+            Layout = MinimapHarness && !session.MinimapGazeIndependenceProbe ? MinimapHotbarFixture : fixture.Layout;
+            probe = default;
+            beforeDialog = null;
+            equipment = null;
+        }
+
+        public void BeforeHud(int eye)
+        {
+            if (session.MinimapArtworkProbe)
+                session.Device.ClearNativeColor(PassDeclaration.DefaultFramebuffer, 0, 0, 0, 0, 1);
+        }
+
+        public void ObserveHotbar(int eye, bool drawn)
+        {
+            if (!fixture.Enabled) return;
             if (!drawn)
             {
-                probe = CaptureHudProbe(eye);
-                CaptureHudPriorityWorld(eye, ref probe);
+                probe = session.CaptureHudProbe(eye);
+                session.CaptureHudPriorityWorld(eye, ref probe);
             }
             else
             {
-                if (probe.World != null) probe.Hud = ReadGameplayHotbarEye(eye);
-                RecordHudArtworkProbe(eye, probe);
+                if (probe.World != null) probe.Hud = session.ReadGameplayHotbarEye(eye);
+                session.RecordHudArtworkProbe(eye, probe);
             }
+        }
+
+        public void BeforeAim(int eye)
+        {
+            if (GameplayCrosshairHarness && !session.AimMirrorProbe) session.BackCrosshairScenarioEye();
+        }
+
+        public void BeforeDialog(int eye, VrMenuPanels.Visuals visuals)
+        {
+            beforeDialog = session.CaptureCharacterEyeBeforePanel();
+            equipment = session.CaptureEquipmentEyeReferences(eye, visuals);
+        }
+
+        public void AfterDialog(int eye, VrMenuPanels.Visuals visuals)
+        {
+            session.MenuPanels.RecordPauseSliderEye(eye, visuals);
+            session.VerifyEquipmentComposedEye(eye, equipment);
+            if (MapReliefHarness) DialogWorkspaceMapTrace.RecordEye(eye, visuals.Panels);
+            if (beforeDialog != null) session.CaptureCharacterEyeAfterPanel(eye, beforeDialog);
+            beforeDialog = null;
+            equipment = null;
+        }
+
+        public void AfterEye(int eye)
+        {
+            session.ObserveComposedWorldEye(eye, fixture, probe);
+            probe = default;
         }
     }
 

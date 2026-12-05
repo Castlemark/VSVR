@@ -54,10 +54,7 @@ internal sealed partial class GameRenderSession
         return origin.AheadCopy(CrosshairMissDistance, pos.Pitch, pos.Yaw);
     }
 
-    private bool TryDrawGameplayAimEye(int eye)
-    {
-        if (eyeClient is not { } client) return true;
-        return MenuPanels.TryDrawGameplayAimEye(eye, gameplayCrosshair, gameplayAimInfo, gameplayAimHelp,
-            client.MainCamera.ZNear, client.MainCamera.ZFar);
-    }
+    private VrMenuPanels.GameplayAimVisuals GameplayAimForEye() => eyeClient is { } client
+        ? new(gameplayCrosshair, gameplayAimInfo, gameplayAimHelp, client.MainCamera.ZNear, client.MainCamera.ZFar)
+        : default;
 }

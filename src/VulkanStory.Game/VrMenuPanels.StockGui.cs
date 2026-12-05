@@ -22,7 +22,7 @@ internal sealed partial class VrMenuPanels
     private readonly List<int> dialogTextures = [];
     private bool suppressWorldHover;
     private bool samplingWorldPointer;
-    private uint worldPointerRevision;
+    private uint observedLayoutRevision;
     private static readonly AccessTools.FieldRef<ScreenManager, GuiComposer> MainMenuComposer =
         AccessTools.FieldRefAccess<ScreenManager, GuiComposer>("mainMenuComposer");
     private static readonly AccessTools.FieldRef<ScreenManager, GuiCompositeMainMenuLeft> MainMenuNavigation =
@@ -237,8 +237,8 @@ internal sealed partial class VrMenuPanels
         worldControlFrameDelta = DialogWorkspaceHarness.Enabled ? .05f : delta;
         suppressWorldHover = false;
         BeginDialogCoverageFrame();
-        if (workspace.RemoveIneligibleDialogs()) InvalidateWorldPointer();
-        bool extentChanged = workspace.UpdateExtent();
+        workspace.RemoveIneligibleDialogs();
+        workspace.UpdateExtent();
         if (manager == null)
         {
             EndPointer(enteringGameplay: true);
@@ -247,12 +247,11 @@ internal sealed partial class VrMenuPanels
         var target = new MenuGuiPointer.WorldTarget(manager, workspace);
         bool modalChanged = workspace.SetModal(target.ModalDialog);
         // Sample three deterministic steps even on a slow diagnostic readback.
-        bool layoutChanged = ArrangeWorldDialogs(modalChanged ? 0 : DialogWorkspaceHarness.Enabled ? .05f : delta);
-        if (extentChanged || modalChanged || layoutChanged) InvalidateWorldPointer();
+        ArrangeWorldDialogs(modalChanged ? 0 : DialogWorkspaceHarness.Enabled ? .05f : delta);
+        SyncWorldPointerLayout();
         if (workspace.ViewGeometry is { } geometry)
         {
-            uint revision = worldPointerRevision;
-            var sampledModal = workspace.Modal;
+            uint revision = workspace.LayoutRevision;
             samplingWorldPointer = true;
             try
             {
@@ -268,24 +267,28 @@ internal sealed partial class VrMenuPanels
             // Stock callbacks may open another dialog, replace a page or close
             // the modal (including through the close hook). Do not sample twice.
             workspace.SetModal(target.ModalDialog);
-            bool removed = workspace.RemoveIneligibleDialogs();
-            bool rearranged = ArrangeWorldDialogs();
-            if (removed || rearranged || revision != worldPointerRevision ||
-                !ReferenceEquals(sampledModal, workspace.Modal)) InvalidateWorldPointer();
+            workspace.RemoveIneligibleDialogs();
+            ArrangeWorldDialogs();
+            if (revision != workspace.LayoutRevision) InvalidateWorldPointer();
             else if (menuRay != null) suppressWorldHover = false;
         }
         if (!worldControlDepthEnabled || menuRay == null || menuRay.Value.Dialog == null && !input.WorldPointerPressed)
             StockControlPose(null, null, default, world: true, 0);
     }
 
-    private bool ArrangeWorldDialogs(float delta = 0) =>
+    private void ArrangeWorldDialogs(float delta = 0) =>
         workspace.Arrange(Xr.MenuEye(0), Xr.MenuEye(1), Xr.LocalToAnchorRotation, delta, Xr.LocalToAnchorTranslation);
 
     private void InvalidateWorldPointer()
     {
-        worldPointerRevision++;
+        observedLayoutRevision = workspace.LayoutRevision;
         suppressWorldHover = true;
         EndPointer(enteringGameplay: workspace.ViewGeometry == null);
+    }
+
+    private void SyncWorldPointerLayout()
+    {
+        if (observedLayoutRevision != workspace.LayoutRevision) InvalidateWorldPointer();
     }
 
     internal void BeginWorldCaptureFrame()
@@ -309,11 +312,13 @@ internal sealed partial class VrMenuPanels
         {
             // Both eyes project the image captured by the first eye, not two GUI replays.
             if (eye != 0) return;
+            using var timing = Device.BeginGpuSection("xr_dialog_capture");
             using var state = graphics.SaveWorldUiCaptureState();
             int index = capturedDialogs.Count;
             graphics.BeginWorldDialogCapture(index, workspace.Extent);
             // Also covers dialogs promoted from HUD without a stock open event.
-            if (workspace.Open(item)) InvalidateWorldPointer();
+            workspace.Open(item);
+            SyncWorldPointerLayout();
             WithWorldPointer(client, item, () => workspace.RenderOnCanvas(client, item, dt,
                 render =>
                 {
@@ -342,11 +347,12 @@ internal sealed partial class VrMenuPanels
         // one callback. Keep its anchor until stock dispatch settles priority.
         if (samplingWorldPointer && ReferenceEquals(workspace.Modal, dialog))
         {
+            workspace.InvalidateLayout();
             InvalidateWorldPointer();
             return;
         }
-        if (!workspace.Close(dialog)) return;
-        InvalidateWorldPointer();
+        workspace.Close(dialog);
+        SyncWorldPointerLayout();
     }
 
     internal void FinishWorldCaptureFrame()
@@ -397,7 +403,8 @@ internal sealed partial class VrMenuPanels
         {
             // Capture can make first-time/recomposed bounds available. Compose
             // the final layout, dropping any ray sampled on the superseded one.
-            if (ArrangeWorldDialogs()) InvalidateWorldPointer();
+            ArrangeWorldDialogs();
+            SyncWorldPointerLayout();
             ResolveShelfLayers();
             RecordDialogCoverage();
             PrunePanelRelief();
@@ -444,15 +451,13 @@ internal sealed partial class VrMenuPanels
                 var surface = new VulkanDevice.MenuSurface(id, texture,
                     geometry.PanelTransform * basis.TransformFrom(geometry), Premultiplied: true, PanelDepth: panelDepth);
                 if (worldAnchored && geometry.Relief?.MapRect is { } map && client?.Api is ICoreClientAPI api &&
-                    MapElevationTexture(dialog, api.World.BlockAccessor, api.World.SeaLevel, heights,
-                        out var textureBounds) is > 0 and var elevation)
+                    SampleMapElevation(dialog, api.World.BlockAccessor, api.World.SeaLevel, heights, mapSegments) is { } elevation)
                 {
-                    var phase = MapPhase(dialog, mapSegments);
-                    surface = surface with { HeightField = MapHeightField(geometry, map, elevation,
-                        textureBounds, phase, mapSegments, Vector2.One) };
+                    surface = surface with { HeightField = MapHeightField(geometry, map, elevation.Texture,
+                        elevation.Bounds, elevation.Phase, mapSegments, Vector2.One) };
                     if (probeAnchoredMap && mapReferenceMesh == 0)
                         mapReferenceMesh = GetMesh(ref dialogReliefs[dialog].MapProbeMesh, geometry, thickness: thickness,
-                            panelBounds: slab, mapPhase: phase, mapSegments: mapSegments);
+                            panelBounds: slab, mapPhase: elevation.Phase, mapSegments: mapSegments);
                 }
                 dialogSurfaces.Add(ApplyRestingPanelRelief(surface, geometry));
                 AddShelfSurfaces(dialog, geometry);
@@ -466,18 +471,13 @@ internal sealed partial class VrMenuPanels
         }
     }
 
-    internal bool TryComposeWorldEye(int eye, Visuals visuals, string panel)
+    internal VrPanelComposer.WorldEyeResult ComposeWorldEye(int eye, PreparedHud minimap, PreparedHud hotbar,
+        PreparedHud chat, GameplayAimVisuals aim, Visuals dialog, bool hasDialog, VrPanelComposer.IWorldEyeObserver? observer)
     {
-        if (composer.TryEye(Xr, panel, eye, visuals))
-        {
-            RecordPauseSliderEye(eye, visuals);
-            return true;
-        }
-        EndPointer(enteringGameplay: true);
-        return false;
+        var result = composer.ComposeWorldEye(Device, Xr, eye, minimap, hotbar, chat, this, aim, dialog, hasDialog, observer);
+        if (result == VrPanelComposer.WorldEyeResult.DialogFailed) EndPointer(enteringGameplay: true);
+        return result;
     }
-
-    internal bool TryFinishGameplayEye(int eye) => composer.TryCopyEye(Xr, "Gameplay HUD", eye);
 
     internal const string WorldPanelName = "Dialog Workspace";
 }

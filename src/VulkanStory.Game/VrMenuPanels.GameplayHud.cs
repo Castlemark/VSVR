@@ -123,9 +123,6 @@ internal sealed partial class VrMenuPanels
         new(GameplayHudMesh(layer.Surface, layer.Panel, layer.Rect, extent, thickness), layer.Texture, layer.Placement,
             Premultiplied: true, PanelDepth: true, Opacity: opacity);
 
-    internal bool TryDrawHud(int eye, PreparedHud minimap, PreparedHud hotbar, PreparedHud chat,
-        Action<bool>? observeHotbar = null) => composer.TryDrawHud(Device, Xr, eye, minimap, hotbar, chat, observeHotbar);
-
     private int BuildHudPanel(Span<MenuSurface> surfaces, HudLayer face, HudSurface backing,
         (int Width, int Height) extent, float opacity = 1)
     {
