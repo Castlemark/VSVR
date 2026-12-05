@@ -23,7 +23,7 @@ Pass -GameplayCrosshairOnly to check stock reticle hit depth, clipping, and visi
 Pass -AimPromptsOnly to check stock target information and action hints in both composed eyes.
 Pass -GameplayHotbarStockIconsOnly to check stationary stock icons, decorations, and independence from Inventory item lift.
 Pass -GameplaySurvivalMetersOnly to check stock survival values, visibility, and depth shared with the hotbar.
-Pass -DesktopHotbarOnly to check desktop scroll selection and capture before/after frames with OpenXR off.
+Pass -DesktopHotbarOnly to check desktop scroll and reticle visibility with simulated mouse grab and OpenXR off.
 #>
 [CmdletBinding()]
 param(
@@ -256,10 +256,28 @@ try {
             if ($check.Count -ne 1 -or $check[0].status -ne 'pass') {
                 throw "Expected one passing stereo receipt for $prefix/$stage; see $receipt."
             }
-            if ($AimPromptsOnly -and $stage -notin @('loading', 'front end')) {
-                if ($check[0].glyphEvidenceVersion -ne 1) {
+            if ($AimPromptsOnly) {
+                if ($check[0].glyphEvidenceVersion -ne 2) {
                     throw "Expected current Aim Prompts glyph evidence for $stage; see $receipt."
                 }
+                if ($stage -in @('NearEntity', 'HeadTurn')) {
+                    $changes = @($check[0].targetChange)
+                    if ($changes.Count -ne 2 -or ($changes.eye -join ',') -ne '0,1' -or
+                        @($changes | Where-Object { $_.glyphDifference -gt 0.2 -and $_.glyphDifference -le 2 }).Count -ne 2) {
+                        throw "Expected changed Aim Prompts glyphs in both eyes for $stage; see $receipt."
+                    }
+                }
+                if ($stage -in @('Dialog', 'Pause', 'Settings', 'loading', 'front end')) {
+                    $samples = @($check[0].suppression)
+                    if ($samples.Count -ne 2 -or ($samples.eye -join ',') -ne '0,1' -or
+                        @($samples | Where-Object {
+                            $_.infoDifference -gt 0.2 -and $_.infoDifference -le 2 -and
+                            $_.helpDifference -gt 0.2 -and $_.helpDifference -le 2
+                        }).Count -ne 2) {
+                        throw "Expected Aim Prompts suppression evidence in both eyes for $stage; see $receipt."
+                    }
+                }
+                if ($stage -in @('loading', 'front end')) { continue }
                 foreach ($kind in @('info', 'help')) {
                     $samples = @($check[0].$kind)
                     if ($samples.Count -ne 2 -or @($samples | Where-Object {
@@ -278,9 +296,14 @@ try {
             $check = @($result.checks | Where-Object { $_.scenario -eq "GameplayMinimap/$stage" })
             if ($check.Count -ne 1 -or $check[0].status -ne 'pass' -or @($check[0].eyes).Count -ne 2 -or
                 ($stage -like 'Relief*' -and @($check[0].levelEyes).Count -ne 2) -or
-                ($stage -notlike 'Relief*' -and $stage -notin @('BeforeFallback', 'Fallback') -and
+                ($stage -notlike 'Relief*' -and $stage -ne 'Fallback' -and
                     (@($check[0].artwork).Count -ne 2 -or @($check[0].hotbar).Count -ne 2))) {
                 throw "Expected one passing two-eye receipt for GameplayMinimap/$stage; see $receipt."
+            }
+            if ($stage -eq 'BeforeFallback' -and @($check[0].artwork | Where-Object {
+                $null -ne $_ -and $_ -eq 0
+            }).Count -ne 2) {
+                throw "Expected a fully dark minimap region in both eyes before headset fallback; see $receipt."
             }
         }
     }

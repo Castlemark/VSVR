@@ -104,16 +104,20 @@ internal sealed partial class GameRenderSession
             fullMapEyes[eye] = ScanMinimapMarker(image, fullMap: true);
         if (MinimapArtworkProbe)
         {
-            minimapArtworkPixels[eye] = CountAgainstBackdrop(image, .65f, .42f, .86f, .58f);
+            // For a fresh fallback reveal, even faint residual pixels in the
+            // minimap area must disappear into the black backdrop first.
+            int threshold = minimapStep == MinimapStep.BeforeFallback ? 0 : 8;
+            minimapArtworkPixels[eye] = CountAgainstBackdrop(image, .65f, .42f, .86f, .58f, threshold);
             minimapHotbarPixels[eye] = CountAgainstBackdrop(image, .30f, .15f, .60f, .38f);
         }
     }
 
     private bool MinimapArtworkProbe => MinimapHarness && workspaceStageStarted && !headlessDone &&
-        minimapStep is MinimapStep.Hotbar or MinimapStep.MapOnlyGlance or MinimapStep.UnmarkedHidden or
+        minimapStep is MinimapStep.Hotbar or MinimapStep.MapOnlyGlance or MinimapStep.BeforeFallback or MinimapStep.UnmarkedHidden or
             MinimapStep.UnmarkedMap or MinimapStep.StockOff or MinimapStep.ReturnOff;
 
-    private static int CountAgainstBackdrop(TextureCaptureData image, float left, float bottom, float right, float top)
+    private static int CountAgainstBackdrop(TextureCaptureData image, float left, float bottom, float right, float top,
+        int threshold = 8)
     {
         var pixels = image.Bytes!;
         int count = 0;
@@ -121,7 +125,7 @@ internal sealed partial class GameRenderSession
         for (int x = (int)(left * image.Width); x < right * image.Width; x += 3)
         {
             int p = (y * image.Width + x) * 4;
-            if (Math.Max(pixels[p], Math.Max(pixels[p + 1], pixels[p + 2])) > 8) count++;
+            if (Math.Max(pixels[p], Math.Max(pixels[p + 1], pixels[p + 2])) > threshold) count++;
         }
         return count;
     }

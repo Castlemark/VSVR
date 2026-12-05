@@ -1,4 +1,3 @@
-using System.Reflection;
 using HarmonyLib;
 using Vintagestory.API.Client;
 using Vintagestory.API.Common;
@@ -14,8 +13,8 @@ internal sealed partial class GameRenderSession
 {
     private static readonly bool AimPromptsHarness = DialogWorkspaceHarness.Enabled &&
         Environment.GetEnvironmentVariable("VULKANSTORY_AIM_PROMPTS_HARNESS") == "1";
-    private HudElementBlockAndEntityInfo? aimFixtureInfo;
-    private HudElementInteractionHelp? aimFixtureHelp;
+    private Action<float>? tickAimFixtureInfo;
+    private Action<float>? tickAimFixtureHelp;
     private (bool Info, bool Help) aimFixtureVisibility;
     private readonly HashSet<int>[] aimBlockGlyphs = new HashSet<int>[2];
     private readonly HashSet<int>[] aimInfoGlyphs = new HashSet<int>[2];
@@ -23,14 +22,14 @@ internal sealed partial class GameRenderSession
     private readonly (int X, int Y, int Width, int Ink)[] aimHelpReference = new (int, int, int, int)[2];
     private AimFixtureEntity? aimFixtureEntity;
     private AimFixtureEntity? aimAlternateEntity;
-    private static MethodInfo AimFixtureTick(GuiDialog dialog) =>
-        AccessTools.DeclaredMethod(dialog.GetType(), "Every15ms", [typeof(float)]);
+    private static Action<float> BindAimFixtureTick(GuiDialog dialog) =>
+        AccessTools.DeclaredMethod(dialog.GetType(), "Every15ms", [typeof(float)]).CreateDelegate<Action<float>>(dialog);
 
     private void PrepareAimPromptFixture(ClientMain world)
     {
         var dialogs = scenarioGui!.LoadedGuis(world)!;
-        aimFixtureInfo = dialogs.OfType<HudElementBlockAndEntityInfo>().Single();
-        aimFixtureHelp = dialogs.OfType<HudElementInteractionHelp>().Single();
+        tickAimFixtureInfo = BindAimFixtureTick(dialogs.OfType<HudElementBlockAndEntityInfo>().Single());
+        tickAimFixtureHelp = BindAimFixtureTick(dialogs.OfType<HudElementInteractionHelp>().Single());
         aimFixtureVisibility = (ClientSettings.ShowBlockInfoHud, ClientSettings.ShowBlockInteractionHelp);
         aimFixtureEntity = new();
         aimAlternateEntity = new("Lift");
@@ -50,16 +49,16 @@ internal sealed partial class GameRenderSession
         (ClientSettings.ShowBlockInfoHud, ClientSettings.ShowBlockInteractionHelp) = aimFixtureVisibility;
         aimFixtureEntity = null;
         aimAlternateEntity = null;
-        aimFixtureInfo = null;
-        aimFixtureHelp = null;
+        tickAimFixtureInfo = null;
+        tickAimFixtureHelp = null;
     }
 
     private void TickAimPromptFixture()
     {
         // The deterministic selection is installed only around the two stock
         // draws, outside the game's tick. Let both stock HUDs observe that selection.
-        AimFixtureTick(aimFixtureInfo!).Invoke(aimFixtureInfo, [0f]);
-        AimFixtureTick(aimFixtureHelp!).Invoke(aimFixtureHelp, [0f]);
+        tickAimFixtureInfo!(0f);
+        tickAimFixtureHelp!(0f);
     }
 
     private void SetAimPromptTarget(ClientMain world, Vec3d hit)
@@ -107,6 +106,7 @@ internal sealed partial class GameRenderSession
     {
         var info = new (int X, int Y, int Width, int Ink)[2];
         var help = new (int X, int Y, int Width, int Ink)[2];
+        double[]? targetChange = crosshairStep is CrosshairStep.NearEntity or CrosshairStep.HeadTurn ? new double[2] : null;
         bool showInfo = IsNearCrosshairEntity ||
             crosshairStep is CrosshairStep.NearBlock or CrosshairStep.OffsetBlock or CrosshairStep.FarBlock;
         bool showHelp = crosshairStep is CrosshairStep.NearEntity or CrosshairStep.HeadTurn;
@@ -135,25 +135,31 @@ internal sealed partial class GameRenderSession
             {
                 var entityGlyphs = AimGlyphs(image, info[eye], y + 110);
                 var blockGlyphs = aimBlockGlyphs[eye];
-                Require(!MatchesGlyphs(entityGlyphs, blockGlyphs),
+                targetChange![eye] = GlyphDifference(entityGlyphs, blockGlyphs);
+                Require(targetChange[eye] > .2,
                     $"Target info did not change from block to entity in eye {eye}.");
                 aimInfoGlyphs[eye] = entityGlyphs;
                 aimHelpGlyphs[eye] = AimGlyphs(image, help[eye], y - 10);
             }
             if (crosshairStep == CrosshairStep.HeadTurn)
-                Require(!MatchesGlyphs(AimGlyphs(image, help[eye], y - 10), aimHelpGlyphs[eye]),
+            {
+                targetChange![eye] = GlyphDifference(AimGlyphs(image, help[eye], y - 10), aimHelpGlyphs[eye]);
+                Require(targetChange[eye] > .2,
                     $"Switching targets retained the previous action hint in eye {eye}.");
+            }
         }
         if (showInfo) CheckDisparity(info);
         if (showHelp) CheckDisparity(help);
         if (crosshairStep == CrosshairStep.NearEntity)
             help.CopyTo(aimHelpReference, 0);
 
-        if (crosshairStep is CrosshairStep.Dialog or CrosshairStep.Pause or CrosshairStep.Settings)
-            CheckAimPromptSuppressed(crosshairEyes, crosshairStep.ToString());
-        workspaceChecks.Add(new { scenario = $"AimPrompts/{crosshairStep}", status = "pass", glyphEvidenceVersion = 1,
+        var suppression = crosshairStep is CrosshairStep.Dialog or CrosshairStep.Pause or CrosshairStep.Settings
+            ? CheckAimPromptSuppressed(crosshairEyes, crosshairStep.ToString()) : null;
+        workspaceChecks.Add(new { scenario = $"AimPrompts/{crosshairStep}", status = "pass", glyphEvidenceVersion = 2,
             info = info.Select(s => new { s.X, s.Y, s.Width, s.Ink }).ToArray(),
-            help = help.Select(s => new { s.X, s.Y, s.Width, s.Ink }).ToArray() });
+            help = help.Select(s => new { s.X, s.Y, s.Width, s.Ink }).ToArray(),
+            targetChange = targetChange?.Select((glyphDifference, eye) => new { eye, glyphDifference }).ToArray(),
+            suppression });
 
         void CheckDisparity((int X, int Y, int Width, int Ink)[] samples)
         {
@@ -173,10 +179,10 @@ internal sealed partial class GameRenderSession
         return glyphs;
     }
 
-    private static bool MatchesGlyphs(HashSet<int> sample, HashSet<int> reference)
+    private static double GlyphDifference(HashSet<int> sample, HashSet<int> reference)
     {
         int common = sample.Count(reference.Contains);
-        return sample.Count + reference.Count - 2 * common <= Math.Max(sample.Count, reference.Count) / 5;
+        return (sample.Count + reference.Count - 2 * common) / (double)Math.Max(1, Math.Max(sample.Count, reference.Count));
     }
 
     private static (int X, int Y, int Width, int Ink) AimInk(TextureCaptureData image, int left, int bottom, int right, int top)
@@ -196,29 +202,34 @@ internal sealed partial class GameRenderSession
 
     // The test entity's action forms a distinctive silhouette, unlike unrelated
     // text drawn by the loading screen, dialogs or the front-end menu.
-    private void CheckAimPromptSuppressed(TextureCaptureData?[] eyes, string where)
+    private sealed record AimSuppressionSample(int eye, double infoDifference, double helpDifference);
+
+    private AimSuppressionSample[] CheckAimPromptSuppressed(TextureCaptureData?[] eyes, string where)
     {
+        var samples = new AimSuppressionSample[2];
         for (int eye = 0; eye < 2; eye++)
         {
             var image = eyes[eye]!;
+            double infoDifference = 2, helpDifference = 2;
             foreach (var (x, y) in new[] { ExpectedCrosshair(eye, image), ExpectedCrosshair(eye, image, CrosshairStep.NearEntity),
                          ExpectedCrosshair(eye, image, CrosshairStep.HeadTurn) }.Select(p => (p.X, p.Y)))
             {
                 var help = AimInk(image, x + 20, y - 100, x + 460, y - 10);
                 var info = AimInk(image, x + 20, y + 10, x + 460, y + 110);
-                Require(!MatchesGlyphs(AimGlyphs(image, help, y - 10), aimHelpGlyphs[eye]),
-                    $"Stock action text leaked into {where}, eye {eye}.");
-                Require(!MatchesGlyphs(AimGlyphs(image, info, y + 110), aimInfoGlyphs[eye]),
-                    $"Stock target info leaked into {where}, eye {eye}.");
+                helpDifference = Math.Min(helpDifference, GlyphDifference(AimGlyphs(image, help, y - 10), aimHelpGlyphs[eye]));
+                infoDifference = Math.Min(infoDifference, GlyphDifference(AimGlyphs(image, info, y + 110), aimInfoGlyphs[eye]));
             }
+            Require(helpDifference > .2, $"Stock action text leaked into {where}, eye {eye}.");
+            Require(infoDifference > .2, $"Stock target info leaked into {where}, eye {eye}.");
+            samples[eye] = new(eye, infoDifference, helpDifference);
         }
-
+        return samples;
     }
 
     private void CheckAimPromptTransition(TextureCaptureData?[] eyes, string where)
     {
-        CheckAimPromptSuppressed(eyes, where);
-        workspaceChecks.Add(new { scenario = $"AimPrompts/{where}", status = "pass" });
+        var suppression = CheckAimPromptSuppressed(eyes, where);
+        workspaceChecks.Add(new { scenario = $"AimPrompts/{where}", status = "pass", glyphEvidenceVersion = 2, suppression });
     }
 
     private sealed class AimFixtureEntity : Entity, ICustomInteractionHelpPositioning

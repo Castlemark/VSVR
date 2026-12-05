@@ -119,18 +119,18 @@ and settings guards as the other Dialog Workspace checks.
 
 Run `-GameplayCrosshairOnly` and `-AimPromptsOnly` separately to verify stock
 aim placement, stereo disparity, and gameplay visibility in the composed eyes.
-The Aim Prompts receipt requires current glyph evidence from both eyes across
-target changes.
+The Aim Prompts receipt requires per-eye glyph comparisons at target changes
+and per-eye suppression measurements in dialogs, loading, and the front end.
 Run `-PassiveChatOnly` for passive and focused chat transitions, and
 `-MinimapOnly` for independent gaze timing in both directions, marker-free
-stock visibility transitions, a fresh headset-direction reveal after the
-look-away hold and fade expire, full-map replacement, and terrain relief,
+stock visibility transitions, a fresh headset-direction reveal after the map
+region returns to its black test backdrop in both eyes, full-map replacement, and terrain relief,
 including the flat fallback. Run `-DesktopHotbarOnly` with OpenXR off to
 verify that stock scroll changes the selected slot and that the centered
-stock crosshair appears with mouse capture and disappears without it. The
-run saves the before, after, and ungrabbed desktop frames.
-These scenarios use the same normal
-client and disposable save. Headset comfort and legibility require a headset run.
+stock crosshair appears and disappears as the harness toggles simulated mouse
+grab. The run saves the before, after, and ungrabbed desktop frames; it does not
+exercise SDL mouse capture. These scenarios use the same normal client and
+disposable save. Headset comfort and legibility require a headset run.
 
 ## Legacy isolated capture reference
 
