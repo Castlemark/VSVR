@@ -256,7 +256,8 @@ internal sealed partial class GameRenderSession
                 {
                     var (hotbarMirror, meterMirror) = MenuPanels.GameplayHudMirror;
                     if (eye == 0 && drawDesktopMirror && !MenuPanels.HasWorldPanel &&
-                        (hotbarMirror != 0 || meterMirror != 0 || MenuPanels.GameplayMinimapMirror != 0))
+                        (hotbarMirror != 0 || meterMirror != 0 || MenuPanels.GameplayMinimapMirror != 0 ||
+                            MenuPanels.PassiveChatMirror != 0))
                         dialogMirror = DrawWorldDialogMirror([]);
                     if (eye == 0 && MenuPanels.HasWorldPanel)
                     {
@@ -383,6 +384,7 @@ internal sealed partial class GameRenderSession
             if (hotbar != 0) Graphics.ComposeUiImage(hotbar, width, height);
             if (meters != 0) Graphics.ComposeUiImage(meters, width, height);
             if (MenuPanels.GameplayMinimapMirror is > 0 and var minimap) Graphics.ComposeUiImage(minimap, width, height);
+            if (MenuPanels.PassiveChatMirror is > 0 and var chat) Graphics.ComposeUiImage(chat, width, height);
             foreach (int texture in textures) Graphics.ComposeUiImage(texture, width, height);
             return mirror;
         }

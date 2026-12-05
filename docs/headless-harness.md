@@ -122,7 +122,11 @@ aim placement, stereo disparity, and gameplay visibility in the composed eyes.
 The Aim Prompts receipt requires per-eye glyph comparisons at target changes
 and checks for both recorded action hints in dialogs, loading, and the front end
 without allowing unrelated ink to hide a matching glyph shape.
-Run `-PassiveChatOnly` for passive and focused chat transitions, and
+It also checks stock center fading without the staging shader's fade offset.
+The reticle checks detect both neutral and hostile colors, and the chat, reticle,
+and prompt checks sample the first composed Pause and nested Settings frames.
+Run `-PassiveChatOnly` for passive and focused chat transitions and to verify
+stock chat and the foreground dialog in the simulated desktop mirror. Use
 `-MinimapOnly` for independent gaze, fade samples at 25 ms intervals, and a
 fresh headset-direction reveal after the map region returns to black in both eyes.
 It verifies that a one-frame glance finishes fading in during the look-away hold,

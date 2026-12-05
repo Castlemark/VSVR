@@ -85,25 +85,25 @@ internal static class GameplayAimPromptHook
         var destination = placement.Destination;
         // Keep the stock depth gate and evaluate the stock fade where the
         // artwork would have been drawn, not at its staging location.
-        placement.OffsetFade((float)((stock.X - destination.X) / (width / 2)),
-            (float)((stock.Y - destination.Y) / (height / 2)));
-        return new(destination.X, destination.Y, stock.Z);
+        return placement.TryOffsetFade((float)((stock.X - destination.X) / (width / 2)),
+            (float)((stock.Y - destination.Y) / (height / 2)))
+            ? new(destination.X, destination.Y, stock.Z) : stock;
     }
 
     internal static GuiComposer? Composer(GuiDialog dialog) => dialog is HudElementInteractionHelp help
         ? Help(help).Composer : dialog.Composers["blockinfohud"];
 
     internal static CapturePlacement? PlaceArtwork(GuiDialog dialog, GuiComposer composer,
-        (int Width, int Height) extent, GameGraphicsAdapter graphics)
+        (int Width, int Height) extent, GameGraphicsAdapter graphics, bool omitFadeOffsetForHarness)
     {
         if (dialog is not HudElementInteractionHelp help) return null;
         return capturePlacement = new(composer.Bounds, graphics,
             (extent.Width * .25 + Help(help).ActualWidth * .5,
-                extent.Height * .75 - composer.Bounds.OuterHeight * .8));
+                extent.Height * .75 - composer.Bounds.OuterHeight * .8), omitFadeOffsetForHarness);
     }
 
     internal sealed class CapturePlacement(ElementBounds bounds, GameGraphicsAdapter graphics,
-        (double X, double Y) destination) : IDisposable
+        (double X, double Y) destination, bool omitFadeOffsetForHarness) : IDisposable
     {
         private readonly CapturePlacement? previous = capturePlacement;
         private readonly EnumDialogArea alignment = bounds.Alignment;
@@ -114,10 +114,11 @@ internal static class GameplayAimPromptHook
         internal (double X, double Y) Destination { get; } = destination;
         internal bool Placed { get; private set; }
 
-        internal void OffsetFade(float x, float y)
+        internal bool TryOffsetFade(float x, float y)
         {
-            fadeBinding = graphics.SetAimPromptFadeOffset(x, y);
+            if (!omitFadeOffsetForHarness) fadeBinding = graphics.SetAimPromptFadeOffset(x, y);
             Placed = true;
+            return fadeBinding.Location >= 0;
         }
 
         public void Dispose()

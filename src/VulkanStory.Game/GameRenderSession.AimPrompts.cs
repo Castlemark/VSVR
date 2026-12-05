@@ -16,7 +16,8 @@ internal sealed partial class GameRenderSession
 
         bool help = dialog is HudElementInteractionHelp;
         var extent = RenderExtent;
-        using var placement = GameplayAimPromptHook.PlaceArtwork(dialog, composer, extent, Graphics);
+        using var placement = GameplayAimPromptHook.PlaceArtwork(dialog, composer, extent, Graphics,
+            AimPromptsHarness && crosshairStep == CrosshairStep.HelpCenter);
         int texture = Graphics.CaptureAimPromptArtwork(extent, dialog, delta, help);
         if (placement is { Placed: false }) return;
         var b = composer.Bounds;

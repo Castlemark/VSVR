@@ -66,7 +66,8 @@ internal sealed partial class GameRenderSession
 
     private void CapturePassiveChatEye(int eye)
     {
-        if (PassiveChatHarness && workspaceStageStarted && !headlessDone && chatFrames >= 4 &&
+        if (PassiveChatHarness && workspaceStageStarted && !headlessDone &&
+            (chatFrames >= 4 || chatStep is ChatStep.Pause or ChatStep.Settings) &&
             chatStep is not (ChatStep.Leave or ChatStep.Menu))
         {
             var passiveInk = chatPassiveInk[eye];
@@ -227,6 +228,12 @@ internal sealed partial class GameRenderSession
                 Require(chatOverlap.TryOpen(), "The unrelated overlap dialog did not open.");
                 break;
             case ChatStep.Overlap:
+                var mirror = Device.ReadTextureForParity(openXrMirrorTexture)
+                    ?? throw new InvalidOperationException("No composed desktop mirror for the passive chat overlap.");
+                var mirrorChat = ScanChatEye(mirror);
+                Require(mirrorChat.First.Count > 30 && mirrorChat.Second.Count > 30 && mirrorChat.Foreground > 100,
+                    $"The desktop mirror lost stock chat or its foreground dialog: {mirrorChat}.");
+                RecordChatCheck("DesktopMirror", mirrorChat);
                 for (int eye = 0; eye < 2; eye++)
                 {
                     int ink = eyes[eye].First.Count + eyes[eye].Second.Count;

@@ -328,7 +328,7 @@ try {
     }
     if ($PassiveChatOnly) {
         foreach ($stage in @('Closed', 'Loading', 'FirstMessage', 'AlternateChannel', 'Updated', 'HeadTurn',
-                'CharacterTurn', 'Near', 'Thick', 'Focused', 'Unfocused', 'OverlapReference', 'Overlap', 'PointerSetup', 'Gesture',
+                'CharacterTurn', 'Near', 'Thick', 'Focused', 'Unfocused', 'OverlapReference', 'DesktopMirror', 'Overlap', 'PointerSetup', 'Gesture',
                 'Pause', 'Settings', 'Menu')) {
             $check = @($result.checks | Where-Object { $_.scenario -eq "PassiveChat/$stage" -and $_.status -eq 'pass' })
             if ($check.Count -ne 1) { throw "Passive chat stereo evidence missing for $stage; see $receipt." }

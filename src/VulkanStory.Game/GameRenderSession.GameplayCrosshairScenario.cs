@@ -143,7 +143,7 @@ internal sealed partial class GameRenderSession
     };
 
     private bool SampleCrosshairWorld => GameplayCrosshairHarness && crosshairWorld != null &&
-        !headlessDone && crosshairFrames >= 5;
+        !headlessDone && (crosshairFrames >= 5 || crosshairStep is CrosshairStep.Pause or CrosshairStep.Settings);
 
     private void BackCrosshairScenarioEye()
     {
@@ -207,7 +207,7 @@ internal sealed partial class GameRenderSession
                     Require(ink == null, $"{crosshairStep}: eye {eye} retained bright pixels on the reticle backdrop at {ink}.");
                     break;
                 case CrosshairStep.Dialog or CrosshairStep.Hidden or CrosshairStep.Pause or CrosshairStep.Settings:
-                    Require(!HasCrosshair(image, x, y, 4, hostile: false), $"{crosshairStep}: eye {eye} still has a reticle.");
+                    Require(!HasEitherCrosshair(image, x, y), $"{crosshairStep}: eye {eye} still has a reticle.");
                     break;
                 default:
                     locations[eye] = FindCrosshair(image, x, y, 5, IsNearCrosshairEntity ||
@@ -309,7 +309,7 @@ internal sealed partial class GameRenderSession
     {
         for (int y = 0; y < image.Height; y++)
         for (int x = 0; x < image.Width; x++)
-            if (CrosshairInk(image, x, y, hostile: false)) return (x, y);
+            if (CrosshairInk(image, x, y, hostile: false) || CrosshairInk(image, x, y, hostile: true)) return (x, y);
         return null;
     }
 
@@ -319,13 +319,17 @@ internal sealed partial class GameRenderSession
         {
             var image = eyes[eye] ?? throw new InvalidOperationException($"Missing composed {where} eye {eye}.");
             var p = crosshairMissPositions[eye];
-            Require(!HasCrosshair(image, (int)p.X, (int)p.Y, 4, hostile: false) &&
-                !HasCrosshair(image, image.Width / 2, image.Height / 2, 4, hostile: false),
+            Require(!HasEitherCrosshair(image, (int)p.X, (int)p.Y) &&
+                !HasEitherCrosshair(image, image.Width / 2, image.Height / 2),
                 $"Gameplay reticle leaked into {where}, eye {eye}.");
         }
+
         workspaceChecks.Add(new { scenario = $"GameplayCrosshair/{where}", status = "pass" });
         if (AimPromptsHarness) CheckAimPromptTransition(eyes, where);
     }
+
+    private static bool HasEitherCrosshair(TextureCaptureData image, int x, int y) =>
+        HasCrosshair(image, x, y, 4, hostile: false) || HasCrosshair(image, x, y, 4, hostile: true);
 
     private void RestoreCrosshairScenario()
     {

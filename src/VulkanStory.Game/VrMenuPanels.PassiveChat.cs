@@ -15,6 +15,7 @@ internal sealed partial class VrMenuPanels
     private int passiveChatArtwork;
     private PixelRect passiveChatCrop;
     private (int Width, int Height) passiveChatExtent;
+    internal int PassiveChatMirror => passiveChatArtwork;
 
     internal void BeginPassiveChatFrame()
     {
