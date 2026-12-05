@@ -20,8 +20,7 @@ internal sealed partial class GameGraphicsAdapter
     private bool uiComposeFailed;
     internal bool UiScopeOpen => Stated.UiImageFramebuffer > 0 && !capturingControl;
     private readonly List<FrameBufferRef> worldDialogTargets = [];
-    private FrameBufferRef? gameplayHudTarget, gameplaySurvivalMeterTarget;
-    private FrameBufferRef? gameplayMinimapTarget;
+    private readonly FrameBufferRef?[] hudCaptureTargets = new FrameBufferRef?[(int)HudCaptureKind.Count];
     private FrameBufferRef? separatedControl, controlForeground;
     private bool capturingControl;
     private int controlParentFramebuffer, controlDepthAttachment;
@@ -136,46 +135,41 @@ internal sealed partial class GameGraphicsAdapter
         BindWorldUiCapture(worldDialogTargets[index]);
     }
 
-    internal enum HudCaptureKind { Hotbar, SurvivalMeters }
+    internal enum HudCaptureKind { Hotbar, SurvivalMeters, PassiveChat, Minimap, AimInfo, AimHelp, Count }
 
     internal int CaptureGameplayHudArtwork((int Width, int Height) extent, GuiDialog dialog, float delta, HudCaptureKind kind)
     {
-        ref var target = ref (kind == HudCaptureKind.SurvivalMeters ? ref gameplaySurvivalMeterTarget : ref gameplayHudTarget);
-        return CaptureGameplayHudArtwork(extent, dialog, delta, ref target);
-    }
-
-    internal int CaptureMinimapArtwork((int Width, int Height) extent, GuiDialog dialog, float delta) =>
-        CaptureGameplayHudArtwork(extent, dialog, delta, ref gameplayMinimapTarget);
-
-    private int CaptureGameplayHudArtwork((int Width, int Height) extent, GuiDialog dialog, float delta, ref FrameBufferRef? target)
-    {
+        ref var target = ref hudCaptureTargets[(int)kind];
         if (!UiScopeOpen) throw new InvalidOperationException("Gameplay HUD capture requires the stock UI target.");
         if (target != null && (target.Width, target.Height) != extent) ReleaseHudTarget(ref target);
         target ??= CreateOwnedTarget(extent.Width, extent.Height, withDepth: true);
-        var (previous, viewport, scissor, scissorEnabled) =
-            (Stated.UiImageFramebuffer, Stated.Viewport, Stated.Scissor, Stated.ScissorEnabled);
-        try
+        using var state = SaveWorldUiCaptureState();
+        BindWorldUiCapture(target);
+        dialog.OnRenderGUI(delta);
+        return target.ColorTextureIds[0];
+    }
+
+    internal WorldUiCaptureState SaveWorldUiCaptureState() => new(this);
+
+    internal readonly ref struct WorldUiCaptureState(GameGraphicsAdapter graphics)
+    {
+        private readonly int framebuffer = graphics.Stated.UiImageFramebuffer;
+        private readonly Silk.NET.Vulkan.Rect2D viewport = graphics.Stated.Viewport;
+        private readonly Silk.NET.Vulkan.Rect2D scissor = graphics.Stated.Scissor;
+        private readonly bool scissorEnabled = graphics.Stated.ScissorEnabled;
+
+        public void Dispose()
         {
-            BindWorldUiCapture(target);
-            dialog.OnRenderGUI(delta);
-            return target.ColorTextureIds[0];
-        }
-        finally
-        {
-            SelectWorldDialogFramebuffer(previous);
-            Stated.Viewport = viewport;
-            Stated.Scissor = scissor;
-            Stated.ScissorEnabled = scissorEnabled;
+            graphics.SelectWorldDialogFramebuffer(framebuffer);
+            graphics.Stated.Viewport = viewport;
+            graphics.Stated.Scissor = scissor;
+            graphics.Stated.ScissorEnabled = scissorEnabled;
         }
     }
 
     internal void ReleaseGameplayHudCaptures()
     {
-        ReleaseHudTarget(ref gameplayHudTarget);
-        ReleaseHudTarget(ref gameplaySurvivalMeterTarget);
-        ReleaseHudTarget(ref passiveChatTarget);
-        ReleaseHudTarget(ref gameplayMinimapTarget);
-        ReleaseAimPromptCaptures();
+        foreach (ref var target in hudCaptureTargets.AsSpan()) ReleaseHudTarget(ref target);
     }
 
     private void ReleaseHudTarget(ref FrameBufferRef? target)

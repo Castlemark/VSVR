@@ -86,6 +86,13 @@ internal sealed class VrDialogWorkspace
         ? modalGeometry.HasValue ? modalCanvas : null
         : canvasGeometry;
 
+    internal int LayoutCount => Modal != null ? (modalGeometry.HasValue ? 1 : 0) : visiblePanels.Count;
+
+    internal (GuiDialog Dialog, VrMenuPanelGeometry Geometry) LayoutPanel(int index) =>
+        Modal is { } modal && modalGeometry is { } geometry
+            ? (modal, geometry)
+            : (visiblePanels[index].Dialog, visiblePanels[index].Geometry);
+
     internal bool OwnsPlacement(GuiComposer composer) =>
         (Modal != null && Contains(Modal) && Modal.Composers.Values.Contains(composer)) ||
         dialogs.Any(dialog => Includes(dialog) && dialog.Composers.Values.Contains(composer));
@@ -106,17 +113,15 @@ internal sealed class VrDialogWorkspace
     internal (GuiDialog Dialog, Vector3 Position, Vector2 Uv)? Hit(Vector3 origin, Vector3 direction, GuiDialog? modal)
     {
         if (ViewGeometry is not { } basis) return null;
-        if (Modal != null)
-            return ReferenceEquals(Modal, modal) && modalGeometry is { } geometry &&
-                HitSection(Modal, geometry, out _) is { } modalHit
-                ? (Modal, modalHit.Position, modalHit.Uv) : null;
+        if (Modal != null && !ReferenceEquals(Modal, modal)) return null;
         (GuiDialog Dialog, Vector3 Position, Vector2 Uv)? nearest = null;
         float distance = float.PositiveInfinity;
         GuiComposer? nearestSection = null;
         bool overlaps = false;
-        bool sharedCylinder = SharesCylinder(basis);
-        foreach (var panel in visiblePanels)
+        bool sharedCylinder = Modal == null && SharesCylinder(basis);
+        for (int i = 0; i < LayoutCount; i++)
         {
+            var panel = LayoutPanel(i);
             if ((modal != null && !ReferenceEquals(panel.Dialog, modal)) ||
                 HitSection(panel.Dialog, panel.Geometry, out var section) is not { } hit) continue;
             if (!overlaps && nearest is { } first)

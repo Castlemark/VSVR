@@ -69,15 +69,17 @@ public sealed unsafe partial class VulkanDevice
         ref int cachedProgram = ref (mapDepthProbe ? ref mapDepthProbeProgram : ref menuProjectionProgram);
         int program = cachedProgram == 0 ? cachedProgram = LinkMenuProjection(mapDepthProbe) : cachedProgram;
         var formats = NativeTargetFormats(target, 1) ?? throw new XrCompositionException("Menu targets unavailable");
-        int[] reads = new int[surfaces.Length];
+        int capacity = surfaces.Length * (drawShadows ? 3 : 2);
+        Span<int> reads = capacity <= 96 ? stackalloc int[capacity] : new int[capacity];
+        int readCount = surfaces.Length;
         for (int i = 0; i < surfaces.Length; i++) reads[i] = surfaces[i].TextureForEye(eye);
         foreach (var surface in surfaces)
-            if (surface.HeightField is { Texture: > 0 } field && !reads.Contains(field.Texture))
-                reads = [.. reads, field.Texture];
+            if (surface.HeightField is { Texture: > 0 } field && !reads[..readCount].Contains(field.Texture))
+                reads[readCount++] = field.Texture;
         if (drawShadows)
             foreach (var surface in surfaces)
-                if (surface.Shadow is { ReceiverTexture: > 0 } shadow && !reads.Contains(shadow.ReceiverTexture))
-                    reads = [.. reads, shadow.ReceiverTexture];
+                if (surface.Shadow is { ReceiverTexture: > 0 } shadow && !reads[..readCount].Contains(shadow.ReceiverTexture))
+                    reads[readCount++] = shadow.ReceiverTexture;
         int opaqueLocation = GetUniformLocation(program, "opaqueTexture");
         int vertexAlphaLocation = GetUniformLocation(program, "blendVertexAlpha");
         int premultipliedLocation = GetUniformLocation(program, "premultiplied");
@@ -99,8 +101,8 @@ public sealed unsafe partial class VulkanDevice
             if (!BeginNativePass(new NativePassDescription
                 {
                     Name = "XR/MenuProjection", FramebufferId = target, ColorSlots = 1,
-                    Reads = reads, ViewportWidth = width, ViewportHeight = height,
-                }))
+                    ViewportWidth = width, ViewportHeight = height,
+                }, reads[..readCount]))
                 throw new XrCompositionException("Menu pass: " + NativeDrawRefusal);
             Span<NativeTexture> texture = stackalloc NativeTexture[2];
             foreach (var surface in surfaces)
@@ -116,7 +118,7 @@ public sealed unsafe partial class VulkanDevice
                 SetUniform(program, shadowStyle, 0f, 0f, 0f);
                 Matrix4x4 transform = surface.Model is { } model ? model * matrix : matrix;
                 SetUniformMatrix(program, projectionLocation,
-                    MemoryMarshal.Cast<Matrix4x4, float>(MemoryMarshal.CreateReadOnlySpan(ref transform, 1)).ToArray());
+                    MemoryMarshal.Cast<Matrix4x4, float>(MemoryMarshal.CreateReadOnlySpan(ref transform, 1)));
                 var blend = AttachmentBlend.Default;
                 if (surface.Premultiplied)
                     blend = AttachmentBlend.For(true, RenderBlendMode.PremultipliedAlpha);
@@ -140,7 +142,7 @@ public sealed unsafe partial class VulkanDevice
                     DrawShadow(shadow, surface.PanelDepth, image);
                     SetUniform(program, shadowStyle, 0f, 0f, 0f);
                     SetUniformMatrix(program, projectionLocation,
-                        MemoryMarshal.Cast<Matrix4x4, float>(MemoryMarshal.CreateReadOnlySpan(ref transform, 1)).ToArray());
+                        MemoryMarshal.Cast<Matrix4x4, float>(MemoryMarshal.CreateReadOnlySpan(ref transform, 1)));
                 }
                 if (surface.HeightField is { } field)
                 {
@@ -159,7 +161,7 @@ public sealed unsafe partial class VulkanDevice
                 {
                     Matrix4x4 anchorProjection = support * matrix;
                     SetUniformMatrix(program, wallProjection,
-                        MemoryMarshal.Cast<Matrix4x4, float>(MemoryMarshal.CreateReadOnlySpan(ref anchorProjection, 1)).ToArray());
+                        MemoryMarshal.Cast<Matrix4x4, float>(MemoryMarshal.CreateReadOnlySpan(ref anchorProjection, 1)));
                 }
                 texture[1] = new(pipeline.Sampler("elevation"), surface.HeightField?.Texture ?? image,
                     surface.HeightField.HasValue ? mapHeightLinearSampling : null);
@@ -187,7 +189,7 @@ public sealed unsafe partial class VulkanDevice
             }, out string reason) ?? throw new XrCompositionException($"Menu shadow pipeline ({formats}): {reason}");
             var shadowTransform = shadow.Model is { } model ? model * matrix : matrix;
             SetUniformMatrix(program, projectionLocation,
-                MemoryMarshal.Cast<Matrix4x4, float>(MemoryMarshal.CreateReadOnlySpan(ref shadowTransform, 1)).ToArray());
+                MemoryMarshal.Cast<Matrix4x4, float>(MemoryMarshal.CreateReadOnlySpan(ref shadowTransform, 1)));
             var bounds = shadow.Bounds;
             SetUniform(program, shadowBounds, bounds.X, bounds.Y, bounds.Z, bounds.W);
             SetUniform(program, shadowStyle, shadow.Opacity, shadow.OutsideOnly ? -shadow.Aspect : shadow.Aspect,

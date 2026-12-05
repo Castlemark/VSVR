@@ -543,7 +543,7 @@ public sealed unsafe partial class VulkanDevice
     // The array setters are a straight memcpy because the generated block uses
     // scalar layout, where a float[] packs exactly as the shader expects. Under
     // std140 each of these would need re-striding on the way in.
-    private void WriteArray(int programId, int location, int count, float[] values, int componentsPerElement)
+    private void WriteArray(int programId, int location, int count, ReadOnlySpan<float> values, int componentsPerElement)
     {
         int floats = Math.Min(values.Length, count * componentsPerElement);
         if (floats <= 0) return;
@@ -588,6 +588,9 @@ public sealed unsafe partial class VulkanDevice
 
     /// <summary>Writes one 4x4 float matrix into the program uniform shadow.</summary>
     public void SetUniformMatrix(int programId, int location, float[] matrix) =>
+        SetUniformMatrix(programId, location, matrix.AsSpan());
+
+    internal void SetUniformMatrix(int programId, int location, ReadOnlySpan<float> matrix) =>
         WriteArray(programId, location, 1, matrix, 16);
 
     /// <summary>Writes an array of 4x4 float matrices into the program uniform shadow.</summary>

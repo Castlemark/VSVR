@@ -124,6 +124,8 @@ Lifetimes:
   height when a dialog opens. Each dialog is captured once with its stock GUI
   coordinates, then translated as a unit for both eyes. The Menu Pointer maps
   each panel hit back to that dialog's canvas and releases held gestures on reflow.
+  Panel composition and hit testing read the same ordered workspace layout,
+  including modal isolation.
   The first blocking dialog in stock input order takes a centered slot of its own.
   The underlying row is hidden from both eyes and the Menu Pointer until the modal
   closes; it returns to its prior anchor. Stock keyboard dispatch is unchanged.
@@ -461,6 +463,12 @@ view-dependent visibility and drawing use each eye's pose and projection. The
 second replay uses zero delta time for render callbacks. Each completed raster
 eye is copied into the runtime's image. A running real OpenXR session skips
 primary desktop presentation, even on frames without a submitted layer.
+Gameplay HUD artwork capture owns one retained target per stock artwork slot
+and shares framebuffer state restoration with Dialog Workspace capture.
+Headset visibility does not decide whether stock-layout desktop mirror
+artwork is captured. HUD panel projection keeps separate depth scopes, and
+the minimap and full map share elevation publication and pruning without
+sharing visibility or layout policy.
 Temporal reconstruction, frame
 generation and vendor latency pacing stay inactive in stereo, retaining saved
 desktop settings. Multiview, shared shadow

@@ -40,6 +40,29 @@ internal sealed partial class GameRenderSession
         internal TextureCaptureData? Survival, Hotbar, World, Hud;
     }
 
+    private bool TryDrawHudWithProbe(int eye, VrMenuPanels.PreparedHud minimap, VrMenuPanels.PreparedHud hotbar,
+        VrMenuPanels.PreparedHud chat, out HudProbe result)
+    {
+        HudProbe probe = default;
+        bool composed = MenuPanels.TryDrawHud(eye, minimap, hotbar, chat, ObserveHotbar);
+        result = probe;
+        return composed;
+
+        void ObserveHotbar(bool drawn)
+        {
+            if (!drawn)
+            {
+                probe = CaptureHudProbe(eye);
+                CaptureHudPriorityWorld(eye, ref probe);
+            }
+            else
+            {
+                if (probe.World != null) probe.Hud = ReadGameplayHotbarEye(eye);
+                RecordHudArtworkProbe(eye, probe);
+            }
+        }
+    }
+
     private HudProbe CaptureHudProbe(int eye) => new()
     {
         Survival = CaptureSurvivalMeterEyeBefore(),

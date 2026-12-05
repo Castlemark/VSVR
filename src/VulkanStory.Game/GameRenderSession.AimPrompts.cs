@@ -1,5 +1,6 @@
 using Vintagestory.API.Client;
 using Vintagestory.Client.NoObf;
+using static VulkanStory.Game.GameGraphicsAdapter.HudCaptureKind;
 
 namespace VulkanStory.Game;
 
@@ -18,7 +19,7 @@ internal sealed partial class GameRenderSession
         // Target info has no staging transform. Share its stock-position
         // capture, but let stock render it for the mirror even without stereo aim.
         if (!help && captureGameplayAimMirror)
-            gameplayAimInfoMirror = Graphics.CaptureAimPromptArtwork(extent, dialog, delta, help: false);
+            gameplayAimInfoMirror = Graphics.CaptureGameplayHudArtwork(extent, dialog, delta, AimInfo);
 
         if (!eyeCameraApplied || ReticleHarness || VrMenuPanels.DialogTakesGameplayAim(client) ||
             !GameplayAimPromptHook.IsCurrent(dialog, client) ||
@@ -28,7 +29,7 @@ internal sealed partial class GameRenderSession
         using var placement = GameplayAimPromptHook.PlaceArtwork(dialog, composer, extent, Graphics,
             AimPromptsHarness && crosshairStep == CrosshairStep.HelpCenter);
         int texture = !help && gameplayAimInfoMirror != 0
-            ? gameplayAimInfoMirror : Graphics.CaptureAimPromptArtwork(extent, dialog, delta, help);
+            ? gameplayAimInfoMirror : Graphics.CaptureGameplayHudArtwork(extent, dialog, delta, help ? AimHelp : AimInfo);
         if (placement is { Placed: false }) return;
         var b = composer.Bounds;
         var crop = new VrMenuPanels.PixelRect(

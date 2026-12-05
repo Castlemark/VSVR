@@ -2,8 +2,6 @@ using System.Numerics;
 using Vintagestory.API.Client;
 using Vintagestory.Client.NoObf;
 using Vintagestory.GameContent;
-using VulkanStory.Render.Vulkan.Graph;
-using VulkanStory.Render.Vulkan.Vr;
 using static VulkanStory.Render.Vulkan.VulkanDevice;
 
 namespace VulkanStory.Game;
@@ -23,7 +21,7 @@ internal sealed partial class VrMenuPanels
     {
         if (eye != 0) return;
         // The desktop mirror keeps the stock overlay layout and visibility.
-        int image = GameplayMinimapMirror = graphics.CaptureMinimapArtwork(extent, dialog, delta);
+        int image = GameplayMinimapMirror = graphics.CaptureGameplayHudArtwork(extent, dialog, delta, GameGraphicsAdapter.HudCaptureKind.Minimap);
         if (!dialog.IsOpened() || PauseHidesGameplayHud(client)) return;
         var settings = client.api.Settings.Bool;
         // Stock initially opens the minimap even if the user's profile has no explicit setting yet.
@@ -45,7 +43,7 @@ internal sealed partial class VrMenuPanels
         CaptureMapView(dialog, map);
     }
 
-    internal PreparedHud PrepareGameplayMinimap(Quaternion bodyBasis, ClientMain? client, VrMapHeightCapture? heights,
+    internal PreparedHud PrepareGameplayMinimap(HudView view, ClientMain? client, VrMapHeightCapture? heights,
         Func<int, int, ushort[]?>? fixture)
     {
         var (image, extent, crop, dialog, viewport) = minimapArt;
@@ -56,50 +54,21 @@ internal sealed partial class VrMenuPanels
             return default;
         }
 
-        if (!HasWorldPanel) PrepareMapElevation(heights);
         var panel = new VrMenuPanelGeometry(default, (crop.Right - crop.Left, crop.Bottom - crop.Top),
             Width: MinimapWidth, CurveRadius: MinimapDistance, SurfaceOffset: PanelRaise - PanelRecess);
         var placement = Matrix4x4.CreateRotationY(-MinimapRightYaw);
-        var left = Xr.MenuEye(0);
-        var right = Xr.MenuEye(1);
-        var gaze = Xr.EyeGazeDirection ??
-            Vector3.Transform(-Vector3.UnitZ, Quaternion.Slerp(left.Orientation, right.Orientation, .5f));
-        var center = (left.Position + right.Position) * .5f;
-        var fromTracking = Quaternion.Inverse(bodyBasis);
-        var direction = Vector3.Transform(gaze, fromTracking);
-        var origin = Vector3.Transform((Xr.EyeGazeOrigin ?? center) - center, fromTracking);
-        bool looking = new HudLayer(minimapFace, crop, image, panel, placement).Hits(direction, origin);
+        var face = new HudLayer(minimapFace, crop, image, panel, placement);
+        bool looking = face.Hits(view.Gaze, view.GazeOrigin);
         float opacity = minimapFade.Sample(looking, Xr.FrameTimeSeconds, Xr.FrameDeltaSeconds ?? 0);
         if (opacity <= 0) return default;
 
-        int count = 0;
-        if (PanelThickness > 0)
-            minimapSurfaces[count++] = new(GameplayHudMesh(minimapBacking, panel, crop, extent, PanelThickness),
-                GameplayHudBackingTexture(), placement, Premultiplied: true, PanelDepth: true, Opacity: opacity);
-        var surface = new MenuSurface(GameplayHudMesh(minimapFace, panel, crop, extent, 0), image, placement,
-            Premultiplied: true, PanelDepth: true, Opacity: opacity);
+        int count = BuildHudPanel(minimapSurfaces, face, minimapBacking, extent, opacity);
         if (client?.Api is ICoreClientAPI api)
-            surface = WithMinimapTerrain(surface, panel, dialog, viewport, crop, extent, api, heights, fixture);
-        minimapSurfaces[count++] = surface;
+            minimapSurfaces[count - 1] = WithMinimapTerrain(minimapSurfaces[count - 1], panel, dialog, viewport, crop, extent, api, heights, fixture);
         if (DialogWorkspaceHarness.Enabled)
-            MinimapFaceForHarness = panel with { Anchor = (center, Quaternion.Concatenate(
-                Quaternion.CreateFromAxisAngle(Vector3.UnitY, -MinimapRightYaw), bodyBasis)) };
-        return new(minimapSurfaces.AsSpan(0, count), (center, bodyBasis));
-    }
-
-    internal bool TryDrawGameplayMinimapEye(int eye, PreparedHud minimap)
-    {
-        if (minimap.Surfaces.IsEmpty) return true;
-        try
-        {
-            Device.ClearNativeDepth(PassDeclaration.DefaultFramebuffer, 1);
-            Device.DrawMenuProjection(eye, minimap.Surfaces, null, minimap.Anchor);
-            return true;
-        }
-        catch (XrCompositionException error)
-        {
-            return composer.Drop(Xr, "Gameplay HUD", eye, "compose minimap", error);
-        }
+            MinimapFaceForHarness = panel with { Anchor = (view.Anchor.Position, Quaternion.Concatenate(
+                Quaternion.CreateFromAxisAngle(Vector3.UnitY, -MinimapRightYaw), view.Anchor.Heading)) };
+        return new(minimapSurfaces.AsSpan(0, count), view.Anchor);
     }
 
     private void ReleaseGameplayMinimap()

@@ -6,6 +6,7 @@ using Vintagestory.API.Client;
 using Vintagestory.GameContent;
 using VulkanStory.Contracts;
 using VulkanStory.Render.Vulkan;
+using VulkanStory.Render.Vulkan.Vr;
 
 namespace VulkanStory.Game;
 
@@ -93,10 +94,20 @@ internal sealed partial class VrMenuPanels
         return texture;
     }
 
-    private void PrepareMapElevation(VrMapHeightCapture? heights)
+    private void BeginMapCaptureFrame() => capturedMapViews.Clear();
+
+    internal bool TryPrepareMapElevation(VrMapHeightCapture? heights)
     {
-        PruneMapElevation();
-        PublishCompletedElevation(heights?.Cache);
+        try
+        {
+            PublishCompletedElevation(heights?.Cache);
+            return true;
+        }
+        catch (XrCompositionException error)
+        {
+            if (HasWorldPanel) EndPointer(enteringGameplay: true);
+            return composer.Drop(Xr, "Map relief", null, "prepare elevation", error);
+        }
     }
 
     private Vector2 MapPhase(GuiDialog dialog, int mapSegments)
@@ -270,4 +281,5 @@ internal sealed partial class VrMenuPanels
         capturedMapViews.Clear();
         PruneMapElevation();
     }
+
 }

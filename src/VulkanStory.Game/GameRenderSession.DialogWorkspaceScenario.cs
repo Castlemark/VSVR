@@ -462,6 +462,40 @@ internal sealed partial class GameRenderSession
         catch (Exception error) { FinishDialogWorkspaceScenario(error); }
     }
 
+    private void ObservePreparedDialog(VrMenuPanels.Visuals visuals, bool probeAnchoredMap)
+    {
+        if (WorkspaceControlDepthScenario || WorkspaceStockMotionScenario)
+            MenuPanels.RecordWorldControlDepth(visuals, workspaceStage is
+                WorkspaceScenario.DepthFixtureHover or WorkspaceScenario.DepthFixturePress, WorkspaceStockMotionScenario);
+        RecordInventoryShelf(visuals);
+        RecordCharacterEquipment(visuals);
+        if (CreativeShelfHarness && workspaceStage == WorkspaceScenario.Inventory && inventoryShelfEvidence == null &&
+            workspaceInventory is { } inventory)
+            foreach (var section in inventory.Composers.Values)
+                if (section.GetElement("slotgrid") is GuiElementItemSlotGridBase { InsideClipBounds: not null } grid &&
+                    MenuPanels.MeasureInventoryShelf(visuals, inventory, grid) is { } evidence)
+                {
+                    inventoryShelfEvidence = evidence;
+                    stereoItemPixels = MenuPanels.MeasureStereoItemPixels(inventory, grid);
+                    break;
+                }
+        if (MapReliefHarness && workspaceStage == WorkspaceScenario.Map && mapReliefPixels == null)
+        {
+            Require(MenuPanels.HasMapAnnotationsForHarness(visuals.Panels),
+                "The stock player marker and coordinate tooltip were not separated from the terrain.");
+            mapReliefPixels = MeasureMapRelief(visuals);
+        }
+        if (probeAnchoredMap && visuals.MapReferenceMesh != 0) MeasureMapPanDepth(visuals);
+    }
+
+    private void ObserveComposedWorldEye(int eye, HudFixture fixture, HudProbe probe)
+    {
+        if (fixture.Enabled) RecordHudPriorityProbe(eye, probe);
+        CapturePassiveChatEye(eye);
+        RecordMinimapEye(eye);
+        if (GameplayCrosshairHarness) CaptureCrosshairScenarioEye(eye);
+    }
+
     private void ObserveDialogWorkspaceScenario()
     {
         if (headlessDone || !workspaceStageStarted) return;

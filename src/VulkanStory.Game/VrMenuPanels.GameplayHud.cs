@@ -1,7 +1,6 @@
 using System.Numerics;
 using VulkanStory.Contracts;
 using VulkanStory.Render.Vulkan;
-using VulkanStory.Render.Vulkan.Graph;
 using VulkanStory.Render.Vulkan.Vr;
 using static VulkanStory.Render.Vulkan.VulkanDevice;
 
@@ -62,7 +61,21 @@ internal sealed partial class VrMenuPanels
         BeginPassiveChatFrame();
     }
 
-    internal PreparedHud PrepareGameplayHud(Quaternion bodyBasis, HudLayout? layoutOverride, bool forceVisible)
+    internal readonly record struct HudView((Vector3 Position, Quaternion Heading) Anchor, Vector3 Gaze, Vector3 GazeOrigin);
+
+    internal HudView ResolveHudView(Quaternion bodyBasis)
+    {
+        var left = Xr.MenuEye(0);
+        var right = Xr.MenuEye(1);
+        var center = (left.Position + right.Position) * .5f;
+        var gaze = Xr.EyeGazeDirection ??
+            Vector3.Transform(-Vector3.UnitZ, Quaternion.Slerp(left.Orientation, right.Orientation, .5f));
+        var fromTracking = Quaternion.Inverse(bodyBasis);
+        return new((center, bodyBasis), Vector3.Transform(gaze, fromTracking),
+            Vector3.Transform((Xr.EyeGazeOrigin ?? center) - center, fromTracking));
+    }
+
+    internal PreparedHud PrepareGameplayHud(HudView view, HudLayout? layoutOverride, bool forceVisible)
     {
         var (extent, row) = gameplayHudCrop;
         if (!row.HasArea)
@@ -72,26 +85,23 @@ internal sealed partial class VrMenuPanels
         }
         var layout = layoutOverride ?? HudLayout.AtDistance(DepthSettings.VrHudDistanceCm * .01f);
         float recess = PanelRecess;
-        float thickness = PanelThickness;
         var tilt = layout.Tilt(recess);
         var (rowPanel, rowPlacement) = layout.Place(row, row, recess, tilt);
         var rowFace = new HudLayer(gameplayHudFace, row, gameplayHudArt, rowPanel, rowPlacement);
-        int layers = 0, surfaceCount = 0;
+        int layers = 0;
         hudLayers[layers++] = rowFace;
         Add(survivalMeters, CropHudMeter(survivalMeterBounds), gameplaySurvivalMeterArt);
         Add(stabilityGear, CropHudMeter(stabilityGearBounds), gameplayHudArt);
 
-        var left = Xr.MenuEye(0);
-        var right = Xr.MenuEye(1);
-        // Rotation-only tracking keeps the eye separation but does not translate the HUD with head motion.
-        var anchor = ((left.Position + right.Position) * .5f, bodyBasis);
+        var anchor = view.Anchor;
         hudFaceSample = (rowPanel, rowPlacement, anchor);
         float opacity = forceVisible ? hudFade.ForceVisible() :
             hudFade.Sample(LookingAtHud(), Xr.FrameTimeSeconds, Xr.FrameDeltaSeconds ?? 0);
         if (opacity <= 0) return default;
 
-        if (thickness > 0) Append(rowFace with { Surface = gameplayHudBacking, Texture = GameplayHudBackingTexture() }, thickness);
-        for (int i = 0; i < layers; i++) Append(hudLayers[i], 0);
+        int surfaceCount = BuildHudPanel(gameplayHudSurfaces, rowFace, gameplayHudBacking, extent, opacity);
+        for (int i = 1; i < layers; i++)
+            gameplayHudSurfaces[surfaceCount++] = BuildHudSurface(hudLayers[i], extent, 0, opacity);
         return new(gameplayHudSurfaces.AsSpan(0, surfaceCount), anchor);
 
         void Add(HudSurface surface, PixelRect rect, int texture)
@@ -101,35 +111,31 @@ internal sealed partial class VrMenuPanels
             hudLayers[layers++] = new(surface, rect, texture, panel, placement);
         }
 
-        void Append(HudLayer layer, float depth) =>
-            gameplayHudSurfaces[surfaceCount++] = new(
-                GameplayHudMesh(layer.Surface, layer.Panel, layer.Rect, extent, depth), layer.Texture, layer.Placement,
-                Premultiplied: true, PanelDepth: true, Opacity: opacity);
-
         bool LookingAtHud()
         {
-            var direction = Xr.EyeGazeDirection ??
-                Vector3.Transform(-Vector3.UnitZ, Quaternion.Slerp(left.Orientation, right.Orientation, .5f));
-            direction = Vector3.Transform(direction, Quaternion.Inverse(bodyBasis));
             for (int i = 0; i < layers; i++)
-                if (hudLayers[i].Hits(direction)) return true;
+                if (hudLayers[i].Hits(view.Gaze)) return true;
             return false;
         }
     }
 
-    internal bool TryDrawGameplayHudEye(int eye, PreparedHud hud)
+    private MenuSurface BuildHudSurface(HudLayer layer, (int Width, int Height) extent, float thickness, float opacity) =>
+        new(GameplayHudMesh(layer.Surface, layer.Panel, layer.Rect, extent, thickness), layer.Texture, layer.Placement,
+            Premultiplied: true, PanelDepth: true, Opacity: opacity);
+
+    internal bool TryDrawHud(int eye, PreparedHud minimap, PreparedHud hotbar, PreparedHud chat,
+        Action<bool>? observeHotbar = null) => composer.TryDrawHud(Device, Xr, eye, minimap, hotbar, chat, observeHotbar);
+
+    private int BuildHudPanel(Span<MenuSurface> surfaces, HudLayer face, HudSurface backing,
+        (int Width, int Height) extent, float opacity = 1)
     {
-        if (hud.Surfaces.IsEmpty) return true;
-        try
-        {
-            Device.ClearNativeDepth(PassDeclaration.DefaultFramebuffer, 1);
-            Device.DrawMenuProjection(eye, hud.Surfaces, null, hud.Anchor);
-            return true;
-        }
-        catch (XrCompositionException error)
-        {
-            return composer.Drop(Xr, "Gameplay HUD", eye, "compose hotbar", error);
-        }
+        int count = 0;
+        float thickness = PanelThickness;
+        if (thickness > 0)
+            surfaces[count++] = BuildHudSurface(face with { Surface = backing, Texture = GameplayHudBackingTexture() },
+                extent, thickness, opacity);
+        surfaces[count++] = BuildHudSurface(face, extent, 0, opacity);
+        return count;
     }
 
     internal void ReleaseGameplayHud()

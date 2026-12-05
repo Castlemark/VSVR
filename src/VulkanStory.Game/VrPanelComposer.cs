@@ -30,21 +30,48 @@ internal sealed class VrPanelComposer(Action<string> logError, VrPanelComposer.D
             device.DrawMenuProjection(eye, visuals.Pointer, null, visuals.Anchor);
         }, device.CopyOpenXrEye) { }
 
+    internal bool TryDrawHud(VulkanDevice device, XrRuntime xr, int eye, VrMenuPanels.PreparedHud minimap,
+        VrMenuPanels.PreparedHud hotbar, VrMenuPanels.PreparedHud chat, Action<bool>? observeHotbar = null)
+    {
+        if (!TryDrawHudLayer(device, xr, eye, minimap, "compose minimap")) return false;
+        observeHotbar?.Invoke(false);
+        if (!TryDrawHudLayer(device, xr, eye, hotbar, "compose hotbar")) return false;
+        observeHotbar?.Invoke(true);
+        return TryDrawHudLayer(device, xr, eye, chat, "compose passive chat");
+    }
+
+    private bool TryDrawHudLayer(VulkanDevice device, XrRuntime xr, int eye, VrMenuPanels.PreparedHud hud, string stage)
+    {
+        if (hud.Surfaces.IsEmpty) return true;
+        try
+        {
+            device.ClearNativeDepth(PassDeclaration.DefaultFramebuffer, 1);
+            device.DrawMenuProjection(eye, hud.Surfaces, null, hud.Anchor);
+            return true;
+        }
+        catch (XrCompositionException error) { return Drop(xr, "Gameplay HUD", eye, stage, error); }
+    }
+
     internal bool TryEye(XrRuntime xr, string panel, int eye, VrMenuPanels.Visuals visuals, Vector4? background = null)
     {
         if (!xr.ShouldRender) return false;
-        string stage = "draw panel and pointer";
+        try { draw(eye, visuals, background); }
+        catch (XrCompositionException error) { return Drop(xr, panel, eye, "draw panel and pointer", error); }
+        if (!TryCopyEye(xr, panel, eye)) return false;
+        if (eye == 1 && background.HasValue) xr.MarkComposedMenu();
+        return true;
+    }
+
+    internal bool TryCopyEye(XrRuntime xr, string panel, int eye)
+    {
         try
         {
-            draw(eye, visuals, background);
-            stage = "copy eye to OpenXR";
             copy(eye);
-            if (eye == 1 && background.HasValue) xr.MarkComposedMenu();
             return true;
         }
         catch (XrCompositionException error)
         {
-            return Drop(xr, panel, eye, stage, error);
+            return Drop(xr, panel, eye, "copy eye to OpenXR", error);
         }
     }
 

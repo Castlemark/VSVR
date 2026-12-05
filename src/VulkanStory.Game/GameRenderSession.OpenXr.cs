@@ -256,6 +256,7 @@ internal sealed partial class GameRenderSession
                 }
                 if (composition?.Holding != true)
                 {
+                    if (eye == 0 && !MenuPanels.TryPrepareMapElevation(mapHeightCapture)) return false;
                     var (hotbarMirror, meterMirror) = MenuPanels.GameplayHudMirror;
                     if (eye == 0 && drawDesktopMirror && !MenuPanels.HasWorldPanel &&
                         (hotbarMirror != 0 || meterMirror != 0 || MenuPanels.GameplayMinimapMirror != 0 ||
@@ -267,30 +268,7 @@ internal sealed partial class GameRenderSession
                         bool probeAnchoredMap = MapReliefHarness && workspaceStage == WorkspaceScenario.MapPan;
                         if (!MenuPanels.TryPrepareWorldVisuals(eyeClient, mapHeightCapture, out dialogVisuals, out var dialogTextures,
                                 probeAnchoredMap)) return false;
-                        if (DialogWorkspaceHarness.Enabled && (WorkspaceControlDepthScenario || WorkspaceStockMotionScenario))
-                            MenuPanels.RecordWorldControlDepth(dialogVisuals, workspaceStage is
-                                WorkspaceScenario.DepthFixtureHover or WorkspaceScenario.DepthFixturePress,
-                                WorkspaceStockMotionScenario);
-                        RecordInventoryShelf(dialogVisuals);
-                        RecordCharacterEquipment(dialogVisuals);
-                        if (CreativeShelfHarness && workspaceStage == WorkspaceScenario.Inventory && inventoryShelfEvidence == null &&
-                            workspaceInventory is { } inventory)
-                            foreach (var section in inventory.Composers.Values)
-                                if (section.GetElement("slotgrid") is GuiElementItemSlotGridBase { InsideClipBounds: not null } grid &&
-                                    MenuPanels.MeasureInventoryShelf(dialogVisuals, inventory, grid) is { } evidence)
-                                {
-                                    inventoryShelfEvidence = evidence;
-                                    stereoItemPixels = MenuPanels.MeasureStereoItemPixels(inventory, grid);
-                                    break;
-                                }
-                        if (MapReliefHarness && workspaceStage == WorkspaceScenario.Map && mapReliefPixels == null)
-                        {
-                            Require(MenuPanels.HasMapAnnotationsForHarness(dialogVisuals.Panels),
-                                "The stock player marker and coordinate tooltip were not separated from the terrain.");
-                            mapReliefPixels = MeasureMapRelief(dialogVisuals);
-                        }
-                        if (probeAnchoredMap && dialogVisuals.MapReferenceMesh != 0)
-                            MeasureMapPanDepth(dialogVisuals);
+                        if (DialogWorkspaceHarness.Enabled) ObservePreparedDialog(dialogVisuals, probeAnchoredMap);
                         if (drawDesktopMirror) dialogMirror = DrawWorldDialogMirror(dialogTextures);
                     }
                     // In tracking space the body basis is fixed: the world views already
@@ -298,25 +276,26 @@ internal sealed partial class GameRenderSession
                     // yaw again here would keep the hotbar fixed to the world on a turn.
                     if (eye == 0)
                     {
-                        hud = MenuPanels.PrepareGameplayHud(GameplayHudBodyBasis,
+                        var view = MenuPanels.ResolveHudView(GameplayHudBodyBasis);
+                        hud = MenuPanels.PrepareGameplayHud(view,
                             MinimapHarness && !MinimapGazeIndependenceProbe ? MinimapHotbarFixture : hudFixture.Layout,
                             hudFixture.ForceVisible);
-                        chat = MenuPanels.PreparePassiveChat(GameplayHudBodyBasis);
-                        minimap = MenuPanels.PrepareGameplayMinimap(GameplayHudBodyBasis, eyeClient, mapHeightCapture,
+                        chat = MenuPanels.PreparePassiveChat(view);
+                        minimap = MenuPanels.PrepareGameplayMinimap(view, eyeClient, mapHeightCapture,
                             MinimapScenarioElevation);
                     }
                     if (MinimapArtworkProbe)
                         Device.ClearNativeColor(PassDeclaration.DefaultFramebuffer, 0, 0, 0, 0, 1);
-                    if (!MenuPanels.TryDrawGameplayMinimapEye(eye, minimap)) return false;
-                    var hudProbe = hudFixture.Enabled ? CaptureHudProbe(eye) : default;
-                    if (hudFixture.Enabled) CaptureHudPriorityWorld(eye, ref hudProbe);
-                    if (!MenuPanels.TryDrawGameplayHudEye(eye, hud)) return false;
-                    if (hudProbe.World != null) hudProbe.Hud = ReadGameplayHotbarEye(eye);
-                    if (hudFixture.Enabled) RecordHudArtworkProbe(eye, hudProbe);
-                    if (!MenuPanels.TryDrawPassiveChatEye(eye, chat)) return false;
+                    HudProbe hudProbe = default;
+                    if (!(hudFixture.Enabled
+                        ? TryDrawHudWithProbe(eye, minimap, hud, chat, out hudProbe)
+                        : MenuPanels.TryDrawHud(eye, minimap, hud, chat))) return false;
                     if (GameplayCrosshairHarness && !AimMirrorProbe) BackCrosshairScenarioEye();
                     if (!TryDrawGameplayAimEye(eye)) return false;
-                    if (dialogPanel == null) Device.CopyOpenXrEye(eye);
+                    if (dialogPanel == null)
+                    {
+                        if (!MenuPanels.TryFinishGameplayEye(eye)) return false;
+                    }
                     else
                     {
                         var beforeDialog = CaptureCharacterEyeBeforePanel();
@@ -330,10 +309,7 @@ internal sealed partial class GameRenderSession
                         if (MapReliefHarness) DialogWorkspaceMapTrace.RecordEye(eye, dialogVisuals.Panels);
                         if (beforeDialog != null) CaptureCharacterEyeAfterPanel(eye, beforeDialog);
                     }
-                    if (hudFixture.Enabled) RecordHudPriorityProbe(eye, hudProbe);
-                    CapturePassiveChatEye(eye);
-                    RecordMinimapEye(eye);
-                    if (GameplayCrosshairHarness) CaptureCrosshairScenarioEye(eye);
+                    if (DialogWorkspaceHarness.Enabled) ObserveComposedWorldEye(eye, hudFixture, hudProbe);
                 }
             }
         }

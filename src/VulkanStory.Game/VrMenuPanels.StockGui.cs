@@ -290,7 +290,7 @@ internal sealed partial class VrMenuPanels
 
     internal void BeginWorldCaptureFrame()
     {
-        capturedMapViews.Clear();
+        BeginMapCaptureFrame();
         mapAnnotations.Clear();
         capturedDialogs.Clear();
         worldControl = null;
@@ -309,31 +309,18 @@ internal sealed partial class VrMenuPanels
         {
             // Both eyes project the image captured by the first eye, not two GUI replays.
             if (eye != 0) return;
-            int previous = graphics.Stated.UiImageFramebuffer;
-            var viewport = graphics.Stated.Viewport;
-            var scissor = graphics.Stated.Scissor;
-            bool scissorEnabled = graphics.Stated.ScissorEnabled;
+            using var state = graphics.SaveWorldUiCaptureState();
             int index = capturedDialogs.Count;
-            try
-            {
-                graphics.BeginWorldDialogCapture(index, workspace.Extent);
-                // Also covers dialogs promoted from HUD without a stock open event.
-                if (workspace.Open(item)) InvalidateWorldPointer();
-                WithWorldPointer(client, item, () => workspace.RenderOnCanvas(client, item, dt,
-                    render =>
-                    {
-                        CaptureMapView(item);
-                        RenderMapAnnotations(item, client.Api as ICoreClientAPI, () => RenderWorldControls(item, render));
-                    }));
-                capturedDialogs.Add(item, index);
-            }
-            finally
-            {
-                graphics.SelectWorldDialogFramebuffer(previous);
-                graphics.Stated.Viewport = viewport;
-                graphics.Stated.Scissor = scissor;
-                graphics.Stated.ScissorEnabled = scissorEnabled;
-            }
+            graphics.BeginWorldDialogCapture(index, workspace.Extent);
+            // Also covers dialogs promoted from HUD without a stock open event.
+            if (workspace.Open(item)) InvalidateWorldPointer();
+            WithWorldPointer(client, item, () => workspace.RenderOnCanvas(client, item, dt,
+                render =>
+                {
+                    CaptureMapView(item);
+                    RenderMapAnnotations(item, client.Api as ICoreClientAPI, () => RenderWorldControls(item, render));
+                }));
+            capturedDialogs.Add(item, index);
         });
 
     internal void FinalizeWorldDialog(ClientMain client, GuiDialog dialog, float delta)
@@ -365,15 +352,20 @@ internal sealed partial class VrMenuPanels
     internal void FinishWorldCaptureFrame()
     {
         if (capturedDialogs.Count == 0 && workspace.Modal == null)
-            ResetWorldDialog(preserveMapElevation: minimapArt.Dialog is { } map && capturedMapViews.ContainsKey(map));
+            ResetDialogWorkspace();
+        PruneMapElevation();
         graphics.EndShelfLayers();
         graphics.ReleaseWorldDialogCapture(capturedDialogs.Count);
     }
 
-    internal void ResetWorldDialog(bool preserveMapElevation = false)
+    internal void ResetWorldDialog()
     {
-        if (!preserveMapElevation) ReleaseMapElevation();
-        else PruneMapElevation();
+        ReleaseMapElevation();
+        ResetDialogWorkspace();
+    }
+
+    private void ResetDialogWorkspace()
+    {
         if (workspace.Geometry != null) EndPointer(enteringGameplay: true);
         workspace.Reset();
         DisposePanelRelief();
@@ -409,17 +401,16 @@ internal sealed partial class VrMenuPanels
             ResolveShelfLayers();
             RecordDialogCoverage();
             PrunePanelRelief();
-            PrepareMapElevation(heights);
             if (workspace.ViewGeometry is not { } basis) return true;
             bool useReliefDepth = PanelThickness > 0 || worldControlDepthEnabled && (PanelRaise > 0 || PanelRecess > 0);
-            if (workspace.Modal is { } modal && workspace.GeometryFor(modal) is { } modalPanel)
-                AddSurface(modal, modalPanel, panelDepth: useReliefDepth);
-            else
+            // Coincident arcs can overlap during a slide. Use the same row order as hit testing,
+            // rather than letting differences in tessellation decide which panel is on top.
+            bool panelDepth = workspace.Modal != null ? useReliefDepth :
+                !workspace.SharesCylinder(basis) || useReliefDepth && !workspace.IsSliding;
+            for (int i = 0; i < workspace.LayoutCount; i++)
             {
-                // Coincident arcs can overlap during a slide. Use the same row order as hit testing,
-                // rather than letting differences in tessellation decide which panel is on top.
-                bool panelDepth = !workspace.SharesCylinder(basis) || useReliefDepth && !workspace.IsSliding;
-                foreach (var panel in workspace.Panels) AddSurface(panel.Dialog, panel.Geometry, panelDepth);
+                var (dialog, geometry) = workspace.LayoutPanel(i);
+                AddSurface(dialog, geometry, panelDepth);
             }
             dialogSurfaces.AddRange(dialogItemSurfaces);
             visuals = PrepareWorldVisuals(basis, System.Runtime.InteropServices.CollectionsMarshal.AsSpan(dialogSurfaces), mapReferenceMesh);
@@ -485,6 +476,8 @@ internal sealed partial class VrMenuPanels
         EndPointer(enteringGameplay: true);
         return false;
     }
+
+    internal bool TryFinishGameplayEye(int eye) => composer.TryCopyEye(Xr, "Gameplay HUD", eye);
 
     internal const string WorldPanelName = "Dialog Workspace";
 }

@@ -1,8 +1,6 @@
 using System.Numerics;
 using Vintagestory.API.Client;
 using Vintagestory.Client.NoObf;
-using VulkanStory.Render.Vulkan.Graph;
-using VulkanStory.Render.Vulkan.Vr;
 using static VulkanStory.Render.Vulkan.VulkanDevice;
 
 namespace VulkanStory.Game;
@@ -31,7 +29,7 @@ internal sealed partial class VrMenuPanels
 
         // The stock dialog paints its frame, tabs, active channel and scroll
         // state together. Capture that dispatch rather than mirroring history.
-        passiveChatArtwork = graphics.CapturePassiveChatArtwork(extent, chat, delta);
+        passiveChatArtwork = graphics.CaptureGameplayHudArtwork(extent, chat, delta, GameGraphicsAdapter.HudCaptureKind.PassiveChat);
         passiveChatExtent = extent;
         foreach (var (key, composer) in chat.Composers)
         {
@@ -45,7 +43,7 @@ internal sealed partial class VrMenuPanels
         }
     }
 
-    internal PreparedHud PreparePassiveChat(Quaternion bodyBasis)
+    internal PreparedHud PreparePassiveChat(HudView view)
     {
         var rect = passiveChatCrop;
         if (passiveChatArtwork == 0 || !rect.HasArea) return default;
@@ -56,35 +54,13 @@ internal sealed partial class VrMenuPanels
         var panel = new VrMenuPanelGeometry(default, (pixelsWide, pixelsHigh), new(0, -.10f, 0),
             Width: width, CurveRadius: radius, SurfaceOffset: PanelRaise - PanelRecess);
         var placement = panel.PanelTransform * Matrix4x4.CreateRotationY(leftYaw);
-        int count = 0;
-        if (PanelThickness > 0) Append(passiveChatBacking, GameplayHudBackingTexture(), PanelThickness);
-        Append(passiveChatFace, passiveChatArtwork, 0);
-
-        var anchor = ((Xr.MenuEye(0).Position + Xr.MenuEye(1).Position) * .5f, bodyBasis);
+        int count = BuildHudPanel(passiveChatSurfaces, new(passiveChatFace, rect, passiveChatArtwork, panel, placement),
+            passiveChatBacking, passiveChatExtent);
+        var anchor = view.Anchor;
         if (DialogWorkspaceHarness.Enabled)
-            PassiveChatFaceForHarness = panel with { Anchor = (anchor.Item1, Quaternion.Concatenate(
-                Quaternion.CreateFromAxisAngle(Vector3.UnitY, leftYaw), bodyBasis)) };
+            PassiveChatFaceForHarness = panel with { Anchor = (anchor.Position, Quaternion.Concatenate(
+                Quaternion.CreateFromAxisAngle(Vector3.UnitY, leftYaw), anchor.Heading)) };
         return new(passiveChatSurfaces.AsSpan(0, count), anchor);
-
-        void Append(HudSurface surface, int texture, float thickness) =>
-            passiveChatSurfaces[count++] = new(
-                GameplayHudMesh(surface, panel, rect, passiveChatExtent, thickness), texture, placement,
-                Premultiplied: true, PanelDepth: true);
-    }
-
-    internal bool TryDrawPassiveChatEye(int eye, PreparedHud chat)
-    {
-        if (chat.Surfaces.IsEmpty) return true;
-        try
-        {
-            Device.ClearNativeDepth(PassDeclaration.DefaultFramebuffer, 1);
-            Device.DrawMenuProjection(eye, chat.Surfaces, null, chat.Anchor);
-            return true;
-        }
-        catch (XrCompositionException error)
-        {
-            return composer.Drop(Xr, "Gameplay HUD", eye, "compose passive chat", error);
-        }
     }
 
     private void ReleasePassiveChat()
