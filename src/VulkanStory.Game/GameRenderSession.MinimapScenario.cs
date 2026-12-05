@@ -15,7 +15,7 @@ internal sealed partial class GameRenderSession
     private enum MinimapStep
     {
         Center, Hotbar, FirstGlance, Holding, BeforeExpiry, Leaving, Expired, BriefGlance, BriefHold, MapOnlyGlance, BeforeFallback, Fallback, Overlap, Pointer, TurnHead,
-        DepthBaseline, DepthBacking, Depth, ReliefFlat, ReliefLow, ReliefHigh, ReliefMissing, ReliefMixed, ReliefPannedFlat, ReliefPannedHigh,
+        DepthBaseline, DepthBacking, Depth, GazeBoundaryMiss, GazeBoundaryHit, ReliefFlat, ReliefLow, ReliefHigh, ReliefMissing, ReliefMixed, ReliefPannedFlat, ReliefPannedHigh,
         FullMapOpening, FullMap, ReturnHidden, ReturnGlance, UnmarkedHidden, UnmarkedMap, StockOff, FullMapWhileOff, ReturnOff,
         BeforePause, Pause, Settings, Leave, Menu
     }
@@ -39,6 +39,7 @@ internal sealed partial class GameRenderSession
     private MinimapOverlapDialog? minimapOverlap;
     private MinimapStep minimapStep;
     private int minimapFrames, minimapMarkerTexture, fullMapMarkerTexture, minimapLevelTexture;
+    private (float Before, float After) promotedMapZoom;
     private ClientMain? minimapWorld;
     private WorldMapManager? minimapManager;
     private bool minimapOriginallyOpen, minimapOriginalSetting, minimapHadSetting;
@@ -100,6 +101,7 @@ internal sealed partial class GameRenderSession
         MinimapStep.Leaving => 7,
         MinimapStep.Expired => 6,
         MinimapStep.BeforeFallback => 90,
+        MinimapStep.GazeBoundaryMiss => 90,
         MinimapStep.UnmarkedHidden => 90,
         _ => 8
     };
@@ -123,6 +125,7 @@ internal sealed partial class GameRenderSession
         if (MinimapPauseProbe || minimapStep == MinimapStep.BeforePause)
             minimapEyes[eye] = minimapEyes[eye] with { Strength = PauseMarkerStrength(image, minimapPauseReference[eye]) };
         if (IsMinimapReliefStep) levelMinimapEyes[eye] = ScanMinimapMarker(image, stride: 1, level: true);
+        RecordMinimapSeamEye(image, eye);
         if (minimapStep is MinimapStep.FullMap or MinimapStep.FullMapWhileOff)
             fullMapEyes[eye] = ScanMinimapMarker(image, fullMap: true);
         if (MinimapArtworkProbe && !MinimapPauseProbe && minimapStep != MinimapStep.BeforePause)
@@ -288,7 +291,8 @@ internal sealed partial class GameRenderSession
         if (!MinimapPauseProbe && ++minimapFrames < MinimapSampleFrame) return;
         bool visible = MinimapDepthProbe || minimapStep is MinimapStep.FirstGlance or MinimapStep.Holding or MinimapStep.BeforeExpiry or MinimapStep.Fallback or
             MinimapStep.Overlap or MinimapStep.Pointer or MinimapStep.TurnHead or
-            MinimapStep.ReturnGlance or MinimapStep.MapOnlyGlance or MinimapStep.BriefHold or MinimapStep.BeforePause || IsMinimapReliefStep;
+            MinimapStep.ReturnGlance or MinimapStep.MapOnlyGlance or MinimapStep.BriefHold or MinimapStep.BeforePause or
+            MinimapStep.GazeBoundaryHit || IsMinimapReliefStep;
         bool full = minimapStep is MinimapStep.FullMap or MinimapStep.FullMapWhileOff;
         foreach (var marker in minimapEyes)
         {
@@ -311,6 +315,13 @@ internal sealed partial class GameRenderSession
             }
             Require(Math.Abs(fullMapEyes[0].X - fullMapEyes[1].X) > .018f,
                 $"{minimapStep}: the composed eyes do not have distinct full-map projections.");
+        }
+        float? retainedZoom = null;
+        if (minimapStep == MinimapStep.FullMap)
+        {
+            retainedZoom = ((GuiElementMap)OpenScenarioMap()!.SingleComposer.GetElement("mapElem")).ZoomLevel;
+            Require(promotedMapZoom.After > promotedMapZoom.Before && retainedZoom == promotedMapZoom.After,
+                "The full map did not retain the stock zoom from the Menu Pointer after promotion.");
         }
         if (visible)
             Require(Math.Abs(minimapEyes[0].X - minimapEyes[1].X) > .018f,
@@ -344,12 +355,15 @@ internal sealed partial class GameRenderSession
         if (MinimapDepthProbe) CheckMinimapDepth();
         workspaceChecks.Add(new { scenario = $"GameplayMinimap/{minimapStep}", eyes = minimapEyes.ToArray(),
             levelEyes = IsMinimapReliefStep ? levelMinimapEyes.ToArray() : null,
+            seamEyes = IsMinimapSeamStep ? seamMinimapEyes.ToArray() : null,
             artwork = MinimapArtworkProbe && !MinimapPauseProbe && minimapStep != MinimapStep.BeforePause ? minimapArtworkPixels.ToArray() : null,
             hotbar = MinimapArtworkProbe && !MinimapPauseProbe && minimapStep != MinimapStep.BeforePause ? minimapHotbarPixels.ToArray() : null,
             pauseSamples = MinimapPauseProbe ? minimapPauseSamples.ToArray() : null,
             fade = MinimapFadeProbe ? minimapFadeSamples.ToArray() : null,
             aim = MinimapDepthProbe ? minimapAim.Select(p => new { p.X, p.Y }).ToArray() : null,
-            fullMapEyes = full ? fullMapEyes.ToArray() : null, status = "pass" });
+            fullMapEyes = full ? fullMapEyes.ToArray() : null,
+            zoom = retainedZoom is { } zoom ? new { promotedMapZoom.Before, promotedMapZoom.After, Retained = zoom } : null,
+            status = "pass" });
         minimapFadeSamples.Clear();
         minimapPauseSamples.Clear();
         minimapFrames = 0;
@@ -417,6 +431,16 @@ internal sealed partial class GameRenderSession
                 break;
             case MinimapStep.Depth:
                 RestoreCrosshairScenario();
+                // Same direction in both stages. It misses from the headset
+                // midpoint but enters the padded left edge from 4 cm right.
+                xr.SimulatedGazeDirection = Vector3.Normalize(new(.31f, 0, -1));
+                break;
+            case MinimapStep.GazeBoundaryMiss:
+                xr.SimulatedGazeOrigin = new(.04f, 0, 0);
+                break;
+            case MinimapStep.GazeBoundaryHit:
+                xr.SimulatedGazeOrigin = null;
+                xr.SimulatedGazeDirection = Vector3.Normalize(new(.58f, 0, -1));
                 PrepareMinimapReliefColumns(minimapWorld!.api.World.SeaLevel, minimapWorld.api.World.BlockAccessor.MapSizeY);
                 break;
             case MinimapStep.ReliefMixed:
@@ -431,6 +455,10 @@ internal sealed partial class GameRenderSession
                 break;
             case MinimapStep.FullMapOpening:
                 xr.SetHeadYaw(0);
+                var fullMap = (GuiElementMap)OpenScenarioMap()!.SingleComposer.GetElement("mapElem");
+                promotedMapZoom.Before = fullMap.ZoomLevel;
+                MenuPanels.ScrollDialogWorkspaceForHarness(minimapWorld!, fullMap);
+                promotedMapZoom.After = fullMap.ZoomLevel;
                 break;
             case MinimapStep.FullMap:
                 FlipScenarioMap(EnumDialogType.Dialog);
@@ -576,6 +604,7 @@ internal sealed partial class GameRenderSession
         {
             xr.SimulatedFrameInterval = null;
             xr.SimulatedGazeDirection = null;
+            xr.SimulatedGazeOrigin = null;
             xr.SetHeadYaw(0);
         }
     }

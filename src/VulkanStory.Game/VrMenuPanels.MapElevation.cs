@@ -51,7 +51,7 @@ internal sealed partial class VrMenuPanels
             (float)((view.X2 - grid.X1) / (grid.X2 - grid.X1)), 1 - (float)((view.Z1 - grid.Z1) / (grid.Z2 - grid.Z1)));
 
     private int MapElevationTexture(GuiDialog dialog, IBlockAccessor blocks, int seaLevel, VrMapHeightCapture? capture,
-        out Vector4 textureBounds, System.Func<int, int, ushort[]?>? fixture = null)
+        out Vector4 textureBounds, System.Func<int, int, ushort[]?>? fixture = null, bool trackMissingEdges = false)
     {
         textureBounds = default;
         if (!capturedMapViews.TryGetValue(dialog, out var view)) return 0;
@@ -64,11 +64,14 @@ internal sealed partial class VrMenuPanels
         }
         var size = (blocks.MapSizeX, blocks.MapSizeY, blocks.MapSizeZ);
         var worker = elevationWorker ??= new(ElevationSamples);
-        var desired = VrMapElevationWorker.Grid.Around(view, ElevationSamples);
+        var desired = VrMapElevationWorker.Grid.Around(view, ElevationSamples) with { TrackMissingEdges = trackMissingEdges };
+        // A chunk must span at least one texel to guarantee it is represented in the validity mask.
+        if (trackMissingEdges && Math.Max(desired.StepX, desired.StepZ) > GlobalConstants.ChunkSize) return 0;
         double snapshotMs = 0;
-        bool covered = image.Grid is { } grid && grid.Covers(view, desired);
+        bool covered = image.Grid is { } grid && (!trackMissingEdges || grid.TrackMissingEdges) && grid.Covers(view, desired);
         long now = Environment.TickCount64;
-        if (!worker.Busy && (image.Grid is not { } current || !current.Covers(view, desired, margin: 4) || now >= image.Refresh))
+        if (!worker.Busy && (image.Grid is not { } current || (trackMissingEdges && !current.TrackMissingEdges) ||
+            !current.Covers(view, desired, margin: 4) || now >= image.Refresh))
         {
             if (fixture != null)
                 snapshotMs = worker.Start(desired, size, seaLevel, fixture);
@@ -158,7 +161,7 @@ internal sealed partial class VrMenuPanels
 
     internal static bool FillMapElevation(Span<byte> pixels, int samples, (double X1, double Z1, double X2, double Z2) view,
         (int X, int Y, int Z) size, int seaLevel, System.Func<int, int, ushort[]?> columnHeight,
-        Dictionary<(int X, int Z), ushort[]?>? columns = null)
+        Dictionary<(int X, int Z), ushort[]?>? columns = null, bool trackMissingEdges = false)
     {
         // Sea level is the panel face. A fixed world-relative scale avoids relief breathing as the map pans or zooms.
         int floor = Math.Max(0, seaLevel - 16);
@@ -181,6 +184,7 @@ internal sealed partial class VrMenuPanels
             {
                 double worldX = view.X1 + stepX * (i + .5);
                 int encoded = 0;
+                bool valid = false;
                 if (worldX >= 0 && worldX < size.X && worldZ >= 0 && worldZ < size.Z)
                 {
                     // Block heights live at cell centers, including on either side of a chunk boundary.
@@ -222,13 +226,14 @@ internal sealed partial class VrMenuPanels
                             };
                         }
                         encoded = (int)Math.Clamp(MathF.Round(value * scale), -255, 255);
-                        known = true;
+                        known = valid = true;
                     }
                 }
                 // Invert V; separate positive and negative channels retain an exact zero at sea level.
                 int index = ((samples - 1 - j) * samples + i) * 4;
                 pixels[index] = (byte)Math.Max(0, encoded);
                 pixels[index + 1] = (byte)Math.Max(0, -encoded);
+                pixels[index + 2] = trackMissingEdges && valid ? byte.MaxValue : (byte)0;
                 pixels[index + 3] = 255;
             }
         }

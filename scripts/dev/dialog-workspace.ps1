@@ -318,11 +318,11 @@ try {
         foreach ($stage in @('ReliefFlat', 'ReliefLow', 'ReliefHigh', 'ReliefMissing', 'ReliefMixed', 'ReliefPannedFlat', 'ReliefPannedHigh',
                 'Hotbar', 'MapOnlyGlance', 'UnmarkedHidden', 'UnmarkedMap', 'StockOff', 'ReturnOff',
                 'BeforeFallback', 'Fallback', 'FullMap', 'FirstGlance', 'BriefGlance', 'BriefHold', 'BeforeExpiry', 'Leaving',
-                'DepthBaseline', 'DepthBacking', 'Depth', 'BeforePause', 'Pause', 'Settings')) {
+                'DepthBaseline', 'DepthBacking', 'Depth', 'GazeBoundaryMiss', 'GazeBoundaryHit', 'BeforePause', 'Pause', 'Settings')) {
             $check = @($result.checks | Where-Object { $_.scenario -eq "GameplayMinimap/$stage" })
             if ($check.Count -ne 1 -or $check[0].status -ne 'pass' -or @($check[0].eyes).Count -ne 2 -or
                 ($stage -like 'Relief*' -and @($check[0].levelEyes).Count -ne 2) -or
-                ($stage -notlike 'Relief*' -and $stage -notin @('Fallback', 'BeforePause', 'Pause', 'Settings') -and
+                ($stage -notlike 'Relief*' -and $stage -notin @('Fallback', 'GazeBoundaryMiss', 'GazeBoundaryHit', 'BeforePause', 'Pause', 'Settings') -and
                     (@($check[0].artwork).Count -ne 2 -or @($check[0].hotbar).Count -ne 2))) {
                 throw "Expected one passing two-eye receipt for GameplayMinimap/$stage; see $receipt."
             }
@@ -332,8 +332,19 @@ try {
                 throw "Expected a fully dark minimap region in both eyes before headset fallback; see $receipt."
             }
             if ($stage -eq 'FullMap' -and (@($check[0].fullMapEyes).Count -ne 2 -or
-                ($check[0].artwork -join ',') -ne '0,0')) {
-                throw "Expected a full map and no passive minimap artwork in both eyes; see $receipt."
+                ($check[0].artwork -join ',') -ne '0,0' -or $null -eq $check[0].zoom.Before -or
+                $check[0].zoom.After -le $check[0].zoom.Before -or $check[0].zoom.Retained -ne $check[0].zoom.After)) {
+                throw "Expected a full map with retained stock zoom and no passive minimap artwork; see $receipt."
+            }
+            if ($stage -in @('GazeBoundaryMiss', 'GazeBoundaryHit') -and @($check[0].eyes | Where-Object {
+                $null -ne $_.Count -and (($stage -eq 'GazeBoundaryMiss' -and $_.Count -lt 4) -or
+                    ($stage -eq 'GazeBoundaryHit' -and $_.Count -gt 10))
+            }).Count -ne 2) {
+                throw "Expected composed gaze-origin evidence in both eyes for $stage; see $receipt."
+            }
+            if ($stage -in @('ReliefFlat', 'ReliefHigh', 'ReliefMixed') -and (@($check[0].seamEyes).Count -ne 2 -or
+                @($check[0].seamEyes | Where-Object { $_.Count -gt 10 -and $null -ne $_.X -and $null -ne $_.Y }).Count -ne 2)) {
+                throw "Expected visible mixed-elevation seam evidence in both eyes for $stage; see $receipt."
             }
             if ($stage -eq 'BeforePause' -and @($check[0].eyes | Where-Object { $_.Strength -ge 220 }).Count -ne 2) {
                 throw "Expected a visible map marker in both eyes before Pause; see $receipt."

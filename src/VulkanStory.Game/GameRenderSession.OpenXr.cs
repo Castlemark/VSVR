@@ -314,7 +314,7 @@ internal sealed partial class GameRenderSession
                     if (hudProbe.World != null) hudProbe.Hud = ReadGameplayHotbarEye(eye);
                     if (hudFixture.Enabled) RecordHudArtworkProbe(eye, hudProbe);
                     if (!MenuPanels.TryDrawPassiveChatEye(eye, chat)) return false;
-                    if (GameplayCrosshairHarness) BackCrosshairScenarioEye();
+                    if (GameplayCrosshairHarness && !AimMirrorProbe) BackCrosshairScenarioEye();
                     if (!TryDrawGameplayAimEye(eye)) return false;
                     if (dialogPanel == null) Device.CopyOpenXrEye(eye);
                     else

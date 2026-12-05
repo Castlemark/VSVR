@@ -14,7 +14,8 @@ public sealed unsafe partial class VulkanDevice
     internal readonly record struct MenuShadow(int Mesh, Matrix4x4? Model, Vector4 Bounds, float Opacity, float Aspect,
         bool OutsideOnly = false, int ReceiverTexture = 0);
     internal readonly record struct MenuHeightField(Vector4 Bounds, float Height, bool Curved, int Texture,
-        Vector4? ProbeTextureBounds = null, Vector4 ProbeGridShift = default, int ProbeGridSegments = 0);
+        Vector4? ProbeTextureBounds = null, Vector4 ProbeGridShift = default, int ProbeGridSegments = 0,
+        float MissingElevationBand = 0);
     // ArtworkOpacityCorrection is normalized, with vertex alpha as its mask on premultiplied surfaces.
     internal readonly record struct MenuSurface(int Mesh, int Texture, Matrix4x4? Model = null, bool Opaque = false,
         bool BlendVertexAlpha = false, bool Premultiplied = false, bool PanelDepth = false, MenuShadow? Shadow = null,
@@ -145,14 +146,14 @@ public sealed unsafe partial class VulkanDevice
                 {
                     var b = field.Bounds;
                     SetUniform(program, heightBounds, b.X, b.Y, b.Z, b.W);
-                    SetUniform(program, heightStyle, field.Height, field.Curved ? 1f : 0f);
+                    SetUniform(program, heightStyle, field.Height, field.Curved ? 1f : 0f, field.MissingElevationBand);
                     var t = field.ProbeTextureBounds ?? new Vector4(0, 0, 1, 1);
                     SetUniform(program, probeTextureBounds, t.X, t.Y, t.Z, t.W);
                     var shift = field.ProbeGridShift;
                     SetUniform(program, probeGridShift, shift.X, shift.Y, shift.Z, shift.W);
                     SetUniform(program, probeGridSegments, (float)field.ProbeGridSegments);
                 }
-                else SetUniform(program, heightStyle, 0f, 0f);
+                else SetUniform(program, heightStyle, 0f, 0f, 0f);
                 SetUniform(program, wallEnabled, surface.WallSupport.HasValue ? 1f : 0f);
                 if (surface.WallSupport is { } support)
                 {
@@ -176,7 +177,7 @@ public sealed unsafe partial class VulkanDevice
 
         void DrawShadow(MenuShadow shadow, bool depthTest, int source)
         {
-            SetUniform(program, heightStyle, 0f, 0f);
+            SetUniform(program, heightStyle, 0f, 0f, 0f);
             SetUniform(program, wallEnabled, 0f);
             var pipeline = RequestNativePipeline(new NativePipelineDescription
             {
@@ -256,7 +257,7 @@ public sealed unsafe partial class VulkanDevice
             uniform sampler2D albedo;
             uniform sampler2D elevation;
             uniform vec4 heightBounds;
-            uniform vec2 heightStyle;
+            uniform vec3 heightStyle;
             uniform vec4 probeTextureBounds;
             uniform vec4 probeGridShift;
             uniform float probeGridSegments;
@@ -298,9 +299,11 @@ public sealed unsafe partial class VulkanDevice
                     vec2 size = heightBounds.zw - heightBounds.xy;
                     vec2 mapUv = (mappedUv - heightBounds.xy) / size;
                     vec2 sampleUv = mix(probeTextureBounds.xy, probeTextureBounds.zw, mapUv);
-                    vec2 elevationOffsets = textureLod(elevation, sampleUv, 0.0).rg;
+                    vec3 elevationOffsets = textureLod(elevation, sampleUv, 0.0).rgb;
                     vec2 edge = min(mapUv, 1.0 - mapUv);
                     float taper = smoothstep(0.0, edgeFade, min(edge.x, edge.y));
+                    if (heightStyle.z > 0.0)
+                        taper *= smoothstep(heightStyle.z, heightStyle.z + 1.0, elevationOffsets.b * 255.0);
                     meters = (elevationOffsets.r - elevationOffsets.g) * taper * heightStyle.x;
                     vec3 normal = heightStyle.y > 0.5 ? normalize(vec3(-p.x, 0, -p.z)) : vec3(0, 0, 1);
                     p += normal * meters;

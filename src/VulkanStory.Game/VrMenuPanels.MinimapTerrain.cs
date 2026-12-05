@@ -17,7 +17,7 @@ internal sealed partial class VrMenuPanels
             viewport.Z > crop.Right || viewport.W > crop.Bottom ||
             viewport.Z <= viewport.X || viewport.W <= viewport.Y) return surface;
         int elevation = MapElevationTexture(dialog, api.World.BlockAccessor, api.World.SeaLevel, heights,
-            out var textureBounds, fixture);
+            out var textureBounds, fixture, trackMissingEdges: true);
         if (elevation == 0) return surface;
 
         int segments = DepthSettings.VrHighResolutionMapMesh
@@ -51,8 +51,12 @@ internal sealed partial class VrMenuPanels
             minimapTerrainMesh = next;
             minimapTerrainKey = key;
         }
-        return surface with { Mesh = minimapTerrainMesh, HeightField = MapHeightField(panel, textureRect, elevation,
-            textureBounds, MapPhase(dialog, segments), segments, uvScale) };
+        // Grid shifting preserves a maximum per-axis triangle span of one cell. Add one texel
+        // to reach a missing sample center and one for the filtered distance texture footprint.
+        float band = MathF.Max(textureBounds.Z - textureBounds.X, textureBounds.W - textureBounds.Y) *
+            ElevationSamples / segments + 2;
+        var field = MapHeightField(panel, textureRect, elevation, textureBounds, MapPhase(dialog, segments), segments, uvScale);
+        return surface with { Mesh = minimapTerrainMesh, HeightField = field with { MissingElevationBand = band } };
     }
 
     private void ReleaseMinimapTerrain()

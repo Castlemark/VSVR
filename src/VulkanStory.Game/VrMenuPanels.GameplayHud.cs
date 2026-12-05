@@ -189,14 +189,14 @@ internal sealed partial class VrMenuPanels
     private readonly record struct HudLayer(HudSurface Surface, PixelRect Rect, int Texture,
         VrMenuPanelGeometry Panel, Matrix4x4 Placement)
     {
-        internal bool Hits(Vector3 direction)
+        internal bool Hits(Vector3 direction, Vector3 origin = default)
         {
             if (!Matrix4x4.Invert(Placement, out var fromBody)) return false;
             var hitPanel = Panel with
             {
                 Offset = default, ExplicitHeight = Panel.Height + HudGazeMargin, Width = Panel.Width + HudGazeMargin
             };
-            return hitPanel.Hit(Vector3.Transform(Vector3.Zero, fromBody),
+            return hitPanel.Hit(Vector3.Transform(origin, fromBody),
                 Vector3.TransformNormal(direction, fromBody)) != null;
         }
     }

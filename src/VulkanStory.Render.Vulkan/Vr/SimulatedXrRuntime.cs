@@ -25,8 +25,10 @@ internal sealed class SimulatedXrRuntime : XrRuntime
     internal override (Vector3 Position, Quaternion Heading) MenuAnchor => (Vector3.Zero, Quaternion.Identity);
     internal override OpenXrEyeView MenuEye(int eye) => eyes[eye];
     internal Vector3? SimulatedGazeDirection { private get; set; }
+    internal Vector3? SimulatedGazeOrigin { get; set; }
     internal float? SimulatedFrameInterval { private get; set; }
     internal override Vector3? EyeGazeDirection => SimulatedGazeDirection;
+    internal override Vector3? EyeGazeOrigin => SimulatedGazeDirection != null ? SimulatedGazeOrigin : null;
 
     internal void SetHeadYaw(float yaw) => SetHeadPose(default, yaw);
 

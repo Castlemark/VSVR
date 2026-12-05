@@ -26,7 +26,7 @@ internal sealed unsafe partial class OpenXrRuntime : XrRuntime
     private Silk.NET.OpenXR.Action gazeAction;
     private Space gazeSpace;
     private Vector2? leftGaze, rightGaze;
-    private Vector3? gazeDirection;
+    private Vector3? gazeDirection, gazeOrigin;
 
     private readonly XR api;
     private Instance instance;
@@ -442,6 +442,7 @@ internal sealed unsafe partial class OpenXrRuntime : XrRuntime
         if (frameOpen) throw new InvalidOperationException("The previous OpenXR frame has not ended.");
         leftGaze = rightGaze = null;
         gazeDirection = null;
+        gazeOrigin = null;
         menuTracking.ClearFrame();
         var pacing = Pacing;
         if (pacing is not null) pacing.Sample = default;
@@ -562,6 +563,10 @@ internal sealed unsafe partial class OpenXrRuntime : XrRuntime
         // direction at infinity instead of inventing a depth-dependent stereo offset.
         Vector3 direction = Vector3.Transform(-Vector3.UnitZ, orientation);
         gazeDirection = direction;
+        var position = location.Pose.Position;
+        if ((location.LocationFlags & SpaceLocationFlags.PositionValidBit) != 0 &&
+            float.IsFinite(position.X) && float.IsFinite(position.Y) && float.IsFinite(position.Z))
+            gazeOrigin = new(position.X, position.Y, position.Z);
         leftGaze = ProjectGaze(direction, views[0]);
         rightGaze = ProjectGaze(direction, views[1]);
     }
@@ -599,6 +604,7 @@ internal sealed unsafe partial class OpenXrRuntime : XrRuntime
     private bool CanReadGaze => frameOpen && Running && ShouldRender && !terminal && !lossPending &&
         state == SessionState.Focused;
     internal override Vector3? EyeGazeDirection => CanReadGaze ? gazeDirection : null;
+    internal override Vector3? EyeGazeOrigin => CanReadGaze ? gazeOrigin : null;
 
     internal override bool TryGetEyeGaze(int eye, out Vector2 uv)
     {

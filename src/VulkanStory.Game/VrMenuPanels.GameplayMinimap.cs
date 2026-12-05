@@ -64,8 +64,11 @@ internal sealed partial class VrMenuPanels
         var right = Xr.MenuEye(1);
         var gaze = Xr.EyeGazeDirection ??
             Vector3.Transform(-Vector3.UnitZ, Quaternion.Slerp(left.Orientation, right.Orientation, .5f));
-        var direction = Vector3.Transform(gaze, Quaternion.Inverse(bodyBasis));
-        bool looking = new HudLayer(minimapFace, crop, image, panel, placement).Hits(direction);
+        var center = (left.Position + right.Position) * .5f;
+        var fromTracking = Quaternion.Inverse(bodyBasis);
+        var direction = Vector3.Transform(gaze, fromTracking);
+        var origin = Vector3.Transform((Xr.EyeGazeOrigin ?? center) - center, fromTracking);
+        bool looking = new HudLayer(minimapFace, crop, image, panel, placement).Hits(direction, origin);
         float opacity = minimapFade.Sample(looking, Xr.FrameTimeSeconds, Xr.FrameDeltaSeconds ?? 0);
         if (opacity <= 0) return default;
 
@@ -78,7 +81,6 @@ internal sealed partial class VrMenuPanels
         if (client?.Api is ICoreClientAPI api)
             surface = WithMinimapTerrain(surface, panel, dialog, viewport, crop, extent, api, heights, fixture);
         minimapSurfaces[count++] = surface;
-        var center = (left.Position + right.Position) * .5f;
         if (DialogWorkspaceHarness.Enabled)
             MinimapFaceForHarness = panel with { Anchor = (center, Quaternion.Concatenate(
                 Quaternion.CreateFromAxisAngle(Vector3.UnitY, -MinimapRightYaw), bodyBasis)) };

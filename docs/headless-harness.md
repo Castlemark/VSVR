@@ -132,6 +132,8 @@ Run `-PassiveChatOnly` for passive and focused chat transitions and to verify
 stock chat and the foreground dialog in the simulated desktop mirror. Use
 `-MinimapOnly` for independent gaze, fade samples at 25 ms intervals, and a
 fresh headset-direction reveal after the map region returns to black in both eyes.
+An offset gaze origin reveals the minimap with a direction that misses from
+the headset midpoint. The minimap keeps the existing gaze tolerance.
 It verifies that a one-frame glance finishes fading in during the look-away hold,
 and checks for even faint minimap marker color in the first composed frame of
 Pause and nested Settings.
@@ -139,9 +141,12 @@ Loading and front-end checks match colored stock minimap pixels rather than a
 fixture marker. A second visible unmarked frame qualifies that reference in
 both eyes before the harness checks for its absence on the transition screens.
 The minimap scenario also checks the exposed passive footprint while the full
-map is open, backing thickness and crosshair placement in the same eye images,
+map is open and verifies that stock Menu Pointer zoom persists after promotion.
+It checks backing thickness and crosshair placement in the same eye images,
 and that a previously raised landmark returns to the flat face when its elevation
-data is missing beside raised terrain. Both passive-panel scenarios require a
+data is missing beside raised terrain. A narrow strip on the missing side of
+the seam must match the flat reference in each eye after a known-elevation
+control shows that the strip can rise. Both passive-panel scenarios require a
 simulated controller ray that intersects the passive face before reaching the
 foreground button, then verify that the gesture activates it exactly once.
 The chat backing comparison uses the supported 5 cm thickness.

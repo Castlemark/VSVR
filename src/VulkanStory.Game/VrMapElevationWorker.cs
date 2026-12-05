@@ -9,6 +9,8 @@ internal sealed class VrMapElevationWorker
 {
     internal readonly record struct Grid(MapView Bounds, double StepX, double StepZ)
     {
+        internal bool TrackMissingEdges { get; init; }
+
         internal static Grid Around(MapView view, int samples)
         {
             const int padding = 8;
@@ -64,7 +66,8 @@ internal sealed class VrMapElevationWorker
             try
             {
                 bool filled = VrMenuPanels.FillMapElevation(pixels, samples, grid.Bounds, size, seaLevel,
-                    (x, z) => snapshot.GetValueOrDefault((x, z)), scratch);
+                    (x, z) => snapshot.GetValueOrDefault((x, z)), scratch, grid.TrackMissingEdges);
+                if (filled && grid.TrackMissingEdges) EncodeMissingDistance();
                 return (filled, Stopwatch.GetElapsedTime(start).TotalMilliseconds);
             }
             finally
@@ -84,6 +87,35 @@ internal sealed class VrMapElevationWorker
         var (filled, fillMs) = completed.GetAwaiter().GetResult();
         result = new(filled, pixels, fillMs, Stopwatch.GetElapsedTime(started).TotalMilliseconds);
         return true;
+    }
+
+    private void EncodeMissingDistance()
+    {
+        // Chebyshev distance in texels matches the per-axis span bound of a grid triangle.
+        Sweep(0, samples, 1);
+        Sweep(samples - 1, -1, -1);
+
+        void Sweep(int start, int end, int delta)
+        {
+            int row = 4 * samples;
+            for (int y = start; y != end; y += delta)
+            for (int x = start; x != end; x += delta)
+            {
+                int i = y * row + x * 4 + 2;
+                int distance = pixels[i];
+                if (distance == 0) continue;
+                bool hasPreviousX = x != start;
+                if (hasPreviousX) distance = Math.Min(distance, pixels[i - delta * 4] + 1);
+                if (y != start)
+                {
+                    int previousRow = i - delta * row;
+                    distance = Math.Min(distance, pixels[previousRow] + 1);
+                    if (hasPreviousX) distance = Math.Min(distance, pixels[previousRow - delta * 4] + 1);
+                    if (x + delta != end) distance = Math.Min(distance, pixels[previousRow + delta * 4] + 1);
+                }
+                pixels[i] = (byte)distance;
+            }
+        }
     }
 
     private int SampleChunks(Span<int> chunks, double min, double max, int size)

@@ -105,6 +105,7 @@ internal abstract unsafe class XrRuntime : IDisposable
     internal abstract OpenXrEyeView Eye(int eye);
     internal virtual bool HasEyeTracking => false;
     internal virtual Vector3? EyeGazeDirection => null;
+    internal virtual Vector3? EyeGazeOrigin => null;
     // Render-owner query for the current focused renderable frame (0 = left, 1 = right).
     // UV is normalized submitted-eye raster space (top-left origin), or default on failure.
     internal virtual bool TryGetEyeGaze(int eye, out Vector2 uv)
