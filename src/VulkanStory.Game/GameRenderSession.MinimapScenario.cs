@@ -135,15 +135,14 @@ internal sealed partial class GameRenderSession
             fullMapEyes[eye] = ScanMinimapMarker(image, fullMap: true);
         if (MinimapArtworkProbe && !MinimapPauseProbe && minimapStep != MinimapStep.BeforePause)
         {
-            // For a fresh fallback reveal, even faint residual pixels in the
-            // minimap area must disappear into the black backdrop first.
-            int threshold = minimapStep == MinimapStep.BeforeFallback ? 0 : 8;
+            // Require a black backdrop before measuring a fresh reveal.
+            int threshold = minimapStep is MinimapStep.BeforeFallback or MinimapStep.BeforeMapOnly ? 0 : 8;
             float mapX = eye == 0 ? .86f : .70f;
             if (MinimapGazeIndependenceProbe)
             {
                 // The pitched view keeps the map above the stock hotbar in both eyes.
-                minimapArtworkPixels[eye] = CountAgainstBackdrop(image, .60f, .60f, 1f, 1f);
-                minimapHotbarPixels[eye] = CountAgainstBackdrop(image, .23f, 0, .77f, .42f);
+                minimapArtworkPixels[eye] = CountAgainstBackdrop(image, .60f, .60f, 1f, 1f, threshold);
+                minimapHotbarPixels[eye] = CountAgainstBackdrop(image, .23f, 0, .77f, .42f, threshold);
             }
             else
             {

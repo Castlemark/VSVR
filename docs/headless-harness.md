@@ -139,7 +139,8 @@ stock chat and the foreground dialog in the simulated desktop mirror. Use
 fresh headset-direction reveal after the map region returns to black in both eyes.
 The independence checks keep both surfaces in view and use the settings-driven
 hotbar layout. Looking at each surface reveals only that surface in both eyes;
-both must be hidden before the map-only glance.
+before the map-only glance, both sampled regions must return to black in
+each eye, with no tolerance for faint pixels.
 An offset gaze origin reveals the minimap with a direction that misses from
 the headset midpoint. The minimap keeps the existing gaze tolerance.
 It verifies that a one-frame glance finishes fading in during the look-away hold,
