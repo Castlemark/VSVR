@@ -16,12 +16,13 @@ public sealed unsafe partial class VulkanDevice
     internal readonly record struct MenuHeightField(Vector4 Bounds, float Height, bool Curved, int Texture,
         Vector4? ProbeTextureBounds = null, Vector4 ProbeGridShift = default, int ProbeGridSegments = 0,
         float MissingElevationBand = 0);
+    internal readonly record struct MenuMapSampling(Vector4 Bounds, Matrix3x2 DisplayToMap);
     // ArtworkOpacityCorrection is normalized, with vertex alpha as its mask on premultiplied surfaces.
     internal readonly record struct MenuSurface(int Mesh, int Texture, Matrix4x4? Model = null, bool Opaque = false,
         bool BlendVertexAlpha = false, bool Premultiplied = false, bool PanelDepth = false, MenuShadow? Shadow = null,
         MenuShadow[]? SurfaceShadows = null, MenuHeightField? HeightField = null, int RightEyeTexture = 0,
         float ArtworkOpacityCorrection = 0, bool WritePanelDepth = true, Matrix4x4? WallSupport = null,
-        Vector4? StraightAlphaTint = null, float Opacity = 1f)
+        Vector4? StraightAlphaTint = null, float Opacity = 1f, MenuMapSampling? MapSampling = null)
     {
         internal int TextureForEye(int eye) => eye == 1 && RightEyeTexture != 0 ? RightEyeTexture : Texture;
     }
@@ -105,6 +106,9 @@ public sealed unsafe partial class VulkanDevice
         int probeTextureBounds = GetUniformLocation(program, "probeTextureBounds");
         int probeGridShift = GetUniformLocation(program, "probeGridShift");
         int probeGridSegments = GetUniformLocation(program, "probeGridSegments");
+        int mapSampleBounds = GetUniformLocation(program, "mapSampleBounds");
+        int mapSampleX = GetUniformLocation(program, "mapSampleX");
+        int mapSampleY = GetUniformLocation(program, "mapSampleY");
         try
         {
             if (!BeginNativePass(new NativePassDescription
@@ -166,6 +170,15 @@ public sealed unsafe partial class VulkanDevice
                     SetUniform(program, probeGridSegments, (float)field.ProbeGridSegments);
                 }
                 else SetUniform(program, heightStyle, 0f, 0f, 0f);
+                if (surface.MapSampling is { } sampling)
+                {
+                    var b = sampling.Bounds;
+                    var t = sampling.DisplayToMap;
+                    SetUniform(program, mapSampleBounds, b.X, b.Y, b.Z, b.W);
+                    SetUniform(program, mapSampleX, t.M11, t.M21, t.M31);
+                    SetUniform(program, mapSampleY, t.M12, t.M22, t.M32);
+                }
+                else SetUniform(program, mapSampleBounds, 0f, 0f, 0f, 0f);
                 SetUniform(program, wallEnabled, surface.WallSupport.HasValue ? 1f : 0f);
                 if (surface.WallSupport is { } support)
                 {
@@ -190,6 +203,7 @@ public sealed unsafe partial class VulkanDevice
         void DrawShadow(MenuShadow shadow, bool depthTest, int source)
         {
             SetUniform(program, heightStyle, 0f, 0f, 0f);
+            SetUniform(program, mapSampleBounds, 0f, 0f, 0f, 0f);
             SetUniform(program, wallEnabled, 0f);
             var pipeline = RequestNativePipeline(new NativePipelineDescription
             {
@@ -258,6 +272,16 @@ public sealed unsafe partial class VulkanDevice
 
     private int LinkMenuProjection(bool mapDepthProbe)
     {
+        const string mapSampling = """
+            uniform vec4 mapSampleBounds;
+            uniform vec3 mapSampleX;
+            uniform vec3 mapSampleY;
+            vec2 sampleMap(vec2 uv) {
+                // The map transform is authored in top-left raster coordinates.
+                vec3 point = vec3(uv.x, 1.0 - uv.y, 1.0);
+                return vec2(dot(mapSampleX, point), 1.0 - dot(mapSampleY, point));
+            }
+            """;
         ShaderStageDefinition vertex = new() { Type = ShaderStageType.VertexShader, Code = FormattableString.Invariant($$"""
             #version 330
             layout(location=0) in vec3 position;
@@ -273,6 +297,7 @@ public sealed unsafe partial class VulkanDevice
             uniform vec4 probeTextureBounds;
             uniform vec4 probeGridShift;
             uniform float probeGridSegments;
+            {{mapSampling}}
             out vec2 texCoord;
             out vec4 lightColor;
             flat out float controlWall;
@@ -310,7 +335,8 @@ public sealed unsafe partial class VulkanDevice
                     all(greaterThan(mappedUv, heightBounds.xy)) && all(lessThan(mappedUv, heightBounds.zw))) {
                     vec2 size = heightBounds.zw - heightBounds.xy;
                     vec2 mapUv = (mappedUv - heightBounds.xy) / size;
-                    vec2 sampleUv = mix(probeTextureBounds.xy, probeTextureBounds.zw, mapUv);
+                    vec2 sourceUv = mapSampleBounds.z > mapSampleBounds.x ? sampleMap(mapUv) : mapUv;
+                    vec2 sampleUv = mix(probeTextureBounds.xy, probeTextureBounds.zw, sourceUv);
                     vec3 elevationOffsets = textureLod(elevation, sampleUv, 0.0).rgb;
                     vec2 edge = min(mapUv, 1.0 - mapUv);
                     float taper = smoothstep(0.0, edgeFade, min(edge.x, edge.y));
@@ -327,7 +353,7 @@ public sealed unsafe partial class VulkanDevice
                 #endif
             }
             """) };
-        ShaderStageDefinition fragment = new() { Type = ShaderStageType.FragmentShader, Code = """
+        ShaderStageDefinition fragment = new() { Type = ShaderStageType.FragmentShader, Code = $$"""
             #version 330
             in vec2 texCoord;
             in vec4 lightColor;
@@ -341,6 +367,7 @@ public sealed unsafe partial class VulkanDevice
             uniform vec4 iconTint;
             uniform vec4 shadowBounds;
             uniform vec3 shadowStyle;
+            {{mapSampling}}
             layout(location=0) out vec4 outColor;
             void main() {
                 if (shadowStyle.x > 0.0) {
@@ -354,11 +381,17 @@ public sealed unsafe partial class VulkanDevice
                     outColor = vec4(0.0, 0.0, 0.0, alpha);
                     return;
                 }
-                vec4 texel = texture(albedo, texCoord);
+                vec2 artworkUv = texCoord;
+                if (mapSampleBounds.z > mapSampleBounds.x &&
+                    all(greaterThanEqual(texCoord, mapSampleBounds.xy)) && all(lessThan(texCoord, mapSampleBounds.zw))) {
+                    vec2 size = mapSampleBounds.zw - mapSampleBounds.xy;
+                    artworkUv = mapSampleBounds.xy + sampleMap((texCoord - mapSampleBounds.xy) / size) * size;
+                }
+                vec4 texel = texture(albedo, artworkUv);
                 if (iconTint.a >= 0.0) {
                     texel *= iconTint;
                     if (texel.a == 0.0) discard;
-                    outColor = vec4(texel.rgb * texel.a, texel.a);
+                    outColor = vec4(texel.rgb * texel.a, texel.a) * surfaceOpacity;
                     return;
                 }
                 if (premultiplied > 0.5) {

@@ -135,9 +135,10 @@ internal sealed partial class GameGraphicsAdapter
         BindWorldUiCapture(worldDialogTargets[index]);
     }
 
-    internal enum HudCaptureKind { Hotbar, SurvivalMeters, PassiveChat, Minimap, AimInfo, AimHelp, Count }
+    internal enum HudCaptureKind { Hotbar, SurvivalMeters, PassiveChat, Minimap, MinimapMirror, AimInfo, AimHelp, Count }
 
-    internal int CaptureGameplayHudArtwork((int Width, int Height) extent, GuiDialog dialog, float delta, HudCaptureKind kind)
+    internal int CaptureGameplayHudArtwork((int Width, int Height) extent, GuiDialog dialog, float delta, HudCaptureKind kind,
+        Action<VrMapAnnotationCapture.Icon>? mapIcon = null)
     {
         ref var target = ref hudCaptureTargets[(int)kind];
         if (!UiScopeOpen) throw new InvalidOperationException("Gameplay HUD capture requires the stock UI target.");
@@ -146,7 +147,8 @@ internal sealed partial class GameGraphicsAdapter
         using var timing = RequireDevice().BeginGpuSection("xr_hud_capture");
         using var state = SaveWorldUiCaptureState();
         BindWorldUiCapture(target);
-        dialog.OnRenderGUI(delta);
+        if (mapIcon == null) dialog.OnRenderGUI(delta);
+        else VrMapAnnotationCapture.Render(() => dialog.OnRenderGUI(delta), mapIcon);
         return target.ColorTextureIds[0];
     }
 

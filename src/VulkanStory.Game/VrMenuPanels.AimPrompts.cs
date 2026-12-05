@@ -5,7 +5,8 @@ namespace VulkanStory.Game;
 
 internal sealed partial class VrMenuPanels
 {
-    internal readonly record struct AimPrompt(int Texture, Vector3 Point, PixelRect Crop, (int Width, int Height) Extent);
+    internal readonly record struct AimPrompt(int Texture, Vector3 Point, PixelRect Crop, (int Width, int Height) Extent,
+        bool IsBlock);
     private readonly VulkanDevice.MenuSurface[] aimSurfaces = new VulkanDevice.MenuSurface[3];
     private readonly AimQuad aimInfoQuad = new(), aimHelpQuad = new();
 

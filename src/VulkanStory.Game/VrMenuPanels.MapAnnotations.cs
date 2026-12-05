@@ -75,45 +75,13 @@ internal sealed partial class VrMenuPanels
     {
         if (!mapAnnotations.TryGetValue(dialog, out var annotations) || geometry.Relief?.MapRect is not { } rect) return;
         if (annotations.Icons.Count == 0 && annotations.TooltipImage == 0) return;
-        if (mapIconMesh == 0)
-            mapIconMesh = Device.CreateMesh(new MeshUploadData
-            {
-                VerticesCount = 4, IndicesCount = 6,
-                xyz = [-1, -1, 0, 1, -1, 0, 1, 1, 0, -1, 1, 0],
-                Uv = [0, 0, 1, 0, 1, 1, 0, 1],
-                Rgba = Enumerable.Repeat(byte.MaxValue, 16).ToArray(),
-                Indices = [0, 1, 2, 0, 2, 3]
-            }, staticDraw: true);
-
         var panel = surface.Model ?? Matrix4x4.Identity;
         var extent = new Vector2(geometry.Extent.Width, geometry.Extent.Height);
-        var min = new Vector2(rect.X, rect.Y);
-        var max = new Vector2(rect.Z, rect.W);
-        foreach (var icon in annotations.Icons)
-        {
-            var raster = new Vector2(icon.RasterModel.M41, icon.RasterModel.M42);
-            var pivot = raster / extent;
-            // Pinned stock waypoints already clamp their anchor inside the viewport.
-            if (Vector2.Clamp(pivot, min, max) != pivot) continue;
-            var origin = geometry.ControlPoint(pivot.X, pivot.Y, VrControlDepth.Flat);
-            var normal = geometry.InwardNormal(origin + geometry.Offset);
-            float elevation = surface.HeightField is { } field && mapElevations[dialog].Uploaded is { } pixels
-                ? MapPinElevation(pixels, field, (pivot - min) / (max - min)) : 0;
-            const float stemLength = .026f, embed = .008f;
-            var foot = origin + normal * (elevation - embed);
-            var head = origin + normal * (elevation + stemLength);
-            if (menuPointerMesh == 0) UploadMenuPointerMeshes();
-            var stem = Matrix4x4.CreateScale(1, 1, stemLength + embed) * Tangent(normal, foot);
-            dialogSurfaces.Add(new(menuPointerMesh, menuPointerTexture, stem * panel, Opaque: true, PanelDepth: true));
-
-            var iconModel = icon.RasterModel with { M41 = 0, M42 = 0, M43 = 0 };
-            var badge = iconModel * Matrix4x4.CreateScale(geometry.Width / extent.X, -geometry.Height / extent.Y, 1) *
-                Tangent(normal, head);
-            dialogSurfaces.Add(new(mapIconMesh, icon.Image, badge * panel, Premultiplied: true, PanelDepth: true,
-                StraightAlphaTint: icon.Color));
-        }
+        AddMapPins(dialog, geometry, surface, annotations.Icons, Vector2.Zero,
+            new(rect.X, rect.Y), new(rect.Z, rect.W), dialogSurfaces);
 
         if (annotations.TooltipImage == 0) return;
+        EnsureMapIconMesh();
         var anchor = annotations.TooltipPivot;
         var point = geometry.SurfacePoint(anchor.X, anchor.Y);
         var facing = geometry.InwardNormal(point + geometry.Offset);
@@ -131,19 +99,78 @@ internal sealed partial class VrMenuPanels
             }
             tooltipLift += peak.Height;
         }
-        var tangent = Tangent(facing, point + facing * tooltipLift);
+        var tangent = MapAnnotationTangent(facing, point + facing * tooltipLift);
         var tooltip = Matrix4x4.CreateScale(geometry.Width * .5f, geometry.Height * .5f, 1) *
             Matrix4x4.CreateTranslation((.5f - anchor.X) * geometry.Width, (anchor.Y - .5f) * geometry.Height, 0) *
             tangent * panel;
         dialogTextures.Add(annotations.TooltipImage);
         dialogSurfaces.Add(new(mapIconMesh, annotations.TooltipImage, tooltip, Premultiplied: true, WritePanelDepth: false));
+    }
 
-        static Matrix4x4 Tangent(Vector3 normal, Vector3 origin)
+    private void EnsureMapIconMesh()
+    {
+        if (mapIconMesh == 0)
+            mapIconMesh = Device.CreateMesh(new MeshUploadData
+            {
+                VerticesCount = 4, IndicesCount = 6,
+                xyz = [-1, -1, 0, 1, -1, 0, 1, 1, 0, -1, 1, 0],
+                Uv = [0, 0, 1, 0, 1, 1, 0, 1],
+                Rgba = Enumerable.Repeat(byte.MaxValue, 16).ToArray(),
+                Indices = [0, 1, 2, 0, 2, 3]
+            }, staticDraw: true);
+    }
+
+    private void AddMapPins(GuiDialog dialog, VrMenuPanelGeometry geometry, VulkanDevice.MenuSurface surface,
+        List<VrMapAnnotationCapture.Icon> icons, Vector2 rasterOrigin, Vector2 min, Vector2 max,
+        List<VulkanDevice.MenuSurface> surfaces, Matrix3x2? displayToMap = null, float yaw = 0)
+    {
+        if (icons.Count == 0 || max.X <= min.X || max.Y <= min.Y) return;
+        EnsureMapIconMesh();
+        var panel = surface.Model ?? Matrix4x4.Identity;
+        var extent = new Vector2(geometry.Extent.Width, geometry.Extent.Height);
+        var mapToDisplay = Matrix3x2.Identity;
+        if (displayToMap is { } sampling && !Matrix3x2.Invert(sampling, out mapToDisplay))
+            throw new InvalidOperationException("Heading-up minimap sampling is not invertible.");
+        foreach (var icon in icons)
         {
-            var right = Vector3.Cross(Vector3.UnitY, normal);
-            return new(right.X, right.Y, right.Z, 0, 0, 1, 0, 0, normal.X, normal.Y, normal.Z, 0,
-                origin.X, origin.Y, origin.Z, 1);
+            var raster = new Vector2(icon.RasterModel.M41, icon.RasterModel.M42);
+            var pivot = (raster - rasterOrigin) / extent;
+            // Pinned stock waypoints already clamp their anchor inside the viewport.
+            if (Vector2.Clamp(pivot, min, max) != pivot) continue;
+            var mapUv = (pivot - min) / (max - min);
+            if (displayToMap.HasValue)
+            {
+                mapUv = Vector2.Transform(mapUv, mapToDisplay);
+                if (Vector2.Clamp(mapUv, Vector2.Zero, Vector2.One) != mapUv) continue;
+                pivot = min + mapUv * (max - min);
+            }
+            var origin = geometry.ControlPoint(pivot.X, pivot.Y, VrControlDepth.Flat);
+            var normal = geometry.InwardNormal(origin + geometry.Offset);
+            float elevation = surface.HeightField is { } field && mapElevations[dialog].Uploaded is { } pixels
+                ? MapPinElevation(pixels, field, mapUv, displayToMap) : 0;
+            const float stemLength = .026f, embed = .008f;
+            var foot = origin + normal * (elevation - embed);
+            var head = origin + normal * (elevation + stemLength);
+            if (menuPointerMesh == 0) UploadMenuPointerMeshes();
+            var stem = Matrix4x4.CreateScale(1, 1, stemLength + embed) * MapAnnotationTangent(normal, foot);
+            bool fading = surface.Opacity < 1;
+            surfaces.Add(new(menuPointerMesh, menuPointerTexture, stem * panel, Opaque: !fading,
+                Premultiplied: fading, PanelDepth: true, Opacity: surface.Opacity));
+
+            var iconModel = icon.RasterModel with { M41 = 0, M42 = 0, M43 = 0 };
+            if (displayToMap.HasValue && icon.PlayerArrow) iconModel *= Matrix4x4.CreateRotationZ(yaw);
+            var badge = iconModel * Matrix4x4.CreateScale(geometry.Width / extent.X, -geometry.Height / extent.Y, 1) *
+                MapAnnotationTangent(normal, head);
+            surfaces.Add(new(mapIconMesh, icon.Image, badge * panel, Premultiplied: true, PanelDepth: true,
+                StraightAlphaTint: icon.Color, Opacity: surface.Opacity));
         }
+    }
+
+    private static Matrix4x4 MapAnnotationTangent(Vector3 normal, Vector3 origin)
+    {
+        var right = Vector3.Cross(Vector3.UnitY, normal);
+        return new(right.X, right.Y, right.Z, 0, 0, 1, 0, 0, normal.X, normal.Y, normal.Z, 0,
+            origin.X, origin.Y, origin.Z, 1);
     }
 
     internal static float MapVisiblePeak(ReadOnlySpan<byte> pixels, VulkanDevice.MenuHeightField field, Vector4 rect,
@@ -206,17 +233,20 @@ internal sealed partial class VrMenuPanels
         new(field.ProbeGridShift.X * field.ProbeGridSegments + .5f,
             .5f - field.ProbeGridShift.Y * field.ProbeGridSegments);
 
-    internal static float MapPinElevation(ReadOnlySpan<byte> pixels, VulkanDevice.MenuHeightField field, Vector2 mapUv)
+    internal static float MapPinElevation(ReadOnlySpan<byte> pixels, VulkanDevice.MenuHeightField field, Vector2 mapUv,
+        Matrix3x2? displayToMap = null)
     {
         var bounds = field.ProbeTextureBounds ?? new Vector4(0, 0, 1, 1);
         int segments = field.ProbeGridSegments;
         var phase = MapPhase(field);
         var (left, right, tx) = Cell(mapUv.X, phase.X, segments);
         var (top, bottom, ty) = Cell(mapUv.Y, phase.Y, segments);
-        float a = MapVertexHeight(pixels, bounds, left, top);
-        float b = MapVertexHeight(pixels, bounds, right, bottom);
+        float band = field.MissingElevationBand;
+        float a = MapVertexHeight(pixels, bounds, left, top, band, displayToMap);
+        float b = MapVertexHeight(pixels, bounds, right, bottom, band, displayToMap);
         // The map mesh splits its quads along the top-left/bottom-right diagonal.
-        float c = tx > ty ? MapVertexHeight(pixels, bounds, right, top) : MapVertexHeight(pixels, bounds, left, bottom);
+        float c = tx > ty ? MapVertexHeight(pixels, bounds, right, top, band, displayToMap)
+            : MapVertexHeight(pixels, bounds, left, bottom, band, displayToMap);
         return (a * (1 - Math.Max(tx, ty)) + b * Math.Min(tx, ty) + c * MathF.Abs(tx - ty)) * field.Height;
 
         static (float Min, float Max, float Fraction) Cell(float u, float phase, int segments)
@@ -228,10 +258,16 @@ internal sealed partial class VrMenuPanels
 
     }
 
-    private static float MapVertexHeight(ReadOnlySpan<byte> rgba, Vector4 bounds, float u, float v)
+    private static float MapVertexHeight(ReadOnlySpan<byte> rgba, Vector4 bounds, float u, float v, float missingBand = 0,
+        Matrix3x2? displayToMap = null)
     {
         float edge = Math.Min(Math.Min(u, 1 - u), Math.Min(v, 1 - v));
         if (edge <= 0) return 0;
+        if (displayToMap is { } sampling)
+        {
+            var source = Vector2.Transform(new(u, v), sampling);
+            (u, v) = (source.X, source.Y);
+        }
         const int n = ElevationSamples;
         float x = Math.Clamp(float.Lerp(bounds.X, bounds.Z, u) * n - .5f, 0, n - 1);
         float y = Math.Clamp(float.Lerp(bounds.W, bounds.Y, v) * n - .5f, 0, n - 1);
@@ -239,7 +275,16 @@ internal sealed partial class VrMenuPanels
         float a = float.Lerp(Offset(rgba, x0, y0), Offset(rgba, x1, y0), x - x0);
         float b = float.Lerp(Offset(rgba, x0, y1), Offset(rgba, x1, y1), x - x0);
         float t = Math.Min(edge / VulkanDevice.MapEdgeFade, 1);
-        return float.Lerp(a, b, y - y0) / 255 * (t * t * (3 - 2 * t));
+        float taper = t * t * (3 - 2 * t);
+        if (missingBand > 0)
+        {
+            float top = float.Lerp(Distance(rgba, x0, y0), Distance(rgba, x1, y0), x - x0);
+            float bottom = float.Lerp(Distance(rgba, x0, y1), Distance(rgba, x1, y1), x - x0);
+            float f = Math.Clamp(float.Lerp(top, bottom, y - y0) - missingBand, 0, 1);
+            taper *= f * f * (3 - 2 * f);
+        }
+        return float.Lerp(a, b, y - y0) / 255 * taper;
+        static int Distance(ReadOnlySpan<byte> rgba, int i, int j) => rgba[(j * ElevationSamples + i) * 4 + 2];
         static int Offset(ReadOnlySpan<byte> rgba, int i, int j)
         {
             int index = (j * ElevationSamples + i) * 4;

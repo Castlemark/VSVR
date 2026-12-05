@@ -323,8 +323,10 @@ internal sealed class RendererSettingsPanel
                     "Use a 192 x 192 terrain mesh instead of 96 x 96. This does not change the height texture resolution.");
                 SecondColumn();
                 Section("Panels and controls");
+                Switch("Show VR crosshair", "VrShowCrosshair",
+                    "Show the crosshair at your gameplay aim point in VR. Does not change Aim Prompts or the block outline.");
                 Slider("HUD distance", "VrHudDistanceCm", " cm",
-                    "Move the hotbar forward or back without changing its height or curvature.");
+                    "Move the hotbar, passive chat, and minimap forward or back together.");
                 Slider("Panel thickness", "VrPanelThicknessCm", " cm",
                     "Depth of the panel edges behind the artwork. Zero makes the panels thin again.");
                 Switch("VR control depth (experimental)", "VrControlDepth",

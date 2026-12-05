@@ -210,29 +210,45 @@ internal sealed partial class VrMenuPanels
                     bool east = tx >= .5f, south = tz >= .5f;
                     if ((south ? (east ? bottomRight : bottomLeft) : (east ? topRight : topLeft)) != null)
                     {
-                        int a = Offset(topLeft, row0 + left), b = Offset(topRight, row0 + right);
-                        int c = Offset(bottomLeft, row1 + left), d = Offset(bottomRight, row1 + right);
-                        float value;
-                        if (topLeft != null && topRight != null && bottomLeft != null && bottomRight != null)
-                            value = Bilinear(a, b, c, d, tx, tz);
-                        else
+                        int? a = Offset(topLeft, row0 + left), b = Offset(topRight, row0 + right);
+                        int? c = Offset(bottomLeft, row1 + left), d = Offset(bottomRight, row1 + right);
+                        if (a.HasValue || b.HasValue || c.HasValue || d.HasValue)
                         {
-                            // Split at chunk edges and set any edge shared with an unknown chunk to zero.
-                            float north = topLeft != null && topRight != null ? (a + b) * .5f : 0;
-                            float west = topLeft != null && bottomLeft != null ? (a + c) * .5f : 0;
-                            float eastEdge = topRight != null && bottomRight != null ? (b + d) * .5f : 0;
-                            float southEdge = bottomLeft != null && bottomRight != null ? (c + d) * .5f : 0;
-                            float u = tx * 2 - (east ? 1 : 0), v = tz * 2 - (south ? 1 : 0);
-                            value = (east, south) switch
+                            float value;
+                            if (a is int heightA && b is int heightB && c is int heightC && d is int heightD)
+                                value = Bilinear(heightA, heightB, heightC, heightD, tx, tz);
+                            else if (topLeft != null && topRight != null && bottomLeft != null && bottomRight != null)
                             {
-                                (false, false) => Bilinear(a, north, west, 0, u, v),
-                                (true, false) => Bilinear(north, b, 0, eastEdge, u, v),
-                                (false, true) => Bilinear(west, 0, c, southEdge, u, v),
-                                _ => Bilinear(0, eastEdge, southEdge, d, u, v)
-                            };
+                                // Renormalize the bilinear weights over valid heights. Exactly on an
+                                // invalid cell center, borrow the mean of the available neighbors.
+                                float weight = Bilinear(a.HasValue ? 1 : 0, b.HasValue ? 1 : 0,
+                                    c.HasValue ? 1 : 0, d.HasValue ? 1 : 0, tx, tz);
+                                value = weight > 0
+                                    ? Bilinear(a ?? 0, b ?? 0, c ?? 0, d ?? 0, tx, tz) / weight
+                                    : Mean(a, b, c, d);
+                            }
+                            else
+                            {
+                                // Patch invalid samples in present chunks without lifting an edge shared with a missing chunk.
+                                float fallback = Mean(a, b, c, d);
+                                float hA = topLeft != null ? a ?? fallback : 0, hB = topRight != null ? b ?? fallback : 0;
+                                float hC = bottomLeft != null ? c ?? fallback : 0, hD = bottomRight != null ? d ?? fallback : 0;
+                                float north = topLeft != null && topRight != null ? (hA + hB) * .5f : 0;
+                                float west = topLeft != null && bottomLeft != null ? (hA + hC) * .5f : 0;
+                                float eastEdge = topRight != null && bottomRight != null ? (hB + hD) * .5f : 0;
+                                float southEdge = bottomLeft != null && bottomRight != null ? (hC + hD) * .5f : 0;
+                                float u = tx * 2 - (east ? 1 : 0), v = tz * 2 - (south ? 1 : 0);
+                                value = (east, south) switch
+                                {
+                                    (false, false) => Bilinear(hA, north, west, 0, u, v),
+                                    (true, false) => Bilinear(north, hB, 0, eastEdge, u, v),
+                                    (false, true) => Bilinear(west, 0, hC, southEdge, u, v),
+                                    _ => Bilinear(0, eastEdge, southEdge, hD, u, v)
+                                };
+                            }
+                            encoded = (int)Math.Clamp(MathF.Round(value * scale), -255, 255);
+                            known = valid = true;
                         }
-                        encoded = (int)Math.Clamp(MathF.Round(value * scale), -255, 255);
-                        known = valid = true;
                     }
                 }
                 // Invert V; separate positive and negative channels retain an exact zero at sea level.
@@ -253,7 +269,12 @@ internal sealed partial class VrMenuPanels
             return columns[(x, z)] = heights is { Length: chunkSize * chunkSize } ? heights : null;
         }
 
-        int Offset(ushort[]? heights, int index) => heights == null ? 0 : Math.Max(floor, heights[index]) - seaLevel;
+        int? Offset(ushort[]? heights, int index) => heights != null && heights[index] < size.Y
+            ? Math.Max(floor, heights[index]) - seaLevel : null;
+
+        static float Mean(int? a, int? b, int? c, int? d) =>
+            (float)((a ?? 0) + (b ?? 0) + (c ?? 0) + (d ?? 0)) /
+            ((a.HasValue ? 1 : 0) + (b.HasValue ? 1 : 0) + (c.HasValue ? 1 : 0) + (d.HasValue ? 1 : 0));
 
         static float Bilinear(float a, float b, float c, float d, float u, float v) =>
             float.Lerp(float.Lerp(a, b, u), float.Lerp(c, d, u), v);

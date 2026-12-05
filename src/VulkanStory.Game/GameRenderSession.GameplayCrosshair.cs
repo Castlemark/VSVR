@@ -12,15 +12,18 @@ internal sealed partial class GameRenderSession
     internal void CaptureGameplayCrosshair(ClientMain client, int texture, float width, float height)
     {
         if (OpenXrEye != 0 || !eyeCameraApplied || !ReferenceEquals(eyeClient, client) || texture <= 0 ||
+            !(services.RendererSettings.Settings.VrShowCrosshair || worldEyeObserver?.ShowCrosshair == true) ||
             VrMenuPanels.DialogTakesGameplayAim(client)) return;
 
         if (GameplayAimPoint(client, includeMiss: true) is { } point)
             gameplayCrosshair = (texture, point, new(width, height));
     }
 
-    private Vector3? GameplayAimPoint(ClientMain client, bool includeMiss)
+    private Vector3? GameplayAimPoint(ClientMain client, bool includeMiss) =>
+        GameplayPointInTrackingSpace(GameplayAimWorldPoint(client, includeMiss));
+
+    private Vector3? GameplayPointInTrackingSpace(Vec3d? worldPoint)
     {
-        var worldPoint = GameplayAimWorldPoint(client, includeMiss);
         if (worldPoint == null) return null;
         var relative = new Vector3((float)(worldPoint.X - centreEyeX), (float)(worldPoint.Y - centreEyeY),
             (float)(worldPoint.Z - centreEyeZ));
@@ -55,6 +58,7 @@ internal sealed partial class GameRenderSession
     }
 
     private VrMenuPanels.GameplayAimVisuals GameplayAimForEye() => eyeClient is { } client
-        ? new(gameplayCrosshair, gameplayAimInfo, gameplayAimHelp, client.MainCamera.ZNear, client.MainCamera.ZFar)
+        ? new(gameplayCrosshair, gameplayAimInfo, gameplayAimHelp, client.MainCamera.ZNear, client.MainCamera.ZFar,
+            GameplayHudBodyBasis)
         : default;
 }

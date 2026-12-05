@@ -61,6 +61,7 @@ internal sealed partial class GameRenderSession
         internal bool ProbeAnchoredMap { get; private set; }
         internal VrMenuPanels.HudLayout? Layout { get; private set; }
         internal bool ForceVisible => fixture.ForceVisible;
+        internal bool ShowCrosshair => GameplayCrosshairHarness || session.MinimapDepthProbe;
         internal bool ForceDesktopMirror => session.AimMirrorProbe;
         internal Func<int, int, ushort[]?>? Elevation => session.MinimapScenarioElevation;
 

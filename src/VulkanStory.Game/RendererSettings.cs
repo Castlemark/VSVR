@@ -14,6 +14,7 @@ internal sealed record RendererSettings
     public bool VrControlDepth { get; init; }
     public bool VrMapRelief { get; init; } = true;
     public bool VrHighResolutionMapMesh { get; init; }
+    public bool VrShowCrosshair { get; init; }
     public float VrPanelThicknessCm { get; init; } = RendererChoices.Range(nameof(VrPanelThicknessCm)).Fallback;
     public float VrPanelRaiseCm { get; init; } = RendererChoices.Range(nameof(VrPanelRaiseCm)).Fallback;
     public float VrPanelRecessCm { get; init; } = RendererChoices.Range(nameof(VrPanelRecessCm)).Fallback;

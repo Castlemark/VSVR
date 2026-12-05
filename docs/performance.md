@@ -182,6 +182,10 @@ stack/collectible rules and bounds its work; it does not force garbage collectio
 reduced samples/shadow allocation. They are not the same as the game-side cache
 switches above.
 
+The world-map page cache retries visible tiles whose first lookup returned no
+pixels once their world chunks load. Unexplored tiles do not block the map or
+minimap from drawing.
+
 ## Particle budgets
 
 The spawn loop computes an effective quantity without mutating the shared particle

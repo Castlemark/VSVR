@@ -22,7 +22,13 @@ internal static class GameplayAimPromptHook
     private static readonly AccessTools.FieldRef<GuiDialog, ICoreClientAPI> DialogApi =
         AccessTools.FieldRefAccess<GuiDialog, ICoreClientAPI>("capi");
     private static readonly ConditionalWeakTable<GuiDialog, ObservedSelection> Selections = new();
+    private static readonly ConditionalWeakTable<DrawWorldInteractionUtil, HelpArtwork> Artwork = new();
     [ThreadStatic] private static CapturePlacement? capturePlacement;
+
+    private sealed class HelpArtwork
+    {
+        internal double Width;
+    }
 
     private sealed class ObservedSelection
     {
@@ -42,13 +48,33 @@ internal static class GameplayAimPromptHook
         AccessTools.DeclaredMethod(type, "Every15ms", [typeof(float)]) ??
         throw new MissingMethodException(type.FullName, "Every15ms");
 
-    internal static void Validate() => _ = FindProjection(PatchProcessor.GetOriginalInstructions(DrawHelp));
+    internal static void Validate()
+    {
+        var body = PatchProcessor.GetOriginalInstructions(DrawHelp).ToList();
+        _ = FindProjection(body);
+        _ = FindEnableFade(body);
+    }
 
     internal static void Install(Harmony harmony)
     {
         harmony.Patch(DrawHelp, transpiler: new HarmonyMethod(typeof(GameplayAimPromptHook), nameof(RouteProjection)));
+        harmony.Patch(AccessTools.DeclaredMethod(typeof(DrawWorldInteractionUtil), nameof(DrawWorldInteractionUtil.ComposeBlockWorldInteractionHelp)),
+            prefix: new HarmonyMethod(typeof(GameplayAimPromptHook), nameof(ResetArtworkWidth)));
+        harmony.Patch(AccessTools.DeclaredMethod(typeof(DrawWorldInteractionUtil), nameof(DrawWorldInteractionUtil.drawHelp)),
+            postfix: new HarmonyMethod(typeof(GameplayAimPromptHook), nameof(MeasureArtworkWidth)));
         foreach (var update in SelectionUpdates)
             harmony.Patch(update, postfix: new HarmonyMethod(typeof(GameplayAimPromptHook), nameof(ObserveSelection)));
+    }
+
+    private static void ResetArtworkWidth(DrawWorldInteractionUtil __instance)
+    {
+        if (Artwork.TryGetValue(__instance, out var art)) art.Width = 0;
+    }
+
+    private static void MeasureArtworkWidth(DrawWorldInteractionUtil __instance)
+    {
+        var art = Artwork.GetValue(__instance, static _ => new());
+        art.Width = Math.Max(art.Width, __instance.ActualWidth);
     }
 
     private static void ObserveSelection(GuiDialog __instance)
@@ -66,17 +92,33 @@ internal static class GameplayAimPromptHook
         body.SingleOrDefault(instruction => instruction.Calls(Project)) ??
         throw new InvalidOperationException("The stock action hint projection changed.");
 
+    private static CodeInstruction FindEnableFade(List<CodeInstruction> body) =>
+        Enumerable.Range(0, body.Count - 1)
+            .Where(i => body[i].opcode == OpCodes.Ldstr && Equals(body[i].operand, "transparentCenter") &&
+                body[i + 1].opcode == OpCodes.Ldc_I4_1)
+            .Select(i => body[i + 1]).Single();
+
     private static IEnumerable<CodeInstruction> RouteProjection(IEnumerable<CodeInstruction> instructions)
     {
         var body = instructions.ToList();
         var call = FindProjection(body);
         call.opcode = OpCodes.Call;
         call.operand = AccessTools.DeclaredMethod(typeof(GameplayAimPromptHook), nameof(ProjectHelp));
+        var fade = FindEnableFade(body);
+        fade.opcode = OpCodes.Call;
+        fade.operand = AccessTools.DeclaredMethod(typeof(GameplayAimPromptHook), nameof(EnableCenterFade));
         return body;
     }
 
+    private static int EnableCenterFade() => capturePlacement is { BlockArtworkWidth: not null } ? 0 : 1;
+
     private static Vec3d ProjectHelp(Vec3d point, double[] projection, double[] view, int width, int height)
     {
+        if (capturePlacement is { BlockArtworkWidth: not null } block)
+        {
+            block.MarkPlaced();
+            return new(block.Destination.X, block.Destination.Y, 0);
+        }
         var stock = MatrixToolsd.Project(point, projection, view, width, height);
         if (capturePlacement is not { } placement || stock.Z < 0) return stock;
         if (width < 2 || height < 2 || !double.IsFinite(stock.X) || !double.IsFinite(stock.Y) ||
@@ -94,16 +136,21 @@ internal static class GameplayAimPromptHook
         ? Help(help).Composer : dialog.Composers["blockinfohud"];
 
     internal static CapturePlacement? PlaceArtwork(GuiDialog dialog, GuiComposer composer,
-        (int Width, int Height) extent, GameGraphicsAdapter graphics, bool omitFadeOffsetForHarness)
+        (int Width, int Height) extent, GameGraphicsAdapter graphics, bool omitFadeOffsetForHarness, bool blockTarget)
     {
         if (dialog is not HudElementInteractionHelp help) return null;
+        var artwork = Help(help);
+        // The stock composer reserves a wide canvas per row; only the widest painted row defines the center.
+        double? blockArtworkWidth = blockTarget
+            ? Artwork.TryGetValue(artwork, out var measured) && measured.Width > 0 ? measured.Width : artwork.ActualWidth
+            : null;
         return capturePlacement = new(composer.Bounds, graphics,
-            (extent.Width * .25 + Help(help).ActualWidth * .5,
-                extent.Height * .75 - composer.Bounds.OuterHeight * .8), omitFadeOffsetForHarness);
+            (extent.Width * .25 + artwork.ActualWidth * .5,
+                extent.Height * .75 - composer.Bounds.OuterHeight * .8), omitFadeOffsetForHarness, blockArtworkWidth);
     }
 
     internal sealed class CapturePlacement(ElementBounds bounds, GameGraphicsAdapter graphics,
-        (double X, double Y) destination, bool omitFadeOffsetForHarness) : IDisposable
+        (double X, double Y) destination, bool omitFadeOffsetForHarness, double? blockArtworkWidth) : IDisposable
     {
         private readonly CapturePlacement? previous = capturePlacement;
         private readonly EnumDialogArea alignment = bounds.Alignment;
@@ -112,7 +159,9 @@ internal static class GameplayAimPromptHook
         private readonly (double X, double Y) margin = (bounds.absMarginX, bounds.absMarginY);
         private (int Program, int Location) fadeBinding = (0, -1);
         internal (double X, double Y) Destination { get; } = destination;
+        internal double? BlockArtworkWidth { get; } = blockArtworkWidth;
         internal bool Placed { get; private set; }
+        internal void MarkPlaced() => Placed = true;
 
         internal bool TryOffsetFade(float x, float y)
         {

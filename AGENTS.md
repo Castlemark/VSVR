@@ -14,6 +14,7 @@
 
 - Keep only the baseline and current run's artifacts by default. When current becomes the baseline, delete the superseded baseline's artifacts.
 - Keep experiment artifacts while the experiment is active. When it ends, delete all of its artifacts unless the experiment becomes the baseline.
+- When an experiment ends, remove its temporary diagnostic code, hooks, and switches.
 
 ## Learnings
 

@@ -12,10 +12,10 @@ internal sealed partial class VrMenuPanels
     {
         internal static HudLayout AtDistance(float meters) => new(.90f, .4875f, .6491f, meters);
 
-        internal Matrix4x4 Tilt(float recess)
+        internal Matrix4x4 Tilt(float recess) => TiltTowardViewer(new(0, -Drop, -Forward - recess));
+
+        private static Matrix4x4 TiltTowardViewer(Vector3 center)
         {
-            var center = new Vector3(0, -Drop, -Forward - recess);
-            // Pitch about the visible row center, toward the neutral eye midpoint, not the live head pose.
             float pitch = MathF.Atan2(center.Y, -center.Z);
             return Matrix4x4.CreateTranslation(-center) * Matrix4x4.CreateRotationX(pitch) *
                 Matrix4x4.CreateTranslation(center);
@@ -30,6 +30,27 @@ internal sealed partial class VrMenuPanels
                 new(0, -Drop + ((row.Top + row.Bottom) - (rect.Top + rect.Bottom)) * .5f * scale, Radius - Forward),
                 Width: (rect.Right - rect.Left) * scale, CurveRadius: Radius, SurfaceOffset: -recess);
             return (panel, Matrix4x4.CreateRotationY(yaw) * panel.PanelTransform * tilt);
+        }
+
+        internal (VrMenuPanelGeometry Panel, Matrix4x4 Placement) PlaceCompanion(PixelRect rect,
+            float width, float edge, float surfaceOffset, float recess, bool above)
+        {
+            float height = width * (rect.Bottom - rect.Top) / (rect.Right - rect.Left);
+            var panel = new VrMenuPanelGeometry(default, (rect.Right - rect.Left, rect.Bottom - rect.Top),
+                Shape: above ? VrMenuPanelShape.Cylinder : VrMenuPanelShape.Flat,
+                Width: width, CurveRadius: Radius, SurfaceOffset: surfaceOffset);
+            var faceCenter = panel.ControlPoint(.5f, .5f, VrControlDepth.Flat);
+            if (above)
+            {
+                var chatCenter = Vector3.Transform(new Vector3(0, -Drop + edge + .025f + height * .5f,
+                    -Forward - recess), Tilt(recess));
+                return (panel, Matrix4x4.CreateTranslation(chatCenter - faceCenter) * TiltTowardViewer(chatCenter));
+            }
+            // Align the far edge with the tilted row's lower edge plus the gap; map height extends toward the player.
+            var center = Vector3.Transform(new Vector3(0, -Drop - edge - .025f, -Forward - recess), Tilt(recess));
+            center.Z += height * .5f;
+            return (panel, Matrix4x4.CreateTranslation(-faceCenter) * Matrix4x4.CreateRotationX(-MathF.PI / 2) *
+                Matrix4x4.CreateTranslation(center));
         }
     }
 
@@ -53,6 +74,7 @@ internal sealed partial class VrMenuPanels
     internal void BeginGameplayHudFrame()
     {
         minimapArt = default;
+        minimapIcons.Clear();
         GameplayMinimapMirror = 0;
         gameplayHudArt = 0;
         gameplayHudCrop = default;
@@ -75,15 +97,35 @@ internal sealed partial class VrMenuPanels
             Vector3.Transform((Xr.EyeGazeOrigin ?? center) - center, fromTracking));
     }
 
-    internal PreparedHud PrepareGameplayHud(HudView view, HudLayout? layoutOverride, bool forceVisible)
+    internal HudLayout ResolveHudLayout(HudLayout? layoutOverride) =>
+        layoutOverride ?? HudLayout.AtDistance(DepthSettings.VrHudDistanceCm * .01f);
+
+    private float HudStackEdge(HudLayout layout, bool above)
     {
+        var row = gameplayHudCrop.Row;
+        if (!row.HasArea) return .05f;
+        int top = row.Top;
+        if (above)
+        {
+            var meters = CropHudMeter(survivalMeterBounds);
+            var gear = CropHudMeter(stabilityGearBounds);
+            if (meters.HasArea) top = Math.Min(top, meters.Top);
+            if (gear.HasArea) top = Math.Min(top, gear.Top);
+        }
+        return ((row.Top + row.Bottom) * .5f - (above ? top : row.Top)) *
+            layout.Width / (row.Right - row.Left);
+    }
+
+    internal PreparedHud PrepareGameplayHud(HudView view, HudLayout layout, bool forceVisible, bool legacyMinimap,
+        out float opacity)
+    {
+        opacity = 0;
         var (extent, row) = gameplayHudCrop;
         if (!row.HasArea)
         {
             hudFade = default;
             return default;
         }
-        var layout = layoutOverride ?? HudLayout.AtDistance(DepthSettings.VrHudDistanceCm * .01f);
         float recess = PanelRecess;
         var tilt = layout.Tilt(recess);
         var (rowPanel, rowPlacement) = layout.Place(row, row, recess, tilt);
@@ -95,7 +137,7 @@ internal sealed partial class VrMenuPanels
 
         var anchor = view.Anchor;
         hudFaceSample = (rowPanel, rowPlacement, anchor);
-        float opacity = forceVisible ? hudFade.ForceVisible() :
+        opacity = forceVisible ? hudFade.ForceVisible() :
             hudFade.Sample(LookingAtHud(), Xr.FrameTimeSeconds, Xr.FrameDeltaSeconds ?? 0);
         if (opacity <= 0) return default;
 
@@ -115,7 +157,8 @@ internal sealed partial class VrMenuPanels
         {
             for (int i = 0; i < layers; i++)
                 if (hudLayers[i].Hits(view.Gaze)) return true;
-            return false;
+            return !legacyMinimap && minimapArt is { Texture: not 0, Dialog: not null } &&
+                StackedMinimapFace(layout).Hits(view.Gaze, view.GazeOrigin);
         }
     }
 
@@ -155,7 +198,7 @@ internal sealed partial class VrMenuPanels
     private int GameplayHudMesh(HudSurface surface, VrMenuPanelGeometry geometry, PixelRect rect,
         (int Width, int Height) extent, float thickness)
     {
-        var key = (rect, extent, geometry.Width, geometry.CurveRadius, geometry.SurfaceOffset, thickness);
+        var key = (rect, extent, geometry.Shape, geometry.Width, geometry.CurveRadius, geometry.SurfaceOffset, thickness);
         if (surface.Mesh != 0 && surface.Key == key) return surface.Mesh;
         var local = geometry with { Offset = default };
         var data = thickness > 0 ? VrReliefMesh.GameplayHudBacking(local, thickness) : VrReliefMesh.GameplayHudFace(local);
@@ -245,6 +288,6 @@ internal sealed partial class VrMenuPanels
     private sealed class HudSurface
     {
         public int Mesh;
-        public (PixelRect, (int, int), float, float, float, float) Key;
+        public (PixelRect, (int, int), VrMenuPanelShape, float, float, float, float) Key;
     }
 }

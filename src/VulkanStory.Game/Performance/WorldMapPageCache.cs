@@ -23,6 +23,8 @@ internal static class WorldMapPageCache
         internal readonly ChunkMapLayer Layer = layer;
         internal readonly HashSet<(int X, int Z)> Pending = new();
         internal readonly HashSet<(int X, int Z)> VisiblePages = new();
+        private readonly HashSet<(int X, int Z)> missingPixels = new();
+        private long nextRetry;
         internal MapPageStore? Store;
         internal MapPageRenderer? Renderer;
         internal volatile bool ArrayActive, Disposed;
@@ -30,7 +32,41 @@ internal static class WorldMapPageCache
         internal bool? Palette;
         internal string? Refusal;
         internal bool Warm { get { lock (Gate) return Pending.Count == 0; } }
-        internal void Done(FastVec2i coord) { lock (Gate) Pending.Remove((coord.X, coord.Y)); }
+        internal void FinishRequest(FastVec2i coord, bool retryWhenLoaded)
+        {
+            var key = (coord.X, coord.Y);
+            lock (Gate)
+            {
+                // A miss must not hold up renderer startup, but it is not a resident tile.
+                Pending.Remove(key);
+                if (retryWhenLoaded) missingPixels.Add(key);
+                else missingPixels.Remove(key);
+            }
+        }
+        internal void ClearMisses() { lock (Gate) missingPixels.Clear(); }
+        internal void RetryLoadedTiles()
+        {
+            long now = Environment.TickCount64;
+            if (now < nextRetry) return;
+            nextRetry = now + 500;
+            var visible = Visible(Layer);
+            (int X, int Z)[] missing;
+            lock (Gate)
+            {
+                missingPixels.RemoveWhere(key => !visible.Contains(new FastVec2i(key.X, key.Z)));
+                if (missingPixels.Count == 0) return;
+                missing = missingPixels.ToArray();
+            }
+            var blocks = Api(Layer).World.BlockAccessor;
+            foreach (var key in missing)
+            {
+                if (blocks.GetMapChunk(key.X, key.Z) == null) continue;
+                lock (Gate)
+                    if (!missingPixels.Remove(key)) continue;
+                lock (QueueGate(Layer))
+                    Queue(Layer).Enqueue(new FastVec2i(key.X, key.Z));
+            }
+        }
         internal void QueueVisible()
         {
             lock (Gate)
@@ -126,7 +162,11 @@ internal static class WorldMapPageCache
         State state = Get(__instance); state.EnsurePalette();
     }
     private static void Closed(ChunkMapLayer __instance)
-    { if (states.TryGetValue(__instance, out var state)) state.CloseRenderer(); }
+    {
+        if (!states.TryGetValue(__instance, out var state)) return;
+        state.CloseRenderer();
+        state.ClearMisses();
+    }
     private static void ViewChanged(ChunkMapLayer __instance)
     { if (states.TryGetValue(__instance, out var state) && state.Requested && !state.Disposed) state.QueueVisible(); }
     private static bool Pixels(ChunkMapLayer __instance, FastVec2i cord, int[] pixels)
@@ -137,7 +177,7 @@ internal static class WorldMapPageCache
         return !state.ArrayActive || PerformancePatchSet.Current?.WorldMapPageCache != true;
     }
     private static void PixelsReady(ChunkMapLayer __instance, FastVec2i cord)
-    { if (states.TryGetValue(__instance, out var state)) state.Done(cord); }
+    { if (states.TryGetValue(__instance, out var state)) state.FinishRequest(cord, retryWhenLoaded: false); }
     private static bool Read(MapDB __instance, FastVec2i __0, ref MapPieceDB? __result)
     {
         if (PerformancePatchSet.Current?.WorldMapPageCache != true || !databases.TryGetValue(__instance, out var state) || state.Disposed || state.Store == null)
@@ -147,7 +187,10 @@ internal static class WorldMapPageCache
         return false;
     }
     private static void ReadFinished(MapDB __instance, FastVec2i __0, MapPieceDB? __result)
-    { if (__result?.Pixels == null && databases.TryGetValue(__instance, out var state)) state.Done(__0); }
+    {
+        if (__result?.Pixels == null && databases.TryGetValue(__instance, out var state) && !state.Disposed)
+            state.FinishRequest(__0, retryWhenLoaded: PerformancePatchSet.Current?.WorldMapPageCache == true);
+    }
     private static void Dirty(ChunkMapLayer __instance, Vec3i chunkCoord)
     {
         if (!states.TryGetValue(__instance, out var state) || state.Disposed) return;
@@ -169,9 +212,10 @@ internal static class WorldMapPageCache
         {
             state.Requested = requested; state.Refusal = null;
             if (requested) state.EnsurePalette();
-            else { state.TransitionToOriginal = state.Renderer != null; state.ArrayActive = false; }
+            else { state.TransitionToOriginal = state.Renderer != null; state.ArrayActive = false; state.ClearMisses(); }
             state.QueueVisible();
         }
+        if (requested) state.RetryLoadedTiles();
         state.VisiblePages.Clear();
         foreach (var chunk in Visible(__instance)) state.VisiblePages.Add(MapPageStore.Key(chunk.X, chunk.Y));
         // A zoomed-out view can exceed the resident-page budget. Retain the complete original map path rather than evict

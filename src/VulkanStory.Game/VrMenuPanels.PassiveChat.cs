@@ -43,24 +43,28 @@ internal sealed partial class VrMenuPanels
         }
     }
 
-    internal PreparedHud PreparePassiveChat(HudView view)
+    internal PreparedHud PreparePassiveChat(HudView view, HudLayout layout, bool legacyFixture)
     {
         var rect = passiveChatCrop;
         if (passiveChatArtwork == 0 || !rect.HasArea) return default;
 
-        const float maxWidth = .55f, maxHeight = .42f, radius = 1.20f, leftYaw = .39f;
+        const float maxWidth = .55f, maxHeight = .42f;
         int pixelsWide = rect.Right - rect.Left, pixelsHigh = rect.Bottom - rect.Top;
         float width = Math.Min(maxWidth, maxHeight * pixelsWide / pixelsHigh);
-        var panel = new VrMenuPanelGeometry(default, (pixelsWide, pixelsHigh), new(0, -.10f, 0),
-            Width: width, CurveRadius: radius, SurfaceOffset: PanelRaise - PanelRecess);
-        var placement = panel.PanelTransform * Matrix4x4.CreateRotationY(leftYaw);
+        float surfaceOffset = PanelRaise - PanelRecess;
+        var (panel, placement) = layout.PlaceCompanion(rect, width * 1.5f, HudStackEdge(layout, above: true),
+            surfaceOffset, PanelRecess, above: true);
+        if (legacyFixture)
+        {
+            panel = new(default, (pixelsWide, pixelsHigh), new(0, -.10f, 0),
+                Width: width, CurveRadius: 1.20f, SurfaceOffset: surfaceOffset);
+            placement = panel.PanelTransform * Matrix4x4.CreateRotationY(.39f);
+            PassiveChatFaceForHarness = panel with { Anchor = (view.Anchor.Position, Quaternion.Concatenate(
+                Quaternion.CreateFromAxisAngle(Vector3.UnitY, .39f), view.Anchor.Heading)) };
+        }
         int count = BuildHudPanel(passiveChatSurfaces, new(passiveChatFace, rect, passiveChatArtwork, panel, placement),
             passiveChatBacking, passiveChatExtent);
-        var anchor = view.Anchor;
-        if (DialogWorkspaceHarness.Enabled)
-            PassiveChatFaceForHarness = panel with { Anchor = (anchor.Position, Quaternion.Concatenate(
-                Quaternion.CreateFromAxisAngle(Vector3.UnitY, leftYaw), anchor.Heading)) };
-        return new(passiveChatSurfaces.AsSpan(0, count), anchor);
+        return new(passiveChatSurfaces.AsSpan(0, count), view.Anchor);
     }
 
     private void ReleasePassiveChat()

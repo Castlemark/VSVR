@@ -128,16 +128,19 @@ internal sealed partial class GameRenderSession
         bool showInfo = IsNearCrosshairEntity ||
             crosshairStep is CrosshairStep.NearBlock or CrosshairStep.OffsetBlock or CrosshairStep.FarBlock;
         bool showHelp = crosshairStep is CrosshairStep.NearEntity or CrosshairStep.HeadTurn;
+        bool blockTarget = crosshairStep is CrosshairStep.NearBlock or CrosshairStep.OffsetBlock;
         for (int eye = 0; eye < 2; eye++)
         {
             var image = crosshairEyes[eye]!;
             var (x, y, _) = ExpectedCrosshair(eye, image);
-            // Text belongs to the right of the projected hit, with target info
-            // above it and action hints below. The per-eye oracle is independent.
-            info[eye] = AimInk(image, x + 20, y + 10, x + 460, y + 110);
-            help[eye] = AimInk(image, x + 20, y - 100, x + 460, y - 10);
+            int infoTop = y + (blockTarget ? 220 : 155), helpTop = y + 34;
+            info[eye] = blockTarget
+                ? AimInk(image, x - 230, y + 8, x + 230, infoTop)
+                : AimInk(image, x + 20, y + 43, x + 460, infoTop);
+            help[eye] = AimInk(image, x + 20, y - 72, x + 460, helpTop);
             if (showInfo)
-                Require(info[eye].Ink > 35 && info[eye].X - x < 65, $"{crosshairStep}: missing aligned target info in eye {eye}: {info[eye]}.");
+                Require(info[eye].Ink > 35 && (blockTarget ? info[eye].X < x : info[eye].X - x < 65),
+                    $"{crosshairStep}: missing aligned target info in eye {eye}: {info[eye]}.");
             if (showHelp)
                 Require(help[eye].Ink > 35 && help[eye].X - x < 65, $"{crosshairStep}: missing aligned action hint in eye {eye}: {help[eye]}.");
             if (!showInfo && crosshairStep is CrosshairStep.HeadTurn or CrosshairStep.Miss or CrosshairStep.Hidden)
@@ -148,20 +151,20 @@ internal sealed partial class GameRenderSession
                 Require(help[eye].Ink > 35 && help[eye].X - x < 65 && help[eye].Ink < aimHelpReference[eye].Ink / 2,
                     $"Expected a visible, aligned and faded action hint in eye {eye}: {help[eye]}.");
             if (crosshairStep == CrosshairStep.NearBlock)
-                aimBlockGlyphs[eye] = AimGlyphs(image, info[eye], y + 110);
+                aimBlockGlyphs[eye] = AimGlyphs(image, info[eye], infoTop);
             if (crosshairStep == CrosshairStep.NearEntity)
             {
-                var entityGlyphs = AimGlyphs(image, info[eye], y + 110);
+                var entityGlyphs = AimGlyphs(image, info[eye], infoTop);
                 var blockGlyphs = aimBlockGlyphs[eye];
                 targetChange![eye] = GlyphDifference(entityGlyphs, blockGlyphs);
                 Require(targetChange[eye] > .2,
                     $"Target info did not change from block to entity in eye {eye}.");
                 aimInfoGlyphs[eye] = entityGlyphs;
-                aimHelpGlyphs[eye] = AimGlyphs(image, help[eye], y - 10);
+                aimHelpGlyphs[eye] = AimGlyphs(image, help[eye], helpTop);
             }
             if (crosshairStep == CrosshairStep.HeadTurn)
             {
-                aimAlternateHelpGlyphs[eye] = AimGlyphs(image, help[eye], y - 10);
+                aimAlternateHelpGlyphs[eye] = AimGlyphs(image, help[eye], helpTop);
                 targetChange![eye] = GlyphDifference(aimAlternateHelpGlyphs[eye], aimHelpGlyphs[eye]);
                 Require(targetChange[eye] > .2,
                     $"Switching targets retained the previous action hint in eye {eye}.");
@@ -254,9 +257,9 @@ internal sealed partial class GameRenderSession
             foreach (var (x, y) in new[] { ExpectedCrosshair(eye, image), ExpectedCrosshair(eye, image, CrosshairStep.NearEntity),
                          ExpectedCrosshair(eye, image, CrosshairStep.HeadTurn) }.Select(p => (p.X, p.Y)))
             {
-                helpAbsent &= !ContainsAimGlyphs(image, aimHelpGlyphs[eye], x + 20, y - 100, x + 460, y - 10);
-                alternateHelpAbsent &= !ContainsAimGlyphs(image, aimAlternateHelpGlyphs[eye], x + 20, y - 100, x + 460, y - 10);
-                infoAbsent &= !ContainsAimGlyphs(image, aimInfoGlyphs[eye], x + 20, y + 10, x + 460, y + 110);
+                helpAbsent &= !ContainsAimGlyphs(image, aimHelpGlyphs[eye], x + 20, y - 72, x + 460, y + 34);
+                alternateHelpAbsent &= !ContainsAimGlyphs(image, aimAlternateHelpGlyphs[eye], x + 20, y - 72, x + 460, y + 34);
+                infoAbsent &= !ContainsAimGlyphs(image, aimInfoGlyphs[eye], x + 20, y + 43, x + 460, y + 155);
             }
             Require(helpAbsent && alternateHelpAbsent, $"Stock action text leaked into {where}, eye {eye}.");
             Require(infoAbsent, $"Stock target info leaked into {where}, eye {eye}.");

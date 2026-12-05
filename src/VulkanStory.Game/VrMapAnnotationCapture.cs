@@ -10,7 +10,7 @@ namespace VulkanStory.Game;
 
 internal static class VrMapAnnotationCapture
 {
-    internal readonly record struct Icon(int Image, Matrix4x4 RasterModel, Vector4 Color);
+    internal readonly record struct Icon(int Image, Matrix4x4 RasterModel, Vector4 Color, bool PlayerArrow);
     [ThreadStatic] private static Action<Icon>? emitIcon;
     [ThreadStatic] private static Icon? waypoint;
     [ThreadStatic] private static GuiElementMap? markerMap;
@@ -20,8 +20,8 @@ internal static class VrMapAnnotationCapture
     [ThreadStatic] private static Action<Vector4>? emitTooltipBounds;
     [ThreadStatic] private static bool capturingTooltip;
 
-    internal static void Render(Action draw, Action<Icon> icon, GuiElementHoverText? hover, Func<Action> splitTooltip,
-        Action<Vector4> tooltipBounds)
+    internal static void Render(Action draw, Action<Icon> icon, GuiElementHoverText? hover = null,
+        Func<Action>? splitTooltip = null, Action<Vector4>? tooltipBounds = null)
     {
         (emitIcon, tooltip, beginTooltip, emitTooltipBounds) = (icon, hover, splitTooltip, tooltipBounds);
         try { draw(); }
@@ -102,7 +102,7 @@ internal static class VrMapAnnotationCapture
             throw new InvalidOperationException("Could not capture the stock map icon texture or transform.");
         var model = new Matrix4x4((float)m[0], (float)m[1], 0, 0, (float)m[4], (float)m[5], 0, 0,
             0, 0, 1, 0, (float)m[12], (float)m[13], (float)m[14], 1) * inverse;
-        var icon = new Icon(image, model, new((float)c[0], (float)c[1], (float)c[2], (float)c[3]));
+        var icon = new Icon(image, model, new((float)c[0], (float)c[1], (float)c[2], (float)c[3]), !waypointDraw);
         if (waypointDraw) waypoint = icon;
         else emitIcon!(icon);
         return true;

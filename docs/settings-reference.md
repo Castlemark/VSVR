@@ -29,6 +29,7 @@ values to supported ranges, depending on the entry point.
 | --- | --- |
 | `Enabled`, `NativeShaders`, `Streamline`, `OpenXr`, `OpenXrFoveation` | Next game launch |
 | `OpenXrFoveatedGodRays` | Live while OpenXR foveation is active |
+| VR crosshair and HUD position settings | Live in VR |
 | `ParallelChunkReads` | Next world load |
 | Reconstruction provider/quality, DLSS model preset, render scale, TAA/AO | Live; may rebuild targets and reset history |
 | Generation provider | Live; resets previous presentation/provider state |
@@ -65,14 +66,33 @@ Supported VR menus also accept pointing and clicking with the tracked left contr
 BGRA sRGB runtimes are supported.
 
 The **VR** tab groups settings under **Headset**, **World map**, **Panels and
-controls**, and **Items and previews**. **HUD distance** moves the 90 cm-wide
-Gameplay HUD from 10 to 80 cm forward (default 30 cm), keeping its center
+controls**, and **Items and previews**. Passive chat is centered above the
+hotbar and is 1.5 times its previous size. It tilts toward neutral eye level,
+and its visibility does not depend on the hotbar. The minimap is centered
+just below the hotbar's lower edge on a horizontal base, with terrain relief and 3D pins rising
+from it. The fixed frame stays below the hotbar while the map and pins rotate
+with your character's heading, keeping your arrow pointed forward. The view
+is cropped to keep the corners filled as it turns. Head movement doesn't
+rotate the map, and the full map and desktop minimap stay unchanged.
+It fades with the hotbar when the stock minimap is enabled. Both panels
+move with the hotbar; the old independent placement settings are ignored.
+Interactive chat and the full map do not move with the hotbar.
+Block Aim Prompts are centered over the selected block's top, independent of
+where the cursor hits it. They face the headset's position: upright through
+35 degrees of viewing elevation, tilted 45 degrees above that, and flat from
+60 degrees. Turning your head in
+place does not move or rotate them. Block action hints do not fade based on headset
+direction. Desktop mouse hover over the hotbar does not show
+an item description in the headset.
+**HUD distance** moves the 90 cm-wide hotbar row from 10 to 80 cm forward
+(default 30 cm), keeping its center
 about 65 cm below eye level and its curvature unchanged. The curved HUD faces neutral
 eye level; its position and tilt are fixed relative to the character, not the
 live head pose. The hotbar uses the shared panel
 thickness and recession settings. The meters and flat stock icons sit on the
 same curved surface as the row. **Inventory item lift** does not affect the
-hotbar. The HUD fades in over 100 ms when you look at it. When you look away,
+hotbar. Looking at the hotbar, survival meters, or an enabled minimap reveals
+the shared HUD over 100 ms. When you look away from all of them,
 it waits two seconds, then fades out over 150 ms. Looking back restarts the delay.
 It uses eye tracking when available and headset direction otherwise. Pause
 hides the HUD immediately. **Panel thickness** sets the depth of
@@ -151,7 +171,7 @@ feature without restarting. Save retains it and Cancel restores the previous hin
 | --- | --- | --- | --- |
 | `RenderScale` | 0.25–1 | 1 | Fraction of each output dimension |
 | `VrMapHeightCm` | 10–40 | 10 | Centimeters of terrain relief scale |
-| `VrHudDistanceCm` | 10–80 | 30 | Centimeters forward to the Gameplay HUD |
+| `VrHudDistanceCm` | 10–80 | 30 | Centimeters forward to the hotbar row, which anchors chat and the minimap |
 | `TaaSharpness` | 0–1 | 0.2 | Sharpen strength |
 | `TaaMipBias` | -2–0 | -0.5 | Extra terrain mip bias |
 | `UpscalerLodBiasOffset` | 0–1 | 1 | Strength of provider LOD bias |
@@ -203,8 +223,9 @@ choice and range definitions live in
 | `OpenXrFoveatedGodRays` | bool | `true` | Reduces god-ray taps in the outer ring while OpenXR foveation is active. |
 | `VrMapRelief` | bool | `true` | Enables the 3D world map and elevation capture in OpenXR. |
 | `VrHighResolutionMapMesh` | bool | `false` | Uses the experimental 192×192 world-anchored mesh instead of 96×96. |
+| `VrShowCrosshair` | bool | `false` | **VR → Panels and controls → Show VR crosshair** displays the reticle at the gameplay aim point. Aim Prompts, the stock block outline, and the desktop crosshair are unaffected. |
 | `VrMapHeightCm` | float | `10f` | Terrain relief scale in centimeters, clamped to 10 through 40. |
-| `VrHudDistanceCm` | float | `30f` | Gameplay HUD forward distance in centimeters, clamped to 10 through 80. |
+| `VrHudDistanceCm` | float | `30f` | Moves the hotbar, passive chat, and minimap together, clamped to 10 through 80 cm forward to the hotbar row. |
 | `RenderScale` | float | `1f` | Requested ordinary render fraction, normalized to 0.25 through 1; an active SR plan supplies its own scale. |
 | `Taa` | bool | `false` | Requests native TAA when SR does not replace it and session readiness permits it. |
 | `TaaSharpness` | float | `.2f` | Native TAA sharpening strength, normalized to zero through one. |

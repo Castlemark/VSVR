@@ -431,6 +431,7 @@ internal sealed partial class GameRenderSession : IDisposable
             VrControlDepth = next.VrControlDepth,
             VrMapRelief = next.VrMapRelief,
             VrHighResolutionMapMesh = next.VrHighResolutionMapMesh,
+            VrShowCrosshair = next.VrShowCrosshair,
             VrPanelThicknessCm = next.VrPanelThicknessCm,
             VrPanelRaiseCm = next.VrPanelRaiseCm,
             VrPanelRecessCm = next.VrPanelRecessCm,

@@ -192,7 +192,7 @@ internal sealed partial class GameRenderSession
         MenuPanels.BeginGameplayHudFrame();
         var observer = PrepareWorldEyeObserver(hudFixture);
         bool drawDesktopMirror = !Device.SuppressOpenXrDesktopMirror && !Window.RelativeMouseMode;
-        captureGameplayAimMirror = drawDesktopMirror;
+        CaptureGameplayHudMirror = drawDesktopMirror;
         int dialogMirror = 0;
         VrMenuPanels.Visuals dialogVisuals = default;
         VrMenuPanels.PreparedHud hud = default;
@@ -277,10 +277,12 @@ internal sealed partial class GameRenderSession
                     if (eye == 0)
                     {
                         var view = MenuPanels.ResolveHudView(GameplayHudBodyBasis);
-                        hud = MenuPanels.PrepareGameplayHud(view, observer?.Layout, observer?.ForceVisible == true);
-                        chat = MenuPanels.PreparePassiveChat(view);
-                        minimap = MenuPanels.PrepareGameplayMinimap(view, eyeClient, mapHeightCapture,
-                            observer?.Elevation);
+                        var layout = MenuPanels.ResolveHudLayout(observer?.Layout);
+                        hud = MenuPanels.PrepareGameplayHud(view, layout, observer?.ForceVisible == true, MinimapHarness,
+                            out float hudOpacity);
+                        chat = MenuPanels.PreparePassiveChat(view, layout, PassiveChatHarness);
+                        minimap = MenuPanels.PrepareGameplayMinimap(view, layout, hudOpacity, eyeClient, mapHeightCapture,
+                            observer?.Elevation, MinimapHarness);
                     }
                     var result = MenuPanels.ComposeWorldEye(eye, minimap, hud, chat, GameplayAimForEye(),
                         dialogVisuals, hasDialog, observer);

@@ -347,6 +347,41 @@ public sealed class VrMapElevationTests
     }
 
     [Fact]
+    public void MapReliefIgnoresInvalidHeightsButPreservesNearbyTerrain()
+    {
+        var column = new ushort[32 * 32];
+        column[0] = 109;
+        column[1] = 110;
+        column[32] = 109;
+        column[33] = 65534;
+        column[2] = 65535;
+        column[3] = 114;
+        column[34] = 114;
+        column[35] = 114;
+        byte[] image = new byte[4];
+
+        Assert.True(VrMenuPanels.FillMapElevation(image, 1, (.5, .5, 1.5, 1.5), (32, 319, 32), 64,
+            (_, _) => column, trackMissingEdges: true));
+        Assert.Equal(new byte[] { 45, 0, 255, 255 }, image);
+
+        Assert.True(VrMenuPanels.FillMapElevation(image, 1, (2.5, .5, 3.5, 1.5), (32, 319, 32), 64,
+            (_, _) => column));
+        Assert.Equal(new byte[] { 50, 0, 0, 255 }, image);
+    }
+
+    [Fact]
+    public void MapReliefStaysFlatWhenAllContributingHeightsAreOutOfBounds()
+    {
+        var column = new ushort[32 * 32];
+        Array.Fill(column, (ushort)319);
+        byte[] image = new byte[4];
+
+        Assert.False(VrMenuPanels.FillMapElevation(image, 1, (.5, .5, 1.5, 1.5), (32, 319, 32), 64,
+            (_, _) => column, trackMissingEdges: true));
+        Assert.Equal(new byte[] { 0, 0, 0, 255 }, image);
+    }
+
+    [Fact]
     public void HighTerrainTapersWithoutExtendingIntoAnImageryOnlyChunk()
     {
         var known = new ushort[32 * 32];

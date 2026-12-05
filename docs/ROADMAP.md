@@ -74,6 +74,8 @@ Current release: [v0.1.5](https://github.com/KillerPixelCrew/VulkanStory/release
 - **REN-09:** Allocation crashes and severe stalls during framebuffer rebuilds, with device-local use above its reported budget and excessive process RAM. The reserved workspace covers full-resolution scene/OIT, TAA and GTAO targets before geometry growth; terrain pools share immutable quad indices, and abandoned game meshes retire through the GPU timeline. The reported lag and RAM growth remain open.
 - **REN-10:** Additional Vulkan correctness defects in supported attachment, shader translation, mod API and provider transition paths.
 - **VR map relief:** Slight wobble was reported with the full-color map on the older viewport-aligned build. This report does not cover the world-anchored build.
+- **VR minimap:** A blank patch can appear along the top edge and clear after opening and closing the full map.
+- **VR block selection (deferred to VR-01 native controls):** Losing desktop window focus releases mouse capture. Stock cursor picking then uses the headset-driven view, so turning your head can change the selected block without moving the mouse.
 - **VR Character equipment:** The 20 mm relief build restored a 3D appearance, but items looked flatter than ordinary inventory and appeared to slide over the slots when the viewer moved their head.
 
 ## Planned

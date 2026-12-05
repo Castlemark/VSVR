@@ -14,6 +14,9 @@ internal static class VrWorldDialogHooks
     private static readonly MethodInfo FinalizeFrame = Declared<GuiManager>(nameof(GuiManager.OnFinalizeFrame), typeof(void), typeof(float));
     private static readonly MethodInfo Closed = Declared<GuiManager>("OnGuiClosed", typeof(void), typeof(GuiDialog));
     private static readonly MethodInfo Open = Declared<GuiDialog>(nameof(GuiDialog.TryOpen), typeof(bool), typeof(bool));
+    private static readonly MethodInfo ItemDescription = Declared<GuiElementItemstackInfo>(
+        nameof(GuiElementItemstackInfo.RenderInteractiveElements), typeof(void), typeof(float));
+    [ThreadStatic] private static bool renderingStereoMouseTools;
     private static readonly MethodInfo GetPosition = Declared<GuiAPI>(nameof(GuiAPI.GetDialogPosition), typeof(Vec2i), typeof(string));
     private static readonly MethodInfo SetPosition = Declared<GuiAPI>(nameof(GuiAPI.SetDialogPosition), typeof(void), typeof(string), typeof(Vec2i));
     private static readonly AccessTools.FieldRef<GuiDialog, ICoreClientAPI> DialogApi =
@@ -69,6 +72,7 @@ internal static class VrWorldDialogHooks
         harmony.Patch(Open, prefix: Hook(nameof(BeginOpen)), finalizer: Hook(nameof(EndOpen)));
         harmony.Patch(GetPosition, prefix: Hook(nameof(GetCanvasPosition)));
         harmony.Patch(SetPosition, prefix: Hook(nameof(SetCanvasPosition)));
+        harmony.Patch(ItemDescription, prefix: Hook(nameof(ShowItemDescription)));
         harmony.Patch(ComposerWheel, prefix: Hook(nameof(AllowComposerWheel)), transpiler: Hook(nameof(ScopeComposerWheel)));
         harmony.Patch(TitleDown, transpiler: Hook(nameof(ScopeTitleDrag)));
         harmony.Patch(TitleMove, transpiler: Hook(nameof(ScopeTitleDrag)));
@@ -185,11 +189,23 @@ internal static class VrWorldDialogHooks
                 session.MenuPanels.CaptureGameplaySurvivalMeters(session.OpenXrEye, session.RenderExtent, statbar, delta);
             }
             else if (dialog is Vintagestory.GameContent.GuiDialogWorldMap { DialogType: EnumDialogType.HUD } minimap)
-                session.MenuPanels.CaptureGameplayMinimap(session.OpenXrEye, session.RenderExtent, client, minimap, delta);
+                session.MenuPanels.CaptureGameplayMinimap(session.OpenXrEye, session.RenderExtent, client, minimap, delta,
+                    session.CaptureGameplayHudMirror);
+            else if (dialog is HudMouseTools mouseTools)
+            {
+                // Filter the description draw without changing the stock hover or carried item.
+                bool previous = renderingStereoMouseTools;
+                renderingStereoMouseTools = true;
+                try { mouseTools.OnRenderGUI(delta); }
+                finally { renderingStereoMouseTools = previous; }
+            }
             else session.MenuPanels.DispatchWorldDialog(session.OpenXrEye, client, dialog, delta);
         }
         else dialog.OnRenderGUI(delta);
     }
+
+    private static bool ShowItemDescription(GuiElementItemstackInfo __instance) =>
+        !renderingStereoMouseTools || __instance.GetSlot()?.Inventory?.ClassName != "hotbar";
 
     private static void FinalizeDialog(GuiDialog dialog, float delta)
     {

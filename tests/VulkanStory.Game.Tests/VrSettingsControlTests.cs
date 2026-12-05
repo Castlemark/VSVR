@@ -11,6 +11,14 @@ namespace VulkanStory.Game.Tests;
 public sealed class VrSettingsControlTests
 {
     [Theory]
+    [InlineData("{}", false)]
+    [InlineData("{\"VrShowCrosshair\":true}", true)]
+    public void VrCrosshairIsHiddenUnlessEnabledInSavedSettings(string json, bool expected)
+    {
+        Assert.Equal(expected, RendererSettingsStore.Read(json).VrShowCrosshair);
+    }
+
+    [Theory]
     [InlineData(0, 10)]
     [InlineData(35.5, 35.5)]
     [InlineData(45, 40)]

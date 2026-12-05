@@ -32,12 +32,21 @@ internal sealed partial class VrMenuPanels
             var min = (new Vector2(viewport.X, viewport.Y) - cropOrigin) / cropSize;
             var max = (new Vector2(viewport.Z, viewport.W) - cropOrigin) / cropSize;
             var layout = new VrPanelRelief([], 0, 0, new(min, max.X, max.Y));
-            // Bake the shared panel offset into the base cylinder, preserving its angular span.
-            float radius = panel.CurveRadius - panel.SurfaceOffset;
-            var geometry = panel with { CurveRadius = radius, Width = panel.Width * radius / panel.CurveRadius,
-                ExplicitHeight = panel.Height, SurfaceOffset = 0 };
+            var geometry = panel;
+            if (panel.Shape == VrMenuPanelShape.Cylinder)
+            {
+                // The relief grid is authored at zero depth. Preserve the cylinder's arc when offsetting it.
+                float radius = panel.CurveRadius - panel.SurfaceOffset;
+                geometry = panel with { CurveRadius = radius, Width = panel.Width * radius / panel.CurveRadius,
+                    ExplicitHeight = panel.Height };
+            }
             var mesh = layout.Mesh(geometry, VrControlDepth.Flat, shelf: false, mapPhase: new Vector2(.5f),
                 mapSegments: segments);
+            if (panel.Shape == VrMenuPanelShape.Flat && panel.SurfaceOffset != 0)
+            {
+                var positions = mesh.xyz!;
+                for (int z = 2; z < positions.Length; z += 3) positions[z] += panel.SurfaceOffset;
+            }
             var uv = mesh.Uv!;
             var offset = new Vector2(crop.Left / (float)extent.Width, 1 - crop.Bottom / (float)extent.Height);
             for (int i = 0; i < uv.Length; i += 2)
@@ -55,6 +64,8 @@ internal sealed partial class VrMenuPanels
         float band = MathF.Max(textureBounds.Z - textureBounds.X, textureBounds.W - textureBounds.Y) *
             ElevationSamples / segments + 2;
         var field = MapHeightField(panel, textureRect, elevation.Texture, textureBounds, elevation.Phase, segments, uvScale);
+        // A rotated sample grid cannot use the north-up mesh's per-axis world alignment.
+        if (surface.MapSampling.HasValue) field = field with { ProbeGridShift = default };
         return surface with { Mesh = minimapTerrainMesh, HeightField = field with { MissingElevationBand = band } };
     }
 
