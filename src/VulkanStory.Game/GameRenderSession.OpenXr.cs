@@ -260,7 +260,7 @@ internal sealed partial class GameRenderSession
                     var (hotbarMirror, meterMirror) = MenuPanels.GameplayHudMirror;
                     if (eye == 0 && drawDesktopMirror && !MenuPanels.HasWorldPanel &&
                         (hotbarMirror != 0 || meterMirror != 0 || MenuPanels.GameplayMinimapMirror != 0 ||
-                            MenuPanels.PassiveChatMirror != 0 || gameplayAimInfoMirror != 0 || AimMirrorProbe))
+                            MenuPanels.PassiveChatMirror != 0 || gameplayAimInfoMirror != 0 || observer?.ForceDesktopMirror == true))
                         dialogMirror = DrawWorldDialogMirror([]);
                     if (eye == 0 && MenuPanels.HasWorldPanel)
                     {
@@ -295,7 +295,7 @@ internal sealed partial class GameRenderSession
         }
         finally
         {
-            if (GameplayCrosshairHarness || MinimapDepthProbe) RestoreCrosshairSelection();
+            observer?.FinishFrame();
             MenuPanels.FinishWorldCaptureFrame();
             Performance.TerrainOcclusionCull.SetStereoBounds(previousBounds);
             sharedBounds?.Clear();
@@ -370,8 +370,7 @@ internal sealed partial class GameRenderSession
     {
         if (OpenXrEye < 0 || !eyeSceneComposed) return;
         eyeSceneBlitted = true;
-        // Isolate the scene without erasing any subsequent stock UI draws.
-        if (AimMirrorProbe) ClearOpenXrScreen();
+        worldEyeObserver?.BeforeStockUi();
     }
 
     internal void ApplyEyeCamera(ClientMain client)

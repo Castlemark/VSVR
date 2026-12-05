@@ -66,10 +66,13 @@ Stereo includes both eye passes. See the
 ## OpenXR UI capture
 
 With [GPU timestamp profiling](vulkanstory-vr-v1-spec.md) enabled, `xr_hud_capture`
-attributes stock HUD capture on the graphics queue, `xr_dialog_capture`
-attributes stock dialog capture (including nested control and shelf artwork),
-and `xr_ui_mirror` attributes the desktop UI mirror blit chain. These sections
-exclude per-eye panel projection and do not measure CPU replay or allocation.
+marks stock HUD capture, `xr_dialog_capture` marks stock dialog replay (including
+nested control and shelf artwork), `xr_shelf_flatten` marks fallback shelf
+flattening after replay, and `xr_ui_mirror` marks the desktop UI mirror blits.
+These are command recording scopes, not exclusive costs: deferred capture
+clears can execute later, including during the mirror copy. Use total graphics
+queue time alongside the labels when comparing mirror-on and mirror-off runs.
+The labels exclude per-eye panel projection and do not measure CPU replay or allocation.
 Compare warmed samples with the same render settings and scene: gameplay with
 HUD visible, the full map with pins, and a dialog with a populated Depth Shelf.
 Control mirror visibility separately; a run without the mirror cannot measure

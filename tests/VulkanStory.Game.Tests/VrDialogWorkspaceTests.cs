@@ -306,13 +306,37 @@ public sealed class VrDialogWorkspaceTests
         }
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void RemovingBackgroundDialogInvalidatesAnExistingModalPointerSample(bool becomesIneligible)
+    {
+        var workspace = new VrDialogWorkspace();
+        var background = new FixtureDialog(EnumDialogType.Dialog);
+        var modal = new FixtureDialog(EnumDialogType.Dialog, modal: true);
+        workspace.Open(background);
+        workspace.SetModal(modal);
+        uint sampled = workspace.LayoutRevision;
+
+        if (becomesIneligible)
+        {
+            background.SuppressRenderEvents = true;
+            Assert.True(workspace.RemoveIneligibleDialogs());
+        }
+        else Assert.True(workspace.Close(background));
+
+        Assert.NotEqual(sampled, workspace.LayoutRevision);
+        Assert.Same(modal, workspace.Modal);
+    }
+
     internal sealed class FixtureDialog(EnumDialogType type, bool open = true, bool modal = false) : GuiDialog(null!)
     {
         public override EnumDialogType DialogType => type;
         public override string ToggleKeyCombinationCode => null!;
         public override bool IsOpened() => open;
         public override bool ShouldReceiveMouseEvents() => open;
-        public override bool ShouldReceiveRenderEvents() => open;
+        internal bool SuppressRenderEvents { get; set; }
+        public override bool ShouldReceiveRenderEvents() => open && !SuppressRenderEvents;
         public override bool CaptureAllInputs() => modal;
         internal float Rendered;
         public override void OnRenderGUI(float deltaTime)

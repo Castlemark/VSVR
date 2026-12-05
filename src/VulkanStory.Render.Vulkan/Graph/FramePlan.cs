@@ -154,17 +154,28 @@ internal sealed class PassSignature
     public int NameId;
     public AttachmentUse[] Attachments = Array.Empty<AttachmentUse>();
     /// <summary>Resources sampled or otherwise read (not as attachments), in declaration order.</summary>
-    public int[] Reads = Array.Empty<int>();
+    public ReadOnlySpan<int> Reads => _readStorage.AsSpan(0, _readCount);
+    private int[] _readStorage = [];
+    private int _readCount;
     public int Width;
     public int Height;
     /// <summary>Interned id of the ordered attachment format list.</summary>
     public int FormatsId;
 
+    public void SetReads(ReadOnlySpan<int> reads)
+    {
+        if (_readStorage.Length < reads.Length)
+            _readStorage = new int[Math.Max(reads.Length, _readStorage.Length * 2)];
+        reads.CopyTo(_readStorage);
+        _readCount = reads.Length;
+    }
+
     public PassSignature Clone() => new()
     {
         NameId = NameId,
         Attachments = Attachments == null ? Array.Empty<AttachmentUse>() : (AttachmentUse[])Attachments.Clone(),
-        Reads = Reads == null ? Array.Empty<int>() : (int[])Reads.Clone(),
+        _readStorage = Reads.ToArray(),
+        _readCount = _readCount,
         Width = Width,
         Height = Height,
         FormatsId = FormatsId,
@@ -177,7 +188,7 @@ internal sealed class PassSignature
         if (other == null) return false;
         if (NameId != other.NameId || Width != other.Width || Height != other.Height || FormatsId != other.FormatsId)
             return false;
-        return SameSequence(Attachments, other.Attachments) && SameSequence(Reads, other.Reads);
+        return SameSequence(Attachments, other.Attachments) && Reads.SequenceEqual(other.Reads);
     }
 
     private static bool SameSequence<T>(T[]? a, T[]? b) where T : IEquatable<T>

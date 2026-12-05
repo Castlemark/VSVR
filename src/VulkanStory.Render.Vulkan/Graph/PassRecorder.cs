@@ -36,6 +36,7 @@ internal sealed unsafe class PassRecorder
     private readonly List<AttachmentUse> _uses = new();
     private readonly PassDeclaration _nativeDeclaration = new();
     private int[] _nativeReadStorage = [];
+    private ReadOnlyMemory<int> _nativeReads;
 
     /// <summary>Borrows the context, resource managers and frame graph used to record pass-entry transitions.</summary>
     public PassRecorder(VulkanContext context, TextureManager textures, BarrierBatcher barriers, FrameGraph graph)
@@ -77,15 +78,15 @@ internal sealed unsafe class PassRecorder
         declaration.TransientSlots = pass.TransientSlots;
         declaration.Flags = pass.Flags;
         if (retainedReads != null)
-            declaration.Reads = retainedReads;
+            _nativeReads = retainedReads;
         else if (reads.IsEmpty)
-            declaration.Reads = default;
+            _nativeReads = default;
         else
         {
             if (_nativeReadStorage.Length < reads.Length)
                 _nativeReadStorage = new int[Math.Max(reads.Length, _nativeReadStorage.Length * 2)];
             reads.CopyTo(_nativeReadStorage);
-            declaration.Reads = _nativeReadStorage.AsMemory(0, reads.Length);
+            _nativeReads = _nativeReadStorage.AsMemory(0, reads.Length);
         }
         Declare(declaration, framebuffer);
     }
@@ -93,6 +94,7 @@ internal sealed unsafe class PassRecorder
     public void ClearDeclaration()
     {
         Declared = null;
+        _nativeReads = default;
         DeclaredOn = null;
         Opened = false;
     }
@@ -148,6 +150,8 @@ internal sealed unsafe class PassRecorder
         Span<RenderingAttachmentInfo> attachments, ref RenderingAttachmentInfo depthAttachment, bool stencilWritable = false)
     {
         PassDeclaration? declaration = ReferenceEquals(DeclaredOn, framebuffer) ? Declared : null;
+        ReadOnlySpan<int> reads = declaration == null ? default :
+            ReferenceEquals(declaration, _nativeDeclaration) ? _nativeReads.Span : declaration.Reads;
         bool split = declaration != null && Opened;
 
         // 1. Clears promoted into images this pass reads: they must land before the read.
@@ -155,7 +159,7 @@ internal sealed unsafe class PassRecorder
         {
             if (declaration != null)
             {
-                foreach (int id in declaration.Reads.Span)
+                foreach (int id in reads)
                 {
                     VulkanTexture? read = _textures.Get(id);
                     if (read != null && !InScope(read, colour, depth)) FlushClears(commandBuffer, read);
@@ -172,7 +176,7 @@ internal sealed unsafe class PassRecorder
         // 2. Pass-entry barriers for the reads.
         if (declaration != null)
         {
-            foreach (int id in declaration.Reads.Span)
+            foreach (int id in reads)
             {
                 VulkanTexture? read = _textures.Get(id);
                 if (read == null || InScope(read, colour, depth)) continue;
@@ -216,7 +220,7 @@ internal sealed unsafe class PassRecorder
         else
         {
             passIndex = _graph.OpenRasterPass(_graph.NameId(declaration?.Name ?? "~implicit"), _uses,
-                declaration == null ? default : declaration.Reads.Span,
+                reads,
                 (int)framebuffer.Width, (int)framebuffer.Height, formatsId, declaration != null);
             if (declaration != null) Opened = true;
         }

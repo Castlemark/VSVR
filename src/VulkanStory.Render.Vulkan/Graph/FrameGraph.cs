@@ -48,7 +48,7 @@ public sealed class PassDeclaration
     public uint ColorSlots = uint.MaxValue;
 
     /// <summary>Texture ids the pass samples (not its own attachments), pre-transitioned at pass entry.</summary>
-    public ReadOnlyMemory<int> Reads;
+    public int[] Reads = Array.Empty<int>();
 
     /// <summary>
     /// Bit i: colour slot i is plainly written over its whole extent by the pass
@@ -154,10 +154,7 @@ internal sealed class FrameGraph
         if (signature.Attachments.Length != attachments.Count)
             signature.Attachments = new AttachmentUse[attachments.Count];
         attachments.CopyTo(signature.Attachments);
-        int readCount = reads.Length;
-        if (signature.Reads.Length != readCount)
-            signature.Reads = readCount == 0 ? Array.Empty<int>() : new int[readCount];
-        reads.CopyTo(signature.Reads);
+        signature.SetReads(reads);
         return OpenPass(signature, declared);
     }
 

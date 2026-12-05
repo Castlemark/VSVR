@@ -11,12 +11,16 @@ namespace VulkanStory.Render.Vulkan.Tests;
 /// <remarks>Models resource state and fake backing allocation without submitting GPU work.</remarks>
 public class FramePlanningTests
 {
-    private static PassSignature Pass(int target, bool transient = true, params int[] reads) => new()
+    private static PassSignature Pass(int target, bool transient = true, params int[] reads)
     {
-        NameId = target, Width = 32, Height = 24, FormatsId = 1,
-        Attachments = new[] { new AttachmentUse(target, ResourceUsage.ColorWrite, transient) },
-        Reads = reads,
-    };
+        var pass = new PassSignature
+        {
+            NameId = target, Width = 32, Height = 24, FormatsId = 1,
+            Attachments = [new AttachmentUse(target, ResourceUsage.ColorWrite, transient)],
+        };
+        pass.SetReads(reads);
+        return pass;
+    }
 
     [Fact]
     public void PostChainDiscardsOnlyTransientInitialContents()
@@ -42,13 +46,19 @@ public class FramePlanningTests
     }
 
     [Fact]
+    public void PassDeclarationsRetainThePublicArrayField()
+    {
+        Assert.Equal(typeof(int[]), typeof(PassDeclaration).GetField(nameof(PassDeclaration.Reads))?.FieldType);
+    }
+
+    [Fact]
     public void CachedPlansOwnTheirDataAndMismatchesFallBackToLoading()
     {
         var frame = new[] { Pass(1), Pass(2, true, 1) };
         var original = frame.Select(p => p.Clone()).ToArray();
         var plan = FramePlan.Build(frame);
         frame[0].Attachments[0] = new AttachmentUse(99, ResourceUsage.ColorBlend, false);
-        frame[1].Reads[0] = 99;
+        frame[1].SetReads([99]);
         Assert.True(plan.Matches(original));
         Assert.False(plan.Matches(frame));
         var graph = new FrameGraph { Enabled = true };
@@ -58,6 +68,37 @@ public class FramePlanningTests
         {
             int index = graph.OpenPass(pass, true);
             Assert.Equal(AttachmentLoadOp.Load, graph.PlannedLoad(index, 0));
+        }
+    }
+
+    [Fact]
+    public void AlternatingLargeRasterReadCountsReusePlansWithoutAllocating()
+    {
+        var graph = new FrameGraph { Enabled = true };
+        var attachments = new List<AttachmentUse> { new(1, ResourceUsage.ColorWrite, true) };
+        int[] reads = Enumerable.Range(10, 128).ToArray();
+        Record(128);
+        var large = graph.Plan;
+        Record(97);
+        var small = graph.Plan;
+        Assert.NotSame(large, small);
+
+        long before = GC.GetAllocatedBytesForCurrentThread();
+        for (int frame = 0; frame < 64; frame++)
+        {
+            bool expanded = (frame & 1) == 0;
+            Record(expanded ? 128 : 97);
+            Assert.Same(expanded ? large : small, graph.Plan);
+        }
+        Assert.Equal(0, GC.GetAllocatedBytesForCurrentThread() - before);
+
+        void Record(int count)
+        {
+            graph.OpenRasterPass(1, attachments, reads.AsSpan(0, count), 32, 24, 1, declared: true);
+            // Reuse of the caller's buffer must not mutate the recorded frame.
+            reads[0] = 999;
+            graph.EndFrame();
+            reads[0] = 10;
         }
     }
 

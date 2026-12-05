@@ -61,6 +61,7 @@ internal sealed partial class GameRenderSession
         internal bool ProbeAnchoredMap { get; private set; }
         internal VrMenuPanels.HudLayout? Layout { get; private set; }
         internal bool ForceVisible => fixture.ForceVisible;
+        internal bool ForceDesktopMirror => session.AimMirrorProbe;
         internal Func<int, int, ushort[]?>? Elevation => session.MinimapScenarioElevation;
 
         internal void Reset(HudFixture next)
@@ -98,6 +99,17 @@ internal sealed partial class GameRenderSession
         public void BeforeAim(int eye)
         {
             if (GameplayCrosshairHarness && !session.AimMirrorProbe) session.BackCrosshairScenarioEye();
+        }
+
+        internal void BeforeStockUi()
+        {
+            // Isolate the scene before stock UI can add flat artwork.
+            if (session.AimMirrorProbe) session.ClearOpenXrScreen();
+        }
+
+        internal void FinishFrame()
+        {
+            if (GameplayCrosshairHarness || session.MinimapDepthProbe) session.RestoreCrosshairSelection();
         }
 
         public void BeforeDialog(int eye, VrMenuPanels.Visuals visuals)

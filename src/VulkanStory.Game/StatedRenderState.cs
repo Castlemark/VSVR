@@ -441,7 +441,7 @@ internal static class StatedDraw
         int declaredCount = declared?.Reads.Length ?? 0;
         int capacity = declaredCount == 0 ? 0 : declaredCount + reads.Length;
         Span<int> merged = capacity <= 2 * StackTextureLimit ? stackalloc int[capacity] : new int[capacity];
-        ReadOnlySpan<int> passReads = declaredCount == 0 ? reads : merged[..MergeReads(declared!.Reads.Span, reads, merged)];
+        ReadOnlySpan<int> passReads = declaredCount == 0 ? reads : merged[..MergeReads(declared!.Reads, reads, merged)];
         Rect2D viewport = stated.Viewport;
         var pass = stated.DrawPassRequest;
         pass.Name = declared?.Name ?? StatedPassName(framebufferId);

@@ -504,7 +504,7 @@ internal sealed class VrDialogWorkspace
         if (dialogs.RemoveAll(dialog => !Includes(dialog) || !dialog.ShouldReceiveRenderEvents()) == 0) return false;
         visiblePanels.RemoveAll(panel => !Contains(panel.Dialog) || !panel.Dialog.ShouldReceiveRenderEvents());
         if (dialogs.Count == 0) ClearLayout();
-        if (Modal == null) InvalidateLayout();
+        InvalidateLayout();
         return true;
     }
 
@@ -515,7 +515,7 @@ internal sealed class VrDialogWorkspace
         if (!dialogs.Remove(dialog)) return closedModal;
         visiblePanels.RemoveAll(panel => ReferenceEquals(panel.Dialog, dialog));
         if (dialogs.Count == 0) ClearLayout();
-        if (Modal == null && !closedModal) InvalidateLayout();
+        if (!closedModal) InvalidateLayout();
         return true;
     }
 

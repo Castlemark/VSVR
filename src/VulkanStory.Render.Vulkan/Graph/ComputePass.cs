@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Runtime.InteropServices;
 
 namespace VulkanStory.Render.Vulkan.Graph;
 
@@ -229,8 +230,6 @@ internal static class ComputePassPlanner
         if (signature.Attachments.Length != uses.Count)
             signature.Attachments = uses.Count == 0 ? Array.Empty<AttachmentUse>() : new AttachmentUse[uses.Count];
         uses.CopyTo(signature.Attachments);
-        if (signature.Reads.Length != reads.Count)
-            signature.Reads = reads.Count == 0 ? Array.Empty<int>() : new int[reads.Count];
-        reads.CopyTo(signature.Reads);
+        signature.SetReads(CollectionsMarshal.AsSpan(reads));
     }
 }

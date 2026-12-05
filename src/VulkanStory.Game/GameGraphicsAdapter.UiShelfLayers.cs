@@ -56,6 +56,7 @@ internal sealed partial class GameGraphicsAdapter
 
     internal void FlattenShelfLayers(int index, (int Width, int Height) extent, IEnumerable<int> images)
     {
+        using var timing = RequireDevice().BeginGpuSection("xr_shelf_flatten");
         int previous = Stated.UiImageFramebuffer;
         SelectWorldDialogFramebuffer(worldDialogTargets[index].FboId);
         try
