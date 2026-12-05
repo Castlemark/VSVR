@@ -1,4 +1,5 @@
 using System.Numerics;
+using HarmonyLib;
 using Vintagestory.API.Client;
 using Vintagestory.Client;
 using Vintagestory.Client.NoObf;
@@ -17,8 +18,10 @@ internal sealed partial class GameRenderSession
         Center, Hotbar, FirstGlance, Holding, BeforeExpiry, Leaving, Expired, BriefGlance, BriefHold, MapOnlyGlance, BeforeFallback, Fallback, Overlap, Pointer, TurnHead,
         DepthBaseline, DepthBacking, Depth, GazeBoundaryMiss, GazeBoundaryHit, ReliefFlat, ReliefLow, ReliefHigh, ReliefMissing, ReliefMixed, ReliefPannedFlat, ReliefPannedHigh,
         FullMapOpening, FullMap, ReturnHidden, ReturnGlance, UnmarkedHidden, UnmarkedMap, StockOff, FullMapWhileOff, ReturnOff,
-        BeforePause, Pause, Settings, Leave, Menu
+        SettingEnabledWhileOpen, SettingDisabledWhileOpen, BeforePause, Pause, Settings, Leave, Menu
     }
+    private const string MinimapSetting = "showMinimapHud";
+    private Dictionary<string, bool>? minimapOriginallyMissingSetting;
 
     private readonly record struct MinimapMarker(int Count, float X, float Y, float Strength);
     private readonly MinimapMarker[] minimapEyes = new MinimapMarker[2];
@@ -52,8 +55,9 @@ internal sealed partial class GameRenderSession
         minimapWorld = world;
         minimapManager = world.api.ModLoader.GetModSystem<WorldMapManager>();
         minimapOriginallyOpen = OpenScenarioMap()?.DialogType == EnumDialogType.HUD;
-        minimapHadSetting = world.api.Settings.Bool.Exists("showMinimapHud");
-        minimapOriginalSetting = world.api.Settings.Bool["showMinimapHud"];
+        var settings = world.api.Settings.Bool;
+        minimapHadSetting = settings.Exists(MinimapSetting);
+        minimapOriginalSetting = settings[MinimapSetting];
         if (!minimapOriginallyOpen) minimapManager.ToggleMap(EnumDialogType.HUD);
         minimapMarkerTexture = CreateMapMarker(0xffff00ff);
         fullMapMarkerTexture = CreateMapMarker(0xff00ff00);
@@ -151,7 +155,8 @@ internal sealed partial class GameRenderSession
     private bool MinimapArtworkProbe => MinimapHarness && workspaceStageStarted && !headlessDone &&
         (MinimapFadeProbe || MinimapDepthProbe || MinimapPauseProbe || minimapStep is MinimapStep.BeforePause or MinimapStep.Holding or MinimapStep.BeforeExpiry or
             MinimapStep.Hotbar or MinimapStep.MapOnlyGlance or MinimapStep.BeforeFallback or MinimapStep.UnmarkedHidden or
-            MinimapStep.UnmarkedMap or MinimapStep.FullMap or MinimapStep.StockOff or MinimapStep.ReturnOff);
+            MinimapStep.UnmarkedMap or MinimapStep.FullMap or MinimapStep.StockOff or MinimapStep.ReturnOff or
+            MinimapStep.SettingEnabledWhileOpen or MinimapStep.SettingDisabledWhileOpen);
 
     private bool MinimapPauseProbe => minimapStep is MinimapStep.Pause or MinimapStep.Settings;
     private bool MinimapFadeProbe => minimapStep is MinimapStep.FirstGlance or MinimapStep.Leaving or
@@ -292,7 +297,7 @@ internal sealed partial class GameRenderSession
         bool visible = MinimapDepthProbe || minimapStep is MinimapStep.FirstGlance or MinimapStep.Holding or MinimapStep.BeforeExpiry or MinimapStep.Fallback or
             MinimapStep.Overlap or MinimapStep.Pointer or MinimapStep.TurnHead or
             MinimapStep.ReturnGlance or MinimapStep.MapOnlyGlance or MinimapStep.BriefHold or MinimapStep.BeforePause or
-            MinimapStep.GazeBoundaryHit || IsMinimapReliefStep;
+            MinimapStep.GazeBoundaryHit or MinimapStep.SettingEnabledWhileOpen || IsMinimapReliefStep;
         bool full = minimapStep is MinimapStep.FullMap or MinimapStep.FullMapWhileOff;
         foreach (var marker in minimapEyes)
         {
@@ -328,11 +333,20 @@ internal sealed partial class GameRenderSession
                 $"{minimapStep}: the composed eyes do not have distinct map projections.");
         if (minimapStep == MinimapStep.BeforePause)
             Require(minimapEyes.All(eye => eye.Strength >= 220), "The Pause probe did not identify both visible minimap markers.");
+        bool settingProbe = minimapStep is MinimapStep.SettingEnabledWhileOpen or MinimapStep.SettingDisabledWhileOpen;
+        bool settingEnabled = minimapStep == MinimapStep.SettingEnabledWhileOpen;
+        if (settingProbe)
+        {
+            var settings = minimapWorld!.api.Settings.Bool;
+            Require(OpenScenarioMap()?.DialogType == EnumDialogType.HUD &&
+                settings.Get(MinimapSetting, true) == settingEnabled,
+                "The stock setting probe requires the HUD dialog to stay open as its setting changes.");
+        }
         if (MinimapArtworkProbe && !MinimapPauseProbe && minimapStep != MinimapStep.BeforePause && !MinimapDepthProbe && !MinimapFadeProbe &&
             minimapStep is not (MinimapStep.Holding or MinimapStep.BeforeExpiry))
             for (int eye = 0; eye < 2; eye++)
             {
-                bool showMap = minimapStep is MinimapStep.MapOnlyGlance or MinimapStep.UnmarkedMap;
+                bool showMap = settingEnabled || minimapStep is MinimapStep.MapOnlyGlance or MinimapStep.UnmarkedMap;
                 bool showHotbar = minimapStep == MinimapStep.Hotbar;
                 Require(showMap ? minimapArtworkPixels[eye] > 100 : minimapArtworkPixels[eye] == 0,
                     $"{minimapStep}: unexpected minimap artwork in eye {eye}: {minimapArtworkPixels[eye]} pixels.");
@@ -362,6 +376,7 @@ internal sealed partial class GameRenderSession
             fade = MinimapFadeProbe ? minimapFadeSamples.ToArray() : null,
             aim = MinimapDepthProbe ? minimapAim.Select(p => new { p.X, p.Y }).ToArray() : null,
             fullMapEyes = full ? fullMapEyes.ToArray() : null,
+            openHudSetting = settingProbe ? (bool?)settingEnabled : null,
             zoom = retainedZoom is { } zoom ? new { promotedMapZoom.Before, promotedMapZoom.After, Retained = zoom } : null,
             status = "pass" });
         minimapFadeSamples.Clear();
@@ -478,8 +493,20 @@ internal sealed partial class GameRenderSession
                     FlipScenarioMap(EnumDialogType.HUD);
                 else
                     MarkScenarioMap();
-                minimapWorld!.api.Settings.Bool.Set("showMinimapHud", true, false);
+                if (minimapHadSetting) minimapWorld!.api.Settings.Bool.Set(MinimapSetting, true, false);
                 xr.SimulatedGazeDirection = Vector3.Normalize(new(.58f, 0, -1));
+                break;
+            case MinimapStep.SettingEnabledWhileOpen:
+                // Keep the same dialog and gaze; only the stock setting changes.
+                var settings = minimapWorld!.api.Settings.Bool;
+                // The stock API can set a value but cannot remove an originally absent key.
+                if (!minimapHadSetting)
+                    minimapOriginallyMissingSetting = AccessTools.Field(settings.GetType(), "values")?.GetValue(settings)
+                        as Dictionary<string, bool> ?? throw new InvalidOperationException("Cannot restore absent minimap setting.");
+                settings.Set(MinimapSetting, false, false);
+                break;
+            case MinimapStep.SettingDisabledWhileOpen:
+                minimapWorld!.api.Settings.Bool.Set(MinimapSetting, true, false);
                 break;
             case MinimapStep.BeforePause:
                 OpenHudPriorityPause(minimapWorld!);
@@ -583,8 +610,10 @@ internal sealed partial class GameRenderSession
                 minimapManager.ToggleMap(EnumDialogType.Dialog);
             if ((OpenScenarioMap()?.DialogType == EnumDialogType.HUD) != minimapOriginallyOpen)
                 minimapManager.ToggleMap(EnumDialogType.HUD);
-            if (minimapHadSetting) world.api.Settings.Bool.Set("showMinimapHud", minimapOriginalSetting, false);
+            if (minimapHadSetting) world.api.Settings.Bool.Set(MinimapSetting, minimapOriginalSetting, false);
         }
+        minimapOriginallyMissingSetting?.Remove(MinimapSetting);
+        minimapOriginallyMissingSetting = null;
         if (minimapMarkerTexture != 0)
         {
             Device.DeleteTexture(minimapMarkerTexture);

@@ -18,7 +18,7 @@ internal sealed partial class GameRenderSession
     private enum CrosshairStep
     {
         NearBlock, OffsetBlock, FarBlock, NearEntity, HelpBehind, HelpCenter, HeadTurn, TooNear, Offscreen,
-        Miss, Dialog, Hidden, MirrorTargetInfo, Pause, Settings, Leave, FrontEnd
+        PartialClip, Miss, Dialog, Hidden, MirrorTargetInfo, Pause, Settings, Leave, FrontEnd
     }
     private CrosshairStep crosshairStep;
     private ClientMain? crosshairWorld;
@@ -132,6 +132,8 @@ internal sealed partial class GameRenderSession
         // Inside both optical frusta, but in front of the stock 0.1 m near
         // plane. A 1 mm point is off-screen from either eye even without depth clipping.
         CrosshairStep.TooNear => (0, 0, .06f),
+        // Just beyond the left eye's right edge, inside the wider right eye.
+        CrosshairStep.PartialClip => (2.971f, .12f, 3f),
         _ => (.16f, .12f, 3f)
     };
 
@@ -190,6 +192,7 @@ internal sealed partial class GameRenderSession
         if (crosshairEyes.Any(image => image == null)) return;
         if (crosshairStep == CrosshairStep.Settings && workspacePause!.SingleComposer.DialogName == "escapemenu") return;
         var locations = new Vector2[2];
+        object? edge = null;
         for (int eye = 0; eye < 2; eye++)
         {
             var image = crosshairEyes[eye]!;
@@ -206,6 +209,9 @@ internal sealed partial class GameRenderSession
                     var ink = FirstCrosshairInk(image);
                     Require(ink == null, $"{crosshairStep}: eye {eye} retained bright pixels on the reticle backdrop at {ink}.");
                     break;
+                case CrosshairStep.PartialClip when eye == 0:
+                    edge = CheckClippedCrosshair(image, x, y);
+                    break;
                 case CrosshairStep.Dialog or CrosshairStep.Hidden or CrosshairStep.MirrorTargetInfo or CrosshairStep.Pause or CrosshairStep.Settings:
                     Require(!HasEitherCrosshair(image, x, y), $"{crosshairStep}: eye {eye} still has a reticle.");
                     break;
@@ -221,13 +227,16 @@ internal sealed partial class GameRenderSession
             Require(Math.Abs(locations[0].X - locations[1].X) > 40,
                 $"{crosshairStep}: the final eyes duplicated the reticle.");
         workspaceChecks.Add(new { scenario = $"GameplayCrosshair/{crosshairStep}", status = "pass",
-            locations = locations.Select(p => new { p.X, p.Y }) });
+            locations = locations.Select(p => new { p.X, p.Y }), edge });
         if (AimPromptsHarness) CheckAimPromptImages();
         Array.Clear(crosshairEyes);
         crosshairFrames = 0;
         var world = crosshairWorld!;
         switch (crosshairStep++)
         {
+            case CrosshairStep.Offscreen when AimPromptsHarness:
+                crosshairStep = CrosshairStep.Miss;
+                break;
             case CrosshairStep.Miss:
                 CheckCrosshairAbsent(crosshairLoading, "loading");
                 Array.Clear(crosshairLoading);
@@ -286,6 +295,23 @@ internal sealed partial class GameRenderSession
         for (int dx = -radius; dx <= radius; dx++)
             if (CrosshairShape(image, x + dx, y + dy, hostile)) return new(x + dx, y + dy);
         throw new InvalidOperationException($"Missing {(hostile ? "entity" : "neutral")} reticle near ({x}, {y}).");
+    }
+
+    private static object CheckClippedCrosshair(TextureCaptureData image, int centerX, int centerY)
+    {
+        int outside = centerX - (image.Width - 1);
+        Require(outside is >= 2 and <= 5, "Partial clip fixture must put the left-eye center just beyond the right edge.");
+        int edgePixels = 0;
+        for (int y = 0; y < image.Height; y++)
+        for (int x = 0; x < image.Width; x++)
+        {
+            if (!CrosshairInk(image, x, y, hostile: false)) continue;
+            Require(x >= image.Width - 12 && Math.Abs(y - centerY) <= 4,
+                $"PartialClip: unexpected left-eye reticle ink at ({x}, {y}).");
+            if (x == image.Width - 1) edgePixels++;
+        }
+        Require(edgePixels > 0, "PartialClip: the left-eye reticle arm did not survive at the viewport edge.");
+        return new { outside, edgePixels };
     }
 
     private static bool HasCrosshair(TextureCaptureData image, int x, int y, int radius, bool hostile)

@@ -231,7 +231,6 @@ internal sealed partial class GameRenderSession
                 }
                 else render(manager, eye == 0 ? delta : 0);
                 Device.SetXrFoveationEye(-1);
-                if (AimMirrorProbe) ClearOpenXrScreen();
                 Graphics.ComposeUiTarget();
                 if (!ReferenceEquals(screen, ActiveScreen(manager)))
                 {
@@ -411,7 +410,10 @@ internal sealed partial class GameRenderSession
 
     internal void MarkOpenXrWorldBlitted()
     {
-        if (OpenXrEye >= 0 && eyeSceneComposed) eyeSceneBlitted = true;
+        if (OpenXrEye < 0 || !eyeSceneComposed) return;
+        eyeSceneBlitted = true;
+        // Isolate the scene without erasing any subsequent stock UI draws.
+        if (AimMirrorProbe) ClearOpenXrScreen();
     }
 
     internal void ApplyEyeCamera(ClientMain client)

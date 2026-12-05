@@ -250,6 +250,14 @@ try {
     }
     if ($GameplayCrosshairOnly -or $AimPromptsOnly) {
         $prefix = if ($AimPromptsOnly) { 'AimPrompts' } else { 'GameplayCrosshair' }
+        if ($GameplayCrosshairOnly) {
+            $clip = @($result.checks | Where-Object { $_.scenario -eq 'GameplayCrosshair/PartialClip' })
+            if ($clip.Count -ne 1 -or $clip[0].status -ne 'pass' -or
+                $clip[0].edge.outside -notin 2..5 -or $clip[0].edge.edgePixels -le 0 -or
+                @($clip[0].locations).Count -ne 2 -or $clip[0].locations[1].X -le 0 -or $clip[0].locations[1].Y -le 0) {
+                throw "Expected partial clipping in the left eye and a full reticle in the right eye; see $receipt."
+            }
+        }
         foreach ($stage in @('NearBlock', 'OffsetBlock', 'FarBlock', 'NearEntity', 'HelpBehind', 'HelpCenter', 'HeadTurn', 'TooNear', 'Offscreen', 'Miss',
                 'Dialog', 'Hidden', 'Pause', 'Settings', 'loading', 'front end')) {
             $check = @($result.checks | Where-Object { $_.scenario -eq "$prefix/$stage" })
@@ -317,6 +325,7 @@ try {
         }
         foreach ($stage in @('ReliefFlat', 'ReliefLow', 'ReliefHigh', 'ReliefMissing', 'ReliefMixed', 'ReliefPannedFlat', 'ReliefPannedHigh',
                 'Hotbar', 'MapOnlyGlance', 'UnmarkedHidden', 'UnmarkedMap', 'StockOff', 'ReturnOff',
+                'SettingEnabledWhileOpen', 'SettingDisabledWhileOpen',
                 'BeforeFallback', 'Fallback', 'FullMap', 'FirstGlance', 'BriefGlance', 'BriefHold', 'BeforeExpiry', 'Leaving',
                 'DepthBaseline', 'DepthBacking', 'Depth', 'GazeBoundaryMiss', 'GazeBoundaryHit', 'BeforePause', 'Pause', 'Settings')) {
             $check = @($result.checks | Where-Object { $_.scenario -eq "GameplayMinimap/$stage" })
@@ -325,6 +334,13 @@ try {
                 ($stage -notlike 'Relief*' -and $stage -notin @('Fallback', 'GazeBoundaryMiss', 'GazeBoundaryHit', 'BeforePause', 'Pause', 'Settings') -and
                     (@($check[0].artwork).Count -ne 2 -or @($check[0].hotbar).Count -ne 2))) {
                 throw "Expected one passing two-eye receipt for GameplayMinimap/$stage; see $receipt."
+            }
+            if ($stage -in @('SettingEnabledWhileOpen', 'SettingDisabledWhileOpen')) {
+                $enabled = $stage -eq 'SettingEnabledWhileOpen'
+                $matching = @($check[0].artwork | Where-Object { if ($enabled) { $_ -gt 100 } else { $_ -eq 0 } })
+                if ($check[0].openHudSetting -isnot [bool] -or $check[0].openHudSetting -ne $enabled -or $matching.Count -ne 2) {
+                    throw "Expected the open minimap to draw only with its stock setting enabled; see $receipt."
+                }
             }
             if ($stage -eq 'BeforeFallback' -and @($check[0].artwork | Where-Object {
                 $null -ne $_ -and $_ -eq 0

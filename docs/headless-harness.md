@@ -126,6 +126,11 @@ It also checks that stock center fading leaves visible, aligned hint ink in
 both eyes without the staging shader's fade offset, and that an active stock
 target label keeps its flat coordinates in the simulated desktop mirror
 without a flat duplicate in either eye when gameplay mouse grab is released.
+The mirror probe clears the backdrop after the scene blit, before stock UI
+composition, so the final eye capture cannot hide a flat label leak.
+The crosshair-only run requires a surviving reticle arm at the left eye's
+viewport edge when its center is outside, and a full reticle at the projected
+position in the right eye.
 The reticle checks detect both neutral and hostile colors, and the chat, reticle,
 and prompt checks sample the first composed Pause and nested Settings frames.
 Run `-PassiveChatOnly` for passive and focused chat transitions and to verify
@@ -142,6 +147,8 @@ fixture marker. A second visible unmarked frame qualifies that reference in
 both eyes before the harness checks for its absence on the transition screens.
 The minimap scenario also checks the exposed passive footprint while the full
 map is open and verifies that stock Menu Pointer zoom persists after promotion.
+With the HUD map still open and gaze unchanged, it verifies that turning off
+the stock minimap setting removes the visible map from both eyes.
 It checks backing thickness and crosshair placement in the same eye images,
 and that a previously raised landmark returns to the flat face when its elevation
 data is missing beside raised terrain. A narrow strip on the missing side of
