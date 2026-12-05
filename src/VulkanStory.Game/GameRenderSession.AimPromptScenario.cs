@@ -1,3 +1,4 @@
+using System.Numerics;
 using HarmonyLib;
 using Vintagestory.API.Client;
 using Vintagestory.API.Common;
@@ -23,6 +24,8 @@ internal sealed partial class GameRenderSession
     private readonly (int X, int Y, int Width, int Ink)[] aimHelpReference = new (int, int, int, int)[2];
     private AimFixtureEntity? aimFixtureEntity;
     private AimFixtureEntity? aimAlternateEntity;
+    private Vector3 aimBlockTop, aimBlockHit;
+    private readonly (int X, int Y, int Width, int Ink)[] aimBlockReference = new (int, int, int, int)[2];
     private bool AimMirrorProbe => AimPromptsHarness && crosshairStep == CrosshairStep.MirrorTargetInfo &&
         crosshairWorld != null && !headlessDone;
     private static Action<float> BindAimFixtureTick(GuiDialog dialog) =>
@@ -43,7 +46,7 @@ internal sealed partial class GameRenderSession
     {
         // The normal-client harness suppresses profile writes.
         ClientSettings.ShowBlockInfoHud = crosshairStep != CrosshairStep.HeadTurn;
-        ClientSettings.ShowBlockInteractionHelp = crosshairStep != CrosshairStep.FarBlock;
+        ClientSettings.ShowBlockInteractionHelp = crosshairStep is not (CrosshairStep.NearBlock or CrosshairStep.OffsetBlock or CrosshairStep.FarBlock);
     }
 
     private void RestoreAimPromptFixture()
@@ -86,15 +89,45 @@ internal sealed partial class GameRenderSession
         }
         else
         {
-            var pos = world.EntityPlayer.Pos.XYZ.AsBlockPos.Copy();
-            for (int i = 0; i < 8 && world.BlockAccessor.GetBlock(pos).BlockId == 0; i++) pos.Down();
-            var block = world.BlockAccessor.GetBlock(pos);
-            Require(block.BlockId != 0, "No stock block below the Aim Prompts fixture.");
-            var selection = CrosshairBlockSelection(pos, hit);
-            selection.Block = block;
-            world.BlockSelection = selection;
+            SelectAimFixtureBlock(world);
         }
         TickAimPromptFixture();
+    }
+
+    private void SelectAimFixtureBlock(ClientMain world)
+    {
+        var forward = Vector3.Transform(-Vector3.UnitZ, eyeToGameRotation);
+        var accessor = world.BlockAccessor;
+        var feet = world.EntityPlayer.Pos.XYZ;
+        foreach (double distance in new[] { 2.5, 3.5, 4.5, 5.5, 6.5 })
+        for (int dy = 1; dy >= -3; dy--)
+        {
+            var cell = feet.AddCopy(distance * forward.X, dy, distance * forward.Z).AsBlockPos;
+            var block = accessor.GetBlock(cell);
+            var boxes = block.GetSelectionBoxes(accessor, cell);
+            // A stock full cube supplies a known world-space anchor without sharing
+            // the prompt's selection-box aggregation or moving/editing the world.
+            if (block.BlockId == 0 || boxes is not { Length: 1 } ||
+                boxes[0] is not { X1: 0, X2: 1, Y2: 1, Z1: 0, Z2: 1 }) continue;
+            Vec3d top = new(cell.X + .5, cell.InternalY + 1.0, cell.Z + .5);
+            Vec3d hit = top.AddCopy(crosshairStep == CrosshairStep.OffsetBlock ? .27 : -.27, 0, -.22);
+            var topTracking = GameplayPointInTrackingSpace(top)!.Value;
+            var hitTracking = GameplayPointInTrackingSpace(hit)!.Value;
+            if (Enumerable.Range(0, 2).Any(eye =>
+            {
+                var point = ProjectHudScenarioPoint(eye, topTracking);
+                var reticle = ProjectHudScenarioPoint(eye, hitTracking);
+                return point.X is < .23f or > .77f || point.Y is < .14f or > .72f ||
+                    reticle.X is < .10f or > .90f || reticle.Y is < .10f or > .85f;
+            })) continue;
+            aimBlockTop = topTracking;
+            aimBlockHit = hitTracking;
+            var selection = CrosshairBlockSelection(cell, hit);
+            selection.Block = block;
+            world.BlockSelection = selection;
+            return;
+        }
+        throw new InvalidOperationException("No visible full stock block in front of the Aim Prompts fixture.");
     }
 
     private static Vec3d CenterHelpAnchor(IRenderAPI render)
@@ -129,17 +162,22 @@ internal sealed partial class GameRenderSession
             crosshairStep is CrosshairStep.NearBlock or CrosshairStep.OffsetBlock or CrosshairStep.FarBlock;
         bool showHelp = crosshairStep is CrosshairStep.NearEntity or CrosshairStep.HeadTurn;
         bool blockTarget = crosshairStep is CrosshairStep.NearBlock or CrosshairStep.OffsetBlock;
+        var blockCenters = new Vector2[2];
         for (int eye = 0; eye < 2; eye++)
         {
             var image = crosshairEyes[eye]!;
             var (x, y, _) = ExpectedCrosshair(eye, image);
-            int infoTop = y + (blockTarget ? 220 : 155), helpTop = y + 34;
+            var center = blockTarget ? ProjectHudScenarioPoint(eye, aimBlockTop) * new Vector2(image.Width, image.Height) : default;
+            blockCenters[eye] = center;
+            int infoTop = blockTarget ? (int)center.Y + 220 : y + 155, helpTop = y + 34;
             info[eye] = blockTarget
-                ? AimInk(image, x - 230, y + 8, x + 230, infoTop)
+                ? AimInk(image, (int)center.X - 260, (int)center.Y + 6, (int)center.X + 260, infoTop)
                 : AimInk(image, x + 20, y + 43, x + 460, infoTop);
             help[eye] = AimInk(image, x + 20, y - 72, x + 460, helpTop);
             if (showInfo)
-                Require(info[eye].Ink > 35 && (blockTarget ? info[eye].X < x : info[eye].X - x < 65),
+                Require(info[eye].Ink > 35 && (blockTarget
+                    ? Math.Abs(info[eye].X + info[eye].Width * .5f - center.X) < 45 && info[eye].Y - center.Y < 75
+                    : info[eye].X - x < 65),
                     $"{crosshairStep}: missing aligned target info in eye {eye}: {info[eye]}.");
             if (showHelp)
                 Require(help[eye].Ink > 35 && help[eye].X - x < 65, $"{crosshairStep}: missing aligned action hint in eye {eye}: {help[eye]}.");
@@ -151,7 +189,16 @@ internal sealed partial class GameRenderSession
                 Require(help[eye].Ink > 35 && help[eye].X - x < 65 && help[eye].Ink < aimHelpReference[eye].Ink / 2,
                     $"Expected a visible, aligned and faded action hint in eye {eye}: {help[eye]}.");
             if (crosshairStep == CrosshairStep.NearBlock)
+            {
                 aimBlockGlyphs[eye] = AimGlyphs(image, info[eye], infoTop);
+                aimBlockReference[eye] = info[eye];
+            }
+            if (crosshairStep == CrosshairStep.OffsetBlock)
+            {
+                var reference = aimBlockReference[eye];
+                Require(Math.Abs(info[eye].X - reference.X) < 4 && Math.Abs(info[eye].Y - reference.Y) < 4,
+                    $"Offset selection or changed hit position moved the block label in eye {eye}.");
+            }
             if (crosshairStep == CrosshairStep.NearEntity)
             {
                 var entityGlyphs = AimGlyphs(image, info[eye], infoTop);
@@ -170,7 +217,14 @@ internal sealed partial class GameRenderSession
                     $"Switching targets retained the previous action hint in eye {eye}.");
             }
         }
-        if (showInfo) CheckDisparity(info);
+        if (blockTarget)
+        {
+            float expected = blockCenters[0].X - blockCenters[1].X;
+            float observed = info[0].X + info[0].Width * .5f - info[1].X - info[1].Width * .5f;
+            Require(Math.Abs(expected) > 15 && Math.Abs(observed - expected) < 14,
+                $"{crosshairStep}: block label did not retain block-top stereo depth ({observed:F1} vs {expected:F1}).");
+        }
+        else if (showInfo) CheckDisparity(info);
         if (showHelp || crosshairStep == CrosshairStep.HelpCenter) CheckDisparity(help);
         if (crosshairStep == CrosshairStep.NearEntity)
             help.CopyTo(aimHelpReference, 0);

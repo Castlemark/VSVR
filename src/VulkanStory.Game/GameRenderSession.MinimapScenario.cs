@@ -15,7 +15,7 @@ internal sealed partial class GameRenderSession
         Environment.GetEnvironmentVariable("VULKANSTORY_MINIMAP_HARNESS") == "1";
     private enum MinimapStep
     {
-        Center, Hotbar, FirstGlance, Holding, BeforeExpiry, Leaving, Expired, BriefGlance, BriefHold, BeforeMapOnly, MapOnlyGlance, BeforeFallback, Fallback, Overlap, Pointer, TurnHead,
+        Center, Hotbar, BeforeFirstGlance, FirstGlance, Holding, BeforeExpiry, Leaving, Expired, BriefGlance, BriefHold, BeforeMapOnly, MapOnlyGlance, BeforeFallback, Fallback, Overlap, PointerSetup, Pointer, TurnHead, TurnCharacter,
         DepthBaseline, DepthBacking, Depth, GazeBoundaryMiss, GazeBoundaryHit, ReliefFlat, ReliefLow, ReliefHigh, ReliefMissing, ReliefMixed, ReliefPannedFlat, ReliefPannedHigh,
         FullMapOpening, FullMap, ReturnHidden, ReturnGlance, UnmarkedHidden, UnmarkedMap, StockOff, FullMapWhileOff, ReturnOff,
         SettingEnabledWhileOpen, SettingDisabledWhileOpen, BeforePause, Pause, Settings, Leave, Menu
@@ -31,8 +31,11 @@ internal sealed partial class GameRenderSession
     private readonly int[] minimapBackingBaseline = new int[2];
     private readonly List<float[]> minimapFadeSamples = [];
     private MinimapMarker[] minimapDepthBaseline = [];
-    private static readonly VrMenuPanels.HudLayout MinimapHotbarFixture = new(.74f, .8f, .8f * MathF.Tan(MathF.PI / 9), .8f);
     private MinimapMarker[] minimapReference = [];
+    private readonly float[] minimapCenterX = new float[2], minimapReferenceCenterX = new float[2];
+    private VrMenuPanelGeometry? minimapScenarioFace;
+    private float minimapOriginalYaw;
+    private const float StackViewPitch = -.54f;
     private MinimapMarker[] minimapOverlapReference = [];
     private readonly MinimapMarker[] minimapPauseReference = new MinimapMarker[2];
     private readonly List<float[]> minimapPauseSamples = [];
@@ -53,6 +56,8 @@ internal sealed partial class GameRenderSession
     private void PrepareMinimapScenario(ClientMain world)
     {
         minimapWorld = world;
+        minimapOriginalYaw = world.mouseYaw;
+        world.mouseYaw = 0;
         minimapManager = world.api.ModLoader.GetModSystem<WorldMapManager>();
         minimapOriginallyOpen = OpenScenarioMap()?.DialogType == EnumDialogType.HUD;
         var settings = world.api.Settings.Bool;
@@ -64,7 +69,7 @@ internal sealed partial class GameRenderSession
         minimapLevelTexture = CreateMapMarker(0xffffff00);
         MarkScenarioMap();
         MinimapRuntime.SimulatedFrameInterval = .025f;
-        MinimapRuntime.SetHeadYaw(0);
+        SetMinimapHead();
         MinimapRuntime.SimulatedGazeDirection = -Vector3.UnitZ;
     }
 
@@ -105,25 +110,32 @@ internal sealed partial class GameRenderSession
         MinimapStep.Leaving => 7,
         MinimapStep.Expired => 6,
         MinimapStep.BeforeMapOnly => 90,
+        MinimapStep.BeforeFirstGlance => 90,
         MinimapStep.BeforeFallback => 90,
         MinimapStep.GazeBoundaryMiss => 90,
         MinimapStep.UnmarkedHidden => 90,
+        MinimapStep.ReturnHidden => 90,
         _ => 8
     };
 
     private void RecordMinimapEye(int eye)
     {
+        if (!MinimapHarness || !workspaceStageStarted || headlessDone) return;
+        if (MenuPanels.MinimapFaceForHarness is { } face) minimapScenarioFace = face;
         bool referenceFrame = minimapStep == MinimapStep.UnmarkedMap && minimapFrames + 2 == MinimapSampleFrame;
-        if (!MinimapHarness || !workspaceStageStarted || headlessDone ||
-            (!referenceFrame && !MinimapFadeProbe && !MinimapPauseProbe && minimapFrames + 1 < MinimapSampleFrame)) return;
+        if (!referenceFrame && !MinimapFadeProbe && !MinimapPauseProbe && minimapFrames + 1 < MinimapSampleFrame) return;
         var image = ReadGameplayHotbarEye(eye);
+        var mapWindow = minimapScenarioFace is { } map ? HudScenarioWindow(image, eye, map, padding: MinimapDepthProbe ? .025f : .006f) : default;
         if (referenceFrame)
         {
-            unmarkedMinimapArtwork[eye] = SampleUnmarkedMinimap(image);
+            unmarkedMinimapArtwork[eye] = SampleUnmarkedMinimap(image,
+                minimapScenarioFace is { } reference ? HudScenarioWindow(image, eye, reference, inset: .15f) : default);
             return;
         }
+        if (minimapScenarioFace is { } panel)
+            minimapCenterX[eye] = ProjectHudScenarioPoint(eye, HudScenarioPoint(panel)).X;
         minimapEyes[eye] = ScanMinimapMarker(image,
-            fadeProbe: MinimapFadeProbe || minimapStep is MinimapStep.Holding or MinimapStep.BeforeExpiry,
+            window: IsMinimapReliefStep || MinimapDepthProbe ? null : mapWindow,
             stride: IsMinimapReliefStep ? 1 : 3);
         if (minimapStep == MinimapStep.BeforePause)
             minimapPauseReference[eye] = minimapEyes[eye];
@@ -135,22 +147,22 @@ internal sealed partial class GameRenderSession
             fullMapEyes[eye] = ScanMinimapMarker(image, fullMap: true);
         if (MinimapArtworkProbe && !MinimapPauseProbe && minimapStep != MinimapStep.BeforePause)
         {
-            // Require a black backdrop before measuring a fresh reveal.
-            int threshold = minimapStep is MinimapStep.BeforeFallback or MinimapStep.BeforeMapOnly ? 0 : 8;
-            float mapX = eye == 0 ? .86f : .70f;
-            if (MinimapGazeIndependenceProbe)
+            var mapArtwork = minimapScenarioFace is { } mapFace && !MinimapDepthProbe
+                ? HudScenarioWindow(image, eye, mapFace, inset: .24f) : mapWindow;
+            minimapArtworkPixels[eye] = CountAgainstBackdrop(image, mapArtwork);
+            var (hotbar, placement, anchor) = MenuPanels.GameplayHudFaceForHarness();
+            if (hotbar.Extent.Width > 0)
             {
-                // The pitched view keeps the map above the stock hotbar in both eyes.
-                minimapArtworkPixels[eye] = CountAgainstBackdrop(image, .60f, .60f, 1f, 1f, threshold);
-                minimapHotbarPixels[eye] = CountAgainstBackdrop(image, .23f, 0, .77f, .42f, threshold);
+                var point = hotbar.ControlPoint(.5f, .5f, VrControlDepth.Flat);
+                point = anchor.Position + Vector3.Transform(Vector3.Transform(point, placement), anchor.Heading);
+                var center = ProjectHudScenarioPoint(eye, point);
+                minimapHotbarPixels[eye] = CountAgainstBackdrop(image, (
+                    (int)(Math.Clamp(center.X - .09f, 0, 1) * image.Width),
+                    (int)(Math.Clamp(center.Y - .025f, 0, 1) * image.Height),
+                    (int)(Math.Clamp(center.X + .09f, 0, 1) * image.Width),
+                    (int)(Math.Clamp(center.Y + .025f, 0, 1) * image.Height)));
             }
-            else
-            {
-                minimapArtworkPixels[eye] = MinimapDepthProbe || minimapStep == MinimapStep.FullMap
-                    ? CountAgainstBackdrop(image, mapX - .04f, .42f, mapX + .12f, .63f, threshold)
-                    : CountAgainstBackdrop(image, .65f, .42f, .86f, .58f, threshold);
-                minimapHotbarPixels[eye] = CountAgainstBackdrop(image, .30f, .15f, .60f, .38f);
-            }
+            else minimapHotbarPixels[eye] = 0;
         }
         if (minimapStep == MinimapStep.UnmarkedMap)
             unmarkedMinimapControl[eye] = CheckMinimapTransitionEye(image, eye, "visible unmarked minimap", visible: true);
@@ -168,22 +180,20 @@ internal sealed partial class GameRenderSession
             MinimapStep.SettingEnabledWhileOpen or MinimapStep.SettingDisabledWhileOpen);
 
     private bool MinimapPauseProbe => minimapStep is MinimapStep.Pause or MinimapStep.Settings;
-    private bool MinimapGazeIndependenceProbe => minimapStep is MinimapStep.Hotbar or MinimapStep.BeforeMapOnly or MinimapStep.MapOnlyGlance;
     private bool MinimapFadeProbe => minimapStep is MinimapStep.FirstGlance or MinimapStep.Leaving or
         MinimapStep.BriefGlance or MinimapStep.BriefHold;
     private bool MinimapDepthProbe => MinimapHarness && minimapStep is
         MinimapStep.DepthBaseline or MinimapStep.DepthBacking or MinimapStep.Depth;
 
-    private static int CountAgainstBackdrop(TextureCaptureData image, float left, float bottom, float right, float top,
-        int threshold = 8)
+    private static int CountAgainstBackdrop(TextureCaptureData image, (int Left, int Bottom, int Right, int Top) window)
     {
         var pixels = image.Bytes!;
         int count = 0;
-        for (int y = (int)(bottom * image.Height); y < top * image.Height; y += 3)
-        for (int x = (int)(left * image.Width); x < right * image.Width; x += 3)
+        for (int y = window.Bottom; y < window.Top; y += 3)
+        for (int x = window.Left; x < window.Right; x += 3)
         {
             int p = (y * image.Width + x) * 4;
-            if (Math.Max(pixels[p], Math.Max(pixels[p + 1], pixels[p + 2])) > threshold) count++;
+            if (Math.Max(pixels[p], Math.Max(pixels[p + 1], pixels[p + 2])) > 8) count++;
         }
         return count;
     }
@@ -194,12 +204,13 @@ internal sealed partial class GameRenderSession
             minimapLoading[eye] = ReadGameplayHotbarEye(eye);
     }
 
-    private static Dictionary<int, uint> SampleUnmarkedMinimap(TextureCaptureData image)
+    private static Dictionary<int, uint> SampleUnmarkedMinimap(TextureCaptureData image,
+        (int Left, int Bottom, int Right, int Top) window)
     {
         var artwork = new Dictionary<int, uint>();
         var bytes = image.Bytes!;
-        for (int y = (int)(.42f * image.Height); y < .58f * image.Height; y += 3)
-        for (int x = (int)(.65f * image.Width); x < .86f * image.Width; x += 3)
+        for (int y = window.Bottom; y < window.Top; y += 3)
+        for (int x = window.Left; x < window.Right; x += 3)
         {
             int p = (y * image.Width + x) * 4;
             // Use colored stock artwork, not the black fixture backdrop or
@@ -232,8 +243,8 @@ internal sealed partial class GameRenderSession
         var pixels = image.Bytes!;
         int strength = 0;
         // The stock modal can have unrelated color outside the visible map landmark.
-        for (int y = (int)((reference.Y - .02f) * image.Height); y < (reference.Y + .02f) * image.Height; y++)
-        for (int x = (int)((reference.X - .02f) * image.Width); x < (reference.X + .02f) * image.Width; x++)
+        for (int y = Math.Max(0, (int)((reference.Y - .02f) * image.Height)); y < Math.Min(image.Height, (reference.Y + .02f) * image.Height); y++)
+        for (int x = Math.Max(0, (int)((reference.X - .02f) * image.Width)); x < Math.Min(image.Width, (reference.X + .02f) * image.Width); x++)
         {
             int p = (y * image.Width + x) * 4;
             if (Math.Abs(pixels[p] - pixels[p + 2]) <= 8)
@@ -242,23 +253,24 @@ internal sealed partial class GameRenderSession
         return strength;
     }
 
-    private static MinimapMarker ScanMinimapMarker(TextureCaptureData image, bool fadeProbe = false,
+    private static MinimapMarker ScanMinimapMarker(TextureCaptureData image,
+        (int Left, int Bottom, int Right, int Top)? window = null,
         bool fullMap = false, int stride = 3, bool level = false)
     {
         var pixels = image.Bytes!;
         int count = 0;
         double xTotal = 0, yTotal = 0;
         float strength = 0;
-        for (int y = 0; y < image.Height; y += stride)
-        for (int x = 0; x < image.Width; x += stride)
+        var region = window ?? (Left: 0, Bottom: 0, Right: image.Width, Top: image.Height);
+        for (int y = region.Bottom; y < region.Top; y += stride)
+        for (int x = region.Left; x < region.Right; x += stride)
         {
             int p = (y * image.Width + x) * 4;
             int chroma = level ? Math.Min(pixels[p + 1], pixels[p + 2]) - pixels[p] :
                 fullMap ? pixels[p + 1] - Math.Max(pixels[p], pixels[p + 2]) :
                 Math.Min(pixels[p], pixels[p + 2]) - pixels[p + 1];
             if (Math.Abs(pixels[level ? p + 1 : p] - pixels[p + 2]) > 50) continue;
-            if (fadeProbe && x > image.Width * .60f && y > image.Height * .48f && y < image.Height * .60f)
-                strength = Math.Max(strength, chroma);
+            strength = Math.Max(strength, chroma);
             if (chroma < 220) continue;
             xTotal += x;
             yTotal += y;
@@ -304,8 +316,8 @@ internal sealed partial class GameRenderSession
         }
         if (MinimapFadeProbe) minimapFadeSamples.Add(minimapEyes.Select(eye => eye.Strength).ToArray());
         if (!MinimapPauseProbe && ++minimapFrames < MinimapSampleFrame) return;
-        bool visible = MinimapDepthProbe || minimapStep is MinimapStep.FirstGlance or MinimapStep.Holding or MinimapStep.BeforeExpiry or MinimapStep.Fallback or
-            MinimapStep.Overlap or MinimapStep.Pointer or MinimapStep.TurnHead or
+        bool visible = MinimapDepthProbe || minimapStep is MinimapStep.Hotbar or MinimapStep.FirstGlance or MinimapStep.Holding or MinimapStep.BeforeExpiry or MinimapStep.Fallback or
+            MinimapStep.Overlap or MinimapStep.PointerSetup or MinimapStep.Pointer or MinimapStep.TurnHead or MinimapStep.TurnCharacter or
             MinimapStep.ReturnGlance or MinimapStep.MapOnlyGlance or MinimapStep.BriefHold or MinimapStep.BeforePause or
             MinimapStep.GazeBoundaryHit or MinimapStep.SettingEnabledWhileOpen || IsMinimapReliefStep;
         bool full = minimapStep is MinimapStep.FullMap or MinimapStep.FullMapWhileOff;
@@ -313,9 +325,6 @@ internal sealed partial class GameRenderSession
         {
             Require(visible ? marker.Count > 10 : marker.Count < 4,
                 $"{minimapStep}: unexpected stock map marker in a composed eye: {marker}.");
-            if (minimapStep is MinimapStep.Holding or MinimapStep.BeforeExpiry or MinimapStep.Depth or MinimapStep.ReturnGlance)
-                Require(marker.X > .60f && marker.X < .92f && marker.Y is > .30f and < .70f,
-                    $"{minimapStep}: stock minimap is not off to the right: {marker}.");
         }
         if (full)
         {
@@ -324,9 +333,7 @@ internal sealed partial class GameRenderSession
             for (int eye = 0; eye < 2; eye++)
             {
                 var marker = fullMapEyes[eye];
-                Require(marker.Count > 10 && marker.X < minimapReference[eye].X - .06f,
-                    $"{minimapStep}: full-map viewport missing from the workspace in eye {eye}: {marker}; " +
-                    $"right-side reference: {minimapReference[eye]}.");
+                Require(marker.Count > 10, $"{minimapStep}: full-map viewport missing from the workspace in eye {eye}: {marker}.");
             }
             Require(Math.Abs(fullMapEyes[0].X - fullMapEyes[1].X) > .018f,
                 $"{minimapStep}: the composed eyes do not have distinct full-map projections.");
@@ -352,21 +359,32 @@ internal sealed partial class GameRenderSession
                 settings.Get(MinimapSetting, true) == settingEnabled,
                 "The stock setting probe requires the HUD dialog to stay open as its setting changes.");
         }
-        if (MinimapArtworkProbe && !MinimapPauseProbe && minimapStep != MinimapStep.BeforePause && !MinimapDepthProbe && !MinimapFadeProbe &&
+        if (MinimapArtworkProbe && !full && !MinimapPauseProbe && minimapStep != MinimapStep.BeforePause && !MinimapDepthProbe && !MinimapFadeProbe &&
             minimapStep is not (MinimapStep.Holding or MinimapStep.BeforeExpiry))
             for (int eye = 0; eye < 2; eye++)
             {
-                bool showMap = settingEnabled || minimapStep is MinimapStep.MapOnlyGlance or MinimapStep.UnmarkedMap;
-                bool showHotbar = minimapStep == MinimapStep.Hotbar;
+                bool showMap = settingEnabled || minimapStep is MinimapStep.Hotbar or MinimapStep.MapOnlyGlance or MinimapStep.UnmarkedMap;
+                bool showHotbar = showMap || minimapStep is MinimapStep.StockOff or MinimapStep.ReturnOff or MinimapStep.SettingDisabledWhileOpen;
                 Require(showMap ? minimapArtworkPixels[eye] > 100 : minimapArtworkPixels[eye] == 0,
                     $"{minimapStep}: unexpected minimap artwork in eye {eye}: {minimapArtworkPixels[eye]} pixels.");
-                Require(full || (showHotbar ? minimapHotbarPixels[eye] > 100 : minimapHotbarPixels[eye] == 0),
+                Require(showHotbar ? minimapHotbarPixels[eye] > 100 : minimapHotbarPixels[eye] == 0,
                     $"{minimapStep}: unexpected hotbar artwork in eye {eye}: {minimapHotbarPixels[eye]} pixels.");
             }
         if (!ObserveMinimapRelief()) return;
-        if (minimapStep == MinimapStep.Holding) minimapReference = minimapEyes.ToArray();
+        if (minimapStep == MinimapStep.Holding)
+        {
+            minimapReference = minimapEyes.ToArray();
+            minimapCenterX.CopyTo(minimapReferenceCenterX, 0);
+            var face = minimapScenarioFace!.Value;
+            var (row, placement, anchor) = MenuPanels.GameplayHudFaceForHarness();
+            var rowCenter = anchor.Position + Vector3.Transform(
+                Vector3.Transform(row.ControlPoint(.5f, .5f, VrControlDepth.Flat), placement), anchor.Heading);
+            Require(Vector3.Dot(Vector3.Transform(Vector3.UnitZ, face.Anchor.Heading), Vector3.UnitY) > .999f &&
+                HudScenarioPoint(face).Y < rowCenter.Y,
+                "The minimap is not horizontal below the hotbar.");
+        }
         if (minimapStep == MinimapStep.Fallback) minimapOverlapReference = minimapEyes.ToArray();
-        if (minimapStep is MinimapStep.Overlap or MinimapStep.Pointer)
+        if (minimapStep == MinimapStep.Overlap)
             for (int eye = 0; eye < 2; eye++)
                 Require(minimapEyes[eye].Count < minimapOverlapReference[eye].Count * .85f,
                     $"The foreground dialog did not obscure the minimap in eye {eye}.");
@@ -374,15 +392,25 @@ internal sealed partial class GameRenderSession
         if (minimapStep == MinimapStep.BeforeExpiry)
             Require(minimapEyes.All(eye => eye.Strength >= 245), "The minimap dimmed before the two-second hold ended.");
         if (minimapStep == MinimapStep.TurnHead)
-            Require(minimapEyes[0].X < minimapReference[0].X - .08f,
+            Require(minimapEyes[0].X < minimapReference[0].X - .06f &&
+                Math.Abs((minimapEyes[0].X - minimapCenterX[0]) - (minimapReference[0].X - minimapReferenceCenterX[0])) < .025f,
                 "The minimap followed the headset instead of the character.");
+        if (minimapStep == MinimapStep.TurnCharacter)
+            for (int eye = 0; eye < 2; eye++)
+            {
+                float before = minimapReference[eye].X - minimapReferenceCenterX[eye];
+                float after = minimapEyes[eye].X - minimapCenterX[eye];
+                Require(Math.Abs(before) > .015f && Math.Abs(after) > .015f && before * after < 0,
+                    $"A half-turn of the character did not carry the map landmarks across the panel center in eye {eye}.");
+            }
         if (MinimapDepthProbe) CheckMinimapDepth();
         workspaceChecks.Add(new { scenario = $"GameplayMinimap/{minimapStep}", eyes = minimapEyes.ToArray(),
             levelEyes = IsMinimapReliefStep ? levelMinimapEyes.ToArray() : null,
             seamEyes = IsMinimapSeamStep ? seamMinimapEyes.ToArray() : null,
             artwork = MinimapArtworkProbe && !MinimapPauseProbe && minimapStep != MinimapStep.BeforePause ? minimapArtworkPixels.ToArray() : null,
             hotbar = MinimapArtworkProbe && !MinimapPauseProbe && minimapStep != MinimapStep.BeforePause ? minimapHotbarPixels.ToArray() : null,
-            hotbarDistanceCm = MinimapGazeIndependenceProbe ? (float?)MenuPanels.DepthSettings.VrHudDistanceCm : null,
+            hotbarDistanceCm = minimapStep is MinimapStep.Hotbar or MinimapStep.BeforeMapOnly or MinimapStep.MapOnlyGlance
+                ? (float?)MenuPanels.DepthSettings.VrHudDistanceCm : null,
             pauseSamples = MinimapPauseProbe ? minimapPauseSamples.ToArray() : null,
             fade = MinimapFadeProbe ? minimapFadeSamples.ToArray() : null,
             aim = MinimapDepthProbe ? minimapAim.Select(p => new { p.X, p.Y }).ToArray() : null,
@@ -397,11 +425,13 @@ internal sealed partial class GameRenderSession
         switch (minimapStep++)
         {
             case MinimapStep.Center:
-                FrameMinimapGazeProbe(lookAtHotbar: true);
+                LookAtScenarioHotbar();
                 break;
             case MinimapStep.Hotbar:
-                xr.SetHeadYaw(0);
-                xr.SimulatedGazeDirection = Vector3.Normalize(new(.58f, 0, -1));
+                xr.SimulatedGazeDirection = -Vector3.UnitZ;
+                break;
+            case MinimapStep.BeforeFirstGlance:
+                LookAtScenarioMinimap();
                 break;
             case MinimapStep.Holding:
                 xr.SimulatedGazeDirection = -Vector3.UnitZ;
@@ -411,7 +441,7 @@ internal sealed partial class GameRenderSession
                 xr.SimulatedGazeDirection = -Vector3.UnitZ;
                 break;
             case MinimapStep.UnmarkedHidden:
-                xr.SimulatedGazeDirection = Vector3.Normalize(new(.58f, 0, -1));
+                LookAtScenarioMinimap();
                 break;
             case MinimapStep.UnmarkedMap:
                 Require(minimapLoading.All(image => image != null), "No composed loading eyes were observed.");
@@ -422,56 +452,70 @@ internal sealed partial class GameRenderSession
                     transition = unmarkedMinimapControl.ToArray() });
                 Array.Clear(minimapLoading);
                 FlipScenarioMap(EnumDialogType.HUD, mark: false);
+                LookAtScenarioHotbar();
                 break;
             case MinimapStep.Expired:
-                xr.SimulatedGazeDirection = Vector3.Normalize(new(.58f, 0, -1));
+                LookAtScenarioMinimap();
                 break;
             case MinimapStep.BriefGlance:
                 xr.SimulatedGazeDirection = -Vector3.UnitZ;
                 break;
             case MinimapStep.BriefHold:
-                FrameMinimapGazeProbe(lookAtHotbar: false);
+                xr.SimulatedGazeDirection = -Vector3.UnitZ;
                 break;
             case MinimapStep.BeforeMapOnly:
-                xr.SimulatedGazeDirection = Vector3.Normalize(new(.58f, 0, -1));
+                LookAtScenarioMinimap(requireMapOnly: true);
                 break;
             case MinimapStep.MapOnlyGlance:
-                xr.SetHeadYaw(0);
-                xr.SimulatedGazeDirection = null;
+                xr.SimulatedGazeDirection = -Vector3.UnitZ;
                 break;
             case MinimapStep.BeforeFallback:
-                xr.SetHeadYaw(-.52f);
+                var gaze = LookAtScenarioMinimap(requireMapOnly: true);
+                xr.SetHeadPose(default, MathF.Atan2(-gaze.X, -gaze.Z), MathF.Asin(gaze.Y));
+                xr.SimulatedGazeDirection = null;
                 break;
             case MinimapStep.Fallback:
                 minimapOverlap = new(minimapWorld!.api);
                 minimapWorld.RegisterDialog(minimapOverlap);
+                // The workspace is anchored on open. Place its center on a ray to
+                // one landmark, in front of the floor-facing map.
+                var target = HudScenarioPoint(minimapScenarioFace!.Value, .64f);
+                xr.SetHeadPose(new(target.X * .65f, target.Y * .65f, 1 + target.Z * .65f), 0, StackViewPitch);
                 Require(minimapOverlap.TryOpen(), "The unrelated overlap dialog did not open.");
+                xr.SetHeadPose(default, 0, MathF.Asin(LookAtScenarioMinimap().Y));
                 break;
             case MinimapStep.Overlap:
-                MenuPanels.QueuePassiveOverlapSampleForHarness(minimapOverlap!, minimapOverlap!.Button, MenuPanels.MinimapFaceForHarness);
+                xr.SetHeadPose(new(0, -.30f, .32f), 0, StackViewPitch);
                 break;
             case MinimapStep.Pointer:
                 Require(minimapOverlap!.Clicks == 1, "The passive minimap blocked the Menu Pointer.");
                 CloseMinimapOverlap();
-                xr.SetHeadYaw(-.27f);
+                SetMinimapHead(-.20f);
+                break;
+            case MinimapStep.PointerSetup:
+                MenuPanels.QueuePassiveOverlapSampleForHarness(minimapOverlap!, minimapOverlap!.Button, MenuPanels.MinimapFaceForHarness);
                 break;
             case MinimapStep.TurnHead:
-                xr.SetHeadYaw(0);
-                xr.SimulatedGazeDirection = Vector3.Normalize(new(.58f, 0, -1));
+                minimapWorld!.mouseYaw += MathF.PI;
+                SetMinimapHead();
+                break;
+            case MinimapStep.TurnCharacter:
+                minimapWorld!.mouseYaw = 0;
+                LookAtScenarioMinimap();
                 PrepareCrosshairScenario(minimapWorld!);
+                SetMinimapHead();
                 break;
             case MinimapStep.Depth:
                 RestoreCrosshairScenario();
-                // Same direction in both stages. It misses from the headset
-                // midpoint but enters the padded left edge from 4 cm right.
-                xr.SimulatedGazeDirection = Vector3.Normalize(new(.31f, 0, -1));
+                LookAtScenarioMinimap(boundary: true);
                 break;
             case MinimapStep.GazeBoundaryMiss:
-                xr.SimulatedGazeOrigin = new(.04f, 0, 0);
+                var face = minimapScenarioFace!.Value;
+                xr.SimulatedGazeOrigin = SimulatedHeadCenter() - Vector3.Transform(Vector3.UnitX * .08f, face.Anchor.Heading);
                 break;
             case MinimapStep.GazeBoundaryHit:
                 xr.SimulatedGazeOrigin = null;
-                xr.SimulatedGazeDirection = Vector3.Normalize(new(.58f, 0, -1));
+                LookAtScenarioMinimap();
                 PrepareMinimapReliefColumns(minimapWorld!.api.World.SeaLevel, minimapWorld.api.World.BlockAccessor.MapSizeY);
                 break;
             case MinimapStep.ReliefMixed:
@@ -482,10 +526,9 @@ internal sealed partial class GameRenderSession
                 // full map cannot obscure the passive minimap's test region.
                 xr.SetHeadYaw(.48f);
                 FlipScenarioMap(EnumDialogType.Dialog);
-                xr.SimulatedGazeDirection = Vector3.Normalize(new(.58f, 0, -1));
                 break;
             case MinimapStep.FullMapOpening:
-                xr.SetHeadYaw(0);
+                SetMinimapHead();
                 var fullMap = (GuiElementMap)OpenScenarioMap()!.SingleComposer.GetElement("mapElem");
                 promotedMapZoom.Before = fullMap.ZoomLevel;
                 MenuPanels.ScrollDialogWorkspaceForHarness(minimapWorld!, fullMap);
@@ -496,13 +539,14 @@ internal sealed partial class GameRenderSession
                 xr.SimulatedGazeDirection = -Vector3.UnitZ;
                 break;
             case MinimapStep.ReturnHidden:
-                xr.SimulatedGazeDirection = Vector3.Normalize(new(.58f, 0, -1));
+                LookAtScenarioMinimap();
                 break;
             case MinimapStep.StockOff:
                 FlipScenarioMap(EnumDialogType.Dialog);
                 break;
             case MinimapStep.FullMapWhileOff:
                 FlipScenarioMap(EnumDialogType.Dialog, mark: false);
+                LookAtScenarioHotbar();
                 break;
             case MinimapStep.ReturnOff:
                 if (OpenScenarioMap() == null)
@@ -510,7 +554,7 @@ internal sealed partial class GameRenderSession
                 else
                     MarkScenarioMap();
                 if (minimapHadSetting) minimapWorld!.api.Settings.Bool.Set(MinimapSetting, true, false);
-                xr.SimulatedGazeDirection = Vector3.Normalize(new(.58f, 0, -1));
+                LookAtScenarioHotbar();
                 break;
             case MinimapStep.SettingEnabledWhileOpen:
                 // Keep the same dialog and gaze; only the stock setting changes.
@@ -589,14 +633,34 @@ internal sealed partial class GameRenderSession
         if (mark) MarkScenarioMap();
     }
 
-    private void FrameMinimapGazeProbe(bool lookAtHotbar)
+    private void SetMinimapHead(float yaw = 0) => MinimapRuntime.SetHeadPose(default, yaw, StackViewPitch);
+
+    private Vector3 SimulatedHeadCenter() => (MinimapRuntime.MenuEye(0).Position + MinimapRuntime.MenuEye(1).Position) * .5f;
+
+    private void LookAtScenarioHotbar()
     {
-        float distance = MenuPanels.DepthSettings.VrHudDistanceCm * .01f;
-        float pitch = -MathF.Atan2(.6491f, distance);
-        MinimapRuntime.SetHeadPose(default, 0, pitch * .5f);
-        MinimapRuntime.SimulatedGazeDirection = lookAtHotbar
-            ? Vector3.Transform(-Vector3.UnitZ, Quaternion.CreateFromAxisAngle(Vector3.UnitX, pitch))
-            : -Vector3.UnitZ;
+        var (panel, placement, anchor) = MenuPanels.GameplayHudFaceForHarness();
+        Require(panel.Extent.Width > 0, "No production hotbar face for gaze.");
+        var point = Vector3.Transform(panel.ControlPoint(.5f, .5f, VrControlDepth.Flat), placement);
+        MinimapRuntime.SimulatedGazeDirection = Vector3.Normalize(Vector3.Transform(point, anchor.Heading));
+    }
+
+    private Vector3 LookAtScenarioMinimap(bool boundary = false, bool requireMapOnly = false)
+    {
+        var panel = minimapScenarioFace ?? throw new InvalidOperationException("No production minimap face for gaze.");
+        var point = HudScenarioPoint(panel, boundary ? 1 + .04f / panel.Width : .5f);
+        var direction = Vector3.Normalize(point - SimulatedHeadCenter());
+        if (requireMapOnly)
+        {
+            var (hotbar, placement, anchor) = MenuPanels.GameplayHudFaceForHarness();
+            Matrix4x4.Invert(placement, out var local);
+            var bodyDirection = Vector3.Transform(direction, Quaternion.Inverse(anchor.Heading));
+            Require((hotbar with { Offset = default, Width = hotbar.Width + .05f, ExplicitHeight = hotbar.Height + .05f })
+                .Hit(Vector3.Transform(Vector3.Zero, local), Vector3.TransformNormal(bodyDirection, local)) == null,
+                "Map-only gaze also intersects the hotbar.");
+        }
+        MinimapRuntime.SimulatedGazeDirection = direction;
+        return direction;
     }
 
     private void ConfigureMinimapScenarioDepth()
@@ -607,6 +671,7 @@ internal sealed partial class GameRenderSession
         MenuPanels.DepthSettings = MenuPanels.DepthSettings with
         {
             VrPanelThicknessCm = minimapStep is MinimapStep.DepthBacking or MinimapStep.Depth ? 4 : 0,
+            VrHudDistanceCm = StackScenarioDistanceCm,
             VrPanelRaiseCm = changed ? 0 : 4,
             VrPanelRecessCm = changed ? 4 : 0,
             VrMapRelief = minimapStep switch
@@ -632,6 +697,7 @@ internal sealed partial class GameRenderSession
         if (minimapWorld is { disposed: false, exitToMainMenu: false } world && minimapManager != null)
         {
             if (workspacePause?.IsOpened() == true) workspacePause.TryClose();
+            world.mouseYaw = minimapOriginalYaw;
             if (OpenScenarioMap()?.DialogType == EnumDialogType.Dialog)
                 minimapManager.ToggleMap(EnumDialogType.Dialog);
             if ((OpenScenarioMap()?.DialogType == EnumDialogType.HUD) != minimapOriginallyOpen)
@@ -715,10 +781,10 @@ internal sealed partial class GameRenderSession
             float y = (float)(bounds.renderY + bounds.InnerHeight * .42);
             float width = (float)(bounds.InnerWidth * .08);
             float height = (float)(bounds.InnerHeight * .08);
-            render.Render2DTexture(texture, (float)(bounds.renderX + bounds.InnerWidth * (fullMap ? .46 : .42)),
+            render.Render2DTexture(texture, (float)(bounds.renderX + bounds.InnerWidth * (fullMap ? .46 : .53)),
                 y, width, height, 300);
             if (!fullMap)
-                render.Render2DTexture(texture, (float)(bounds.renderX + bounds.InnerWidth * .72), y, width, height, 300);
+                render.Render2DTexture(texture, (float)(bounds.renderX + bounds.InnerWidth * .63), y, width, height, 300);
         }
     }
 }

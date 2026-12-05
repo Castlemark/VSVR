@@ -38,7 +38,9 @@ internal sealed partial class GameRenderSession
 
     private void RecordMinimapSeamEye(TextureCaptureData image, int eye)
     {
-        if (IsMinimapSeamStep) seamMinimapEyes[eye] = ScanMinimapMarker(image, fullMap: true, stride: 1);
+        if (IsMinimapSeamStep && minimapScenarioFace is { } face)
+            seamMinimapEyes[eye] = ScanMinimapMarker(image,
+                window: HudScenarioWindow(image, eye, face, padding: .09f), fullMap: true, stride: 1);
     }
 
     private void PrepareMinimapReliefColumns(int seaLevel, int worldHeight)
@@ -52,10 +54,8 @@ internal sealed partial class GameRenderSession
         double seamX = missingX * (double)size;
         int segments = MenuPanels.DepthSettings.VrHighResolutionMapMesh
             ? VrPanelRelief.HighResolutionMapSegments : VrPanelRelief.MapSegments;
-        // Put the missing tile edge inside a world-anchored grid cell, not on a vertex.
-        int seamCell = (int)Math.Floor(seamX / (width / segments));
-        width = seamX * segments / (seamCell + .4);
-        view.X2 = view.X1 + width;
+        // The heading-up mesh no longer aligns its triangles to world axes.
+        // Sample a narrow strip just inside the missing tile.
         double cell = width / segments;
         minimapSeam = new(seamX + .28 * cell, 0, (missingZ + .5) * size);
         minimapSeamWidth = .52 * cell;
@@ -152,12 +152,16 @@ internal sealed partial class GameRenderSession
                     $"The missing-tile edge lifted or lost ink: {SeamSamples()}.");
                 break;
             case MinimapStep.ReliefPannedFlat:
-                // Pan east and north: both fixed world features must move left and down.
+                // Both fixed world features should move together. East/north on the stock
+                // viewport need not map to left/down on the heading-up display.
                 for (int eye = 0; eye < 2; eye++)
                 {
-                    Require(Moved(minimapEyes[eye], flatMinimapEyes[eye]) &&
-                        Moved(levelMinimapEyes[eye], flatLevelEyes[eye]),
-                        $"Panning the map did not move both world landmarks left and down in eye {eye}.");
+                    var peakShift = Shift(minimapEyes[eye], flatMinimapEyes[eye]);
+                    var levelShift = Shift(levelMinimapEyes[eye], flatLevelEyes[eye]);
+                    Require(peakShift.LengthSquared() > .002f * .002f &&
+                        levelShift.LengthSquared() > .002f * .002f &&
+                        System.Numerics.Vector2.Dot(peakShift, levelShift) > 0,
+                        $"Panning the map did not move both world landmarks together in eye {eye}.");
                 }
                 flatMinimapEyes = minimapEyes.ToArray();
                 flatLevelEyes = levelMinimapEyes.ToArray();
@@ -177,8 +181,8 @@ internal sealed partial class GameRenderSession
                 $"{minimapStep}: the missing-elevation landmark did not remain on the flat face.");
         return true;
 
-        static bool Moved(MinimapMarker marker, MinimapMarker reference) =>
-            marker.X < reference.X - .002f && marker.Y < reference.Y - .002f;
+        static System.Numerics.Vector2 Shift(MinimapMarker marker, MinimapMarker reference) =>
+            new(marker.X - reference.X, marker.Y - reference.Y);
 
         static bool AtFlatFace(MinimapMarker[] samples, MinimapMarker[] reference, float tolerance = .003f) =>
             Enumerable.Range(0, 2).All(eye =>

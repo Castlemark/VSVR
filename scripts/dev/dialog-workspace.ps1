@@ -324,28 +324,26 @@ try {
             }
         }
         foreach ($stage in @('ReliefFlat', 'ReliefLow', 'ReliefHigh', 'ReliefMissing', 'ReliefMixed', 'ReliefPannedFlat', 'ReliefPannedHigh',
-                'Hotbar', 'BeforeMapOnly', 'MapOnlyGlance', 'UnmarkedHidden', 'UnmarkedMap', 'StockOff', 'ReturnOff',
+                'Hotbar', 'BeforeMapOnly', 'MapOnlyGlance', 'TurnHead', 'TurnCharacter', 'UnmarkedHidden', 'UnmarkedMap', 'StockOff', 'ReturnOff',
                 'SettingEnabledWhileOpen', 'SettingDisabledWhileOpen',
                 'BeforeFallback', 'Fallback', 'FullMap', 'FirstGlance', 'BriefGlance', 'BriefHold', 'BeforeExpiry', 'Leaving',
                 'DepthBaseline', 'DepthBacking', 'Depth', 'GazeBoundaryMiss', 'GazeBoundaryHit', 'BeforePause', 'Pause', 'Settings')) {
             $check = @($result.checks | Where-Object { $_.scenario -eq "GameplayMinimap/$stage" })
             if ($check.Count -ne 1 -or $check[0].status -ne 'pass' -or @($check[0].eyes).Count -ne 2 -or
                 ($stage -like 'Relief*' -and @($check[0].levelEyes).Count -ne 2) -or
-                ($stage -notlike 'Relief*' -and $stage -notin @('Fallback', 'GazeBoundaryMiss', 'GazeBoundaryHit', 'BeforePause', 'Pause', 'Settings') -and
+                ($stage -notlike 'Relief*' -and $stage -notin @('TurnHead', 'TurnCharacter', 'Fallback', 'GazeBoundaryMiss', 'GazeBoundaryHit', 'BeforePause', 'Pause', 'Settings') -and
                     (@($check[0].artwork).Count -ne 2 -or @($check[0].hotbar).Count -ne 2))) {
                 throw "Expected one passing two-eye receipt for GameplayMinimap/$stage; see $receipt."
             }
             if ($stage -in @('Hotbar', 'BeforeMapOnly', 'MapOnlyGlance')) {
                 $probe = $check[0]
-                $mapMatch = @($probe.artwork | Where-Object {
-                    $null -ne $_ -and (($stage -eq 'MapOnlyGlance' -and $_ -gt 100) -or ($stage -ne 'MapOnlyGlance' -and $_ -eq 0))
-                })
-                $hotbarMatch = @($probe.hotbar | Where-Object {
-                    $null -ne $_ -and (($stage -eq 'Hotbar' -and $_ -gt 100) -or ($stage -ne 'Hotbar' -and $_ -eq 0))
-                })
+                $visible = $stage -ne 'BeforeMapOnly'
+                $matchesVisibility = { $null -ne $_ -and (($visible -and $_ -gt 100) -or (-not $visible -and $_ -eq 0)) }
+                $mapMatch = @($probe.artwork | Where-Object $matchesVisibility)
+                $hotbarMatch = @($probe.hotbar | Where-Object $matchesVisibility)
                 if ($null -eq $probe.hotbarDistanceCm -or $probe.hotbarDistanceCm -lt 10 -or $probe.hotbarDistanceCm -gt 80 -or
                     $mapMatch.Count -ne 2 -or $hotbarMatch.Count -ne 2) {
-                    throw "Expected independent two-eye visibility at the settings-driven hotbar distance for $stage; see $receipt."
+                    throw "Expected shared two-eye visibility at the settings-driven HUD distance for $stage; see $receipt."
                 }
             }
             if ($stage -in @('SettingEnabledWhileOpen', 'SettingDisabledWhileOpen')) {

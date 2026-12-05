@@ -68,6 +68,7 @@ internal static class VrWorldDialogHooks
     {
         foreach (var (target, _, _) in Dispatches)
             harmony.Patch(target, transpiler: Hook(nameof(ReplaceDispatch)));
+        harmony.Patch(Render, postfix: Hook(nameof(CaptureRequestedHud)));
         harmony.Patch(Closed, postfix: Hook(nameof(Close)));
         harmony.Patch(Open, prefix: Hook(nameof(BeginOpen)), finalizer: Hook(nameof(EndOpen)));
         harmony.Patch(GetPosition, prefix: Hook(nameof(GetCanvasPosition)));
@@ -189,8 +190,10 @@ internal static class VrWorldDialogHooks
                 session.MenuPanels.CaptureGameplaySurvivalMeters(session.OpenXrEye, session.RenderExtent, statbar, delta);
             }
             else if (dialog is Vintagestory.GameContent.GuiDialogWorldMap { DialogType: EnumDialogType.HUD } minimap)
-                session.MenuPanels.CaptureGameplayMinimap(session.OpenXrEye, session.RenderExtent, client, minimap, delta,
-                    session.CaptureGameplayHudMirror);
+            {
+                if (session.OpenXrEye == 0)
+                    session.MenuPanels.ObserveGameplayMinimap(session.RenderExtent, client, minimap, delta);
+            }
             else if (dialog is HudMouseTools mouseTools)
             {
                 // Filter the description draw without changing the stock hover or carried item.
@@ -206,6 +209,12 @@ internal static class VrWorldDialogHooks
 
     private static bool ShowItemDescription(GuiElementItemstackInfo __instance) =>
         !renderingStereoMouseTools || __instance.GetSlot()?.Inventory?.ClassName != "hotbar";
+
+    private static void CaptureRequestedHud()
+    {
+        if (Session is { OpenXrEye: 0, WorldGuiClient: not null } session && session.Graphics.UiScopeOpen)
+            session.CaptureRequestedGameplayMinimap();
+    }
 
     private static void FinalizeDialog(GuiDialog dialog, float delta)
     {

@@ -1,10 +1,44 @@
+using System.Numerics;
 using VulkanStory.Contracts;
+using VulkanStory.Render.Vulkan;
 using VulkanStory.Render.Vulkan.Graph;
 
 namespace VulkanStory.Game;
 
 internal sealed partial class GameRenderSession
 {
+    // Use the public HUD distance setting, not a replacement layout, to frame the stack.
+    private const float StackScenarioDistanceCm = 80;
+
+    private static Vector3 HudScenarioPoint(VrMenuPanelGeometry panel, float u = .5f, float v = .5f) =>
+        panel.Anchor.Position + Vector3.Transform(panel.ControlPoint(u, v, VrControlDepth.Flat) + panel.Offset,
+            panel.Anchor.Heading);
+
+    private Vector2 ProjectHudScenarioPoint(int eye, Vector3 point)
+    {
+        var view = Device.OpenXr!.MenuEye(eye);
+        var clip = Vector4.Transform(new Vector4(point, 1), VulkanDevice.MenuViewProjection(view, (Vector3.Zero, Quaternion.Identity)));
+        return new(.5f + .5f * clip.X / clip.W, .5f + .5f * clip.Y / clip.W);
+    }
+
+    private (int Left, int Bottom, int Right, int Top) HudScenarioWindow(TextureCaptureData image, int eye,
+        VrMenuPanelGeometry panel, float inset = 0, float padding = 0)
+    {
+        var min = new Vector2(float.PositiveInfinity);
+        var max = new Vector2(float.NegativeInfinity);
+        foreach (float u in new[] { inset, .5f, 1 - inset })
+        foreach (float v in new[] { inset, 1 - inset })
+        {
+            var pixel = ProjectHudScenarioPoint(eye, HudScenarioPoint(panel, u, v));
+            min = Vector2.Min(min, pixel);
+            max = Vector2.Max(max, pixel);
+        }
+        return ((int)(Math.Clamp(min.X - padding, 0, 1) * image.Width),
+            (int)(Math.Clamp(min.Y - padding, 0, 1) * image.Height),
+            (int)Math.Ceiling(Math.Clamp(max.X + padding, 0, 1) * image.Width),
+            (int)Math.Ceiling(Math.Clamp(max.Y + padding, 0, 1) * image.Height));
+    }
+
     private readonly record struct HudFixture(bool Enabled, VrMenuPanels.HudLayout? Layout, bool ForceVisible);
 
     private HudFixture ConfigureHudFixture()
@@ -70,7 +104,7 @@ internal sealed partial class GameRenderSession
             fixture = next;
             ProbeAnchoredMap = MapReliefHarness && session.workspaceStage == WorkspaceScenario.MapPan;
             if (ProbeAnchoredMap) session.pendingMapDepthFrame = null;
-            Layout = MinimapHarness && !session.MinimapGazeIndependenceProbe ? MinimapHotbarFixture : fixture.Layout;
+            Layout = fixture.Layout;
             probe = default;
             beforeDialog = null;
             equipment = null;

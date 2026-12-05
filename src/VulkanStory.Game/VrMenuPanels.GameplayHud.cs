@@ -62,6 +62,9 @@ internal sealed partial class VrMenuPanels
     private readonly HudLayer[] hudLayers = new HudLayer[3];
     private readonly MenuSurface[] gameplayHudSurfaces = new MenuSurface[4];
     private HudFade hudFade;
+    private int hudLayerCount;
+    private float hudFrameOpacity;
+    private bool hudSampled;
     private (VrMenuPanelGeometry Panel, Matrix4x4 Placement, (Vector3 Position, Quaternion Heading) Anchor) hudFaceSample;
 
     internal readonly ref struct PreparedHud(
@@ -74,6 +77,12 @@ internal sealed partial class VrMenuPanels
     internal void BeginGameplayHudFrame()
     {
         minimapArt = default;
+        minimapRequest = null;
+        MinimapFaceForHarness = PassiveChatFaceForHarness = null;
+        preparedAimPrompts = 0;
+        hudLayerCount = 0;
+        hudFrameOpacity = 0;
+        hudSampled = false;
         minimapIcons.Clear();
         GameplayMinimapMirror = 0;
         gameplayHudArt = 0;
@@ -116,50 +125,62 @@ internal sealed partial class VrMenuPanels
             layout.Width / (row.Right - row.Left);
     }
 
-    internal PreparedHud PrepareGameplayHud(HudView view, HudLayout layout, bool forceVisible, bool legacyMinimap,
-        out float opacity)
+    private float SampleGameplayHud(HudView view, HudLayout layout, bool forceVisible)
     {
-        opacity = 0;
-        var (extent, row) = gameplayHudCrop;
+        if (hudSampled) return hudFrameOpacity;
+        hudSampled = true;
+        var row = gameplayHudCrop.Row;
         if (!row.HasArea)
         {
             hudFade = default;
-            return default;
+            return 0;
         }
         float recess = PanelRecess;
         var tilt = layout.Tilt(recess);
         var (rowPanel, rowPlacement) = layout.Place(row, row, recess, tilt);
         var rowFace = new HudLayer(gameplayHudFace, row, gameplayHudArt, rowPanel, rowPlacement);
-        int layers = 0;
-        hudLayers[layers++] = rowFace;
+        hudLayers[hudLayerCount++] = rowFace;
         Add(survivalMeters, CropHudMeter(survivalMeterBounds), gameplaySurvivalMeterArt);
         Add(stabilityGear, CropHudMeter(stabilityGearBounds), gameplayHudArt);
 
         var anchor = view.Anchor;
         hudFaceSample = (rowPanel, rowPlacement, anchor);
-        opacity = forceVisible ? hudFade.ForceVisible() :
+        return hudFrameOpacity = forceVisible ? hudFade.ForceVisible() :
             hudFade.Sample(LookingAtHud(), Xr.FrameTimeSeconds, Xr.FrameDeltaSeconds ?? 0);
-        if (opacity <= 0) return default;
-
-        int surfaceCount = BuildHudPanel(gameplayHudSurfaces, rowFace, gameplayHudBacking, extent, opacity);
-        for (int i = 1; i < layers; i++)
-            gameplayHudSurfaces[surfaceCount++] = BuildHudSurface(hudLayers[i], extent, 0, opacity);
-        return new(gameplayHudSurfaces.AsSpan(0, surfaceCount), anchor);
 
         void Add(HudSurface surface, PixelRect rect, int texture)
         {
             if (texture == 0 || !rect.HasArea) return;
             var (panel, placement) = layout.Place(row, rect, recess, tilt);
-            hudLayers[layers++] = new(surface, rect, texture, panel, placement);
+            hudLayers[hudLayerCount++] = new(surface, rect, texture, panel, placement);
         }
 
         bool LookingAtHud()
         {
-            for (int i = 0; i < layers; i++)
+            for (int i = 0; i < hudLayerCount; i++)
                 if (hudLayers[i].Hits(view.Gaze)) return true;
-            return !legacyMinimap && minimapArt is { Texture: not 0, Dialog: not null } &&
+            return minimapArt.Dialog != null &&
                 StackedMinimapFace(layout).Hits(view.Gaze, view.GazeOrigin);
         }
+    }
+
+    internal PreparedHud PrepareGameplayHud(HudView view, HudLayout layout, bool forceVisible, out float opacity)
+    {
+        opacity = SampleGameplayHud(view, layout, forceVisible);
+        if (opacity <= 0) return default;
+        var extent = gameplayHudCrop.Extent;
+        int surfaceCount = BuildHudPanel(gameplayHudSurfaces, hudLayers[0], gameplayHudBacking, extent, opacity);
+        for (int i = 1; i < hudLayerCount; i++)
+            gameplayHudSurfaces[surfaceCount++] = BuildHudSurface(hudLayers[i], extent, 0, opacity);
+        return new(gameplayHudSurfaces.AsSpan(0, surfaceCount), view.Anchor);
+    }
+
+    private static VrMenuPanelGeometry HarnessHudFace(HudLayer layer, HudView view)
+    {
+        Matrix4x4.Decompose(layer.Placement, out _, out var rotation, out var translation);
+        return layer.Panel with { Offset = Vector3.Zero, Anchor = (
+            view.Anchor.Position + Vector3.Transform(translation, view.Anchor.Heading),
+            Quaternion.Concatenate(rotation, view.Anchor.Heading)) };
     }
 
     private MenuSurface BuildHudSurface(HudLayer layer, (int Width, int Height) extent, float thickness, float opacity) =>

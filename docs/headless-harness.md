@@ -135,12 +135,11 @@ The reticle checks detect both neutral and hostile colors, and the chat, reticle
 and prompt checks sample the first composed Pause and nested Settings frames.
 Run `-PassiveChatOnly` for passive and focused chat transitions and to verify
 stock chat and the foreground dialog in the simulated desktop mirror. Use
-`-MinimapOnly` for independent gaze, fade samples at 25 ms intervals, and a
+`-MinimapOnly` for shared HUD gaze, fade samples at 25 ms intervals, and a
 fresh headset-direction reveal after the map region returns to black in both eyes.
-The independence checks keep both surfaces in view and use the settings-driven
-hotbar layout. Looking at each surface reveals only that surface in both eyes;
-before the map-only glance, both sampled regions must return to black in
-each eye, with no tolerance for faint pixels.
+The checks use the production HUD layout. Glancing at either surface reveals
+both in each eye; before glancing at just the map, both sampled regions
+must return to black, with no tolerance for faint pixels.
 An offset gaze origin reveals the minimap with a direction that misses from
 the headset midpoint. The minimap keeps the existing gaze tolerance.
 It verifies that a one-frame glance finishes fading in during the look-away hold,

@@ -23,7 +23,8 @@ internal static class WorldMapPageCache
         internal readonly ChunkMapLayer Layer = layer;
         internal readonly HashSet<(int X, int Z)> Pending = new();
         internal readonly HashSet<(int X, int Z)> VisiblePages = new();
-        private readonly HashSet<(int X, int Z)> missingPixels = new();
+        private readonly Dictionary<(int X, int Z), bool> retryTiles = new(); // true while queued
+        private readonly List<(int X, int Z)> retryScan = new();
         private long nextRetry;
         internal MapPageStore? Store;
         internal MapPageRenderer? Renderer;
@@ -39,30 +40,47 @@ internal static class WorldMapPageCache
             {
                 // A miss must not hold up renderer startup, but it is not a resident tile.
                 Pending.Remove(key);
-                if (retryWhenLoaded) missingPixels.Add(key);
-                else missingPixels.Remove(key);
+                if (retryWhenLoaded) retryTiles[key] = false;
+                else retryTiles.Remove(key);
             }
         }
-        internal void ClearMisses() { lock (Gate) missingPixels.Clear(); }
+        internal void ClearMisses()
+        {
+            lock (Gate)
+            {
+                foreach (var key in retryTiles.Keys) Pending.Remove(key);
+                retryTiles.Clear();
+            }
+        }
         internal void RetryLoadedTiles()
         {
             long now = Environment.TickCount64;
             if (now < nextRetry) return;
             nextRetry = now + 500;
             var visible = Visible(Layer);
-            (int X, int Z)[] missing;
+            retryScan.Clear();
             lock (Gate)
             {
-                missingPixels.RemoveWhere(key => !visible.Contains(new FastVec2i(key.X, key.Z)));
-                if (missingPixels.Count == 0) return;
-                missing = missingPixels.ToArray();
+                foreach (var (key, queued) in retryTiles)
+                    if (!queued) retryScan.Add(key);
             }
+            if (retryScan.Count == 0) return;
             var blocks = Api(Layer).World.BlockAccessor;
-            foreach (var key in missing)
+            foreach (var key in retryScan)
             {
+                if (!visible.Contains(new FastVec2i(key.X, key.Z)))
+                {
+                    lock (Gate)
+                        if (retryTiles.TryGetValue(key, out bool outsideQueued) && !outsideQueued) retryTiles.Remove(key);
+                    continue;
+                }
                 if (blocks.GetMapChunk(key.X, key.Z) == null) continue;
                 lock (Gate)
-                    if (!missingPixels.Remove(key)) continue;
+                {
+                    if (!retryTiles.TryGetValue(key, out bool queued) || queued) continue;
+                    retryTiles[key] = true;
+                    if (!ArrayActive) Pending.Add(key);
+                }
                 lock (QueueGate(Layer))
                     Queue(Layer).Enqueue(new FastVec2i(key.X, key.Z));
             }

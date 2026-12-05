@@ -13,18 +13,16 @@ internal sealed partial class VrMenuPanels
     private readonly HudSurface minimapFace = new(), minimapBacking = new();
     private readonly List<MenuSurface> minimapSurfaces = [];
     private readonly List<VrMapAnnotationCapture.Icon> minimapIcons = [];
-    private HudFade minimapFixtureFade;
+    private (GuiDialogWorldMap Dialog, (int Width, int Height) Extent, float Delta)? minimapRequest;
+    internal bool HasMinimapRequest => minimapRequest.HasValue;
     private (int Texture, (int Width, int Height) Extent, PixelRect Crop, GuiDialogWorldMap? Dialog,
-        Vector4 Viewport) minimapArt;
+        GuiElementMap? Map, Vector4 Viewport) minimapArt;
     internal int GameplayMinimapMirror { get; private set; }
 
-    internal void CaptureGameplayMinimap(int eye, (int Width, int Height) extent, ClientMain client,
-        GuiDialogWorldMap dialog, float delta, bool captureMirror)
+    internal void ObserveGameplayMinimap((int Width, int Height) extent, ClientMain client,
+        GuiDialogWorldMap dialog, float delta)
     {
-        if (eye != 0) return;
-        if (captureMirror)
-            GameplayMinimapMirror = graphics.CaptureGameplayHudArtwork(extent, dialog, delta,
-                GameGraphicsAdapter.HudCaptureKind.MinimapMirror);
+        minimapRequest = (dialog, extent, delta);
         if (!dialog.IsOpened() || PauseHidesGameplayHud(client)) return;
         var settings = client.api.Settings.Bool;
         // Stock initially opens the minimap even if the user's profile has no explicit setting yet.
@@ -39,51 +37,42 @@ internal sealed partial class VrMenuPanels
             Math.Clamp((int)Math.Ceiling(bounds.renderX + bounds.OuterWidth), 0, extent.Width),
             Math.Clamp((int)Math.Ceiling(bounds.renderY + bounds.OuterHeight), 0, extent.Height));
         if (!crop.HasArea) return;
-        int image = graphics.CaptureGameplayHudArtwork(extent, dialog, delta, GameGraphicsAdapter.HudCaptureKind.Minimap,
-            minimapIcons.Add);
+        minimapArt = (0, extent, crop, dialog, map, default);
+    }
+
+    internal void CaptureRequestedMinimap(HudView view, HudLayout layout, bool forceVisible, bool captureMirror)
+    {
+        if (minimapRequest is not { } request) return;
+        minimapRequest = null;
+        var (dialog, extent, delta) = request;
+        if (captureMirror)
+            GameplayMinimapMirror = graphics.CaptureGameplayHudArtwork(extent, dialog, delta,
+                GameGraphicsAdapter.HudCaptureKind.MinimapMirror);
+        if (minimapArt.Dialog != dialog || SampleGameplayHud(view, layout, forceVisible) <= 0) return;
+        minimapArt.Texture = graphics.CaptureGameplayHudArtwork(extent, dialog, delta,
+            GameGraphicsAdapter.HudCaptureKind.Minimap, minimapIcons.Add);
+        var map = dialog.SingleComposer?.GetElement("mapElem") as GuiElementMap ?? minimapArt.Map!;
         var viewport = map.Bounds;
-        minimapArt = (image, extent, crop, dialog,
-            new((float)viewport.renderX, (float)viewport.renderY,
-                (float)(viewport.renderX + viewport.InnerWidth), (float)(viewport.renderY + viewport.InnerHeight)));
+        minimapArt.Viewport = new((float)viewport.renderX, (float)viewport.renderY,
+            (float)(viewport.renderX + viewport.InnerWidth), (float)(viewport.renderY + viewport.InnerHeight));
         CaptureMapView(dialog, map);
     }
 
     private HudLayer StackedMinimapFace(HudLayout layout)
     {
-        var (image, _, crop, _, _) = minimapArt;
+        var (image, _, crop, _, _, _) = minimapArt;
         var (panel, placement) = layout.PlaceCompanion(crop, MinimapWidth, HudStackEdge(layout, above: false),
             PanelRaise - PanelRecess, PanelRecess, above: false);
         return new(minimapFace, crop, image, panel, placement);
     }
 
     internal PreparedHud PrepareGameplayMinimap(HudView view, HudLayout layout, float opacity, ClientMain? client,
-        VrMapHeightCapture? heights, Func<int, int, ushort[]?>? fixture, bool legacyFixture)
+        VrMapHeightCapture? heights, Func<int, int, ushort[]?>? fixture)
     {
-        var (image, extent, crop, dialog, viewport) = minimapArt;
-        if (image == 0 || dialog == null)
-        {
-            // Stock visibility, Pause and full-map promotion cancel any previous glance.
-            minimapFixtureFade = default;
-            return default;
-        }
-
-        HudLayer face;
-        if (legacyFixture)
-        {
-            var panel = new VrMenuPanelGeometry(default, (crop.Right - crop.Left, crop.Bottom - crop.Top),
-                Width: MinimapWidth, CurveRadius: .85f, SurfaceOffset: PanelRaise - PanelRecess);
-            face = new(minimapFace, crop, image, panel, Matrix4x4.CreateRotationY(-.52f));
-            MinimapFaceForHarness = face.Panel with { Anchor = (view.Anchor.Position, Quaternion.Concatenate(
-                Quaternion.CreateFromAxisAngle(Vector3.UnitY, -.52f), view.Anchor.Heading)) };
-            opacity = minimapFixtureFade.Sample(face.Hits(view.Gaze, view.GazeOrigin),
-                Xr.FrameTimeSeconds, Xr.FrameDeltaSeconds ?? 0);
-        }
-        else
-        {
-            if (opacity <= 0) return default;
-            face = StackedMinimapFace(layout);
-        }
-        if (opacity <= 0) return default;
+        var (image, extent, crop, dialog, _, viewport) = minimapArt;
+        if (image == 0 || dialog == null || opacity <= 0) return default;
+        var face = StackedMinimapFace(layout);
+        if (DialogWorkspaceHarness.Enabled) MinimapFaceForHarness = HarnessHudFace(face, view);
 
         minimapSurfaces.Clear();
         float thickness = PanelThickness;
@@ -91,15 +80,14 @@ internal sealed partial class VrMenuPanels
             minimapSurfaces.Add(BuildHudSurface(face with { Surface = minimapBacking, Texture = GameplayHudBackingTexture() },
                 extent, thickness, opacity));
         var surface = BuildHudSurface(face, extent, 0, opacity);
-        Matrix3x2? displayToMap = null;
         var mapSize = new Vector2(viewport.Z - viewport.X, viewport.W - viewport.Y);
-        if (!legacyFixture && client?.EntityPlayer is { } player && float.IsFinite(player.Pos.Yaw) &&
+        if (client?.EntityPlayer is { } player && float.IsFinite(player.Pos.Yaw) &&
             mapSize.X > 1 && mapSize.Y > 1)
         {
-            displayToMap = HeadingUpMinimapSampling(mapSize, player.Pos.Yaw);
+            float yaw = player.Pos.Yaw;
             surface = surface with { MapSampling = new(
                 new(viewport.X / extent.Width, 1 - viewport.W / extent.Height,
-                    viewport.Z / extent.Width, 1 - viewport.Y / extent.Height), displayToMap.Value) };
+                    viewport.Z / extent.Width, 1 - viewport.Y / extent.Height), HeadingUpMinimapSampling(mapSize, yaw), yaw) };
         }
         if (client?.Api is ICoreClientAPI api)
             surface = WithMinimapTerrain(surface, face.Panel, dialog, viewport, crop, extent, api, heights, fixture);
@@ -108,8 +96,7 @@ internal sealed partial class VrMenuPanels
         var size = new Vector2(face.Panel.Extent.Width, face.Panel.Extent.Height);
         var min = (new Vector2(viewport.X, viewport.Y) - origin) / size;
         var max = (new Vector2(viewport.Z, viewport.W) - origin) / size;
-        AddMapPins(dialog, face.Panel, surface, minimapIcons, origin, min, max, minimapSurfaces,
-            displayToMap, client?.EntityPlayer?.Pos.Yaw ?? 0);
+        AddMapPins(dialog, face.Panel, surface, minimapIcons, origin, min, max, minimapSurfaces);
         return new(CollectionsMarshal.AsSpan(minimapSurfaces), view.Anchor);
     }
 
@@ -124,7 +111,7 @@ internal sealed partial class VrMenuPanels
 
     private void ReleaseGameplayMinimap()
     {
-        minimapFixtureFade = default;
+        minimapRequest = null;
         minimapArt = default;
         minimapSurfaces.Clear();
         minimapIcons.Clear();

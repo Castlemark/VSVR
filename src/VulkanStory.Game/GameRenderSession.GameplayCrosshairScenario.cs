@@ -224,7 +224,8 @@ internal sealed partial class GameRenderSession
         }
         if (IsNearCrosshairEntity ||
             crosshairStep is CrosshairStep.NearBlock or CrosshairStep.OffsetBlock or CrosshairStep.FarBlock or CrosshairStep.HeadTurn or CrosshairStep.Miss)
-            Require(Math.Abs(locations[0].X - locations[1].X) > 40,
+            Require(Math.Abs(locations[0].X - locations[1].X) >
+                (AimPromptsHarness && crosshairStep is CrosshairStep.NearBlock or CrosshairStep.OffsetBlock ? 15 : 40),
                 $"{crosshairStep}: the final eyes duplicated the reticle.");
         workspaceChecks.Add(new { scenario = $"GameplayCrosshair/{crosshairStep}", status = "pass",
             locations = locations.Select(p => new { p.X, p.Y }), edge });
@@ -276,8 +277,18 @@ internal sealed partial class GameRenderSession
     // simulated lens tangents and 64 mm IPD (not the game camera/projection matrices).
     private (int X, int Y, float Depth) ExpectedCrosshair(int eye, TextureCaptureData image, CrosshairStep? step = null)
     {
+        if (AimPromptsHarness && step == null && crosshairStep is CrosshairStep.NearBlock or CrosshairStep.OffsetBlock)
+        {
+            var hit = ProjectHudScenarioPoint(eye, aimBlockHit);
+            return ((int)(hit.X * image.Width), (int)(hit.Y * image.Height), -aimBlockHit.Z);
+        }
         var (x, y, depth) = (step ?? crosshairStep) == CrosshairStep.Miss
             ? (crosshairMissReference.X, crosshairMissReference.Y, crosshairMissReference.Z) : CrosshairTarget(step);
+        if (MinimapDepthProbe)
+        {
+            var point = ProjectHudScenarioPoint(eye, new(x, y, -depth));
+            return ((int)(point.X * image.Width), (int)(point.Y * image.Height), depth);
+        }
         float yaw = step == null ? CrosshairHeadYaw : step == CrosshairStep.HeadTurn ? .4f : 0f;
         float c = MathF.Cos(yaw), s = MathF.Sin(yaw);
         float horizontal = c * x + s * depth + (eye == 0 ? .032f : -.032f);

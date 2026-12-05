@@ -73,6 +73,8 @@ These are command recording scopes, not exclusive costs: deferred capture
 clears can execute later, including during the mirror copy. Use total graphics
 queue time alongside the labels when comparing mirror-on and mirror-off runs.
 The labels exclude per-eye panel projection and do not measure CPU replay or allocation.
+The minimap samples shared HUD visibility after stock HUD dispatch, then captures
+stereo artwork only while visible. The stock desktop mirror remains independent.
 Compare warmed samples with the same render settings and scene: gameplay with
 HUD visible, the full map with pins, and a dialog with a populated Depth Shelf.
 Control mirror visibility separately; a run without the mirror cannot measure

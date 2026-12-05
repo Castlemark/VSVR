@@ -1,3 +1,4 @@
+using System.Numerics;
 using Vintagestory.API.Client;
 using Vintagestory.API.MathTools;
 using Vintagestory.Client.NoObf;
@@ -8,6 +9,7 @@ namespace VulkanStory.Game;
 internal sealed partial class GameRenderSession
 {
     private VrMenuPanels.AimPrompt gameplayAimInfo, gameplayAimHelp;
+    private (bool IsBlock, Vector3? Point)? gameplayPromptTarget;
     private int gameplayAimInfoMirror;
     internal bool CaptureGameplayHudMirror { get; private set; }
 
@@ -26,9 +28,7 @@ internal sealed partial class GameRenderSession
             !GameplayAimPromptHook.IsCurrent(dialog, client) ||
             GameplayAimPromptHook.Composer(dialog) is not { Composed: true, Enabled: true } composer) return;
 
-        bool block = client.EntitySelection == null && client.BlockSelection != null;
-        var target = block ? GameplayPointInTrackingSpace(BlockPromptWorldPoint(client))
-            : GameplayAimPoint(client, includeMiss: false);
+        var (block, target) = gameplayPromptTarget ??= ResolvePromptTarget(client);
         if (target is not { } point) return;
         using var placement = GameplayAimPromptHook.PlaceArtwork(dialog, composer, extent, Graphics,
             AimPromptsHarness && crosshairStep == CrosshairStep.HelpCenter, block);
@@ -45,6 +45,13 @@ internal sealed partial class GameRenderSession
         if (!crop.HasArea) return;
         if (help) gameplayAimHelp = new(texture, point, crop, extent, block);
         else gameplayAimInfo = new(texture, point, crop, extent, block);
+    }
+
+    private (bool IsBlock, Vector3? Point) ResolvePromptTarget(ClientMain client)
+    {
+        bool block = client.EntitySelection == null && client.BlockSelection != null;
+        return (block, block ? GameplayPointInTrackingSpace(BlockPromptWorldPoint(client))
+            : GameplayAimPoint(client, includeMiss: false));
     }
 
     private static Vec3d? BlockPromptWorldPoint(ClientMain client)

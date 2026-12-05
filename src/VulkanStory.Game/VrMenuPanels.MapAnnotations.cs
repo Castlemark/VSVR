@@ -122,14 +122,15 @@ internal sealed partial class VrMenuPanels
 
     private void AddMapPins(GuiDialog dialog, VrMenuPanelGeometry geometry, VulkanDevice.MenuSurface surface,
         List<VrMapAnnotationCapture.Icon> icons, Vector2 rasterOrigin, Vector2 min, Vector2 max,
-        List<VulkanDevice.MenuSurface> surfaces, Matrix3x2? displayToMap = null, float yaw = 0)
+        List<VulkanDevice.MenuSurface> surfaces)
     {
         if (icons.Count == 0 || max.X <= min.X || max.Y <= min.Y) return;
         EnsureMapIconMesh();
         var panel = surface.Model ?? Matrix4x4.Identity;
         var extent = new Vector2(geometry.Extent.Width, geometry.Extent.Height);
+        var sampling = surface.MapSampling;
         var mapToDisplay = Matrix3x2.Identity;
-        if (displayToMap is { } sampling && !Matrix3x2.Invert(sampling, out mapToDisplay))
+        if (sampling is { } projection && !Matrix3x2.Invert(projection.DisplayToMap, out mapToDisplay))
             throw new InvalidOperationException("Heading-up minimap sampling is not invertible.");
         foreach (var icon in icons)
         {
@@ -138,7 +139,7 @@ internal sealed partial class VrMenuPanels
             // Pinned stock waypoints already clamp their anchor inside the viewport.
             if (Vector2.Clamp(pivot, min, max) != pivot) continue;
             var mapUv = (pivot - min) / (max - min);
-            if (displayToMap.HasValue)
+            if (sampling.HasValue)
             {
                 mapUv = Vector2.Transform(mapUv, mapToDisplay);
                 if (Vector2.Clamp(mapUv, Vector2.Zero, Vector2.One) != mapUv) continue;
@@ -147,7 +148,7 @@ internal sealed partial class VrMenuPanels
             var origin = geometry.ControlPoint(pivot.X, pivot.Y, VrControlDepth.Flat);
             var normal = geometry.InwardNormal(origin + geometry.Offset);
             float elevation = surface.HeightField is { } field && mapElevations[dialog].Uploaded is { } pixels
-                ? MapPinElevation(pixels, field, mapUv, displayToMap) : 0;
+                ? MapPinElevation(pixels, field, mapUv, sampling?.DisplayToMap) : 0;
             const float stemLength = .026f, embed = .008f;
             var foot = origin + normal * (elevation - embed);
             var head = origin + normal * (elevation + stemLength);
@@ -158,7 +159,7 @@ internal sealed partial class VrMenuPanels
                 Premultiplied: fading, PanelDepth: true, Opacity: surface.Opacity));
 
             var iconModel = icon.RasterModel with { M41 = 0, M42 = 0, M43 = 0 };
-            if (displayToMap.HasValue && icon.PlayerArrow) iconModel *= Matrix4x4.CreateRotationZ(yaw);
+            if (sampling is { } heading && icon.PlayerArrow) iconModel *= Matrix4x4.CreateRotationZ(heading.RasterYaw);
             var badge = iconModel * Matrix4x4.CreateScale(geometry.Width / extent.X, -geometry.Height / extent.Y, 1) *
                 MapAnnotationTangent(normal, head);
             surfaces.Add(new(mapIconMesh, icon.Image, badge * panel, Premultiplied: true, PanelDepth: true,

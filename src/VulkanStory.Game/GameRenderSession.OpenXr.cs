@@ -187,6 +187,7 @@ internal sealed partial class GameRenderSession
         eyeClient = null;
         gameplayCrosshair = null;
         gameplayAimInfo = gameplayAimHelp = default;
+        gameplayPromptTarget = null;
         gameplayAimInfoMirror = 0;
         MenuPanels.BeginWorldCaptureFrame();
         MenuPanels.BeginGameplayHudFrame();
@@ -278,11 +279,11 @@ internal sealed partial class GameRenderSession
                     {
                         var view = MenuPanels.ResolveHudView(GameplayHudBodyBasis);
                         var layout = MenuPanels.ResolveHudLayout(observer?.Layout);
-                        hud = MenuPanels.PrepareGameplayHud(view, layout, observer?.ForceVisible == true, MinimapHarness,
+                        hud = MenuPanels.PrepareGameplayHud(view, layout, observer?.ForceVisible == true,
                             out float hudOpacity);
-                        chat = MenuPanels.PreparePassiveChat(view, layout, PassiveChatHarness);
+                        chat = MenuPanels.PreparePassiveChat(view, layout);
                         minimap = MenuPanels.PrepareGameplayMinimap(view, layout, hudOpacity, eyeClient, mapHeightCapture,
-                            observer?.Elevation, MinimapHarness);
+                            observer?.Elevation);
                     }
                     var result = MenuPanels.ComposeWorldEye(eye, minimap, hud, chat, GameplayAimForEye(),
                         dialogVisuals, hasDialog, observer);
@@ -314,6 +315,14 @@ internal sealed partial class GameRenderSession
         // TODO(VR-01): replace the per-eye draw replay with multiview after terrain,
         // entities, post effects and mod passes all expose eye-indexed inputs.
         return composition?.Holding != true;
+    }
+
+    internal void CaptureRequestedGameplayMinimap()
+    {
+        if (!MenuPanels.HasMinimapRequest) return;
+        var observer = DialogWorkspaceHarness.Enabled ? worldEyeObserver : null;
+        MenuPanels.CaptureRequestedMinimap(MenuPanels.ResolveHudView(GameplayHudBodyBasis),
+            MenuPanels.ResolveHudLayout(observer?.Layout), observer?.ForceVisible == true, CaptureGameplayHudMirror);
     }
 
     private void ClearOpenXrScreen()

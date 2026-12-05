@@ -96,9 +96,12 @@ internal sealed class VrMapHeightCapture : IDisposable
         finally { Monitor.Exit(gate); }
 
         ushort[]? SnapshotColumn(int x, int z) =>
-            blocks.GetMapChunk(x, z)?.RainHeightMap is { Length: VrMapHeightCache.ColumnSize } heights
-                ? (ushort[])heights.Clone() : Cache.Lookup(x, z);
+            SnapshotLiveColumn(blocks, x, z) ?? Cache.Lookup(x, z);
     }
+
+    internal static ushort[]? SnapshotLiveColumn(IBlockAccessor blocks, int x, int z) =>
+        blocks.GetMapChunk(x, z)?.RainHeightMap is { Length: VrMapHeightCache.ColumnSize } heights
+            ? (ushort[])heights.Clone() : null;
 
     private void Enqueue((int X, int Z) column, int retries)
     {

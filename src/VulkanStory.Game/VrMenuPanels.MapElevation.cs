@@ -78,9 +78,7 @@ internal sealed partial class VrMenuPanels
             if (fixture != null)
                 snapshotMs = worker.Start(desired, size, seaLevel, fixture);
             else if (capture == null)
-                snapshotMs = worker.Start(desired, size, seaLevel, (x, z) =>
-                    blocks.GetMapChunk(x, z)?.RainHeightMap is { Length: VrMapHeightCache.ColumnSize } heights
-                        ? (ushort[])heights.Clone() : null);
+                snapshotMs = worker.Start(desired, size, seaLevel, (x, z) => VrMapHeightCapture.SnapshotLiveColumn(blocks, x, z));
             if (fixture != null || capture == null || capture.TryStartElevation(worker, desired, size, seaLevel, out snapshotMs))
                 pendingElevation = (dialog, image, desired, now + 250);
         }

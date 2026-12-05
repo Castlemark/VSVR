@@ -43,7 +43,7 @@ internal sealed partial class VrMenuPanels
         }
     }
 
-    internal PreparedHud PreparePassiveChat(HudView view, HudLayout layout, bool legacyFixture)
+    internal PreparedHud PreparePassiveChat(HudView view, HudLayout layout)
     {
         var rect = passiveChatCrop;
         if (passiveChatArtwork == 0 || !rect.HasArea) return default;
@@ -54,16 +54,9 @@ internal sealed partial class VrMenuPanels
         float surfaceOffset = PanelRaise - PanelRecess;
         var (panel, placement) = layout.PlaceCompanion(rect, width * 1.5f, HudStackEdge(layout, above: true),
             surfaceOffset, PanelRecess, above: true);
-        if (legacyFixture)
-        {
-            panel = new(default, (pixelsWide, pixelsHigh), new(0, -.10f, 0),
-                Width: width, CurveRadius: 1.20f, SurfaceOffset: surfaceOffset);
-            placement = panel.PanelTransform * Matrix4x4.CreateRotationY(.39f);
-            PassiveChatFaceForHarness = panel with { Anchor = (view.Anchor.Position, Quaternion.Concatenate(
-                Quaternion.CreateFromAxisAngle(Vector3.UnitY, .39f), view.Anchor.Heading)) };
-        }
-        int count = BuildHudPanel(passiveChatSurfaces, new(passiveChatFace, rect, passiveChatArtwork, panel, placement),
-            passiveChatBacking, passiveChatExtent);
+        var face = new HudLayer(passiveChatFace, rect, passiveChatArtwork, panel, placement);
+        if (DialogWorkspaceHarness.Enabled) PassiveChatFaceForHarness = HarnessHudFace(face, view);
+        int count = BuildHudPanel(passiveChatSurfaces, face, passiveChatBacking, passiveChatExtent);
         return new(passiveChatSurfaces.AsSpan(0, count), view.Anchor);
     }
 

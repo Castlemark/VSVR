@@ -110,11 +110,11 @@ internal static class GameplayAimPromptHook
         return body;
     }
 
-    private static int EnableCenterFade() => capturePlacement is { BlockArtworkWidth: not null } ? 0 : 1;
+    private static int EnableCenterFade() => capturePlacement is { IsBlock: true } ? 0 : 1;
 
     private static Vec3d ProjectHelp(Vec3d point, double[] projection, double[] view, int width, int height)
     {
-        if (capturePlacement is { BlockArtworkWidth: not null } block)
+        if (capturePlacement is { IsBlock: true } block)
         {
             block.MarkPlaced();
             return new(block.Destination.X, block.Destination.Y, 0);
@@ -146,11 +146,11 @@ internal static class GameplayAimPromptHook
             : null;
         return capturePlacement = new(composer.Bounds, graphics,
             (extent.Width * .25 + artwork.ActualWidth * .5,
-                extent.Height * .75 - composer.Bounds.OuterHeight * .8), omitFadeOffsetForHarness, blockArtworkWidth);
+                extent.Height * .75 - composer.Bounds.OuterHeight * .8), omitFadeOffsetForHarness, blockTarget, blockArtworkWidth);
     }
 
     internal sealed class CapturePlacement(ElementBounds bounds, GameGraphicsAdapter graphics,
-        (double X, double Y) destination, bool omitFadeOffsetForHarness, double? blockArtworkWidth) : IDisposable
+        (double X, double Y) destination, bool omitFadeOffsetForHarness, bool isBlock, double? blockArtworkWidth) : IDisposable
     {
         private readonly CapturePlacement? previous = capturePlacement;
         private readonly EnumDialogArea alignment = bounds.Alignment;
@@ -159,6 +159,7 @@ internal static class GameplayAimPromptHook
         private readonly (double X, double Y) margin = (bounds.absMarginX, bounds.absMarginY);
         private (int Program, int Location) fadeBinding = (0, -1);
         internal (double X, double Y) Destination { get; } = destination;
+        internal bool IsBlock { get; } = isBlock;
         internal double? BlockArtworkWidth { get; } = blockArtworkWidth;
         internal bool Placed { get; private set; }
         internal void MarkPlaced() => Placed = true;

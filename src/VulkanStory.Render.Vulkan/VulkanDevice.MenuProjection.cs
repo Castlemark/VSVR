@@ -16,7 +16,7 @@ public sealed unsafe partial class VulkanDevice
     internal readonly record struct MenuHeightField(Vector4 Bounds, float Height, bool Curved, int Texture,
         Vector4? ProbeTextureBounds = null, Vector4 ProbeGridShift = default, int ProbeGridSegments = 0,
         float MissingElevationBand = 0);
-    internal readonly record struct MenuMapSampling(Vector4 Bounds, Matrix3x2 DisplayToMap);
+    internal readonly record struct MenuMapSampling(Vector4 Bounds, Matrix3x2 DisplayToMap, float RasterYaw);
     // ArtworkOpacityCorrection is normalized, with vertex alpha as its mask on premultiplied surfaces.
     internal readonly record struct MenuSurface(int Mesh, int Texture, Matrix4x4? Model = null, bool Opaque = false,
         bool BlendVertexAlpha = false, bool Premultiplied = false, bool PanelDepth = false, MenuShadow? Shadow = null,
