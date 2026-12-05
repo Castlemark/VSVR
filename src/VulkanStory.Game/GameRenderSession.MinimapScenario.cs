@@ -31,6 +31,8 @@ internal sealed partial class GameRenderSession
     private static readonly VrMenuPanels.HudLayout MinimapHotbarFixture = new(.74f, .8f, .8f * MathF.Tan(MathF.PI / 9), .8f);
     private MinimapMarker[] minimapReference = [];
     private MinimapMarker[] minimapOverlapReference = [];
+    private readonly MinimapMarker[] minimapPauseReference = new MinimapMarker[2];
+    private readonly List<float[]> minimapPauseSamples = [];
     private readonly MinimapMarker?[] minimapLoading = new MinimapMarker?[2];
     private MinimapOverlapDialog? minimapOverlap;
     private MinimapStep minimapStep;
@@ -90,6 +92,7 @@ internal sealed partial class GameRenderSession
     {
         MinimapStep.FirstGlance => 4,
         MinimapStep.BriefGlance => 1,
+        MinimapStep.Pause or MinimapStep.Settings => 4,
         MinimapStep.BriefHold => 4,
         MinimapStep.BeforeExpiry => 80,
         MinimapStep.Leaving => 7,
@@ -102,15 +105,19 @@ internal sealed partial class GameRenderSession
     private void RecordMinimapEye(int eye)
     {
         if (!MinimapHarness || !workspaceStageStarted || headlessDone ||
-            (!MinimapFadeProbe && minimapFrames + 1 < MinimapSampleFrame)) return;
+            (!MinimapFadeProbe && !MinimapPauseProbe && minimapFrames + 1 < MinimapSampleFrame)) return;
         var image = ReadGameplayHotbarEye(eye);
         minimapEyes[eye] = ScanMinimapMarker(image,
             fadeProbe: MinimapFadeProbe || minimapStep is MinimapStep.Holding or MinimapStep.BeforeExpiry,
             stride: IsMinimapReliefStep ? 1 : 3);
+        if (minimapStep == MinimapStep.BeforePause)
+            minimapPauseReference[eye] = minimapEyes[eye];
+        if (MinimapPauseProbe || minimapStep == MinimapStep.BeforePause)
+            minimapEyes[eye] = minimapEyes[eye] with { Strength = PauseMarkerStrength(image, minimapPauseReference[eye]) };
         if (IsMinimapReliefStep) levelMinimapEyes[eye] = ScanMinimapMarker(image, stride: 1, level: true);
         if (minimapStep is MinimapStep.FullMap or MinimapStep.FullMapWhileOff)
             fullMapEyes[eye] = ScanMinimapMarker(image, fullMap: true);
-        if (MinimapArtworkProbe)
+        if (MinimapArtworkProbe && !MinimapPauseProbe && minimapStep != MinimapStep.BeforePause)
         {
             // For a fresh fallback reveal, even faint residual pixels in the
             // minimap area must disappear into the black backdrop first.
@@ -129,10 +136,11 @@ internal sealed partial class GameRenderSession
     }
 
     private bool MinimapArtworkProbe => MinimapHarness && workspaceStageStarted && !headlessDone &&
-        (MinimapFadeProbe || MinimapDepthProbe || minimapStep is MinimapStep.Holding or MinimapStep.BeforeExpiry or
+        (MinimapFadeProbe || MinimapDepthProbe || MinimapPauseProbe || minimapStep is MinimapStep.BeforePause or MinimapStep.Holding or MinimapStep.BeforeExpiry or
             MinimapStep.Hotbar or MinimapStep.MapOnlyGlance or MinimapStep.BeforeFallback or MinimapStep.UnmarkedHidden or
             MinimapStep.UnmarkedMap or MinimapStep.FullMap or MinimapStep.StockOff or MinimapStep.ReturnOff);
 
+    private bool MinimapPauseProbe => minimapStep is MinimapStep.Pause or MinimapStep.Settings;
     private bool MinimapFadeProbe => minimapStep is MinimapStep.FirstGlance or MinimapStep.Leaving or
         MinimapStep.BriefGlance or MinimapStep.BriefHold;
     private bool MinimapDepthProbe => MinimapHarness && minimapStep is
@@ -156,6 +164,22 @@ internal sealed partial class GameRenderSession
     {
         if (!workspaceStageStarted && !headlessDone && minimapLoading[eye] == null)
             minimapLoading[eye] = ScanMinimapMarker(ReadGameplayHotbarEye(eye));
+    }
+
+    private static float PauseMarkerStrength(TextureCaptureData image, MinimapMarker reference)
+    {
+        if (reference.Count == 0) return 0;
+        var pixels = image.Bytes!;
+        int strength = 0;
+        // The stock modal can have unrelated color outside the visible map landmark.
+        for (int y = (int)((reference.Y - .02f) * image.Height); y < (reference.Y + .02f) * image.Height; y++)
+        for (int x = (int)((reference.X - .02f) * image.Width); x < (reference.X + .02f) * image.Width; x++)
+        {
+            int p = (y * image.Width + x) * 4;
+            if (Math.Abs(pixels[p] - pixels[p + 2]) <= 8)
+                strength = Math.Max(strength, Math.Min(pixels[p], pixels[p + 2]) - pixels[p + 1]);
+        }
+        return strength;
     }
 
     private static MinimapMarker ScanMinimapMarker(TextureCaptureData image, bool fadeProbe = false,
@@ -202,8 +226,23 @@ internal sealed partial class GameRenderSession
             return;
         }
         if (!worldPairCopiedThisFrame) return;
+        // The stock button gesture takes several frames. Observe the first
+        // composed stereo pair after the Settings composer replaces Pause.
+        if (minimapStep == MinimapStep.Settings && workspacePause!.SingleComposer.DialogName == "escapemenu")
+        {
+            Require(++minimapFrames < 15, "Nested settings never opened.");
+            return;
+        }
+        if (MinimapPauseProbe)
+        {
+            float[] samples = minimapEyes.Select(eye => eye.Strength).ToArray();
+            Require(samples.All(strength => strength <= 8),
+                $"{minimapStep}: residual minimap marker chroma on frame {minimapPauseSamples.Count + 1}: {string.Join(", ", samples)}.");
+            minimapPauseSamples.Add(samples);
+            if (minimapPauseSamples.Count < MinimapSampleFrame) return;
+        }
         if (MinimapFadeProbe) minimapFadeSamples.Add(minimapEyes.Select(eye => eye.Strength).ToArray());
-        if (++minimapFrames < MinimapSampleFrame) return;
+        if (!MinimapPauseProbe && ++minimapFrames < MinimapSampleFrame) return;
         bool visible = MinimapDepthProbe || minimapStep is MinimapStep.FirstGlance or MinimapStep.Holding or MinimapStep.BeforeExpiry or MinimapStep.Fallback or
             MinimapStep.Overlap or MinimapStep.Pointer or MinimapStep.TurnHead or
             MinimapStep.ReturnGlance or MinimapStep.MapOnlyGlance or MinimapStep.BriefHold or MinimapStep.BeforePause || IsMinimapReliefStep;
@@ -233,7 +272,9 @@ internal sealed partial class GameRenderSession
         if (visible)
             Require(Math.Abs(minimapEyes[0].X - minimapEyes[1].X) > .018f,
                 $"{minimapStep}: the composed eyes do not have distinct map projections.");
-        if (MinimapArtworkProbe && !MinimapDepthProbe && !MinimapFadeProbe &&
+        if (minimapStep == MinimapStep.BeforePause)
+            Require(minimapEyes.All(eye => eye.Strength >= 220), "The Pause probe did not identify both visible minimap markers.");
+        if (MinimapArtworkProbe && !MinimapPauseProbe && minimapStep != MinimapStep.BeforePause && !MinimapDepthProbe && !MinimapFadeProbe &&
             minimapStep is not (MinimapStep.Holding or MinimapStep.BeforeExpiry))
             for (int eye = 0; eye < 2; eye++)
             {
@@ -260,12 +301,14 @@ internal sealed partial class GameRenderSession
         if (MinimapDepthProbe) CheckMinimapDepth();
         workspaceChecks.Add(new { scenario = $"GameplayMinimap/{minimapStep}", eyes = minimapEyes.ToArray(),
             levelEyes = IsMinimapReliefStep ? levelMinimapEyes.ToArray() : null,
-            artwork = MinimapArtworkProbe ? minimapArtworkPixels.ToArray() : null,
-            hotbar = MinimapArtworkProbe ? minimapHotbarPixels.ToArray() : null,
+            artwork = MinimapArtworkProbe && !MinimapPauseProbe && minimapStep != MinimapStep.BeforePause ? minimapArtworkPixels.ToArray() : null,
+            hotbar = MinimapArtworkProbe && !MinimapPauseProbe && minimapStep != MinimapStep.BeforePause ? minimapHotbarPixels.ToArray() : null,
+            pauseSamples = MinimapPauseProbe ? minimapPauseSamples.ToArray() : null,
             fade = MinimapFadeProbe ? minimapFadeSamples.ToArray() : null,
             aim = MinimapDepthProbe ? minimapAim.Select(p => new { p.X, p.Y }).ToArray() : null,
             fullMapEyes = full ? fullMapEyes.ToArray() : null, status = "pass" });
         minimapFadeSamples.Clear();
+        minimapPauseSamples.Clear();
         minimapFrames = 0;
         var xr = MinimapRuntime;
         switch (minimapStep++)

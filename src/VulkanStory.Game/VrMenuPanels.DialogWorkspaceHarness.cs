@@ -143,12 +143,14 @@ internal sealed partial class VrMenuPanels
             var origin = head.Position + Vector3.Transform(new Vector3(side, drop, forward), head.Orientation);
             var direction = Vector3.Normalize(target - origin);
             var localOrigin = passive.ToLocal(origin);
-            if (passive.Hit(localOrigin, Vector3.Transform(direction, Quaternion.Inverse(passive.Anchor.Heading))) == null ||
-                panel.Hit(panel.ToLocal(origin), Vector3.Transform(direction, Quaternion.Inverse(panel.Anchor.Heading))) == null)
+            var controlOrigin = panel.ToLocal(origin);
+            if (passive.Hit(localOrigin, Vector3.Transform(direction, Quaternion.Inverse(passive.Anchor.Heading))) is not { } hit ||
+                panel.Hit(controlOrigin, Vector3.Transform(direction, Quaternion.Inverse(panel.Anchor.Heading))) is not { } button ||
+                Vector3.DistanceSquared(localOrigin, hit.Position) >= Vector3.DistanceSquared(controlOrigin, button.Position))
                 continue;
             return (origin, Quaternion.CreateFromRotationMatrix(Matrix4x4.CreateWorld(Vector3.Zero, direction, Vector3.UnitY)));
         }
-        throw new InvalidOperationException("No simulated left-controller ray crossed both the passive HUD and the foreground button.");
+        throw new InvalidOperationException("No simulated left-controller ray hit the passive HUD before the foreground button.");
     }
 
     internal void QueueWorkspaceRaySamplesForHarness(Vector3 direction, params float[] triggers)

@@ -257,7 +257,7 @@ try {
                 throw "Expected one passing stereo receipt for $prefix/$stage; see $receipt."
             }
             if ($AimPromptsOnly) {
-                if ($check[0].glyphEvidenceVersion -ne 3) {
+                if ($check[0].glyphEvidenceVersion -ne 4) {
                     throw "Expected current Aim Prompts glyph evidence for $stage; see $receipt."
                 }
                 if ($stage -in @('NearEntity', 'HeadTurn')) {
@@ -271,9 +271,7 @@ try {
                     $samples = @($check[0].suppression)
                     if ($samples.Count -ne 2 -or ($samples.eye -join ',') -ne '0,1' -or
                         @($samples | Where-Object {
-                            $_.infoDifference -gt 0.2 -and $_.infoDifference -le 2 -and
-                            $_.helpDifference -gt 0.2 -and $_.helpDifference -le 2 -and
-                            $_.alternateHelpDifference -gt 0.2 -and $_.alternateHelpDifference -le 2
+                            $_.infoAbsent -eq $true -and $_.helpAbsent -eq $true -and $_.alternateHelpAbsent -eq $true
                         }).Count -ne 2) {
                         throw "Expected Aim Prompts suppression evidence in both eyes for $stage; see $receipt."
                     }
@@ -311,6 +309,14 @@ try {
                 ($check[0].artwork -join ',') -ne '0,0')) {
                 throw "Expected a full map and no passive minimap artwork in both eyes; see $receipt."
             }
+            if ($stage -eq 'BeforePause' -and @($check[0].eyes | Where-Object { $_.Strength -ge 220 }).Count -ne 2) {
+                throw "Expected a visible map marker in both eyes before Pause; see $receipt."
+            }
+            if ($stage -in @('Pause', 'Settings') -and (@($check[0].pauseSamples).Count -ne 4 -or
+                @($check[0].pauseSamples | Where-Object { $_.Count -eq 2 -and
+                    $null -ne $_[0] -and $null -ne $_[1] -and $_[0] -le 8 -and $_[1] -le 8 }).Count -ne 4)) {
+                throw "Expected no residual map marker in either eye starting on the first composed $stage frame; see $receipt."
+            }
             if (($stage -eq 'FirstGlance' -and @($check[0].fade).Count -ne 4) -or
                 ($stage -eq 'BriefGlance' -and @($check[0].fade).Count -ne 1) -or
                 ($stage -eq 'BriefHold' -and @($check[0].fade).Count -ne 4) -or
@@ -322,7 +328,7 @@ try {
     }
     if ($PassiveChatOnly) {
         foreach ($stage in @('Closed', 'Loading', 'FirstMessage', 'AlternateChannel', 'Updated', 'HeadTurn',
-                'CharacterTurn', 'Near', 'Thick', 'Focused', 'Unfocused', 'OverlapReference', 'Overlap', 'Gesture',
+                'CharacterTurn', 'Near', 'Thick', 'Focused', 'Unfocused', 'OverlapReference', 'Overlap', 'PointerSetup', 'Gesture',
                 'Pause', 'Settings', 'Menu')) {
             $check = @($result.checks | Where-Object { $_.scenario -eq "PassiveChat/$stage" -and $_.status -eq 'pass' })
             if ($check.Count -ne 1) { throw "Passive chat stereo evidence missing for $stage; see $receipt." }

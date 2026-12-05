@@ -3,6 +3,7 @@ using Vintagestory.API.Common;
 using Vintagestory.Client;
 using Vintagestory.Client.NoObf;
 using VulkanStory.Contracts;
+using VulkanStory.Render.Vulkan.Vr;
 
 namespace VulkanStory.Game;
 
@@ -11,7 +12,7 @@ internal sealed partial class GameRenderSession
     private static readonly bool PassiveChatHarness = DialogWorkspaceHarness.Enabled &&
         Environment.GetEnvironmentVariable("VULKANSTORY_PASSIVE_CHAT_HARNESS") == "1";
     private enum ChatStep { Closed, FirstMessage, AlternateChannel, Updated, HeadTurn, CharacterTurn, Near, Thick,
-        Focused, Unfocused, OverlapReference, Overlap, Gesture, Pause, Settings, Leave, Menu }
+        Focused, Unfocused, OverlapReference, Overlap, PointerSetup, Gesture, Pause, Settings, Leave, Menu }
     private ChatStep chatStep;
     private int chatFrames;
     private ClientMain? chatWorld;
@@ -59,7 +60,7 @@ internal sealed partial class GameRenderSession
         {
             VrPanelRaiseCm = near ? 5 : 0,
             VrPanelRecessCm = near ? 0 : 5,
-            VrPanelThicknessCm = chatStep >= ChatStep.Thick ? 8 : 0
+            VrPanelThicknessCm = chatStep >= ChatStep.Thick ? 5 : 0
         };
     }
 
@@ -233,6 +234,11 @@ internal sealed partial class GameRenderSession
                     Require(eyes[eye].Foreground > 100 && ink > 30 && ink < beforeOverlap * .9,
                         $"Eye {eye} did not retain partially covered passive chat behind the foreground dialog.");
                 }
+                // Move with respect to the already anchored workspace so the
+                // chat face is closer to the controller than the button.
+                ((SimulatedXrRuntime)Device.OpenXr!).SetHeadPose(new(.14f, 0, .34f), .39f);
+                break;
+            case ChatStep.PointerSetup:
                 MenuPanels.QueuePassiveOverlapSampleForHarness(chatOverlap!, chatOverlap!.Button, MenuPanels.PassiveChatFaceForHarness);
                 break;
             case ChatStep.Gesture:

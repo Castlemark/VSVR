@@ -157,7 +157,7 @@ internal sealed partial class GameRenderSession
 
         var suppression = crosshairStep is CrosshairStep.Dialog or CrosshairStep.Pause or CrosshairStep.Settings
             ? CheckAimPromptSuppressed(crosshairEyes, crosshairStep.ToString()) : null;
-        workspaceChecks.Add(new { scenario = $"AimPrompts/{crosshairStep}", status = "pass", glyphEvidenceVersion = 3,
+        workspaceChecks.Add(new { scenario = $"AimPrompts/{crosshairStep}", status = "pass", glyphEvidenceVersion = 4,
             info = info.Select(s => new { s.X, s.Y, s.Width, s.Ink }).ToArray(),
             help = help.Select(s => new { s.X, s.Y, s.Width, s.Ink }).ToArray(),
             targetChange = targetChange?.Select((glyphDifference, eye) => new { eye, glyphDifference }).ToArray(),
@@ -204,7 +204,28 @@ internal sealed partial class GameRenderSession
 
     // The test entity's action forms a distinctive silhouette, unlike unrelated
     // text drawn by the loading screen, dialogs or the front-end menu.
-    private sealed record AimSuppressionSample(int eye, double infoDifference, double helpDifference, double alternateHelpDifference);
+    private sealed record AimSuppressionSample(int eye, bool infoAbsent, bool helpAbsent, bool alternateHelpAbsent);
+
+    private static bool ContainsAimGlyphs(TextureCaptureData image, HashSet<int> reference,
+        int left, int bottom, int right, int top)
+    {
+        Require(reference.Count > 0, "Aim Prompts suppression has no visible reference glyphs.");
+        var offsets = reference.Select(index => (X: index % image.Width, Y: index / image.Width)).ToArray();
+        int lastX = Math.Min(right, image.Width) - 1 - offsets.Max(p => p.X);
+        int lastY = Math.Min(top, image.Height) - 1 - offsets.Max(p => p.Y);
+        int allowedMissing = offsets.Length / 5;
+        // Check reference pixels at each placement; unrelated ink cannot dilute the match.
+        for (int y = Math.Max(0, bottom); y <= lastY; y++)
+        for (int x = Math.Max(0, left); x <= lastX; x++)
+        {
+            int missing = 0;
+            foreach (var (dx, dy) in offsets)
+                if (!CrosshairInk(image, x + dx, y + dy, hostile: false) && ++missing > allowedMissing)
+                    break;
+            if (missing <= allowedMissing) return true;
+        }
+        return false;
+    }
 
     private AimSuppressionSample[] CheckAimPromptSuppressed(TextureCaptureData?[] eyes, string where)
     {
@@ -212,20 +233,17 @@ internal sealed partial class GameRenderSession
         for (int eye = 0; eye < 2; eye++)
         {
             var image = eyes[eye]!;
-            double infoDifference = 2, helpDifference = 2, alternateHelpDifference = 2;
+            bool infoAbsent = true, helpAbsent = true, alternateHelpAbsent = true;
             foreach (var (x, y) in new[] { ExpectedCrosshair(eye, image), ExpectedCrosshair(eye, image, CrosshairStep.NearEntity),
                          ExpectedCrosshair(eye, image, CrosshairStep.HeadTurn) }.Select(p => (p.X, p.Y)))
             {
-                var help = AimInk(image, x + 20, y - 100, x + 460, y - 10);
-                var info = AimInk(image, x + 20, y + 10, x + 460, y + 110);
-                var helpGlyphs = AimGlyphs(image, help, y - 10);
-                helpDifference = Math.Min(helpDifference, GlyphDifference(helpGlyphs, aimHelpGlyphs[eye]));
-                alternateHelpDifference = Math.Min(alternateHelpDifference, GlyphDifference(helpGlyphs, aimAlternateHelpGlyphs[eye]));
-                infoDifference = Math.Min(infoDifference, GlyphDifference(AimGlyphs(image, info, y + 110), aimInfoGlyphs[eye]));
+                helpAbsent &= !ContainsAimGlyphs(image, aimHelpGlyphs[eye], x + 20, y - 100, x + 460, y - 10);
+                alternateHelpAbsent &= !ContainsAimGlyphs(image, aimAlternateHelpGlyphs[eye], x + 20, y - 100, x + 460, y - 10);
+                infoAbsent &= !ContainsAimGlyphs(image, aimInfoGlyphs[eye], x + 20, y + 10, x + 460, y + 110);
             }
-            Require(helpDifference > .2 && alternateHelpDifference > .2, $"Stock action text leaked into {where}, eye {eye}.");
-            Require(infoDifference > .2, $"Stock target info leaked into {where}, eye {eye}.");
-            samples[eye] = new(eye, infoDifference, helpDifference, alternateHelpDifference);
+            Require(helpAbsent && alternateHelpAbsent, $"Stock action text leaked into {where}, eye {eye}.");
+            Require(infoAbsent, $"Stock target info leaked into {where}, eye {eye}.");
+            samples[eye] = new(eye, infoAbsent, helpAbsent, alternateHelpAbsent);
         }
         return samples;
     }
@@ -233,7 +251,7 @@ internal sealed partial class GameRenderSession
     private void CheckAimPromptTransition(TextureCaptureData?[] eyes, string where)
     {
         var suppression = CheckAimPromptSuppressed(eyes, where);
-        workspaceChecks.Add(new { scenario = $"AimPrompts/{where}", status = "pass", glyphEvidenceVersion = 3, suppression });
+        workspaceChecks.Add(new { scenario = $"AimPrompts/{where}", status = "pass", glyphEvidenceVersion = 4, suppression });
     }
 
     private sealed class AimFixtureEntity : Entity, ICustomInteractionHelpPositioning
