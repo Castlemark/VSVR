@@ -46,11 +46,7 @@ internal static class WorldMapPageCache
         }
         internal void ClearMisses()
         {
-            lock (Gate)
-            {
-                foreach (var key in retryTiles.Keys) Pending.Remove(key);
-                retryTiles.Clear();
-            }
+            lock (Gate) retryTiles.Clear();
         }
         internal void RetryLoadedTiles()
         {
@@ -79,7 +75,6 @@ internal static class WorldMapPageCache
                 {
                     if (!retryTiles.TryGetValue(key, out bool queued) || queued) continue;
                     retryTiles[key] = true;
-                    if (!ArrayActive) Pending.Add(key);
                 }
                 lock (QueueGate(Layer))
                     Queue(Layer).Enqueue(new FastVec2i(key.X, key.Z));

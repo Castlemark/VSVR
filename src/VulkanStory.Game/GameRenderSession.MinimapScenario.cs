@@ -147,9 +147,10 @@ internal sealed partial class GameRenderSession
             fullMapEyes[eye] = ScanMinimapMarker(image, fullMap: true);
         if (MinimapArtworkProbe && !MinimapPauseProbe && minimapStep != MinimapStep.BeforePause)
         {
+            int threshold = minimapStep is MinimapStep.BeforeMapOnly or MinimapStep.BeforeFallback ? 0 : 8;
             var mapArtwork = minimapScenarioFace is { } mapFace && !MinimapDepthProbe
                 ? HudScenarioWindow(image, eye, mapFace, inset: .24f) : mapWindow;
-            minimapArtworkPixels[eye] = CountAgainstBackdrop(image, mapArtwork);
+            minimapArtworkPixels[eye] = CountAgainstBackdrop(image, mapArtwork, threshold);
             var (hotbar, placement, anchor) = MenuPanels.GameplayHudFaceForHarness();
             if (hotbar.Extent.Width > 0)
             {
@@ -160,7 +161,7 @@ internal sealed partial class GameRenderSession
                     (int)(Math.Clamp(center.X - .09f, 0, 1) * image.Width),
                     (int)(Math.Clamp(center.Y - .025f, 0, 1) * image.Height),
                     (int)(Math.Clamp(center.X + .09f, 0, 1) * image.Width),
-                    (int)(Math.Clamp(center.Y + .025f, 0, 1) * image.Height)));
+                    (int)(Math.Clamp(center.Y + .025f, 0, 1) * image.Height)), threshold);
             }
             else minimapHotbarPixels[eye] = 0;
         }
@@ -185,7 +186,8 @@ internal sealed partial class GameRenderSession
     private bool MinimapDepthProbe => MinimapHarness && minimapStep is
         MinimapStep.DepthBaseline or MinimapStep.DepthBacking or MinimapStep.Depth;
 
-    private static int CountAgainstBackdrop(TextureCaptureData image, (int Left, int Bottom, int Right, int Top) window)
+    private static int CountAgainstBackdrop(TextureCaptureData image, (int Left, int Bottom, int Right, int Top) window,
+        int threshold)
     {
         var pixels = image.Bytes!;
         int count = 0;
@@ -193,7 +195,7 @@ internal sealed partial class GameRenderSession
         for (int x = window.Left; x < window.Right; x += 3)
         {
             int p = (y * image.Width + x) * 4;
-            if (Math.Max(pixels[p], Math.Max(pixels[p + 1], pixels[p + 2])) > 8) count++;
+            if (Math.Max(pixels[p], Math.Max(pixels[p + 1], pixels[p + 2])) > threshold) count++;
         }
         return count;
     }
