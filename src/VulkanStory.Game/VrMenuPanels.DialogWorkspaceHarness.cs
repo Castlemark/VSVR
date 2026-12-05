@@ -13,7 +13,9 @@ internal sealed partial class VrMenuPanels
     private Vector2? workspaceHarnessClick;
     private Vector3? workspaceHarnessAim;
     private int workspaceHarnessClickStep;
-    private (GuiDialog Dialog, GuiElement Control, float[] Triggers)? workspaceHarnessControlSample;
+    private (GuiDialog Dialog, GuiElement Control, float[] Triggers, VrMenuPanelGeometry? PassiveFace)? workspaceHarnessControlSample;
+    internal VrMenuPanelGeometry? PassiveChatFaceForHarness { get; private set; }
+    internal VrMenuPanelGeometry? MinimapFaceForHarness { get; private set; }
     private (GuiDialog Dialog, Vector2 Point, float Trigger)? workspaceHarnessSlotSample;
     private (Vector3 Direction, float[] Triggers)? workspaceHarnessRaySamples;
     private (VrMenuPanelGeometry Panel, Vector2 Point)? workspaceHarnessHiddenSlot;
@@ -89,8 +91,10 @@ internal sealed partial class VrMenuPanels
         {
             workspaceHarnessControlSample = null;
             var geometry = workspace.GeometryFor(held.Dialog)!.Value;
+            var pixel = ControlCenter(held.Control);
+            var pose = held.PassiveFace is { } passive ? OverlapAim(geometry, pixel, passive) : PixelAim(geometry, pixel);
             foreach (float value in held.Triggers)
-                menuRay = Sample(manager, geometry, ControlCenter(held.Control), value, 0);
+                menuRay = UpdateSample(manager, geometry, pose, value, 0);
             return true;
         }
 
@@ -115,7 +119,36 @@ internal sealed partial class VrMenuPanels
     {
         if (!DialogWorkspaceHarness.Enabled || workspaceHarnessControlSample != null)
             throw new InvalidOperationException("The Dialog Workspace is not ready for a simulated control sample.");
-        workspaceHarnessControlSample = (dialog, control, triggers);
+        workspaceHarnessControlSample = (dialog, control, triggers, null);
+    }
+
+    internal void QueuePassiveOverlapSampleForHarness(GuiDialog dialog, GuiElement control, VrMenuPanelGeometry? passive)
+    {
+        if (!DialogWorkspaceHarness.Enabled || workspaceHarnessControlSample != null || passive == null)
+            throw new InvalidOperationException("The passive overlap fixture has no visible panel or is already queued.");
+        workspaceHarnessControlSample = (dialog, control, [0, 1, 0], passive);
+    }
+
+    private (Vector3 Position, Quaternion Orientation) OverlapAim(VrMenuPanelGeometry panel, Vector2 pixel,
+        VrMenuPanelGeometry passive)
+    {
+        var local = panel.ControlPoint(pixel.X / panel.Extent.Width, pixel.Y / panel.Extent.Height, VrControlDepth.Flat);
+        var target = panel.Anchor.Position + Vector3.Transform(local + panel.Offset, panel.Anchor.Heading);
+        var head = Xr.MenuEye(0);
+        // Search a bounded area in front of the left hand, not points next to the button.
+        foreach (float side in new[] { -.20f, -.10f, -.30f })
+        foreach (float drop in new[] { -.25f, -.15f, -.35f })
+        foreach (float forward in new[] { -.25f, -.15f, -.35f })
+        {
+            var origin = head.Position + Vector3.Transform(new Vector3(side, drop, forward), head.Orientation);
+            var direction = Vector3.Normalize(target - origin);
+            var localOrigin = passive.ToLocal(origin);
+            if (passive.Hit(localOrigin, Vector3.Transform(direction, Quaternion.Inverse(passive.Anchor.Heading))) == null ||
+                panel.Hit(panel.ToLocal(origin), Vector3.Transform(direction, Quaternion.Inverse(panel.Anchor.Heading))) == null)
+                continue;
+            return (origin, Quaternion.CreateFromRotationMatrix(Matrix4x4.CreateWorld(Vector3.Zero, direction, Vector3.UnitY)));
+        }
+        throw new InvalidOperationException("No simulated left-controller ray crossed both the passive HUD and the foreground button.");
     }
 
     internal void QueueWorkspaceRaySamplesForHarness(Vector3 direction, params float[] triggers)

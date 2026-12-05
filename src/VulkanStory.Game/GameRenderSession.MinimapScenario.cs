@@ -14,10 +14,10 @@ internal sealed partial class GameRenderSession
         Environment.GetEnvironmentVariable("VULKANSTORY_MINIMAP_HARNESS") == "1";
     private enum MinimapStep
     {
-        Center, Hotbar, FirstGlance, Holding, BeforeExpiry, Leaving, Expired, MapOnlyGlance, BeforeFallback, Fallback, Overlap, Pointer, TurnHead,
+        Center, Hotbar, FirstGlance, Holding, BeforeExpiry, Leaving, Expired, BriefGlance, BriefHold, MapOnlyGlance, BeforeFallback, Fallback, Overlap, Pointer, TurnHead,
         DepthBaseline, DepthBacking, Depth, ReliefFlat, ReliefLow, ReliefHigh, ReliefMissing, ReliefMixed, ReliefPannedFlat, ReliefPannedHigh,
         FullMapOpening, FullMap, ReturnHidden, ReturnGlance, UnmarkedHidden, UnmarkedMap, StockOff, FullMapWhileOff, ReturnOff,
-        Pause, Settings, Leave, Menu
+        BeforePause, Pause, Settings, Leave, Menu
     }
 
     private readonly record struct MinimapMarker(int Count, float X, float Y, float Strength);
@@ -89,6 +89,8 @@ internal sealed partial class GameRenderSession
     private int MinimapSampleFrame => minimapStep switch
     {
         MinimapStep.FirstGlance => 4,
+        MinimapStep.BriefGlance => 1,
+        MinimapStep.BriefHold => 4,
         MinimapStep.BeforeExpiry => 80,
         MinimapStep.Leaving => 7,
         MinimapStep.Expired => 6,
@@ -131,7 +133,8 @@ internal sealed partial class GameRenderSession
             MinimapStep.Hotbar or MinimapStep.MapOnlyGlance or MinimapStep.BeforeFallback or MinimapStep.UnmarkedHidden or
             MinimapStep.UnmarkedMap or MinimapStep.FullMap or MinimapStep.StockOff or MinimapStep.ReturnOff);
 
-    private bool MinimapFadeProbe => minimapStep is MinimapStep.FirstGlance or MinimapStep.Leaving;
+    private bool MinimapFadeProbe => minimapStep is MinimapStep.FirstGlance or MinimapStep.Leaving or
+        MinimapStep.BriefGlance or MinimapStep.BriefHold;
     private bool MinimapDepthProbe => MinimapHarness && minimapStep is
         MinimapStep.DepthBaseline or MinimapStep.DepthBacking or MinimapStep.Depth;
 
@@ -203,7 +206,7 @@ internal sealed partial class GameRenderSession
         if (++minimapFrames < MinimapSampleFrame) return;
         bool visible = MinimapDepthProbe || minimapStep is MinimapStep.FirstGlance or MinimapStep.Holding or MinimapStep.BeforeExpiry or MinimapStep.Fallback or
             MinimapStep.Overlap or MinimapStep.Pointer or MinimapStep.TurnHead or
-            MinimapStep.ReturnGlance or MinimapStep.MapOnlyGlance || IsMinimapReliefStep;
+            MinimapStep.ReturnGlance or MinimapStep.MapOnlyGlance or MinimapStep.BriefHold or MinimapStep.BeforePause || IsMinimapReliefStep;
         bool full = minimapStep is MinimapStep.FullMap or MinimapStep.FullMapWhileOff;
         foreach (var marker in minimapEyes)
         {
@@ -291,6 +294,12 @@ internal sealed partial class GameRenderSession
             case MinimapStep.Expired:
                 xr.SimulatedGazeDirection = Vector3.Normalize(new(.58f, 0, -1));
                 break;
+            case MinimapStep.BriefGlance:
+                xr.SimulatedGazeDirection = -Vector3.UnitZ;
+                break;
+            case MinimapStep.BriefHold:
+                xr.SimulatedGazeDirection = Vector3.Normalize(new(.58f, 0, -1));
+                break;
             case MinimapStep.MapOnlyGlance:
                 xr.SimulatedGazeDirection = null;
                 break;
@@ -303,7 +312,7 @@ internal sealed partial class GameRenderSession
                 Require(minimapOverlap.TryOpen(), "The unrelated overlap dialog did not open.");
                 break;
             case MinimapStep.Overlap:
-                MenuPanels.QueueWorkspaceControlSampleForHarness(minimapOverlap!, minimapOverlap!.Button, 0, 1, 0);
+                MenuPanels.QueuePassiveOverlapSampleForHarness(minimapOverlap!, minimapOverlap!.Button, MenuPanels.MinimapFaceForHarness);
                 break;
             case MinimapStep.Pointer:
                 Require(minimapOverlap!.Clicks == 1, "The passive minimap blocked the Menu Pointer.");
@@ -346,7 +355,14 @@ internal sealed partial class GameRenderSession
                 FlipScenarioMap(EnumDialogType.Dialog, mark: false);
                 break;
             case MinimapStep.ReturnOff:
-                FlipScenarioMap(EnumDialogType.HUD);
+                if (OpenScenarioMap() == null)
+                    FlipScenarioMap(EnumDialogType.HUD);
+                else
+                    MarkScenarioMap();
+                minimapWorld!.api.Settings.Bool.Set("showMinimapHud", true, false);
+                xr.SimulatedGazeDirection = Vector3.Normalize(new(.58f, 0, -1));
+                break;
+            case MinimapStep.BeforePause:
                 OpenHudPriorityPause(minimapWorld!);
                 break;
             case MinimapStep.Pause:
@@ -366,9 +382,13 @@ internal sealed partial class GameRenderSession
     private void CheckMinimapFade()
     {
         // Chroma against black can measure a marker too faint for the position detector.
-        float[] expected = minimapStep == MinimapStep.FirstGlance
-            ? [.25f, .50f, .75f, 1]
-            : [1, 5f / 6, 4f / 6, .5f, 2f / 6, 1f / 6, 0];
+        float[] expected = minimapStep switch
+        {
+            MinimapStep.FirstGlance => [.25f, .50f, .75f, 1],
+            MinimapStep.BriefGlance => [.25f],
+            MinimapStep.BriefHold => [.50f, .75f, 1, 1],
+            _ => [1, 5f / 6, 4f / 6, .5f, 2f / 6, 1f / 6, 0]
+        };
         for (int frame = 0; frame < expected.Length; frame++)
         for (int eye = 0; eye < 2; eye++)
             Require(Math.Abs(minimapFadeSamples[frame][eye] / 255 - expected[frame]) < .10f,

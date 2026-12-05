@@ -293,11 +293,12 @@ try {
     if ($MinimapOnly) {
         foreach ($stage in @('ReliefFlat', 'ReliefLow', 'ReliefHigh', 'ReliefMissing', 'ReliefMixed', 'ReliefPannedFlat', 'ReliefPannedHigh',
                 'Hotbar', 'MapOnlyGlance', 'UnmarkedHidden', 'UnmarkedMap', 'StockOff', 'ReturnOff',
-                'BeforeFallback', 'Fallback', 'FullMap', 'FirstGlance', 'BeforeExpiry', 'Leaving', 'DepthBaseline', 'DepthBacking', 'Depth')) {
+                'BeforeFallback', 'Fallback', 'FullMap', 'FirstGlance', 'BriefGlance', 'BriefHold', 'BeforeExpiry', 'Leaving',
+                'DepthBaseline', 'DepthBacking', 'Depth', 'BeforePause', 'Pause', 'Settings')) {
             $check = @($result.checks | Where-Object { $_.scenario -eq "GameplayMinimap/$stage" })
             if ($check.Count -ne 1 -or $check[0].status -ne 'pass' -or @($check[0].eyes).Count -ne 2 -or
                 ($stage -like 'Relief*' -and @($check[0].levelEyes).Count -ne 2) -or
-                ($stage -notlike 'Relief*' -and $stage -ne 'Fallback' -and
+                ($stage -notlike 'Relief*' -and $stage -notin @('Fallback', 'BeforePause', 'Pause', 'Settings') -and
                     (@($check[0].artwork).Count -ne 2 -or @($check[0].hotbar).Count -ne 2))) {
                 throw "Expected one passing two-eye receipt for GameplayMinimap/$stage; see $receipt."
             }
@@ -311,6 +312,8 @@ try {
                 throw "Expected a full map and no passive minimap artwork in both eyes; see $receipt."
             }
             if (($stage -eq 'FirstGlance' -and @($check[0].fade).Count -ne 4) -or
+                ($stage -eq 'BriefGlance' -and @($check[0].fade).Count -ne 1) -or
+                ($stage -eq 'BriefHold' -and @($check[0].fade).Count -ne 4) -or
                 ($stage -eq 'Leaving' -and @($check[0].fade).Count -ne 7) -or
                 ($stage -like 'Depth*' -and @($check[0].aim).Count -ne 2)) {
                 throw "Expected composed minimap fade or fixed aim evidence for $stage; see $receipt."

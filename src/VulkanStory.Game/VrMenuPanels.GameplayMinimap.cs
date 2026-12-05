@@ -78,7 +78,11 @@ internal sealed partial class VrMenuPanels
         if (client?.Api is ICoreClientAPI api)
             surface = WithMinimapTerrain(surface, panel, dialog, viewport, crop, extent, api, heights, fixture);
         minimapSurfaces[count++] = surface;
-        return new(minimapSurfaces.AsSpan(0, count), ((left.Position + right.Position) * .5f, bodyBasis));
+        var center = (left.Position + right.Position) * .5f;
+        if (DialogWorkspaceHarness.Enabled)
+            MinimapFaceForHarness = panel with { Anchor = (center, Quaternion.Concatenate(
+                Quaternion.CreateFromAxisAngle(Vector3.UnitY, -MinimapRightYaw), bodyBasis)) };
+        return new(minimapSurfaces.AsSpan(0, count), (center, bodyBasis));
     }
 
     internal bool TryDrawGameplayMinimapEye(int eye, PreparedHud minimap)

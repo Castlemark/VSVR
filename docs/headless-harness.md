@@ -124,9 +124,14 @@ and checks for both recorded action hints in dialogs, loading, and the front end
 Run `-PassiveChatOnly` for passive and focused chat transitions, and
 `-MinimapOnly` for independent gaze, fade samples at 25 ms intervals, and a
 fresh headset-direction reveal after the map region returns to black in both eyes.
+It verifies that a one-frame glance finishes fading in during the look-away hold,
+and that the revealed minimap disappears in Pause and nested Settings.
 The minimap scenario also checks the exposed passive footprint while the full
 map is open, backing thickness and crosshair placement in the same eye images,
-and flat fallback both alone and beside raised terrain.
+and that a previously raised landmark returns to the flat face when its elevation
+data is missing beside raised terrain. Both passive-panel scenarios require a
+simulated controller ray that crosses the passive face and reaches the foreground
+button before checking that the gesture activates it exactly once.
 Run `-DesktopHotbarOnly` with OpenXR off to
 verify that stock scroll changes the selected slot and that the centered
 stock crosshair appears and disappears as the harness toggles simulated mouse

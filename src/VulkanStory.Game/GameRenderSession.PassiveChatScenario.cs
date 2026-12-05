@@ -233,7 +233,7 @@ internal sealed partial class GameRenderSession
                     Require(eyes[eye].Foreground > 100 && ink > 30 && ink < beforeOverlap * .9,
                         $"Eye {eye} did not retain partially covered passive chat behind the foreground dialog.");
                 }
-                MenuPanels.QueueWorkspaceControlSampleForHarness(chatOverlap!, chatOverlap!.Button, 0, 1, 0);
+                MenuPanels.QueuePassiveOverlapSampleForHarness(chatOverlap!, chatOverlap!.Button, MenuPanels.PassiveChatFaceForHarness);
                 break;
             case ChatStep.Gesture:
                 Require(chatOverlap!.Clicks == 1, "Menu Pointer gesture did not reach the foreground button.");

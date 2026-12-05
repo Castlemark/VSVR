@@ -60,6 +60,9 @@ internal sealed partial class VrMenuPanels
         Append(passiveChatFace, passiveChatArtwork, 0);
 
         var anchor = ((Xr.MenuEye(0).Position + Xr.MenuEye(1).Position) * .5f, bodyBasis);
+        if (DialogWorkspaceHarness.Enabled)
+            PassiveChatFaceForHarness = panel with { Anchor = (anchor.Item1, Quaternion.Concatenate(
+                Quaternion.CreateFromAxisAngle(Vector3.UnitY, leftYaw), bodyBasis)) };
         return new(passiveChatSurfaces.AsSpan(0, count), anchor);
 
         void Append(HudSurface surface, int texture, float thickness) =>

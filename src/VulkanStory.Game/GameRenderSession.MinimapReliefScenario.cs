@@ -49,6 +49,7 @@ internal sealed partial class GameRenderSession
                 double dx = (chunkX * size + x + .5 - peak.X) / width;
                 double dz = (chunkZ * size + z + .5 - peak.Z) / length;
                 double rise = Math.Clamp((.12 - Math.Sqrt(dx * dx + dz * dz)) / .045, 0, 1);
+                if (chunkX == missingX && chunkZ == missingZ) rise = 1;
                 column[z * size + x] = (ushort)(seaLevel + (worldHeight - seaLevel) * .6 * rise);
             }
             return column;
@@ -83,7 +84,7 @@ internal sealed partial class GameRenderSession
     {
         if (!IsMinimapReliefStep) return true;
         Require(levelMinimapEyes.All(eye => eye.Count > 10) && Disparity(levelMinimapEyes) > .018f,
-            $"{minimapStep}: missing independent stereo evidence at the sea-level landmark.");
+            $"{minimapStep}: missing independent stereo evidence at the second landmark.");
         switch (minimapStep)
         {
             case MinimapStep.ReliefFlat:
@@ -120,8 +121,15 @@ internal sealed partial class GameRenderSession
                 if (!RequireRaisedTerrain(flatMinimapEyes, .004f, .002f)) return false;
                 break;
         }
-        Require(AtFlatFace(levelMinimapEyes, flatLevelEyes),
-            $"{minimapStep}: the sea-level landmark moved off the flat face while changing Map Height.");
+        if (minimapStep is MinimapStep.ReliefLow or MinimapStep.ReliefHigh or MinimapStep.ReliefPannedHigh)
+        {
+            bool raised = Disparity(levelMinimapEyes) - Disparity(flatLevelEyes) > .001f;
+            if (!raised && minimapFrames < 60) return false;
+            Require(raised, $"{minimapStep}: the second landmark did not rise with known elevation.");
+        }
+        else
+            Require(AtFlatFace(levelMinimapEyes, flatLevelEyes),
+                $"{minimapStep}: the missing-elevation landmark did not remain on the flat face.");
         return true;
 
         static bool Moved(MinimapMarker marker, MinimapMarker reference) =>
