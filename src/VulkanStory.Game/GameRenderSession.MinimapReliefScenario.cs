@@ -13,17 +13,20 @@ internal sealed partial class GameRenderSession
     private MinimapMarker[] flatLevelEyes = [];
     private Vec3d minimapPeak = new(), minimapLevel = new();
     private Func<int, int, ushort[]?>? raisedMinimapColumns;
+    private Func<int, int, ushort[]?>? mixedMinimapColumns;
     private static readonly Func<int, int, ushort[]?> MissingMinimapColumns = (_, _) => null;
     private Func<int, int, ushort[]?>? MinimapScenarioElevation =>
         MinimapHarness && workspaceStageStarted && !headlessDone ? minimapStep switch
         {
             MinimapStep.ReliefLow or MinimapStep.ReliefHigh or MinimapStep.ReliefPannedHigh => raisedMinimapColumns,
             MinimapStep.ReliefMissing => MissingMinimapColumns,
+            MinimapStep.ReliefMixed => mixedMinimapColumns,
             _ => null
         } : null;
 
     private bool IsMinimapReliefStep => minimapStep is MinimapStep.ReliefFlat or MinimapStep.ReliefLow
-        or MinimapStep.ReliefHigh or MinimapStep.ReliefMissing or MinimapStep.ReliefPannedFlat or MinimapStep.ReliefPannedHigh;
+        or MinimapStep.ReliefHigh or MinimapStep.ReliefMissing or MinimapStep.ReliefMixed
+        or MinimapStep.ReliefPannedFlat or MinimapStep.ReliefPannedHigh;
 
     private void PrepareMinimapReliefColumns(int seaLevel, int worldHeight)
     {
@@ -34,6 +37,9 @@ internal sealed partial class GameRenderSession
         minimapPeak = peak;
         minimapLevel = new(view.X1 + width * .72, 0, view.Z1 + length * .62);
         const int size = GlobalConstants.ChunkSize;
+        int missingX = (int)Math.Floor(minimapLevel.X / size), missingZ = (int)Math.Floor(minimapLevel.Z / size);
+        Require((int)Math.Floor(peak.X / size) != missingX || (int)Math.Floor(peak.Z / size) != missingZ,
+            "The mixed-relief landmarks must occupy different chunks.");
         raisedMinimapColumns = (chunkX, chunkZ) =>
         {
             var column = new ushort[VrMapHeightCache.ColumnSize];
@@ -47,6 +53,7 @@ internal sealed partial class GameRenderSession
             }
             return column;
         };
+        mixedMinimapColumns = (x, z) => x == missingX && z == missingZ ? null : raisedMinimapColumns(x, z);
     }
 
     private void PanMinimapReliefView()
@@ -94,6 +101,9 @@ internal sealed partial class GameRenderSession
                 // Missing elevations must still show the stock pixels, at the flat face in each eye.
                 Require(AtFlatFace(minimapEyes, flatMinimapEyes), $"Minimap without elevation did not match the flat stereo face: " +
                     $"flat {string.Join(", ", flatMinimapEyes)}; missing {string.Join(", ", minimapEyes)}.");
+                break;
+            case MinimapStep.ReliefMixed:
+                if (!RequireRaisedTerrain(flatMinimapEyes, .004f, .002f)) return false;
                 break;
             case MinimapStep.ReliefPannedFlat:
                 // Pan east and north: both fixed world features must move left and down.

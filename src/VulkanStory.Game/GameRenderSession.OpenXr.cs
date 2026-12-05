@@ -335,7 +335,7 @@ internal sealed partial class GameRenderSession
         }
         finally
         {
-            if (GameplayCrosshairHarness) RestoreCrosshairSelection();
+            if (GameplayCrosshairHarness || MinimapDepthProbe) RestoreCrosshairSelection();
             MenuPanels.FinishWorldCaptureFrame();
             Performance.TerrainOcclusionCull.SetStereoBounds(previousBounds);
             sharedBounds?.Clear();

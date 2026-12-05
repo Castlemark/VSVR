@@ -15,8 +15,8 @@ internal sealed partial class GameRenderSession
     private enum MinimapStep
     {
         Center, Hotbar, FirstGlance, Holding, BeforeExpiry, Leaving, Expired, MapOnlyGlance, BeforeFallback, Fallback, Overlap, Pointer, TurnHead,
-        Depth, ReliefFlat, ReliefLow, ReliefHigh, ReliefMissing, ReliefPannedFlat, ReliefPannedHigh,
-        FullMap, ReturnHidden, ReturnGlance, UnmarkedHidden, UnmarkedMap, StockOff, FullMapWhileOff, ReturnOff,
+        DepthBaseline, DepthBacking, Depth, ReliefFlat, ReliefLow, ReliefHigh, ReliefMissing, ReliefMixed, ReliefPannedFlat, ReliefPannedHigh,
+        FullMapOpening, FullMap, ReturnHidden, ReturnGlance, UnmarkedHidden, UnmarkedMap, StockOff, FullMapWhileOff, ReturnOff,
         Pause, Settings, Leave, Menu
     }
 
@@ -24,6 +24,10 @@ internal sealed partial class GameRenderSession
     private readonly MinimapMarker[] minimapEyes = new MinimapMarker[2];
     private readonly MinimapMarker[] fullMapEyes = new MinimapMarker[2];
     private readonly int[] minimapArtworkPixels = new int[2], minimapHotbarPixels = new int[2];
+    private readonly Vector2[] minimapAim = new Vector2[2], minimapAimBaseline = new Vector2[2];
+    private readonly int[] minimapBackingBaseline = new int[2];
+    private readonly List<float[]> minimapFadeSamples = [];
+    private MinimapMarker[] minimapDepthBaseline = [];
     private static readonly VrMenuPanels.HudLayout MinimapHotbarFixture = new(.74f, .8f, .8f * MathF.Tan(MathF.PI / 9), .8f);
     private MinimapMarker[] minimapReference = [];
     private MinimapMarker[] minimapOverlapReference = [];
@@ -84,8 +88,8 @@ internal sealed partial class GameRenderSession
 
     private int MinimapSampleFrame => minimapStep switch
     {
-        MinimapStep.FirstGlance => 1,
-        MinimapStep.BeforeExpiry => 70,
+        MinimapStep.FirstGlance => 4,
+        MinimapStep.BeforeExpiry => 80,
         MinimapStep.Leaving => 7,
         MinimapStep.Expired => 6,
         MinimapStep.BeforeFallback => 90,
@@ -95,10 +99,12 @@ internal sealed partial class GameRenderSession
 
     private void RecordMinimapEye(int eye)
     {
-        if (!MinimapHarness || !workspaceStageStarted || headlessDone || minimapFrames + 1 < MinimapSampleFrame) return;
+        if (!MinimapHarness || !workspaceStageStarted || headlessDone ||
+            (!MinimapFadeProbe && minimapFrames + 1 < MinimapSampleFrame)) return;
         var image = ReadGameplayHotbarEye(eye);
         minimapEyes[eye] = ScanMinimapMarker(image,
-            minimapStep == MinimapStep.Leaving ? minimapReference[eye] : null, stride: IsMinimapReliefStep ? 1 : 3);
+            fadeProbe: MinimapFadeProbe || minimapStep is MinimapStep.Holding or MinimapStep.BeforeExpiry,
+            stride: IsMinimapReliefStep ? 1 : 3);
         if (IsMinimapReliefStep) levelMinimapEyes[eye] = ScanMinimapMarker(image, stride: 1, level: true);
         if (minimapStep is MinimapStep.FullMap or MinimapStep.FullMapWhileOff)
             fullMapEyes[eye] = ScanMinimapMarker(image, fullMap: true);
@@ -107,14 +113,27 @@ internal sealed partial class GameRenderSession
             // For a fresh fallback reveal, even faint residual pixels in the
             // minimap area must disappear into the black backdrop first.
             int threshold = minimapStep == MinimapStep.BeforeFallback ? 0 : 8;
-            minimapArtworkPixels[eye] = CountAgainstBackdrop(image, .65f, .42f, .86f, .58f, threshold);
+            float mapX = eye == 0 ? .86f : .70f;
+            minimapArtworkPixels[eye] = MinimapDepthProbe || minimapStep == MinimapStep.FullMap
+                ? CountAgainstBackdrop(image, mapX - .04f, .42f, mapX + .12f, .63f, threshold)
+                : CountAgainstBackdrop(image, .65f, .42f, .86f, .58f, threshold);
             minimapHotbarPixels[eye] = CountAgainstBackdrop(image, .30f, .15f, .60f, .38f);
+        }
+        if (MinimapDepthProbe)
+        {
+            var (x, y, _) = ExpectedCrosshair(eye, image);
+            minimapAim[eye] = FindCrosshair(image, x, y, 5, hostile: false);
         }
     }
 
     private bool MinimapArtworkProbe => MinimapHarness && workspaceStageStarted && !headlessDone &&
-        minimapStep is MinimapStep.Hotbar or MinimapStep.MapOnlyGlance or MinimapStep.BeforeFallback or MinimapStep.UnmarkedHidden or
-            MinimapStep.UnmarkedMap or MinimapStep.StockOff or MinimapStep.ReturnOff;
+        (MinimapFadeProbe || MinimapDepthProbe || minimapStep is MinimapStep.Holding or MinimapStep.BeforeExpiry or
+            MinimapStep.Hotbar or MinimapStep.MapOnlyGlance or MinimapStep.BeforeFallback or MinimapStep.UnmarkedHidden or
+            MinimapStep.UnmarkedMap or MinimapStep.FullMap or MinimapStep.StockOff or MinimapStep.ReturnOff);
+
+    private bool MinimapFadeProbe => minimapStep is MinimapStep.FirstGlance or MinimapStep.Leaving;
+    private bool MinimapDepthProbe => MinimapHarness && minimapStep is
+        MinimapStep.DepthBaseline or MinimapStep.DepthBacking or MinimapStep.Depth;
 
     private static int CountAgainstBackdrop(TextureCaptureData image, float left, float bottom, float right, float top,
         int threshold = 8)
@@ -136,7 +155,7 @@ internal sealed partial class GameRenderSession
             minimapLoading[eye] = ScanMinimapMarker(ReadGameplayHotbarEye(eye));
     }
 
-    private static MinimapMarker ScanMinimapMarker(TextureCaptureData image, MinimapMarker? fadeReference = null,
+    private static MinimapMarker ScanMinimapMarker(TextureCaptureData image, bool fadeProbe = false,
         bool fullMap = false, int stride = 3, bool level = false)
     {
         var pixels = image.Bytes!;
@@ -150,10 +169,8 @@ internal sealed partial class GameRenderSession
             int chroma = level ? Math.Min(pixels[p + 1], pixels[p + 2]) - pixels[p] :
                 fullMap ? pixels[p + 1] - Math.Max(pixels[p], pixels[p + 2]) :
                 Math.Min(pixels[p], pixels[p + 2]) - pixels[p + 1];
-            if (chroma < 75 || Math.Abs(pixels[level ? p + 1 : p] - pixels[p + 2]) > 50) continue;
-            if (fadeReference is { } reference &&
-                Math.Abs(x / (float)image.Width - reference.X) < .06f &&
-                Math.Abs(y / (float)image.Height - reference.Y) < .025f)
+            if (Math.Abs(pixels[level ? p + 1 : p] - pixels[p + 2]) > 50) continue;
+            if (fadeProbe && x > image.Width * .60f && y > image.Height * .48f && y < image.Height * .60f)
                 strength = Math.Max(strength, chroma);
             if (chroma < 220) continue;
             xTotal += x;
@@ -181,9 +198,11 @@ internal sealed partial class GameRenderSession
             FinishDialogWorkspaceScenario(null);
             return;
         }
-        if (!worldPairCopiedThisFrame || ++minimapFrames < MinimapSampleFrame) return;
-        bool visible = minimapStep is MinimapStep.Holding or MinimapStep.BeforeExpiry or MinimapStep.Fallback or
-            MinimapStep.Overlap or MinimapStep.Pointer or MinimapStep.TurnHead or MinimapStep.Depth or
+        if (!worldPairCopiedThisFrame) return;
+        if (MinimapFadeProbe) minimapFadeSamples.Add(minimapEyes.Select(eye => eye.Strength).ToArray());
+        if (++minimapFrames < MinimapSampleFrame) return;
+        bool visible = MinimapDepthProbe || minimapStep is MinimapStep.FirstGlance or MinimapStep.Holding or MinimapStep.BeforeExpiry or MinimapStep.Fallback or
+            MinimapStep.Overlap or MinimapStep.Pointer or MinimapStep.TurnHead or
             MinimapStep.ReturnGlance or MinimapStep.MapOnlyGlance || IsMinimapReliefStep;
         bool full = minimapStep is MinimapStep.FullMap or MinimapStep.FullMapWhileOff;
         foreach (var marker in minimapEyes)
@@ -211,14 +230,15 @@ internal sealed partial class GameRenderSession
         if (visible)
             Require(Math.Abs(minimapEyes[0].X - minimapEyes[1].X) > .018f,
                 $"{minimapStep}: the composed eyes do not have distinct map projections.");
-        if (MinimapArtworkProbe)
+        if (MinimapArtworkProbe && !MinimapDepthProbe && !MinimapFadeProbe &&
+            minimapStep is not (MinimapStep.Holding or MinimapStep.BeforeExpiry))
             for (int eye = 0; eye < 2; eye++)
             {
                 bool showMap = minimapStep is MinimapStep.MapOnlyGlance or MinimapStep.UnmarkedMap;
                 bool showHotbar = minimapStep == MinimapStep.Hotbar;
                 Require(showMap ? minimapArtworkPixels[eye] > 100 : minimapArtworkPixels[eye] == 0,
                     $"{minimapStep}: unexpected minimap artwork in eye {eye}: {minimapArtworkPixels[eye]} pixels.");
-                Require(showHotbar ? minimapHotbarPixels[eye] > 100 : minimapHotbarPixels[eye] == 0,
+                Require(full || (showHotbar ? minimapHotbarPixels[eye] > 100 : minimapHotbarPixels[eye] == 0),
                     $"{minimapStep}: unexpected hotbar artwork in eye {eye}: {minimapHotbarPixels[eye]} pixels.");
             }
         if (!ObserveMinimapRelief()) return;
@@ -228,20 +248,21 @@ internal sealed partial class GameRenderSession
             for (int eye = 0; eye < 2; eye++)
                 Require(minimapEyes[eye].Count < minimapOverlapReference[eye].Count * .85f,
                     $"The foreground dialog did not obscure the minimap in eye {eye}.");
-        if (minimapStep == MinimapStep.Leaving)
-            Require(minimapEyes.All(eye => eye.Strength is >= 75 and < 220), "The hold ended without a partial fade.");
+        if (MinimapFadeProbe) CheckMinimapFade();
+        if (minimapStep == MinimapStep.BeforeExpiry)
+            Require(minimapEyes.All(eye => eye.Strength >= 245), "The minimap dimmed before the two-second hold ended.");
         if (minimapStep == MinimapStep.TurnHead)
             Require(minimapEyes[0].X < minimapReference[0].X - .08f,
                 "The minimap followed the headset instead of the character.");
-        if (minimapStep == MinimapStep.Depth)
-            Require(Math.Abs((minimapEyes[0].X - minimapEyes[1].X) -
-                (minimapReference[0].X - minimapReference[1].X)) > .002f,
-                "Changing shared VR panel depth did not change minimap disparity.");
+        if (MinimapDepthProbe) CheckMinimapDepth();
         workspaceChecks.Add(new { scenario = $"GameplayMinimap/{minimapStep}", eyes = minimapEyes.ToArray(),
             levelEyes = IsMinimapReliefStep ? levelMinimapEyes.ToArray() : null,
             artwork = MinimapArtworkProbe ? minimapArtworkPixels.ToArray() : null,
             hotbar = MinimapArtworkProbe ? minimapHotbarPixels.ToArray() : null,
+            fade = MinimapFadeProbe ? minimapFadeSamples.ToArray() : null,
+            aim = MinimapDepthProbe ? minimapAim.Select(p => new { p.X, p.Y }).ToArray() : null,
             fullMapEyes = full ? fullMapEyes.ToArray() : null, status = "pass" });
+        minimapFadeSamples.Clear();
         minimapFrames = 0;
         var xr = MinimapRuntime;
         switch (minimapStep++)
@@ -254,7 +275,7 @@ internal sealed partial class GameRenderSession
             case MinimapStep.Hotbar:
                 xr.SimulatedGazeDirection = Vector3.Normalize(new(.58f, 0, -1));
                 break;
-            case MinimapStep.FirstGlance:
+            case MinimapStep.Holding:
                 xr.SimulatedGazeDirection = -Vector3.UnitZ;
                 break;
             case MinimapStep.ReturnGlance:
@@ -292,15 +313,24 @@ internal sealed partial class GameRenderSession
             case MinimapStep.TurnHead:
                 xr.SetHeadYaw(0);
                 xr.SimulatedGazeDirection = Vector3.Normalize(new(.58f, 0, -1));
+                PrepareCrosshairScenario(minimapWorld!);
                 break;
             case MinimapStep.Depth:
+                RestoreCrosshairScenario();
                 PrepareMinimapReliefColumns(minimapWorld!.api.World.SeaLevel, minimapWorld.api.World.BlockAccessor.MapSizeY);
                 break;
-            case MinimapStep.ReliefMissing:
+            case MinimapStep.ReliefMixed:
                 PanMinimapReliefView();
                 break;
             case MinimapStep.ReliefPannedHigh:
+                // Open the workspace while looking left, then look forward so the
+                // full map cannot obscure the passive minimap's test region.
+                xr.SetHeadYaw(.48f);
                 FlipScenarioMap(EnumDialogType.Dialog);
+                xr.SimulatedGazeDirection = Vector3.Normalize(new(.58f, 0, -1));
+                break;
+            case MinimapStep.FullMapOpening:
+                xr.SetHeadYaw(0);
                 break;
             case MinimapStep.FullMap:
                 FlipScenarioMap(EnumDialogType.Dialog);
@@ -333,6 +363,43 @@ internal sealed partial class GameRenderSession
         }
     }
 
+    private void CheckMinimapFade()
+    {
+        // Chroma against black can measure a marker too faint for the position detector.
+        float[] expected = minimapStep == MinimapStep.FirstGlance
+            ? [.25f, .50f, .75f, 1]
+            : [1, 5f / 6, 4f / 6, .5f, 2f / 6, 1f / 6, 0];
+        for (int frame = 0; frame < expected.Length; frame++)
+        for (int eye = 0; eye < 2; eye++)
+            Require(Math.Abs(minimapFadeSamples[frame][eye] / 255 - expected[frame]) < .10f,
+                $"{minimapStep}: unexpected marker chroma in eye {eye}, frame {frame + 1}: " +
+                $"{string.Join(", ", minimapFadeSamples.Select(sample => sample[eye]))}.");
+    }
+
+    private void CheckMinimapDepth()
+    {
+        if (minimapStep == MinimapStep.DepthBaseline)
+        {
+            minimapAim.CopyTo(minimapAimBaseline, 0);
+            minimapArtworkPixels.CopyTo(minimapBackingBaseline, 0);
+            minimapDepthBaseline = minimapEyes.ToArray();
+            return;
+        }
+        for (int eye = 0; eye < 2; eye++)
+        {
+            Require(Vector2.Distance(minimapAim[eye], minimapAimBaseline[eye]) < 2,
+                $"{minimapStep}: panel depth moved the crosshair in eye {eye}.");
+            if (minimapStep == MinimapStep.DepthBacking)
+                Require(minimapArtworkPixels[eye] > minimapBackingBaseline[eye] + 30,
+                    $"Thickness did not add a visible minimap backing in eye {eye}: " +
+                    $"{minimapBackingBaseline[eye]} -> {minimapArtworkPixels[eye]} pixels.");
+        }
+        if (minimapStep == MinimapStep.Depth)
+            Require(Math.Abs((minimapEyes[0].X - minimapEyes[1].X) -
+                (minimapDepthBaseline[0].X - minimapDepthBaseline[1].X)) > .002f,
+                "Changing shared VR panel protrusion and recession did not change minimap disparity.");
+    }
+
     private void FlipScenarioMap(EnumDialogType type, bool mark = true)
     {
         DetachMinimapMarker();
@@ -347,19 +414,19 @@ internal sealed partial class GameRenderSession
         var settings = MenuPanels.DepthSettings;
         MenuPanels.DepthSettings = MenuPanels.DepthSettings with
         {
-            VrPanelThicknessCm = changed ? 4 : 0,
+            VrPanelThicknessCm = minimapStep is MinimapStep.DepthBacking or MinimapStep.Depth ? 4 : 0,
             VrPanelRaiseCm = changed ? 0 : 4,
             VrPanelRecessCm = changed ? 4 : 0,
             VrMapRelief = minimapStep switch
             {
-                MinimapStep.ReliefLow or MinimapStep.ReliefHigh or MinimapStep.ReliefMissing or MinimapStep.ReliefPannedHigh => true,
+                MinimapStep.ReliefLow or MinimapStep.ReliefHigh or MinimapStep.ReliefMissing or MinimapStep.ReliefMixed or MinimapStep.ReliefPannedHigh => true,
                 MinimapStep.FullMap or MinimapStep.FullMapWhileOff => settings.VrMapRelief,
                 _ => false
             },
             VrMapHeightCm = minimapStep switch
             {
                 MinimapStep.ReliefLow => 10,
-                MinimapStep.ReliefHigh or MinimapStep.ReliefMissing or MinimapStep.ReliefPannedHigh => 40,
+                MinimapStep.ReliefHigh or MinimapStep.ReliefMissing or MinimapStep.ReliefMixed or MinimapStep.ReliefPannedHigh => 40,
                 _ => settings.VrMapHeightCm
             }
         };
@@ -367,6 +434,7 @@ internal sealed partial class GameRenderSession
 
     private void RestoreMinimapScenario()
     {
+        if (crosshairWorld != null) RestoreCrosshairScenario();
         CloseMinimapOverlap();
         DetachMinimapMarker();
         if (minimapWorld is { disposed: false, exitToMainMenu: false } world && minimapManager != null)

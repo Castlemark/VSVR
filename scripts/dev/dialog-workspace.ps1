@@ -257,7 +257,7 @@ try {
                 throw "Expected one passing stereo receipt for $prefix/$stage; see $receipt."
             }
             if ($AimPromptsOnly) {
-                if ($check[0].glyphEvidenceVersion -ne 2) {
+                if ($check[0].glyphEvidenceVersion -ne 3) {
                     throw "Expected current Aim Prompts glyph evidence for $stage; see $receipt."
                 }
                 if ($stage -in @('NearEntity', 'HeadTurn')) {
@@ -272,7 +272,8 @@ try {
                     if ($samples.Count -ne 2 -or ($samples.eye -join ',') -ne '0,1' -or
                         @($samples | Where-Object {
                             $_.infoDifference -gt 0.2 -and $_.infoDifference -le 2 -and
-                            $_.helpDifference -gt 0.2 -and $_.helpDifference -le 2
+                            $_.helpDifference -gt 0.2 -and $_.helpDifference -le 2 -and
+                            $_.alternateHelpDifference -gt 0.2 -and $_.alternateHelpDifference -le 2
                         }).Count -ne 2) {
                         throw "Expected Aim Prompts suppression evidence in both eyes for $stage; see $receipt."
                     }
@@ -290,9 +291,9 @@ try {
         }
     }
     if ($MinimapOnly) {
-        foreach ($stage in @('ReliefFlat', 'ReliefLow', 'ReliefHigh', 'ReliefMissing', 'ReliefPannedFlat', 'ReliefPannedHigh',
+        foreach ($stage in @('ReliefFlat', 'ReliefLow', 'ReliefHigh', 'ReliefMissing', 'ReliefMixed', 'ReliefPannedFlat', 'ReliefPannedHigh',
                 'Hotbar', 'MapOnlyGlance', 'UnmarkedHidden', 'UnmarkedMap', 'StockOff', 'ReturnOff',
-                'BeforeFallback', 'Fallback')) {
+                'BeforeFallback', 'Fallback', 'FullMap', 'FirstGlance', 'BeforeExpiry', 'Leaving', 'DepthBaseline', 'DepthBacking', 'Depth')) {
             $check = @($result.checks | Where-Object { $_.scenario -eq "GameplayMinimap/$stage" })
             if ($check.Count -ne 1 -or $check[0].status -ne 'pass' -or @($check[0].eyes).Count -ne 2 -or
                 ($stage -like 'Relief*' -and @($check[0].levelEyes).Count -ne 2) -or
@@ -304,6 +305,15 @@ try {
                 $null -ne $_ -and $_ -eq 0
             }).Count -ne 2) {
                 throw "Expected a fully dark minimap region in both eyes before headset fallback; see $receipt."
+            }
+            if ($stage -eq 'FullMap' -and (@($check[0].fullMapEyes).Count -ne 2 -or
+                ($check[0].artwork -join ',') -ne '0,0')) {
+                throw "Expected a full map and no passive minimap artwork in both eyes; see $receipt."
+            }
+            if (($stage -eq 'FirstGlance' -and @($check[0].fade).Count -ne 4) -or
+                ($stage -eq 'Leaving' -and @($check[0].fade).Count -ne 7) -or
+                ($stage -like 'Depth*' -and @($check[0].aim).Count -ne 2)) {
+                throw "Expected composed minimap fade or fixed aim evidence for $stage; see $receipt."
             }
         }
     }
