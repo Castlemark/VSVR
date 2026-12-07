@@ -74,44 +74,71 @@ Current release: [v0.1.5](https://github.com/KillerPixelCrew/VulkanStory/release
 - **REN-09:** Allocation crashes and severe stalls during framebuffer rebuilds, with device-local use above its reported budget and excessive process RAM. The reserved workspace covers full-resolution scene/OIT, TAA and GTAO targets before geometry growth; terrain pools share immutable quad indices, and abandoned game meshes retire through the GPU timeline. The reported lag and RAM growth remain open.
 - **REN-10:** Additional Vulkan correctness defects in supported attachment, shader translation, mod API and provider transition paths.
 - **VR map relief:** Slight wobble was reported with the full-color map on the older viewport-aligned build. This report does not cover the world-anchored build.
-- **VR minimap:** A blank patch can appear along the top edge and clear after opening and closing the full map.
-- **VR minimap relief:** Raised terrain ripples during movement and turns. The full map does not show this ripple.
 - **VR block selection (deferred to VR-01 native controls):** Losing desktop window focus releases mouse capture. Stock cursor picking then uses the headset-driven view, so turning your head can change the selected block without moving the mouse.
-- **VR Character equipment:** The 20 mm relief build restored a 3D appearance, but items looked flatter than ordinary inventory and appeared to slide over the slots when the viewer moved their head.
 
 ## Planned
 
+The existing OpenXR stereo path uses runtime-sized eye swapchains on the renderer's Vulkan device, tracked eye views, runtime FOVs and predicted frame timing. A running real OpenXR session skips primary desktop presentation. World rendering replays the game's per-draw path for each eye; shared world updates advance once per frame and occlusion histories stay separate per eye. Eligible shadow cascades are shared by default, with a per-eye fallback. Enable OpenXR on the VulkanStory **VR** tab and restart with the headset connected. TAA, temporal upscaling, frame generation and vendor latency pacing stay off; saved desktop requests are retained.
 
-### 1. Complete VR
+**VR-01: OpenXR VR** includes the sequential V1 single-player gameplay and UI items and the additional VR work below. See the [Wayfinder map](../.scratch/v1-gameplay-ui/map.md) for the agreed scope and decisions. Mod-added gameplay actions, seated play, teleport and multiplayer are outside this V1 route.
 
-- **VR-01: OpenXR VR**
-  - Current stereo path: OpenXR session and runtime-sized eye swapchains on the renderer's Vulkan device; tracked eye views, runtime FOVs, and predicted frame timing. A running real OpenXR session skips primary desktop presentation. World rendering replays the game's per-draw path for each eye; shared world updates advance once per frame and occlusion histories stay separate per eye. Eligible shadow cascades are shared by default, with a per-eye fallback. Enable OpenXR on the VulkanStory **VR** tab and restart with the headset connected. TAA, temporal upscaling, frame generation and vendor latency pacing stay off; saved desktop requests are retained.
-  1. Per-eye temporal state: TAA history, motion vectors and jitter; per-eye or disabled upscaler and frame-generation contexts where the SDKs don't support VR.
-  2. Motion-controller input through OpenXR actions: movement, look, interaction, hotbar, inventory, with bindings for common controllers.
-  3. GUI on world-space panels, plus comfort options (snap/smooth turn, vignette, seated/standing).
-  4. Full-body pose from head and hand tracking via inverse kinematics on the player model.
-  5. Server companion mod that streams head/hand poses so other players see VR players' tracked movement, with fallback to normal animation for players without it.
-  6. Design renderer-owned geometry for multiview, with eye-indexed terrain, entity, post-effect and mod-pass inputs. Complete direct XR composition and late pose sampling.
+### V1 shared OpenXR input and tracking
 
-### 2. Desktop ray tracing
+Complete the action, profile and pose plumbing needed for the V1 behaviors. Support configurable primary hand, remappable stock-action bindings, the native Steam Frame controller profile and a generic OpenXR fallback. Reuse existing OpenXR, controller-pose and UI-pointer infrastructure. [Wayfinder sequence](../.scratch/v1-gameplay-ui/issues/08-implementation-sequence.md).
 
-- **RT-01: Vulkan ray tracing and reconstruction**
+### V1 locomotion and tracking
+
+Support standing room-scale and joystick locomotion together, physical crouch and button sneak, physical facing, and remappable snap or smooth turning. [Locomotion decision](../.scratch/v1-gameplay-ui/issues/03-locomotion-and-tracking.md).
+
+### V1 controller-aimed vanilla world actions
+
+Use controller-directed targeting, equivalent swing and button primary actions, and point-and-trigger interactions while preserving stock reach, targeting and action rules. [Interaction decision](../.scratch/v1-gameplay-ui/issues/04-gameplay-input-and-interaction.md).
+
+### V1 local avatar pose
+
+Drive the local head and arms from tracked poses with a grounded root, plausible facing, crouching and travel-based walking. Handle partial controller tracking loss without hiding or freezing the whole avatar. [Avatar decision](../.scratch/v1-gameplay-ui/issues/10-v1-local-avatar-pose-from-headset-and-controllers.md).
+
+### V1 stock menu and dialog interaction
+
+Complete controller-pointer and button workflows, including a runtime-independent in-game VR keyboard, stock editing and inventory behavior, and standard game and mod widgets with correct modal focus. [Menu and dialog decision](../.scratch/v1-gameplay-ui/issues/05-menus-and-dialogs.md).
+
+### V1 gameplay HUD interaction
+
+Allow ray selection of hotbar slots without also triggering a world action, and preserve stock click-and-drag inventory interactions. Other HUD elements remain display-only. [HUD decision](../.scratch/v1-gameplay-ui/issues/06-gameplay-hud.md).
+
+### VR comfort options
+
+Explore vignette and seated play beyond the V1 single-player route.
+
+### VR per-eye temporal state
+
+Add TAA history, motion vectors and jitter per eye; use per-eye or disabled upscaler and frame-generation contexts where the SDKs do not support VR.
+
+### VR multiplayer pose streaming
+
+Provide a server companion mod that streams head and hand poses so other players see VR players' tracked movement, with fallback to normal animation for players without it.
+
+### VR multiview and composition
+
+Design renderer-owned geometry for multiview, with eye-indexed terrain, entity, post-effect and mod-pass inputs. Complete direct XR composition and late pose sampling.
+
+### RT-01: Vulkan ray tracing and reconstruction
+
   1. Design renderer-owned geometry for KHR acceleration structures covering terrain, entities and animated blocks, with incremental updates for edits, animation, streaming and world transitions. Retain material, alpha-test and mod-geometry behavior.
   2. Integrate ray-traced lighting effects, including shadows, reflections and indirect illumination, into the real game render path with live controls and a raster path when tracing is disabled or unavailable.
   3. Supply current depth, motion, normals, roughness, albedo and hit-distance guides for temporal reconstruction and compute denoising. Keep the reconstruction path vendor-neutral, with vendor-specific backends optional.
 
-### 3. Ray tracing in VR
+### VR-02: Stereo ray tracing
 
-- **VR-02: Stereo ray tracing**
   1. Combine completed VR-01 and RT-01 paths: share geometry and scene acceleration structures across eyes, with separate eye rays, depth, motion, reconstruction guides and temporal histories.
   2. Integrate tracing and denoising into OpenXR frame timing and submission, with bounded GPU work and live quality controls that preserve stereo consistency and headset responsiveness.
 
-### Other planned features
+### MOD-01: General mod compatibility
 
-- **MOD-01: General mod compatibility**
   1. Extend motion histories to independently moving custom subobjects and procedural geometry using actual producer identities and previous deformation inputs.
 
-- **PACK-01: Shader packs**
+### PACK-01: Shader packs
+
   1. Pack contract: replaceable programs, provided uniforms/samplers, readable and writable attachments, pass order, options. Decide which internal layouts become public API.
   2. Loader: `shaderpacks/` folder, pack selection and per-pack options in the Options menu, hot reload; compiled at runtime with the shipped shaderc.
   3. Per-program fallback to the built-in shaders on compile/link errors, with in-game error reporting.
