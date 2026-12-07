@@ -82,10 +82,6 @@ The existing OpenXR stereo path uses runtime-sized eye swapchains on the rendere
 
 **VR-01: OpenXR VR** includes the sequential V1 single-player gameplay and UI items and the additional VR work below. See the [Wayfinder map](../.scratch/v1-gameplay-ui/map.md) for the agreed scope and decisions. Mod-added gameplay actions, seated play, teleport and multiplayer are outside this V1 route.
 
-### V1 shared OpenXR input and tracking
-
-Complete the action, profile and pose plumbing needed for the V1 behaviors. Support configurable primary hand, remappable stock-action bindings, the native Steam Frame controller profile and a generic OpenXR fallback. Reuse existing OpenXR, controller-pose and UI-pointer infrastructure. [Wayfinder sequence](../.scratch/v1-gameplay-ui/issues/08-implementation-sequence.md).
-
 ### V1 locomotion and tracking
 
 Support standing room-scale and joystick locomotion together, physical crouch and button sneak, physical facing, and remappable snap or smooth turning. [Locomotion decision](../.scratch/v1-gameplay-ui/issues/03-locomotion-and-tracking.md).

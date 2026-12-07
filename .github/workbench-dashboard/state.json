@@ -1,7 +1,7 @@
 {
   "format": "workbench-dashboard",
   "version": 2,
-  "revision": 198,
+  "revision": 199,
   "items": [
     {
       "id": "project-5e0353d34fd2c58755ee1e4a4f8b4ba2",
@@ -378,6 +378,18 @@
       "sessionId": "089ffab9-676d-4452-838d-1560d4b5d04b",
       "trackerFolder": ".scratch/v1-gameplay-ui",
       "completionSummary": ".scratch/v1-gameplay-ui/issues/workflow-handoff.md"
+    },
+    {
+      "id": "7207ca20-d5b4-4cea-b255-a4189d40d488",
+      "workflow": "feature",
+      "title": "V1 shared OpenXR input and tracking",
+      "updatedAt": "2026-12-07T22:46:29.982Z",
+      "context": "\nComplete the action, profile and pose plumbing needed for the V1 behaviors. Support configurable primary hand, remappable stock-action bindings, the native Steam Frame controller profile and a generic OpenXR fallback. Reuse existing OpenXR, controller-pose and UI-pointer infrastructure. [Wayfinder sequence](../.scratch/v1-gameplay-ui/issues/08-implementation-sequence.md).\n\n",
+      "currentStepId": "shape",
+      "history": [],
+      "status": "ready",
+      "messageId": null,
+      "error": null
     }
   ]
 }
