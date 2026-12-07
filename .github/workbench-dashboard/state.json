@@ -1,7 +1,7 @@
 {
   "format": "workbench-dashboard",
   "version": 2,
-  "revision": 140,
+  "revision": 197,
   "items": [
     {
       "id": "project-5e0353d34fd2c58755ee1e4a4f8b4ba2",
@@ -294,6 +294,95 @@
       "sessionId": "b4abcdf6-8ec5-463f-93eb-065846066504",
       "trackerFolder": ".scratch/remaining-hud",
       "completionSummary": ".scratch/remaining-hud/issues/workflow-completion-summary.md"
+    },
+    {
+      "id": "7500f084-d3c1-46fb-8474-2f3479d42173",
+      "workflow": "wayfinder",
+      "title": "Chart remaining work for V1",
+      "updatedAt": "2026-12-07T21:50:44.427Z",
+      "context": "I want to identify what is missing from the VR mod, what is the sequence of implementation, and what's the scope of V1",
+      "currentStepId": "one",
+      "history": [
+        {
+          "stepId": "chart",
+          "nextStepId": "one",
+          "confirmedAt": "2026-12-07T17:45:55.968Z",
+          "notes": "Destination and agreed boundaries are recorded in map.md. The frontier is gameplay scenarios and the current VR inventory; implementation remains out of scope. Do not import decisions from unrelated work items.\n\nNo game was run or deployed. Tracker links and metadata were checked; review found no actionable issues. No research tickets were created.\n\nLocal commit on roadmap: d1390bc066f5ed5bd1d52ee66d9638982e180a2b. Dashboard state remains uncommitted and untouched.\n\n.scratch/v1-gameplay-ui"
+        },
+        {
+          "stepId": "one",
+          "nextStepId": "one",
+          "confirmedAt": "2026-12-07T18:51:13.719Z",
+          "notes": "The proposed resolution for “V1 single-player gameplay scenarios” is awaiting Workbench confirmation. Agreed in chat: all stock single-player actions, including stock menus/dialogs, should have native tracked-controller interaction and remappable tracked-controller button bindings, selectable per action. Steam Frame means PC-streamed via SteamVR/OpenXR, with its native controller profile and generic fallback. Room-scale movement moves the player; infer the local avatar’s pose from headset and controller tracking, without requiring body/leg trackers or bare-hand tracking.\n\nResearch artifact: `artifacts/research/vr-controls-library-survey.md`. It finds no single drop-in library for this C# mod; it documents Steam Frame/OpenXR findings and source-backed avatar, locomotion, and gesture references. No implementation approach or gesture thresholds were decided.\n\nThe proposed “V1 mod-added gameplay action scope” ticket is separate from the existing “V1 menus and dialogs” question. After confirmation, continue with “Current VR gameplay and UI inventory”; locomotion/tracking, gameplay input, menus/dialogs, and HUD decisions remain open, followed by gap scope and implementation sequence.\n\nNo game, build, or tests were run. No tracked files or dashboard progress were changed in this step. No new commit: the research artifact is under ignored `artifacts`; the chart commit remains `d1390bc066f5ed5bd1d52ee66d9638982e180a2b` on `roadmap`."
+        },
+        {
+          "stepId": "one",
+          "nextStepId": "one",
+          "confirmedAt": "2026-12-07T19:49:43.667Z",
+          "notes": "The proposed resolution for “Current VR gameplay and UI inventory” is awaiting Workbench confirmation. See `artifacts/research/v1-current-gameplay-ui-inventory.md` for source-backed findings, roadmap references, unknowns, and paths. No game, tests, or builds were run. No new questions or invalidations are proposed; the existing mod-added-action-scope ticket remains dependent on this inventory. No tracker files were edited directly and no commit was made in this step. The previous chart commit remains d1390bc066f5ed5bd1d52ee66d9638982e180a2b on `roadmap`."
+        },
+        {
+          "stepId": "one",
+          "nextStepId": "one",
+          "confirmedAt": "2026-12-07T19:54:28.788Z",
+          "notes": "The proposed answer for “V1 mod-added gameplay action scope” is awaiting Workbench confirmation. Agreed: mod-added gameplay actions are out of V1; preserve supported VR input through vanilla action paths but do not guarantee mod-specific altered behavior. Mod-provided UI remains a separate decision in “V1 menus and dialogs.” The answer includes concrete XSkills and CarryCapacity examples and notes the current lack of a general mod-action-to-OpenXR bridge.\n\nNo new tickets, dependencies, fog graduations, invalidations, or direct tracker edits. No code, game, build, or tests were run. No commit was made. Existing chart commit: d1390bc066f5ed5bd1d52ee66d9638982e180a2b on `roadmap`."
+        },
+        {
+          "stepId": "one",
+          "nextStepId": "one",
+          "confirmedAt": "2026-12-07T20:22:43.033Z",
+          "notes": "The proposed resolution for “V1 locomotion and tracking” is awaiting Workbench confirmation. Agreed scope: standing-only, room-scale walking and joystick movement together; no teleport locomotion; button controls remain for jump, sprint, and sneak; physical crouch also activates sneak; physical facing plus remappable snap/smooth joystick turning. Seated play is not a V1 requirement. Details such as tracking-origin calibration and collision handling remain undecided.\n\nThis refines the earlier scenario decision: room-scale and joystick/button locomotion coexist. Existing algorithm research: `artifacts/research/vr-controls-library-survey.md`. No new questions, dependencies, fog graduations, invalidations, or existing-ticket out-of-scope changes proposed. No code, game, build, or tests were run. No files were edited directly and no commit was made; previous chart commit remains d1390bc066f5ed5bd1d52ee66d9638982e180a2b on `roadmap`."
+        },
+        {
+          "stepId": "one",
+          "nextStepId": "one",
+          "confirmedAt": "2026-12-07T20:33:48.038Z",
+          "notes": "“V1 gameplay input and interaction” resolution is awaiting Workbench confirmation. See proposed answer above for controller aiming, configurable handedness, swing/button equivalence, point-and-trigger interactions, optional desktop inputs, and stock game rules. Avatar-pose design was separated into a proposed new grilling ticket, “V1 local avatar pose from headset and controllers,” blocked by “V1 locomotion and tracking” and “V1 gameplay input and interaction.”\n\nMod-added gameplay actions remain out of V1; mod-provided UI remains undecided. No code, game, build, or tests were run. No tracker files were edited directly and no commit was made. Existing chart commit: d1390bc066f5ed5bd1d52ee66d9638982e180a2b on `roadmap`."
+        },
+        {
+          "stepId": "one",
+          "nextStepId": "one",
+          "confirmedAt": "2026-12-07T20:46:56.689Z",
+          "notes": "The proposed resolution for “V1 menus and dialogs” is awaiting Workbench confirmation; see the visible response for its exact text. No tickets, dependencies, fog graduations, or invalidations are proposed. Research: `artifacts/research/steamvr-vr-text-entry.md`; UI inventory: `artifacts/research/v1-current-gameplay-ui-inventory.md`.\n\nUpdated the glossary’s Menu Pointer definition to configurable primary-controller terminology. Local commit on `roadmap`: eea407923cd8364cf2f0aceb81ae63111f5290f0. No tests were run (glossary-only change). Workbench/dashboard and unrelated tracker changes were not committed."
+        },
+        {
+          "stepId": "one",
+          "nextStepId": "one",
+          "confirmedAt": "2026-12-07T20:57:01.543Z",
+          "notes": "The proposed resolution for “V1 gameplay HUD” is awaiting Workbench confirmation. Agreed scope: preserve current HUD rendering/visibility; controller-ray click selects hotbar slots during ordinary gameplay, with hotbar hover taking priority over world actions; remappable slot/previous/next controls remain. With inventory open, stock click-and-drag item behavior takes priority. Minimap, status meters, aim prompts, crosshair, and passive chat remain informational; map/chat actions open their dialogs. No new tickets, dependencies, fog graduations, or invalidations.\n\nSource investigation confirmed desktop HUD hotbar is normally action-selected, but inventory context exposes hotbar slots for GUI interaction (`src/VulkanStory.Game/Input/ControllerGuiTargets.cs:51–62`; `docs/vulkanstory-vr-v1-spec.md:101`). The ordinary gameplay ray-click selection is an explicit VR enhancement. No game, build, or tests were run. No files were edited directly and no commit was made this step; previous relevant glossary commit is eea407923cd8364cf2f0aceb81ae63111f5290f0 on `roadmap`."
+        },
+        {
+          "stepId": "one",
+          "nextStepId": "one",
+          "confirmedAt": "2026-12-07T21:04:04.494Z",
+          "notes": "The proposed answer for “V1 gameplay and UI gap scope” is awaiting Workbench confirmation. It consolidates the required gaps from the resolved gameplay, locomotion, menu/dialog, and HUD decisions; see the visible response for the full text. It proposes clearing both Fog entries because the remaining avatar-pose and implementation-order questions are represented by “V1 local avatar pose from headset and controllers” and “V1 implementation sequence.”\n\nUser reports the minimap blank patch, minimap relief ripple, and character-equipment visual/slide issues fixed; these are not independently verified, while `docs/ROADMAP.md` still lists them. The focus-loss block-selection issue is covered by controller-directed aiming. No new tickets or invalidations proposed. No code/game/build/tests; no files edited directly and no commit made in this step."
+        },
+        {
+          "stepId": "one",
+          "nextStepId": "one",
+          "confirmedAt": "2026-12-07T21:47:37.840Z",
+          "notes": "The proposed answer for “V1 local avatar pose from headset and controllers” is awaiting Workbench confirmation. Agreed observable behavior: local avatar head and reach-bounded arms follow valid HMD/controller poses, gestures are mirrored, torso/root remain grounded and face the player-facing direction, room-scale+joystick movement drives root/walk animation, physical crouch lowers the avatar, tracking loss degrades per-part and recovers smoothly. Show avatar in active-world gameplay/dialogs; controllers/pointer for paused or no-world panels. Local-only; no multiplayer pose streaming. No IK or filtering algorithm selected; see `artifacts/research/vr-controls-library-survey.md`.\n\nNo new tickets, dependencies, fog graduations, or invalidations. No code/game/build/tests; no files edited directly and no commit made in this step."
+        }
+      ],
+      "status": "choosing",
+      "messageId": null,
+      "error": null,
+      "targetBranch": "main",
+      "workflowBranch": "roadmap",
+      "sessionId": "089ffab9-676d-4452-838d-1560d4b5d04b",
+      "trackerFolder": ".scratch/v1-gameplay-ui",
+      "chatRestore": {
+        "id": "e88df0d7-817c-4ba8-845c-730e3d18db3d",
+        "sessionId": "089ffab9-676d-4452-838d-1560d4b5d04b",
+        "stepId": "one",
+        "status": "awaiting-confirmation",
+        "messageId": "d7c59998-7d2e-44d5-aaba-6c3b3f485e3b",
+        "error": null
+      },
+      "pendingOutcome": {
+        "confirmedAt": "2026-12-07T21:50:44.385Z",
+        "notes": "Proposed resolution for “V1 implementation sequence” is awaiting Workbench confirmation. The user chose a sequential order: shared OpenXR input/tracking prerequisites → locomotion → controller-aimed vanilla actions → local avatar pose → stock menu/dialog interaction → HUD hotbar interaction. No parallel workstreams; no implementation tickets or algorithm choices proposed. Proposed clearing the map's remaining Fog entry. Reported visual defects remain user-reported fixed, not independently verified. See `.scratch/v1-gameplay-ui/issues/08-implementation-sequence.md` and the linked decisions in `.scratch/v1-gameplay-ui/map.md`. No game/build/tests or tracker edits were made; no commit for this step."
+      }
     }
   ]
 }
