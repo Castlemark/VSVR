@@ -1,7 +1,7 @@
 {
   "format": "workbench-dashboard",
   "version": 2,
-  "revision": 197,
+  "revision": 198,
   "items": [
     {
       "id": "project-5e0353d34fd2c58755ee1e4a4f8b4ba2",
@@ -299,9 +299,9 @@
       "id": "7500f084-d3c1-46fb-8474-2f3479d42173",
       "workflow": "wayfinder",
       "title": "Chart remaining work for V1",
-      "updatedAt": "2026-12-07T21:50:44.427Z",
+      "updatedAt": "2026-12-07T22:17:57.080Z",
       "context": "I want to identify what is missing from the VR mod, what is the sequence of implementation, and what's the scope of V1",
-      "currentStepId": "one",
+      "currentStepId": null,
       "history": [
         {
           "stepId": "chart",
@@ -362,27 +362,22 @@
           "nextStepId": "one",
           "confirmedAt": "2026-12-07T21:47:37.840Z",
           "notes": "The proposed answer for “V1 local avatar pose from headset and controllers” is awaiting Workbench confirmation. Agreed observable behavior: local avatar head and reach-bounded arms follow valid HMD/controller poses, gestures are mirrored, torso/root remain grounded and face the player-facing direction, room-scale+joystick movement drives root/walk animation, physical crouch lowers the avatar, tracking loss degrades per-part and recovers smoothly. Show avatar in active-world gameplay/dialogs; controllers/pointer for paused or no-world panels. Local-only; no multiplayer pose streaming. No IK or filtering algorithm selected; see `artifacts/research/vr-controls-library-survey.md`.\n\nNo new tickets, dependencies, fog graduations, or invalidations. No code/game/build/tests; no files edited directly and no commit made in this step."
+        },
+        {
+          "stepId": "one",
+          "nextStepId": null,
+          "confirmedAt": "2026-12-07T21:50:44.385Z",
+          "notes": "Proposed resolution for “V1 implementation sequence” is awaiting Workbench confirmation. The user chose a sequential order: shared OpenXR input/tracking prerequisites → locomotion → controller-aimed vanilla actions → local avatar pose → stock menu/dialog interaction → HUD hotbar interaction. No parallel workstreams; no implementation tickets or algorithm choices proposed. Proposed clearing the map's remaining Fog entry. Reported visual defects remain user-reported fixed, not independently verified. See `.scratch/v1-gameplay-ui/issues/08-implementation-sequence.md` and the linked decisions in `.scratch/v1-gameplay-ui/map.md`. No game/build/tests or tracker edits were made; no commit for this step."
         }
       ],
-      "status": "choosing",
+      "status": "ready",
       "messageId": null,
       "error": null,
       "targetBranch": "main",
       "workflowBranch": "roadmap",
       "sessionId": "089ffab9-676d-4452-838d-1560d4b5d04b",
       "trackerFolder": ".scratch/v1-gameplay-ui",
-      "chatRestore": {
-        "id": "e88df0d7-817c-4ba8-845c-730e3d18db3d",
-        "sessionId": "089ffab9-676d-4452-838d-1560d4b5d04b",
-        "stepId": "one",
-        "status": "awaiting-confirmation",
-        "messageId": "d7c59998-7d2e-44d5-aaba-6c3b3f485e3b",
-        "error": null
-      },
-      "pendingOutcome": {
-        "confirmedAt": "2026-12-07T21:50:44.385Z",
-        "notes": "Proposed resolution for “V1 implementation sequence” is awaiting Workbench confirmation. The user chose a sequential order: shared OpenXR input/tracking prerequisites → locomotion → controller-aimed vanilla actions → local avatar pose → stock menu/dialog interaction → HUD hotbar interaction. No parallel workstreams; no implementation tickets or algorithm choices proposed. Proposed clearing the map's remaining Fog entry. Reported visual defects remain user-reported fixed, not independently verified. See `.scratch/v1-gameplay-ui/issues/08-implementation-sequence.md` and the linked decisions in `.scratch/v1-gameplay-ui/map.md`. No game/build/tests or tracker edits were made; no commit for this step."
-      }
+      "completionSummary": ".scratch/v1-gameplay-ui/issues/workflow-handoff.md"
     }
   ]
 }
