@@ -58,7 +58,7 @@ The stock action hints and block or entity information for the current gameplay 
 ### Shared input
 
 **Menu Pointer**:
-The visible ray aimed by the left controller, with a marker where it meets the active panel. Aiming at a control hovers it; the left trigger activates the stock primary-button behavior.
+The visible ray aimed by the configured primary controller, with a marker where it meets the active panel. Aiming at a control hovers it; the controller trigger activates the stock primary-button behavior.
 
 ### VR UI depth
 
