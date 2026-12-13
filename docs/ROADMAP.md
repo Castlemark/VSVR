@@ -108,7 +108,7 @@ Explore vignette and seated play beyond the V1 single-player route.
 
 ### VR per-eye temporal state
 
-Add TAA history, motion vectors and jitter per eye; use per-eye or disabled upscaler and frame-generation contexts where the SDKs do not support VR.
+Give each eye its own TAA history, motion vectors and jitter before enabling temporal providers in VR. Use per-eye upscaling and frame-generation contexts where supported; otherwise leave those providers disabled.
 
 ### VR multiplayer pose streaming
 
@@ -116,7 +116,19 @@ Provide a server companion mod that streams head and hand poses so other players
 
 ### VR multiview and composition
 
-Design renderer-owned geometry for multiview, with eye-indexed terrain, entity, post-effect and mod-pass inputs. Complete direct XR composition and late pose sampling.
+- Replace per-eye draw replay with multiview once renderer-owned geometry and eye-indexed terrain, entity, post-effect and mod-pass inputs are in place.
+- Write final composition directly to non-owning OpenXR swapchain image views, removing the intermediate flip and copy while preserving color and image orientation.
+- Add linear and HDR OpenXR output with explicit color-space conversion.
+
+### VR frame timing
+
+- Align client interpolation with OpenXR's predicted display time without changing the authoritative server or physics tick clock.
+- Sample poses again near submission using synchronized per-frame uniform buffers so the CPU never overwrites matrices the GPU is still using.
+
+### OpenXR diagnostics and recovery
+
+- Enable optional `XR_EXT_debug_utils` object names and messages when renderer diagnostics are requested.
+- Reconnect through a fresh OpenXR instance and session only after revalidating the Vulkan device binding.
 
 ### RT-01: Vulkan ray tracing and reconstruction
 
