@@ -71,6 +71,7 @@ Current release: [v0.1.5](https://github.com/KillerPixelCrew/VulkanStory/release
 - **Third-party shader conflict:** With PrismForge 0.1.0 and Simple Water Tweaks 1.3.0 together, RainReflections rejects PrismForge's replacement `final.fsh` and disables its effect. PrismForge's HDR code targets game 1.22.5 and does not apply on 1.22.7.
 
 - **REN-08:** TAA / temporal reconstruction sometimes drops completely during play.
+- **VR TAA:** Headset testing reported a substantial frame-rate drop and visible trails on foreground weeds against an exposed dirt face, even with the headset held still.
 - **REN-09:** Allocation crashes and severe stalls during framebuffer rebuilds, with device-local use above its reported budget and excessive process RAM. The reserved workspace covers full-resolution scene/OIT, TAA and GTAO targets before geometry growth; terrain pools share immutable quad indices, and abandoned game meshes retire through the GPU timeline. The reported lag and RAM growth remain open.
 - **REN-10:** Additional Vulkan correctness defects in supported attachment, shader translation, mod API and provider transition paths.
 - **VR map relief:** Slight wobble was reported with the full-color map on the older viewport-aligned build. This report does not cover the world-anchored build.
@@ -105,6 +106,10 @@ Allow ray selection of hotbar slots without also triggering a world action, and 
 ### VR comfort options
 
 Explore vignette and seated play beyond the V1 single-player route.
+
+### VR temporal upscaling
+
+Build on Eye Temporal State to render each eye at a lower internal resolution and reconstruct it to the OpenXR eye size. Evaluate DLSS Super Resolution, FSR 3.1, FSR 4, and XeSS separately. Enable a provider only if it supports independent per-eye contexts and delivers correct stereo output on a real OpenXR headset. Frame generation is separate and stays off in VR.
 
 ### VR multiplayer pose streaming
 
