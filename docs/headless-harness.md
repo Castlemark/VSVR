@@ -317,8 +317,8 @@ directory and `VULKANSTORY_HEADLESS_STEREO_RIGHT_SIZE=1536x1472`. Repeat with TA
 off and without simulated stereo for the spatial and desktop controls. Do not
 change the saved setting without approval.
 
-The probe writes up to eight numbered attempts. Each has a pair outcome JSON
-and PNGs of the finished eyes that reached composition. It supplies small
+By default the probe writes up to eight numbered attempts. Each has a pair
+outcome JSON and PNGs of the finished eyes that reached composition. It supplies small
 simulated head turns, requests a camera-cut reset on attempt 3, and drops the
 right-eye copy acknowledgement on attempt 5. Attempts 1 and 2 also export each
 resolved eye's motion and depth inputs. Check both images and their native
@@ -327,16 +327,38 @@ the previous unjittered view-projection matching that eye's earlier capture.
 Use motion/depth around the moving object and nearby geometry to distinguish
 object motion from camera-only reprojection. Both eyes should report a reset at
 phase zero on attempts 3 and 6; attempt 5 must not submit or make history
-reusable. In the TAA-off control neither eye should resolve or make history
-reusable. These files describe renderer/simulated submission, not headset delivery.
+reusable. On submitted TAA pairs both eyes must have `motionValid: true` and
+`presentation` must contain `TAA resolve: completed; motion: current`. On
+attempt 5 both eyes still have valid motion, but presentation must say
+`TAA resolve: off; motion: unavailable` and `VR reconstruction: no world pair submitted`.
+In the TAA-off control neither eye should resolve or make history reusable,
+and submitted spatial pairs must say `TAA resolve: off; motion: unavailable`.
+These files describe renderer/simulated submission, not headset delivery.
 
 Optional faults use the same simulated-client seam. Set
 `VULKANSTORY_STEREO_TEMPORAL_FAULT` to one value per run and use a fresh output directory:
 
-- `taa-decline` (TAA enabled): decline the right-eye resolve on attempts 1–3 if
-  selected. Attempt 1 must not submit; attempts 2 and 3 must submit spatial pairs
-  without reusable history. The probe moves the cut from attempt 3 to attempt 4;
-  that pair should resolve both eyes at phase zero.
+- `motion-incomplete` (TAA enabled): withdraw right-eye motion coverage before
+  the real resolve on attempt 1. Expect rejection on 1, spatial pairs on 2–3,
+  a TAA restart on 4, and history reuse on 5.
+- `taa-decline` (TAA enabled): decline the right-eye resolve on attempts 1 and 4.
+  Expect rejections on 1 and 4, spatial pairs on 2–3 and 5–8, a TAA restart on 9,
+  and history reuse on 10. This variant captures eleven attempts.
+
+  In both recovery runs, all receipts must have `injectedCut: false` and
+  `injectedDrop: false`. Attempt 0 may submit a spatial pair while TAA is warming
+  up; if it uses TAA, both eyes must resolve with reusable history.
+  Each rejection must record the fault name in `injectedStereoEyeFault` and have
+  `selectedTaa: true`, `submitted: false`, `reusable: false`,
+  `renderedEyes: 1`, a resolved left eye, and a null right eye. Presentation must
+  report motion unavailable and no submitted world pair. Each spatial pair must
+  submit two eyes with `selectedTaa: false`, `reusable: false` and both eyes'
+  `taa` and `motionValid` false; presentation must report spatial and motion
+  unavailable. On restart and reuse, require `submitted`, `selectedTaa`, and
+  `reusable` true, both eyes resolved with valid motion, and presentation reporting
+  completed TAA and current motion. Both eyes must report `resetHistory: true`
+  and `jitterPhase: 0` on restart, then `resetHistory: false` and `jitterPhase: 1`
+  on reuse.
 - `first-world`: with `VULKANSTORY_HEADLESS_COMPOSITION_HOLD=1`, watch the visible
   mirror during loading. It should keep the loading image while the gate is
   held, even if a world eye has already rendered. The probe drops the first

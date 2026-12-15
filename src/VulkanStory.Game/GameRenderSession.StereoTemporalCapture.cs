@@ -13,14 +13,29 @@ internal sealed partial class GameRenderSession
         stereoTemporalFault is ("upscaler-unavailable" or "upscaler-unavailable-spatial" or "upscaler-right-failure");
     private readonly object?[] stereoTemporalEyes = new object?[2];
     private int stereoTemporalProbePair;
+    private string? injectedStereoEyeFault;
     private bool stereoTemporalCaptureThisPair, injectedUpscalerFailure;
     private bool droppedFirstStereoWorldSubmission, observedFirstStereoWorldSubmission;
 
     private bool StereoTemporalProbeActive => stereoTemporalCaptureThisPair;
-    private int StereoTemporalProbeCut => stereoTemporalFault == "taa-decline" ? 4 : 3;
-    private bool ProbeDeclinesStereoTaa => StereoTemporalProbeActive && stereoTemporalFault == "taa-decline" &&
-        OpenXrEye == 1 && stereoTemporalProbePair is >= 1 and <= 3;
+    private bool StereoTemporalRecoveryProbe => stereoTemporalFault is "taa-decline" or "motion-incomplete";
+    private int StereoTemporalProbeLimit => stereoTemporalFault == "taa-decline" ? 11 : 8;
+    private bool ProbeCutsStereoHistory => !StereoTemporalRecoveryProbe && stereoTemporalProbePair == 3;
+    private bool ProbeDropsStereoCopy => !StereoTemporalRecoveryProbe && stereoTemporalProbePair == 5;
     private bool ProbeDeniesStereoTaaPreparation => StereoTemporalProbeActive && stereoTemporalFault == "upscaler-unavailable-spatial";
+
+    private bool ProbeDeclinesStereoTaaResolve()
+    {
+        if (!StereoTemporalProbeActive || OpenXrEye != 1) return false;
+        if (stereoTemporalFault == "motion-incomplete" && stereoTemporalProbePair == 1)
+        {
+            injectedStereoEyeFault = stereoTemporalFault;
+            Temporal.PublishMotionCoverage(false);
+        }
+        if (stereoTemporalFault != "taa-decline" || stereoTemporalProbePair is not (1 or 4)) return false;
+        injectedStereoEyeFault = stereoTemporalFault;
+        return true;
+    }
 
     private bool ProbeRejectsStereoUpscalerEye()
     {
@@ -60,21 +75,22 @@ internal sealed partial class GameRenderSession
     private void BeginStereoTemporalCapture(XrRuntime xr)
     {
         stereoTemporalCaptureThisPair = StereoTemporalCaptureEnabled && diagnosticWorldReady &&
-            composition?.Holding != true && stereoTemporalProbePair < 8 && xr is SimulatedXrRuntime;
+            composition?.Holding != true && stereoTemporalProbePair < StereoTemporalProbeLimit && xr is SimulatedXrRuntime;
         if (!stereoTemporalCaptureThisPair) return;
         if (stereoTemporalProbePair == 0) Directory.CreateDirectory(HeadlessHarnessOptions.FrameDirectory!);
         Array.Clear(stereoTemporalEyes);
         injectedUpscalerFailure = false;
+        injectedStereoEyeFault = null;
         var simulated = (SimulatedXrRuntime)xr;
         // Small tracked turns between samples, then let the ordinary runtime copy
         // contract observe a missing right eye after both raster passes completed.
         simulated.SetHeadYaw(stereoTemporalProbePair * .012f);
-        simulated.DropRightCopyThisFrame = stereoTemporalProbePair == 5;
-        if (stereoTemporalProbePair == StereoTemporalProbeCut)
+        simulated.DropRightCopyThisFrame = ProbeDropsStereoCopy;
+        if (ProbeCutsStereoHistory)
             Temporal.RequestHistoryReset(EnumTemporalResetReason.Teleport);
     }
 
-    private void CaptureStereoTemporalEye(int eye)
+    private void CaptureStereoTemporalEye(int eye, bool motionValid)
     {
         if (!StereoTemporalProbeActive) return;
         var image = ReadCaptureTarget();
@@ -93,6 +109,7 @@ internal sealed partial class GameRenderSession
         stereoTemporalEyes[eye] = new
         {
             image.Width, image.Height,
+            motionValid,
             taa,
             resolve = taa ? Graphics.TaaResolveCapture : null
         };
@@ -109,11 +126,12 @@ internal sealed partial class GameRenderSession
                 requestedUpscaler = services.RendererSettings.Settings.Upscaler,
                 stereoUpscalerRequested = services.RendererSettings.StereoUpscalerRequested, injectedUpscalerFailure,
                 renderedEyes = stereoRenderedEyes,
-                injectedCut = stereoTemporalProbePair == StereoTemporalProbeCut, injectedDrop = stereoTemporalProbePair == 5,
+                presentation = Presentation,
+                injectedCut = ProbeCutsStereoHistory, injectedDrop = ProbeDropsStereoCopy, injectedStereoEyeFault,
                 eyes = stereoTemporalEyes
             }));
         stereoTemporalProbePair++;
-        if (stereoTemporalProbePair == 8) ((SimulatedXrRuntime)Device.OpenXr!).SetHeadYaw(0);
+        if (stereoTemporalProbePair == StereoTemporalProbeLimit) ((SimulatedXrRuntime)Device.OpenXr!).SetHeadYaw(0);
         stereoTemporalCaptureThisPair = false;
     }
 }

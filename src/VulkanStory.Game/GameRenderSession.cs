@@ -235,6 +235,7 @@ internal sealed partial class GameRenderSession : IDisposable
             frontEndSubmittedThisFrame = false;
             worldPairCopiedThisFrame = false;
             stereoWorldRenderedThisFrame = false;
+            stereoRenderedEyes = 0;
             GameFrameBindings.Dispatch(platform, delta);
             long dispatchTicks = Stopwatch.GetTimestamp() - dispatchStarted;
             RecordFrameWork(dispatchTicks);
@@ -264,6 +265,7 @@ internal sealed partial class GameRenderSession : IDisposable
             if (timedOpenXrValidation) AdvanceTimedOpenXrValidation(dispatchTicks);
             SampleFps();
             PublishPresentation();
+            CaptureStereoTemporalOutcome(worldSubmitted, submittedStereoHistory != null);
             PublishDiagnosticFrame();
             ScreenManager.FrameProfiler.End();
             ThrottleHeadlessFrame();
@@ -367,9 +369,8 @@ internal sealed partial class GameRenderSession : IDisposable
         Graphics.RenderSceneGodRays();
         if (services.RendererSettings.StereoRendering)
         {
-            if (Temporal.StereoEyeTaa &&
-                (ProbeDeclinesStereoTaa || !Graphics.RenderTaaResolve(Temporal, StereoTemporalProbeActive)))
-                stereoTaaDeclinedPair = currentStereoPair;
+            if (Temporal.StereoEyeTaa && !ProbeDeclinesStereoTaaResolve())
+                Graphics.RenderTaaResolve(Temporal, StereoTemporalProbeActive);
         }
         else if (RenderUpscaler()) CaptureSrInputs();
         else

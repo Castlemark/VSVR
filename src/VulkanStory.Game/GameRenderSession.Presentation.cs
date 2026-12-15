@@ -55,7 +55,7 @@ internal sealed partial class GameRenderSession
     {
         // The text is read by Options, the status command and diagnostics; it
         // does not need rebuilding (string concatenation, P/Invoke) every frame.
-        if (!HeadlessHarnessOptions.Active && !DiagnosticsEnabled())
+        if (!StereoTemporalProbeActive && !HeadlessHarnessOptions.Active && !DiagnosticsEnabled())
         {
             long now = Stopwatch.GetTimestamp();
             if (now < nextPresentationPublish) return;
@@ -67,6 +67,7 @@ internal sealed partial class GameRenderSession
         string sr = Graphics.UpscaledThisFrame ? services.RendererSettings.EffectiveUpscaler : "off";
         string fg = frameGeneration!.EffectiveProvider + ": " + frameGeneration.PreparationStatus;
         bool taaResolved = stereo ? stereoSubmittedTaa == true : Graphics.TaaResolvedThisFrame;
+        bool motionValid = stereo ? stereoSubmittedMotionValid : Temporal.Snapshot().MotionValid;
         FrameBufferRef? primary = PrimaryTarget;
         var display = RenderExtent;
         string text = "Last rendered frame\n" +
@@ -80,7 +81,7 @@ internal sealed partial class GameRenderSession
             "Low latency requested: " + settings.LowLatencyMode +
                 (Device.XessRequiresLowLatency ? "; XeLL On (required by XeSS-FG presenter)" : "") + "\n" +
             "TAA resolve: " + (taaResolved ? "completed" : "off") + "; motion: " +
-            (Temporal.Snapshot().MotionValid ? "current" : "unavailable") + "\n" +
+            (motionValid ? "current" : "unavailable") + "\n" +
             "AO: " + (Graphics.AmbientOcclusionShadersUseGtao ? "GTAO" : "SSAO / off") + "\n" +
             "Controller: " + (settings.ControllerEnabled ? controllers?.Status ?? "not initialized" : "disabled");
         if (settings.Upscaler != "off")

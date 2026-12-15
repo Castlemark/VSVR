@@ -260,6 +260,8 @@ internal sealed partial class GameRenderSession
                             : null);
                     return false;
                 }
+                bool motionValid = StereoEyeMotionValid();
+                stereoPairMotionValid &= motionValid;
                 if (composition?.Holding != true)
                 {
                     if (eye == 0 && !MenuPanels.TryPrepareMapElevation(mapHeightCapture)) return false;
@@ -298,7 +300,7 @@ internal sealed partial class GameRenderSession
                             openXrMirrorTexture = dialogMirror;
                         return false;
                     }
-                    CaptureStereoTemporalEye(eye);
+                    CaptureStereoTemporalEye(eye, motionValid);
                 }
                 stereoRenderedEyes++;
             }

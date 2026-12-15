@@ -28,26 +28,30 @@ internal sealed partial class GameRenderSession
             Left.Compatible(other.Left) && Right.Compatible(other.Right);
     }
 
-    private StereoContinuity? submittedStereoHistory, currentStereoPair, stereoTaaDeclinedPair;
+    private StereoContinuity? submittedStereoHistory, currentStereoPair, stereoTaaRetryPair;
     private int stereoPhase, stereoRenderedEyes;
+    private int stereoTaaRetryDelay, stereoTaaSpatialPairsRemaining;
     private float stereoPairDelta;
-    private bool stereoPairTaa, stereoHistoryReusable;
+    private bool stereoPairTaa, stereoHistoryReusable, stereoPairTaaDeclined;
+    private bool stereoPairMotionValid, stereoSubmittedMotionValid;
     private bool? stereoSubmittedTaa;
 
     private void BeginStereoTemporalPair(XrRuntime xr, ClientMain client, float delta)
     {
         BeginStereoTemporalCapture(xr);
+        stereoPairMotionValid = true;
+        stereoPairTaaDeclined = false;
         var camera = client.MainCamera;
         currentStereoPair = new(xr, xr.SessionGeneration, client, client.EntityPlayer?.Pos.Dimension ?? 0,
             camera.ZNear, camera.ZFar, camera.Fov, EyeProjection.Read(xr, 0), EyeProjection.Read(xr, 1),
             Temporal.StereoResetRevision);
         bool taaRequested = services.RendererSettings.EffectiveTaa &&
             platform.DoPostProcessingEffects && GameFramebufferBindings.OffscreenEnabled(platform);
-        // A post-raster decline cannot be retried spatially in this frame. Stay
-        // spatial until configuration or continuity changes, not just for one pair.
-        if (!taaRequested || stereoTaaDeclinedPair?.Compatible(currentStereoPair) != true)
-            stereoTaaDeclinedPair = null;
-        stereoPairTaa = taaRequested && stereoTaaDeclinedPair == null &&
+        if (!taaRequested || stereoTaaRetryPair?.Compatible(currentStereoPair) != true)
+            ClearStereoTaaBackoff();
+        bool waitingToRetry = stereoTaaSpatialPairsRemaining > 0;
+        if (waitingToRetry) stereoTaaSpatialPairsRemaining--;
+        stereoPairTaa = taaRequested && !waitingToRetry &&
             !ProbeDeniesStereoTaaPreparation && Graphics.PrepareStereoTaa();
         if (!stereoPairTaa) Graphics.ReleaseStereoTaaSampleTargets();
         stereoPairDelta = delta;
@@ -67,7 +71,7 @@ internal sealed partial class GameRenderSession
         {
             // This eye already rasterized with jitter. Do not mix it with a
             // reconstructed eye or replay/advance the world again.
-            if (eyeSceneComposed) stereoTaaDeclinedPair = currentStereoPair;
+            stereoPairTaaDeclined = eyeSceneComposed;
             return false;
         }
         if (stereoPairTaa && stereoHistoryReusable && !Graphics.TaaReadHistoryThisFrame)
@@ -79,13 +83,33 @@ internal sealed partial class GameRenderSession
     private void FinishStereoTemporalPair(bool submitted)
     {
         stereoSubmittedTaa = submitted ? stereoPairTaa : null;
+        stereoSubmittedMotionValid = submitted && stereoRenderedEyes == 2 && stereoPairMotionValid;
         bool reusable = submitted && stereoPairTaa && stereoRenderedEyes == 2 &&
             currentStereoPair?.ResetRevision == Temporal.StereoResetRevision;
         submittedStereoHistory = reusable ? currentStereoPair : null;
         if (!reusable) Graphics.ResetStereoTaaHistory();
-        if (currentStereoPair != null) CaptureStereoTemporalOutcome(submitted, reusable);
-        if (stereoTaaDeclinedPair != null) Graphics.ReleaseStereoTaaSampleTargets();
+        if (reusable) ClearStereoTaaBackoff();
+        else if (stereoPairTaaDeclined && currentStereoPair is { } pair)
+        {
+            // Unresolved jittered eyes cannot be replayed. Give spatial rendering
+            // 2, then 4, then at most 8 world-pair attempts between TAA retries.
+            stereoTaaRetryPair = pair;
+            stereoTaaRetryDelay = Math.Clamp(stereoTaaRetryDelay * 2, 2, 8);
+            stereoTaaSpatialPairsRemaining = stereoTaaRetryDelay;
+            Graphics.ReleaseStereoTaaSampleTargets();
+        }
         currentStereoPair = null;
-        stereoRenderedEyes = 0;
+    }
+
+    private void ClearStereoTaaBackoff()
+    {
+        stereoTaaRetryPair = null;
+        stereoTaaRetryDelay = stereoTaaSpatialPairsRemaining = 0;
+    }
+
+    private bool StereoEyeMotionValid()
+    {
+        var frame = Temporal.Snapshot();
+        return frame.FrameId == Device.LatencyFrameId && frame.MotionValid;
     }
 }

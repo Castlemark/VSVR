@@ -67,7 +67,7 @@ internal sealed partial class GameRenderSession
         Device.ResetTerrainOcclusion();
         composition!.Disarm(client);
         frameGeneration!.Reset();
-        if (stereoTaaDeclinedPair?.Client == client) stereoTaaDeclinedPair = null;
+        if (stereoTaaRetryPair?.Client == client) ClearStereoTaaBackoff();
         Graphics.ReleaseTaaSampleTargets();
         Graphics.TaaHistoryValid = false;
         Graphics.SceneNoHudCaptured = false;
