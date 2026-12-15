@@ -57,8 +57,13 @@ internal sealed partial class GameGraphicsAdapter
         ReportOpaque("direct stereo primary: both eyes consumed stock terrain");
     }
 
-    private bool CanConsumeBody(VulkanDevice renderer) =>
-        primaryStage == PrimaryStage.RightBodies && renderer.PrimaryPasses == primarySerial;
+    private bool BeginRightBody(VulkanDevice renderer)
+    {
+        if (primaryStage != PrimaryStage.RightBodies || renderer.PrimaryPasses != primarySerial) return false;
+        // Any unused prefix slots must now remain empty, including for later eye-local draws.
+        renderer.ReserveEntityPrefix = false;
+        return true;
+    }
 
     private bool BeginPrimaryClear(int target)
     {

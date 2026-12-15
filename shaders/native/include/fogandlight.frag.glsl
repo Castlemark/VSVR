@@ -240,6 +240,15 @@ vec4 applyFog(vec4 rgbaPixel, float fogWeight) {
 }
 
 
+float shadowVisibility(sampler2DShadow image, vec3 coord) {
+	vec2 stepSize = vec2(shadowMapWidthInv, shadowMapHeightInv);
+	float sum = 0.0;
+	for (int x = -1; x <= 1; x++)
+	for (int y = -1; y <= 1; y++)
+		sum += texture(image, vec3(coord.xy + vec2(x,y) * stepSize, coord.z));
+	return sum / 9.0;
+}
+
 float getBrightnessFromShadowMap() {
 	if (OPTIMUM_HANDHELD_SHADOWS != 0 && OPTIMUM_SHADOWQUALITY > 0) {
 		float nearWeight = OPTIMUM_SHADOWQUALITY > 1 ? shadowCoordsNear.w : 0.0;
@@ -257,41 +266,16 @@ float getBrightnessFromShadowMap() {
 			0.0, 1.0);
 	}
 
-	// b was declared inside the SHADOWQUALITY > 0 block; the > 1 block only ever ran
-	// after it, so declaring it up front changes no value that is read.
 	float b = 1.0;
-	if (OPTIMUM_SHADOWQUALITY > 0) {
-		float totalFar = 9.0;
-		if (shadowCoordsFar.w > 0) {
-			for (int x = -1; x <= 1; x++) {
-				for (int y = -1; y <= 1; y++) {
-					totalFar -= texture (shadowMapFar, vec3(shadowCoordsFar.xy + vec2(x * shadowMapWidthInv, y * shadowMapHeightInv), shadowCoordsFar.z - 0.0009));
-				}
-			}
-		}
-		totalFar /= 9.0;
-
-
-		b = 1.0 - shadowIntensity * totalFar * shadowCoordsFar.w * 0.5;
+	if (OPTIMUM_SHADOWQUALITY > 0 && shadowIntensity == 0.0)
+		return clamp(1.0 + blockBrightness, 0.0, 1.0);
+	if (OPTIMUM_SHADOWQUALITY > 0 && shadowCoordsFar.w > 0.0) {
+		float farLight = shadowVisibility(shadowMapFar, shadowCoordsFar.xyz - vec3(0,0,0.0009));
+		b -= shadowIntensity * (1.0 - farLight) * shadowCoordsFar.w * 0.5;
 	}
-
-
-	if (OPTIMUM_SHADOWQUALITY > 1) {
-		float totalNear = 9.0;
-		if (shadowCoordsNear.w > 0) {
-			for (int x = -1; x <= 1; x++) {
-				for (int y = -1; y <= 1; y++) {
-					totalNear -= texture (shadowMapNear, vec3(shadowCoordsNear.xy + vec2(x * shadowMapWidthInv, y * shadowMapHeightInv), shadowCoordsNear.z - 0.0005));
-				}
-			}
-		}
-
-		totalNear /= 9.0;
-
-
-
-
-		b -=  shadowIntensity * totalNear * shadowCoordsNear.w * 0.5;
+	if (OPTIMUM_SHADOWQUALITY > 1 && shadowCoordsNear.w > 0.0) {
+		float nearLight = shadowVisibility(shadowMapNear, shadowCoordsNear.xyz - vec3(0,0,0.0005));
+		b -= shadowIntensity * (1.0 - nearLight) * shadowCoordsNear.w * 0.5;
 	}
 
 	if (OPTIMUM_SHADOWQUALITY > 0) {

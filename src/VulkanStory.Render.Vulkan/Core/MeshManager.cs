@@ -35,6 +35,7 @@ internal sealed class VulkanMesh : IDisposable
     public bool Persistent { get; set; }
     public bool Ssbo { get; set; }
     internal ulong GeometryRevision { get; set; }
+    internal (ulong Revision, UInt128 Joints) AnimatedInputs;
     internal float[] ParticleHistoryShadow = [];
     internal int ParticleHistoryCount;
 
@@ -61,6 +62,10 @@ internal sealed class VulkanMesh : IDisposable
 internal sealed unsafe class MeshManager : IDisposable
 {
     internal SceneDrawCategory SceneDrawCategory { get; set; }
+
+    internal bool CanUpload(VulkanBuffer? buffer, int words) =>
+        buffer != null && (buffer.Mapped != IntPtr.Zero || _uploads != null) &&
+        words > 0 && words <= int.MaxValue / 4 && (ulong)words * 4 <= buffer.Size;
     internal long SceneDrawCommandsTerrain { get; private set; }
     internal long SceneDrawCommandsEntity { get; private set; }
     internal long SceneDrawCommandsParticle { get; private set; }

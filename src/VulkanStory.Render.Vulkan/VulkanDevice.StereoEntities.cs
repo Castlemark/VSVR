@@ -17,12 +17,26 @@ public sealed unsafe partial class VulkanDevice
         internal int Globals;
         internal NativeTexture[] Textures = [];
         internal NativeTexture RightLiquid;
+        internal UInt128 Joints;
     }
 
     internal readonly record struct PoseSnapshot(ClientUniformBuffer Buffer, uint Version, byte[] Bytes)
     {
-        internal bool Matches(ClientUniformBuffer current) =>
-            (ReferenceEquals(Buffer, current) && Version == current.Version) || current.Shadow.AsSpan().SequenceEqual(Bytes);
+        internal bool Matches(ClientUniformBuffer current, UInt128 joints)
+        {
+            if (ReferenceEquals(Buffer, current) && Version == current.Version) return true;
+            if (current.Shadow.AsSpan().SequenceEqual(Bytes)) return true;
+            if (joints == 0 || current.Shadow.Length != Bytes.Length) return false;
+            // Partial uploads may leave another entity's matrices in unused slots.
+            while (joints != 0)
+            {
+                int offset = (int)UInt128.TrailingZeroCount(joints) * 64;
+                if (offset + 64 > Bytes.Length ||
+                    !current.Shadow.AsSpan(offset, 64).SequenceEqual(Bytes.AsSpan(offset, 64))) return false;
+                joints &= joints - 1;
+            }
+            return true;
+        }
     }
 
     private readonly Dictionary<(ClientUniformBuffer Buffer, uint Version), byte[]> entityPoses = new();
@@ -33,13 +47,13 @@ public sealed unsafe partial class VulkanDevice
     {
         entityPoses.Clear();
         globalsCount = 0;
-        prefixCount = consumedPrefix = 0;
+        prefixCount = nextPrefix = enabledPrefix = 0;
         ReserveEntityPrefix = false;
     }
 
     internal bool ReserveEntityPrefix { get; set; }
-    private int prefixCount, consumedPrefix;
-    internal (int Reserved, int Enabled) EntityPrefixCounts => (prefixCount, consumedPrefix);
+    private int prefixCount, nextPrefix, enabledPrefix;
+    internal (int Reserved, int Enabled) EntityPrefixCounts => (prefixCount, enabledPrefix);
     private readonly List<PrefixDraw> prefix = new();
 
     private sealed class PrefixDraw
@@ -69,18 +83,24 @@ public sealed unsafe partial class VulkanDevice
         var state = (pass.ColorSlots, pass.LinearColorAttachments, pass.ViewportWidth, pass.ViewportHeight);
         if (TerrainEyeIndex == 1)
         {
-            if (consumedPrefix >= prefixCount || PrimaryPasses != prefixSerial) return false;
-            var draw = prefix[consumedPrefix];
-            if (draw.Serial != _frames.Current.RecordingSerial || draw.State != state ||
-                draw.Pipeline != pipeline || draw.Mesh != mesh || draw.Revision != mesh!.GeometryRevision ||
-                !textures.SequenceEqual(draw.Textures) || !program.PushShadow.AsSpan().SequenceEqual(draw.Push) ||
-                !MatchesGlobals(draw.Globals) ||
-                (draw.Animation.Buffer != null && !MatchesPose("Animation", draw.Animation)) ||
-                (draw.Previous.Buffer != null && !MatchesPose("AnimationPrev", draw.Previous))) return false;
-            program.UniformShadow.CopyTo(new Span<byte>((void*)draw.Record, program.UniformShadow.Length));
-            draw.Command->InstanceCount = 1;
-            consumedPrefix++;
-            return true;
+            if (PrimaryPasses != prefixSerial) return false;
+            // Only right callbacks enable commands. Left-only reservations stay
+            // disabled, and the cursor can never move back across an enabled draw.
+            while (nextPrefix < prefixCount)
+            {
+                var draw = prefix[nextPrefix++];
+                if (draw.Serial != _frames.Current.RecordingSerial || draw.State != state ||
+                    draw.Pipeline != pipeline || draw.Mesh != mesh || draw.Revision != mesh!.GeometryRevision ||
+                    !textures.SequenceEqual(draw.Textures) || !program.PushShadow.AsSpan().SequenceEqual(draw.Push) ||
+                    !MatchesGlobals(draw.Globals) ||
+                    (draw.Animation.Buffer != null && !MatchesPose("Animation", draw.Animation)) ||
+                    (draw.Previous.Buffer != null && !MatchesPose("AnimationPrev", draw.Previous))) continue;
+                program.UniformShadow.CopyTo(new Span<byte>((void*)draw.Record, program.UniformShadow.Length));
+                draw.Command->InstanceCount = 1;
+                enabledPrefix++;
+                return true;
+            }
+            return false;
         }
         if (TerrainEyeIndex != 0 || !CanPairPrimary(primarySource) || !program.Interface.HasUniformBlock) return false;
         if (prefix.Count == prefixCount) prefix.Add(new());
@@ -176,25 +196,26 @@ public sealed unsafe partial class VulkanDevice
         return new(buffer, buffer.Version, bytes);
     }
 
-    private bool MatchesPose(string name, PoseSnapshot pose) =>
+    private bool MatchesPose(string name, PoseSnapshot pose, UInt128 joints = default) =>
         _clientUniformBuffers.BoundBlocks.TryGetValue(name, out int handle) &&
-        _clientUniformBuffers.Buffers.TryGetValue(handle, out var buffer) && pose.Matches(buffer);
+        _clientUniformBuffers.Buffers.TryGetValue(handle, out var buffer) && pose.Matches(buffer, joints);
 
-    internal bool TryIncludeRightEntity(EntityView view, int program, int target, bool motion, ReadOnlySpan<NativeTexture> textures)
+    internal string? IncludeRightEntity(EntityView view, int program, int target, bool motion, ReadOnlySpan<NativeTexture> textures)
     {
         // A partial submit (including synchronous readback) seals every prior command.
         // Never touch the mapped slot after its recording has ended.
-        if (!_frameActive || view.Serial != _frames.Current.RecordingSerial || view.Target != target ||
-            prefixCount != consumedPrefix || !textures.SequenceEqual(view.Textures) ||
-            !MatchesGlobals(view.Globals) ||
-            target != primarySource || _targets.Get(target)?.DepthLayer != 1) return false;
+        if (!_frameActive || view.Serial != _frames.Current.RecordingSerial) return "sealed body recording";
+        if (view.Target != target || ReserveEntityPrefix ||
+            target != primarySource || _targets.Get(target)?.DepthLayer != 1) return "changed body target";
+        if (!textures.SequenceEqual(view.Textures)) return "changed body textures";
+        if (!MatchesGlobals(view.Globals)) return "changed frame globals";
         var source = _programs[program];
-        if (!source.UniformShadow.AsSpan().SequenceEqual(view.Record) ||
-            !source.PushShadow.AsSpan().SequenceEqual(view.Push) ||
-            !MatchesPose("Animation", view.Pose) || (motion && !MatchesPose("AnimationPrev", view.PreviousPose)))
-            return false;
+        if (!source.UniformShadow.AsSpan().SequenceEqual(view.Record)) return "changed body record";
+        if (!source.PushShadow.AsSpan().SequenceEqual(view.Push)) return "changed body push fields";
+        if (!MatchesPose("Animation", view.Pose, view.Joints)) return "changed body pose";
+        if (motion && !MatchesPose("AnimationPrev", view.PreviousPose, view.Joints)) return "changed previous body pose";
         view.Command->FirstInstance = 3;
-        return true;
+        return null;
     }
 
     internal string? PrepareEntityView(EntityView view, NativePipeline stock, int target, int meshId,
@@ -235,6 +256,7 @@ public sealed unsafe partial class VulkanDevice
         pipeline = RequestNativePipeline(entityRequest, out string error, reuseDescription: true);
         if (pipeline == null) return error;
         view.Target = target;
+        view.Joints = mesh.AnimatedInputs.Revision == mesh.GeometryRevision ? mesh.AnimatedInputs.Joints : 0;
         view.Pose = CapturePose(pose);
         view.PreviousPose = motion ? CapturePose(_clientUniformBuffers.Buffers[previous]) : default;
         pipeline.Program.SetUniform(0, source.UniformShadow);

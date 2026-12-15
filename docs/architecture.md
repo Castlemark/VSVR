@@ -537,10 +537,16 @@ the right frustum and available occlusion data without invoking preparation
 callbacks again. This predicts eligibility only: excluded draws render normally
 and each candidate starts left-only. Its ordered right callback can
 enable the second view before submission if mesh revision, textures, material,
-pose, camera and history match. Overlapping bodies need no screen rectangles.
+pose, camera and history match. For static meshes with a verified single-int
+joint stream the pose comparison covers the matrices indexed by the mesh,
+not unused slots left behind by another animation upload. An unknown layout
+or subsequent geometry write requires full pose equality. Overlapping bodies
+need no screen rectangles.
 Earlier stock standard and animated meshes (including first-person hands)
 can reserve disabled right-layer draws before the first body. Only matching
-right callbacks supply their private uniform records and enable them.
+right callbacks supply their private uniform records and enable them. The
+right traversal can skip unused left-only reservations, never going back
+across an enabled command. The first scheduled right body closes the prefix.
 A partial submission seals these commands. A mismatch or an intervening
 right scene draw leaves subsequent bodies on ordered per-eye rendering.
 Stereo registration snapshots determine replay policy and Luma dependencies
@@ -550,6 +556,9 @@ Final composition can sample the independent stereo TAA result directly when
 no registered pass needs Luma. FXAA and scenes that alias the final destination
 retain the materialized Luma pass. Stereo SSAO retains compact position-depth
 taps to reduce bandwidth across the sampling kernel.
+Bloom combines neighboring Gaussian taps for aligned full, half and quarter
+resolution inputs; irregular footprints retain the original sample positions.
+Standard shadow filtering skips both cascades at zero shadow intensity.
 Late pose sampling remains planned. See
 [stereo rendering](rendering.md#stereo-rendering) and the
 [simulated stereo harness](headless-harness.md#simulated-stereo).

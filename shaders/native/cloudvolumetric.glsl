@@ -167,8 +167,6 @@ vec4 traverse(vec3 o, vec3 d, float far, float T){
 
         if(map.r > 0.0){
 
-            vec4 col = texelFetch(optimumTextures2D[cloudCol], p, 0);
-
             float v = volume(
                 o.y + d.y * t,
                 d.y,
@@ -179,6 +177,7 @@ vec4 traverse(vec3 o, vec3 d, float far, float T){
 
             if(v > 0.0){
 
+                vec4 col = texelFetch(optimumTextures2D[cloudCol], p, 0);
                 k += (1.0 - k.a) * col * v;
 
 #if USEOIT == 1

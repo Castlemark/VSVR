@@ -81,14 +81,21 @@ float getFogAmountForSky(vec3 skyPosition, vec3 skyPosNorm, float sealevelOffset
 }
 
 
+vec4 skyGlowSamples(float u, float v) {
+	float x = clamp(u, 0.0, 1.0);
+	return (texture(glow, vec2(x, v - 1.0/512.0)) +
+	        texture(glow, vec2(x, v)) +
+	        texture(glow, vec2(x, v + 1.0/512.0))) / 3.0;
+}
+
 void getSkyColorAt(vec3 skyPosition, vec3 sunPosition, float sealevelOffsetFactor, float skyLightIntensity, float horizonFog, out vec4 skyColor, out vec4 skyGlow)
 {
 	vec3 V2 = normalize(vec3(skyPosition.x, skyPosition.y + sealevelOffsetFactor * playerToSealevelOffset, skyPosition.z));
 
 	vec3 V2forGlow = normalize(vec3(skyPosition.x, skyPosition.y, skyPosition.z)); // sealevelOffsetFactor must be 0 for glow
 
-    vec3 skyPosNorm = normalize(V2);
-	vec3 skyPosNormForGlow = normalize(V2forGlow);
+	vec3 skyPosNorm = V2;
+	vec3 skyPosNormForGlow = V2forGlow;
 
 	vec3 sunPos = sunPosition.xyz;
 	vec4 noiseCol = NoiseFromPixelPosition(ivec2(gl_FragCoord.xy), ditherSeed, horizontalResolution);
@@ -101,16 +108,7 @@ void getSkyColorAt(vec3 skyPosition, vec3 sunPosition, float sealevelOffsetFacto
 	float v = 1 - vl + noiseCol.y/6;
 
 	// Look up the sky color and glow colors.
-	int q=0;
-	vec4 Kg = vec4(0);
-
-	int samples = 1;
-	for (int dr = -samples; dr <= samples; dr++) {
-		Kg += texture(glow, vec2(clamp(u - sunsetMod * 2, 0, 1), v + dr/512.0));
-		q++;
-	}
-
-	Kg /= q;
+	vec4 Kg = skyGlowSamples(u - sunsetMod * 2, v);
     vec4 Ks = texture(sky, vec2(u, invHorizonDistance));
 
     // Combine the color and glow
@@ -146,8 +144,8 @@ vec4 getSkyGlowAt(vec3 skyPosition, vec3 sunPosition, float sealevelOffsetFactor
 
 	vec3 V2forGlow = normalize(vec3(skyPosition.x, skyPosition.y, skyPosition.z)); // sealevelOffsetFactor must be 0 for glow
 
-    vec3 skyPosNorm = normalize(V2);
-	vec3 skyPosNormForGlow = normalize(V2forGlow);
+	vec3 skyPosNorm = V2;
+	vec3 skyPosNormForGlow = V2forGlow;
 
 	vec3 sunPos = sunPosition.xyz;
 	vec4 noiseCol = NoiseFromPixelPosition(ivec2(gl_FragCoord.xy), ditherSeed, horizontalResolution);
@@ -155,21 +153,11 @@ vec4 getSkyGlowAt(vec3 skyPosition, vec3 sunPosition, float sealevelOffsetFactor
     // Compute the proximity of this fragment to the sun.
 
     float vl = 1 - clamp(distance(skyPosNormForGlow, sunPos)/6*proximityMul, 0, 1);
-	float invHorizonDistance = pow((1 - skyPosNorm.y), 0.25);  // - 0.2   - this was in there. Caused a weird ring in the sky
 	float u = (sunPos.y + 1)/2;
 	float v = 1 - vl + noiseCol.y/6;
 
 	// Look up the sky color and glow colors.
-	int q=0;
-	vec4 Kg = vec4(0);
-
-	int samples = 1;
-	for (int dr = -samples; dr <= samples; dr++) {
-		Kg += texture(glow, vec2(clamp(u - sunsetMod, 0, 1), v + dr/512.0));
-		q++;
-	}
-
-	Kg /= q;
+	vec4 Kg = skyGlowSamples(u - sunsetMod, v);
 
 	// Apply fog
 	float fogAmount =getFogAmountForSky(skyPosition, skyPosNorm, sealevelOffsetFactor, horizonFog);

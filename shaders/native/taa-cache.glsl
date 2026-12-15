@@ -77,33 +77,7 @@ vec4 sampleCurrent(sampler2D tex, vec2 outputCentre) {
 	return mix(mix(c00, c10, f.x), mix(c01, c11, f.x), f.y);
 }
 
-bool finiteFloat(float value) { return !isnan(value) && !isinf(value); }
-bool finiteVector(vec4 value) { return !any(isnan(value)) && !any(isinf(value)); }
-
-vec4 catmullWeights(float f) {
-	return vec4(f * (-0.5 + f * (1.0 - 0.5 * f)),
-	            1.0 + f * f * (-2.5 + 1.5 * f),
-	            f * (0.5 + f * (2.0 - 1.5 * f)),
-	            f * f * (-0.5 + 0.5 * f));
-}
-
-// Metadata describes which individual ages exist at each previous-grid texel.
-// Malformed metadata is unavailable, never a source of a fabricated high count.
-int availableCount(sampler2D counts, ivec2 pixel) {
-	float value = texelFetch(counts, pixel, 0).r;
-	if (!finiteFloat(value) || value < 0.0 || value > 7.0 || floor(value) != value) return 0;
-	return int(value);
-}
-
-vec4 bilinearWeights(vec2 f) {
-	return vec4((1.0 - f.x) * (1.0 - f.y), f.x * (1.0 - f.y),
-	            (1.0 - f.x) * f.y, f.x * f.y);
-}
-
-ivec2 bilinearPixel(ivec2 base, int corner) {
-	return clamp(base + ivec2(corner % 2, corner / 2),
-	             ivec2(0), ivec2(renderSize) - ivec2(1));
-}
+#include "taa-window.glsl"
 
 struct SceneFootprint {
 	ivec2 base;
@@ -281,24 +255,19 @@ HistoryGuide buildGuide(sampler2D currentDepth, sampler2D currentMotion,
 	return guide;
 }
 
-bool sceneAgesFinite(int count, ivec2 pixel, SceneFootprint footprint, out vec4 c0, out vec4 c1, out vec4 c2) {
+bool sceneAgesFinite(int count, SceneFootprint footprint, out vec4 c0, out vec4 c1, out vec4 c2) {
 	c0 = c1 = c2 = vec4(0.0);
 	vec4 value;
-	if ((stage & 1) == 0) {
+	if (stage == 0) {
 		if (count > 0 && !sampleSceneHistory(optimumTextures2D[oldScene0], footprint, 0, c0)) return false;
 		if (count > 1 && !sampleSceneHistory(optimumTextures2D[oldScene1], footprint, 1, c1)) return false;
 		if (count > 2 && !sampleSceneHistory(optimumTextures2D[oldScene2], footprint, 2, c2)) return false;
 		// HIGH validates all ages and publishes the count before either resolve.
 		return true;
 	} else {
-		if (stage == 3) {
-			// checkScene0 points at this frame's low-pass validity image.
-			if (texelFetch(optimumTextures2D[checkScene0], pixel, 0).r < 0.5) return false;
-		} else {
-			if (count > 0 && !sampleSceneHistory(optimumTextures2D[checkScene0], footprint, 0, value)) return false;
-			if (count > 1 && !sampleSceneHistory(optimumTextures2D[checkScene1], footprint, 1, value)) return false;
-			if (count > 2 && !sampleSceneHistory(optimumTextures2D[checkScene2], footprint, 2, value)) return false;
-		}
+		if (count > 0 && !sampleSceneHistory(optimumTextures2D[checkScene0], footprint, 0, value)) return false;
+		if (count > 1 && !sampleSceneHistory(optimumTextures2D[checkScene1], footprint, 1, value)) return false;
+		if (count > 2 && !sampleSceneHistory(optimumTextures2D[checkScene2], footprint, 2, value)) return false;
 		if (count > 3 && !sampleSceneHistory(optimumTextures2D[oldScene0], footprint, 3, c0)) return false;
 		if (count > 4 && !sampleSceneHistory(optimumTextures2D[oldScene1], footprint, 4, c1)) return false;
 		if (count > 5 && !sampleSceneHistory(optimumTextures2D[oldScene2], footprint, 5, c2)) return false;
@@ -318,8 +287,8 @@ void main() {
 	// LOW checks its transported ages; HIGH validates all ages and publishes
 	// their shared validity count. Keep local values without sampling them twice.
 	// RGBA8 glow is finite by format; unavailable ages are never sampled.
-	if (count > 0 && !sceneAgesFinite(count, guide.pixel, footprint, c0, c1, c2)) count = 0;
-	int firstOld = (stage & 1) == 0 ? 0 : 3;
+	if (count > 0 && !sceneAgesFinite(count, footprint, c0, c1, c2)) count = 0;
+	int firstOld = stage == 0 ? 0 : 3;
 	if (count <= firstOld) c0 = currentScene;
 	if (count <= firstOld + 1) c1 = currentScene;
 	if (count <= firstOld + 2) c2 = currentScene;
@@ -328,13 +297,13 @@ void main() {
 	if (count > firstOld + 1) samplePartialBilinear(optimumTextures2D[oldGlow1], footprint, firstOld + 1, g1);
 	if (count > firstOld + 2) samplePartialBilinear(optimumTextures2D[oldGlow2], footprint, firstOld + 2, g2);
 	// Store individual samples only. Initialize every unused age to current.
-	if ((stage & 1) == 0) {
-		out0 = currentScene; out1 = stage == 2 ? vec4(count > 0 ? 1.0 : 0.0) : currentGlow;
+	if (stage == 0) {
+		out0 = currentScene; out1 = currentGlow;
 		out2 = c0; out3 = g0; out4 = c1; out5 = g1; out6 = c2; out7 = g2;
 	} else {
 		out0 = c0; out1 = g0; out2 = c1; out3 = g1; out4 = c2; out5 = g2;
 		out6 = vec4(float(min(count + 1, 7)), 0.0, 0.0, 1.0);
-		out7 = stage == 3 ? currentGlow : vec4(0.0);
+		out7 = vec4(0.0);
 	}
 }
 

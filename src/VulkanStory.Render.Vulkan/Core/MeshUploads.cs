@@ -1,3 +1,4 @@
+using Silk.NET.Vulkan;
 using VulkanStory.Contracts;
 
 namespace VulkanStory.Render.Vulkan.Core;
@@ -34,7 +35,35 @@ internal sealed unsafe class MeshUploads(MeshManager meshes)
             data.mode, staticDraw, ssbo: false, signedCustomShorts: true, flagsInstanced: data.FlagsInstanced);
 
         UpdateMesh(id, data);
+        if (staticDraw && data.CustomInts != null && _meshes.Get(id) is { } mesh)
+            mesh.AnimatedInputs = (mesh.GeometryRevision, JointMask(mesh, data));
         return id;
+    }
+
+    // Stock entityanimated reads location 5 as a single joint index. Certify only
+    // complete, tightly packed uploads; any subsequent mesh write voids the mask.
+    private UInt128 JointMask(VulkanMesh mesh, MeshUploadData data)
+    {
+        if (data.CustomInts is not { BaseOffset: 0, Values: { } joints } part ||
+            part.Count != data.VerticesCount || joints.Length < part.Count ||
+            data.IndicesOffset != 0 || data.Indices is not { } indices ||
+            indices.Length < mesh.IndexCount || mesh.IndexCount != data.IndicesCount ||
+            !_meshes.CanUpload(mesh.Buffers[MeshManager.BufferCustomInt], part.Count) ||
+            !_meshes.CanUpload(mesh.Indices, mesh.IndexCount)) return 0;
+        foreach (var attr in mesh.Layout.Attributes)
+        {
+            if (attr.Location != 5 || attr.Format != Format.R32Sint || attr.Offset != 0 ||
+                mesh.BindingOrder[(int)attr.Binding] != MeshManager.BufferCustomInt ||
+                mesh.Layout.Bindings[attr.Binding] is not { Stride: 4, PerInstance: false }) continue;
+            UInt128 mask = 0;
+            foreach (int vertex in indices.AsSpan(0, mesh.IndexCount))
+            {
+                if ((uint)vertex >= (uint)part.Count || (uint)joints[vertex] >= 128) return 0;
+                mask |= UInt128.One << joints[vertex];
+            }
+            return mask;
+        }
+        return 0;
     }
 
     /// <summary>Allocates mesh stream capacities and custom layouts without uploading values.</summary>

@@ -89,7 +89,7 @@ void main(void)
 	float w2 = (1 - clamp(abs(texture(optimumTextures2D[depthTexture], texCoords[2]).r - refDepth) * fac, 0, 1)) * 0.051008;
 	float w3 = (1 - clamp(abs(texture(optimumTextures2D[depthTexture], texCoords[3]).r - refDepth) * fac, 0, 1)) * 0.118235;
 	float w4 = (1 - clamp(abs(texture(optimumTextures2D[depthTexture], texCoords[4]).r - refDepth) * fac, 0, 1)) * 0.195779;
-	float w5 = (1 - clamp(abs(texture(optimumTextures2D[depthTexture], texCoords[5]).r - refDepth) * fac, 0, 1)) * 0.231613;
+	const float w5 = 0.231613;
 	float w6 = (1 - clamp(abs(texture(optimumTextures2D[depthTexture], texCoords[6]).r - refDepth) * fac, 0, 1)) * 0.195779;
 	float w7 = (1 - clamp(abs(texture(optimumTextures2D[depthTexture], texCoords[7]).r - refDepth) * fac, 0, 1)) * 0.118235;
 	float w8 = (1 - clamp(abs(texture(optimumTextures2D[depthTexture], texCoords[8]).r - refDepth) * fac, 0, 1)) * 0.051008;

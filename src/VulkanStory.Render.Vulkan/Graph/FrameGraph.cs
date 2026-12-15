@@ -265,7 +265,7 @@ internal sealed class FrameGraph
             for (int i = 0; i < _plans.Length; i++)
             {
                 FramePlan? plan = _plans[i];
-                if (plan != null && plan.Matches(_frame))
+                if (_prefixMatches[i] && plan != null && plan.PassCount == _frame.Count)
                 {
                     match = i;
                     break;

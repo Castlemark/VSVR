@@ -20,6 +20,9 @@ namespace VulkanStory.Render.Vulkan;
 /// </summary>
 public sealed unsafe partial class VulkanDevice
 {
+    // Filled after mutable sampling preparation, consumed by the same draw's descriptor pass.
+    private VulkanTexture?[] nativeSamples = [];
+
     private readonly Interner<BlendSignature> _nativeBlends = new();
     private readonly Interner<RenderTargetFormats> _nativeFormats = new();
     private readonly Dictionary<NativePipelineCacheKey, NativePipeline> _nativePipelines = new();
@@ -662,11 +665,12 @@ public sealed unsafe partial class VulkanDevice
         // depth attachment with depth writes off is sampled in place, which the pipeline
         // declares (NativePipelineDescription.SamplesBoundDepth) and the scope then holds
         // read-only.
+        if (nativeSamples.Length < textures.Length) Array.Resize(ref nativeSamples, textures.Length);
         bool depthReadOnly = false;
         for (int i = 0; i < textures.Length; i++)
         {
             if (!textures[i].Sampler.IsPresent) continue;
-            VulkanTexture? texture = _textures.Get(textures[i].TextureId);
+            VulkanTexture? texture = nativeSamples[i] = _textures.Get(textures[i].TextureId);
             if (texture == null) continue;
             if (_targets.IsBoundDepth(textures[i].TextureId))
             {
@@ -764,10 +768,9 @@ public sealed unsafe partial class VulkanDevice
             if (!sampler.IsPresent) continue;
 
             // A ReadSelf copy taken above stands in for the attachment it copies.
-            VulkanTexture? texture = _textures.Get(
-                _sampledTextureOverrides.TryGetValue(sampled.TextureId, out int readSelfCopy)
-                    ? readSelfCopy
-                    : sampled.TextureId);
+            VulkanTexture? texture = _sampledTextureOverrides.TryGetValue(sampled.TextureId, out int readSelfCopy)
+                ? _textures.Get(readSelfCopy)
+                : nativeSamples[i];
             if (texture != null && !BindlessKinds.Suits(TextureShape.Of(texture), sampler.Kind))
             {
                 if (RenderTrace.Enabled)

@@ -184,9 +184,7 @@ void main()
 		float rangeCheck = 0;
 
 		if (leavesHack) {
-			vec2 normalTap = clamp(offset.xy, texcoord - vec2(0.04), texcoord + vec2(0.04));
-
-			if (depthDiff >= 0.02 && depthDiff < 0.2 && abs(dot(texture(optimumTextures2D[gNormal], normalTap).rgb, normal) - 1) > 0.25) {
+			if (depthDiff >= 0.02 && depthDiff < 0.2 && abs(dot(textureLod(optimumTextures2D[gNormal], positionTap, 0.0).rgb, normal) - 1) > 0.25) {
 				rangeCheck = smoothstep(0.0, 1.0, radius / abs(fragPos.z - sampleDepth));
 			}
 

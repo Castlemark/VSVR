@@ -226,12 +226,11 @@ internal sealed partial class GameGraphicsAdapter
         }
         if (renderer.TerrainEyeIndex == 1)
         {
-            if (!CanConsumeBody(renderer))
+            if (!BeginRightBody(renderer))
             {
                 if (XrRuntime.ProfileTimedRun) PairWork.OrderedBodies++;
                 return EntityReplay("earlier right scene work requires ordered draw");
             }
-            renderer.ReserveEntityPrefix = false;
             // Skipped left bodies stay left-only. Never enable a command earlier
             // than one already consumed, even when the right traversal reorders.
             while (pendingEntities.TryPeek(out var next) &&
@@ -243,11 +242,13 @@ internal sealed partial class GameGraphicsAdapter
                 return EntityReplay("right-only or no compatible left draw");
             }
             ResolveNativeEntityTextures(stock, program.ProgramId, sampler, texture);
-            if (entry.Revision != revision || entry.Program != program.ProgramId || entry.Texture != texture ||
-                entry.Motion != motion || !renderer.TryIncludeRightEntity(entry.View, program.ProgramId, target.FboId, motion, nativeEntityTextures))
+            string? refusal = entry.Revision != revision || entry.Program != program.ProgramId || entry.Texture != texture ||
+                entry.Motion != motion ? "changed geometry or material" :
+                renderer.IncludeRightEntity(entry.View, program.ProgramId, target.FboId, motion, nativeEntityTextures);
+            if (refusal != null)
             {
                 if (XrRuntime.ProfileTimedRun) PairWork.ChangedBodies++;
-                return EntityReplay("sealed command or changed geometry, material, pose, view or history");
+                return EntityReplay(refusal);
             }
             if (XrRuntime.ProfileTimedRun) PairWork.MatchedEntities++;
             if (entityReports.Add("shared"))
