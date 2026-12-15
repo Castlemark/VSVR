@@ -257,6 +257,7 @@ public sealed unsafe partial class VulkanDevice
         VulkanTexture? texture = _textures.Get(textureId);
         if (texture != null)
         {
+            if (texture.SamplingLayer.HasValue) InvalidateStereoAttachment(textureId);
             _descriptors.Release(texture.Id);
             _targets.DropPendingClears(texture);
         }
@@ -368,6 +369,12 @@ public sealed unsafe partial class VulkanDevice
     /// <summary>Unbinds and removes a framebuffer through the renderer target manager.</summary>
     public void DeleteFramebuffer(int framebufferId)
     {
+        if (primaryViews.Source?.Id == framebufferId) ReleasePrimaryViews();
+        if (liquidViews.Source?.Id == framebufferId)
+        {
+            ResetLiquidPair();
+            ReleaseStereoLayer(liquidViews);
+        }
         if (_frameActive && _targets.Bound?.Id == framebufferId)
         {
             EndNativePass();

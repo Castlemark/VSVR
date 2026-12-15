@@ -15,10 +15,8 @@ internal sealed partial class GameGraphicsAdapter
     // Host migrated from VulkanClientPlatform.ModPasses.cs at
     // 386e0d05386d0b228b439d09aeca851428f7bbf3. State belongs to this sidecar.
     private const PassFlags ModPassFlags = PassFlags.OpenSampling | PassFlags.AllowSplit;
-    private readonly Dictionary<VulkanStoryPassDecl, ModPassPlan> modPassPlans = new(ReferenceEqualityComparer.Instance);
+    private readonly Dictionary<(VulkanStoryPassDecl Pass, List<FrameBufferRef> Buffers, int Motion), ModPassPlan> modPassPlans = new();
     private readonly HashSet<VulkanStoryPassDecl> modPassFailuresLogged = new(ReferenceEqualityComparer.Instance);
-    private List<FrameBufferRef>? modPassPlansFor;
-    private int modPassPlansMotionIndex = int.MinValue;
     private long modPassRegistryVersion = -1;
     private EnumRenderStage? modRenderStage;
     private readonly Dictionary<EnumRenderStage, (string Begin, string After)> stageGpuLabels = new();
@@ -35,7 +33,8 @@ internal sealed partial class GameGraphicsAdapter
     private long stereoModsVersion = -1;
     private bool stereoModsActive, stereoModsFailed;
     private bool stereoNeedsLuma;
-    internal bool ModsRequireFullReplay { get; private set; }
+    private string? modReplayReason, reportedReplay;
+    internal bool ModsRequireFullReplay => stereoModsActive && modReplayReason != null;
     private readonly Dictionary<VulkanStoryPassDecl, int> pendingMods = new();
     private readonly HashSet<VulkanStoryPassDecl> completedMods = new();
     private readonly HashSet<(string Mod, string Name, string Scope, string Cause)> modReports = new();
@@ -49,10 +48,30 @@ internal sealed partial class GameGraphicsAdapter
 
     private string? BeginStereoMods(string? replay)
     {
-        stereoMods = VulkanStoryModPasses.StereoSnapshot(ref stereoModsVersion, stereoMods);
-        stereoNeedsLuma = false;
+        var snapshot = VulkanStoryModPasses.StereoSnapshot(ref stereoModsVersion, stereoMods);
+        if (!ReferenceEquals(snapshot, stereoMods))
+        {
+            stereoMods = snapshot;
+            PrepareStereoMods();
+        }
         stereoModsActive = true;
         stereoModsFailed = false;
+        replay ??= modReplayReason;
+        if (replay != null && reportedReplay != replay)
+        {
+            reportedReplay = replay;
+            foreach (var slot in stereoMods)
+            foreach (var pass in slot)
+                if (pass.Decl.StereoScope == VulkanStoryStereoScope.EyeLocal)
+                    ReportMod(pass, "full stereo replay", replay);
+        }
+        return replay;
+    }
+
+    private void PrepareStereoMods()
+    {
+        modReplayReason = reportedReplay = null;
+        stereoNeedsLuma = false;
         foreach (var slot in stereoMods)
         foreach (var pass in slot)
         {
@@ -66,16 +85,9 @@ internal sealed partial class GameGraphicsAdapter
                 _ => "legacy Draw runs per eye; move shared effects to Prepare"
             };
             if (cause == null) continue;
-            ModsRequireFullReplay = true;
             ReportMod(pass, "full stereo replay", cause);
-            replay ??= $"mod {pass.ModId}/{pass.Decl.Name}: {cause}";
+            modReplayReason ??= $"mod {pass.ModId}/{pass.Decl.Name}: {cause}";
         }
-        if (replay != null)
-            foreach (var slot in stereoMods)
-            foreach (var pass in slot)
-                if (pass.Decl.StereoScope == VulkanStoryStereoScope.EyeLocal)
-                    ReportMod(pass, "full stereo replay", replay);
-        return replay;
     }
 
     internal bool StereoModsIncomplete(int eye) => stereoModsFailed || (eye == 1 && pendingMods.Count != 0);
@@ -83,7 +95,6 @@ internal sealed partial class GameGraphicsAdapter
     private void EndStereoMods()
     {
         stereoModsActive = false;
-        ModsRequireFullReplay = false;
         pendingMods.Clear();
         completedMods.Clear();
         if (stereoModsVersion != VulkanStoryModPasses.Version)
@@ -124,7 +135,6 @@ internal sealed partial class GameGraphicsAdapter
         }
         modPassPlans.Clear();
         modPassFailuresLogged.Clear();
-        modPassPlansFor = null;
         modRenderStage = null;
         modMotionWriterActive = false;
         stageStatedDeclaration = null;
@@ -220,13 +230,14 @@ internal sealed partial class GameGraphicsAdapter
     internal void RunModPasses(EnumRenderStage stage)
     {
         var renderer = RequireDevice();
-        if (modPassRegistryVersion != VulkanStoryModPasses.Version)
+        long version = stereoModsActive ? stereoModsVersion : VulkanStoryModPasses.Version;
+        if (modPassRegistryVersion != version)
         {
             // Also release plans when the last pass was unregistered. No
             // PlanFor call follows an empty slot snapshot.
             modPassPlans.Clear();
             modPassFailuresLogged.Clear();
-            modPassRegistryVersion = VulkanStoryModPasses.Version;
+            modPassRegistryVersion = version;
         }
         VulkanStoryPassRegistration[] passes = stereoModsActive
             ? (uint)stage < (uint)stereoMods.Length ? stereoMods[(int)stage] : []
@@ -403,21 +414,13 @@ internal sealed partial class GameGraphicsAdapter
 
     private ModPassPlan PlanFor(VulkanStoryPassRegistration registration)
     {
-        List<FrameBufferRef> buffers = platform!.FrameBuffers;
-        long version = VulkanStoryModPasses.Version;
-        if (!ReferenceEquals(buffers, modPassPlansFor) || modPassPlansMotionIndex != FrameState.MotionAttachment ||
-            modPassRegistryVersion != version)
-        {
-            modPassPlans.Clear();
-            modPassFailuresLogged.Clear();
-            modPassPlansFor = buffers;
-            modPassPlansMotionIndex = FrameState.MotionAttachment;
-            modPassRegistryVersion = version;
-        }
-        if (!modPassPlans.TryGetValue(registration.Decl, out ModPassPlan? plan))
+        // Keep both eye plans across alternating raster sets. Framebuffer recreation
+        // and registration changes invalidate the entire set, not each eye switch.
+        var key = (registration.Decl, platform!.FrameBuffers, FrameState.MotionAttachment);
+        if (!modPassPlans.TryGetValue(key, out ModPassPlan? plan))
         {
             plan = BuildModPassPlan(registration);
-            modPassPlans[registration.Decl] = plan;
+            modPassPlans[key] = plan;
         }
         return plan;
     }

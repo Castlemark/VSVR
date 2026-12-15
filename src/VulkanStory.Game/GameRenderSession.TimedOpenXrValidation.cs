@@ -22,6 +22,7 @@ internal sealed partial class GameRenderSession
     private long profileWaitTicks, profileDispatchTicks;
     private long profileTerrainWallTicks;
     private GameGraphicsAdapter.StereoWork stereoWork;
+    private readonly List<long> pairTimes = new();
     private int profileWaitCount, profileDispatchCount;
     private readonly XrCallTiming[]? profileXrCalls = XrRuntime.ProfileTimedRun ? new XrCallTiming[(int)XrProfileCall.Count] : null;
     private int profileSingleRefreshGaps, profileDoubleRefreshGaps, profileLongGaps;
@@ -123,30 +124,7 @@ internal sealed partial class GameRenderSession
             }
         }
         if (!submitted) return;
-        ref var work = ref Graphics.PairWork;
-        stereoWork.CullTicks += work.CullTicks;
-        stereoWork.EntityTicks += work.EntityTicks;
-        stereoWork.DepthBatches += work.DepthBatches;
-        stereoWork.TerrainBatches += work.TerrainBatches;
-        stereoWork.ResolvedLayers += work.ResolvedLayers;
-        stereoWork.TerrainReplays += work.TerrainReplays;
-        stereoWork.EntityDraws += work.EntityDraws;
-        stereoWork.MatchedEntities += work.MatchedEntities;
-        stereoWork.EntityReplays += work.EntityReplays;
-        stereoWork.OitPools += work.OitPools;
-        stereoWork.AfterOitPools += work.AfterOitPools;
-        stereoWork.MotionPools += work.MotionPools;
-        stereoWork.Parts += work.Parts;
-        stereoWork.Commands += work.Commands;
-        stereoWork.LumaBypasses += work.LumaBypasses;
-        stereoWork.FxaaPasses += work.FxaaPasses;
-        stereoWork.ShadowPools += work.ShadowPools;
-        stereoWork.OrderedBodies += work.OrderedBodies;
-        stereoWork.ChangedBodies += work.ChangedBodies;
-        stereoWork.MissingBodies += work.MissingBodies;
-        stereoWork.EmptySchedules += work.EmptySchedules;
-        stereoWork.LocalBodies += work.LocalBodies;
-        stereoWork.SolidDraws += work.SolidDraws;
+        AccumulateStereoWork(dispatchTicks);
         profileTerrainWallTicks += Device.StereoOcclusionCollectWallTicks;
         for (int eye = 0; eye < profileTerrain.Length; eye++)
         {
@@ -172,8 +150,62 @@ internal sealed partial class GameRenderSession
         previousProfileSubmission = now;
     }
 
-    private void ReportOpenXrProfile(long start)
+    private void AccumulateStereoWork(long ticks)
     {
+        pairTimes.Add(ticks);
+        ref var work = ref Graphics.PairWork;
+        stereoWork.CullTicks += work.CullTicks;
+        stereoWork.EntityTicks += work.EntityTicks;
+        stereoWork.DepthBatches += work.DepthBatches;
+        stereoWork.TerrainBatches += work.TerrainBatches;
+        stereoWork.ResolvedLayers += work.ResolvedLayers;
+        stereoWork.TerrainReplays += work.TerrainReplays;
+        stereoWork.EntityDraws += work.EntityDraws;
+        stereoWork.MatchedEntities += work.MatchedEntities;
+        stereoWork.EntityReplays += work.EntityReplays;
+        stereoWork.OitPools += work.OitPools;
+        stereoWork.AfterOitPools += work.AfterOitPools;
+        stereoWork.MotionPools += work.MotionPools;
+        stereoWork.Parts += work.Parts;
+        stereoWork.Commands += work.Commands;
+        stereoWork.LumaBypasses += work.LumaBypasses;
+        stereoWork.FxaaPasses += work.FxaaPasses;
+        stereoWork.ShadowPools += work.ShadowPools;
+        stereoWork.OrderedBodies += work.OrderedBodies;
+        stereoWork.ChangedBodies += work.ChangedBodies;
+        stereoWork.MissingBodies += work.MissingBodies;
+        stereoWork.EmptySchedules += work.EmptySchedules;
+        stereoWork.LocalBodies += work.LocalBodies;
+        stereoWork.SolidDraws += work.SolidDraws;
+        stereoWork.LeftBodies += work.LeftBodies;
+        stereoWork.RightBodies += work.RightBodies;
+        stereoWork.Reserved += work.Reserved;
+        stereoWork.Enabled += work.Enabled;
+        stereoWork.ReusedCascades += work.ReusedCascades;
+        stereoWork.ScheduleTicks += work.ScheduleTicks;
+        stereoWork.ResolveBytes += work.ResolveBytes;
+    }
+
+    private void RecordSimulatedPair(long ticks)
+    {
+        AccumulateStereoWork(ticks);
+        if (pairTimes.Count < 128) return;
+        ReportStereoWork("simulated world pair");
+        pairTimes.Clear();
+        stereoWork = default;
+    }
+
+    private void ReportStereoWork(string scope)
+    {
+        if (pairTimes.Count == 0) return;
+        pairTimes.Sort();
+        double Ms(long ticks) => Stopwatch.GetElapsedTime(0, ticks).TotalMilliseconds;
+        double Percentile(int p) => Ms(pairTimes[(p * pairTimes.Count - 1) / 100]);
+        platform.Logger.Notification("VulkanStory XR {0}: pairs={1} p50={2:F3} p95={3:F3} p99={4:F3} ms, reused cascades={5}, terrain resolve payload bytes={6}",
+            scope, pairTimes.Count, Percentile(50), Percentile(95), Percentile(99), stereoWork.ReusedCascades, stereoWork.ResolveBytes);
+        platform.Logger.Notification("VulkanStory XR stock body calls: left={0} right={1} shared={2} reserved={3} enabled={4} schedule={5:F3} ms",
+            stereoWork.LeftBodies, stereoWork.RightBodies, stereoWork.MatchedEntities, stereoWork.Reserved,
+            stereoWork.Enabled, Ms(stereoWork.ScheduleTicks));
         platform.Logger.Notification("VulkanStory XR Multiview totals: liquid batches={0}, terrain batches={1}, terrain layer resolves={2}, replay pools={3}, terrain collection={4:F3} ms",
             stereoWork.DepthBatches, stereoWork.TerrainBatches, stereoWork.ResolvedLayers, stereoWork.TerrainReplays,
             Stopwatch.GetElapsedTime(0, stereoWork.CullTicks).TotalMilliseconds);
@@ -190,6 +222,11 @@ internal sealed partial class GameRenderSession
             stereoWork.ShadowPools, stereoWork.FxaaPasses);
         platform.Logger.Notification("VulkanStory XR empty stock schedules={0}, eye-local body calls={1}",
             stereoWork.EmptySchedules, stereoWork.LocalBodies);
+    }
+
+    private void ReportOpenXrProfile(long start)
+    {
+        ReportStereoWork("submitted frame dispatch");
         long windowStart = start + openXrWarmupSeconds * Stopwatch.Frequency;
         long windowEnd = windowStart + OpenXrMeasurementSeconds * Stopwatch.Frequency;
         platform.Logger.Notification("[DEBUG-a4f2] XR profile: clock ticks [{0}, {1}); gaps at 90 Hz (<16.67 ms / <27.78 ms / longer): {2} / {3} / {4}.",

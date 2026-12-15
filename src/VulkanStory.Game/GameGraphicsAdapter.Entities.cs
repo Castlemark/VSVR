@@ -182,7 +182,9 @@ internal sealed partial class GameGraphicsAdapter
     internal void BeginStockBodies(GameRenderSession session)
     {
         if (primaryStage != PrimaryStage.Terrain || !session.CanPairEntityDepth) return;
+        long start = XrRuntime.ProfileTimedRun ? Stopwatch.GetTimestamp() : 0;
         session.ScheduleStockBodies(scheduledBodies);
+        if (XrRuntime.ProfileTimedRun) PairWork.ScheduleTicks += Stopwatch.GetTimestamp() - start;
         RequireDevice().ReserveEntityPrefix = scheduledBodies.Count != 0;
         if (XrRuntime.ProfileTimedRun && scheduledBodies.Count == 0) PairWork.EmptySchedules++;
     }
@@ -212,6 +214,11 @@ internal sealed partial class GameGraphicsAdapter
             return EntityReplay("outside stock opaque body dispatch");
 
         bool motion = FrameState.MotionWriteActive;
+        if (XrRuntime.ProfileTimedRun)
+        {
+            if (renderer.TerrainEyeIndex == 1) PairWork.RightBodies++;
+            else PairWork.LeftBodies++;
+        }
         if (!scheduledBodies.Contains(entity))
         {
             if (XrRuntime.ProfileTimedRun) PairWork.LocalBodies++;
@@ -219,7 +226,7 @@ internal sealed partial class GameGraphicsAdapter
         }
         if (renderer.TerrainEyeIndex == 1)
         {
-            if (primaryStage != PrimaryStage.Right || pairedPools.Count != 0 || renderer.PrimaryPasses != primarySerial)
+            if (!CanConsumeBody(renderer))
             {
                 if (XrRuntime.ProfileTimedRun) PairWork.OrderedBodies++;
                 return EntityReplay("earlier right scene work requires ordered draw");

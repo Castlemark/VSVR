@@ -206,6 +206,8 @@ internal sealed partial class GameRenderSession
             farOpenXrShadow = default;
             nearOpenXrShadow = default;
         }
+        long pairStart = XrRuntime.ProfileTimedRun && !XrRuntime.TimedValidationRequested && Device.OpenXr is SimulatedXrRuntime
+            ? System.Diagnostics.Stopwatch.GetTimestamp() : 0;
         try
         {
             earlyRightCull = default;
@@ -326,6 +328,8 @@ internal sealed partial class GameRenderSession
         finally
         {
             Graphics.EndOpaquePair();
+            if (pairStart != 0 && stereoRenderedEyes == 2)
+                RecordSimulatedPair(System.Diagnostics.Stopwatch.GetTimestamp() - pairStart);
             observer?.FinishFrame();
             MenuPanels.FinishWorldCaptureFrame();
             OpenXrEye = -1;

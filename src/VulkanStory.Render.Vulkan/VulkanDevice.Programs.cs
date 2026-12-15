@@ -342,7 +342,7 @@ public sealed unsafe partial class VulkanDevice
     {
         if (!_programs.Remove(programId, out ShaderProgramResources? program)) return;
         stereoOpaqueSources.Remove(programId);
-        if (stereoOpaquePrograms.Remove(programId, out int stereo)) DeleteProgram(stereo);
+        if (stereoOpaquePrograms.Remove(programId, out var stereo)) DeleteProgram(stereo.Id);
         ProgramDeleted?.Invoke(programId);
         _programNames.Remove(programId);
         _activeVertexInputLocations.Remove(programId);

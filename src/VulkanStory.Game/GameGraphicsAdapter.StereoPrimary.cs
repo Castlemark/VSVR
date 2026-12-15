@@ -11,18 +11,54 @@ internal sealed partial class GameGraphicsAdapter
     private const int DirectPrimary = -2;
     private readonly Queue<(int Mesh, int Program)> background = new();
     private long primarySerial;
-    private enum PrimaryStage { Replay, Background, Terrain, Right, Rejected }
+    private enum PrimaryStage { Replay, Background, Terrain, Right, RightBodies, Rejected }
     private PrimaryStage primaryStage;
     private bool primaryReplay;
     internal bool PairedTerrainComplete => primaryStage == PrimaryStage.Terrain && RequireDevice().PrimaryPasses == primarySerial;
-    private readonly Queue<(uint Slots, CullModeFlags Cull, AttachmentBlend[] Blend)> pairedPools = new();
+    private int remainingPrimaryPools;
 
-    private void ResetPrimaryPair()
+    private void ResetPrimaryPair(VulkanDevice renderer)
     {
         background.Clear();
         primaryStage = PrimaryStage.Replay;
-        pairedPools.Clear();
+        remainingPrimaryPools = 0;
+        pendingTerrain.Clear();
+        pendingEntities.Clear();
+        scheduledBodies.Clear();
+        renderer.ReserveEntityPrefix = false;
     }
+
+    private bool CanRecordPrimaryPool(VulkanDevice renderer) =>
+        primaryStage is (PrimaryStage.Background or PrimaryStage.Terrain) && background.Count > 0 &&
+        renderer.PrimaryPasses == primarySerial && renderer.CanPairPrimary(chunkTarget);
+
+    private TerrainEntry RecordPrimaryPool(GameRenderSession session, VulkanDevice renderer, TerrainEntry entry)
+    {
+        primaryStage = PrimaryStage.Terrain;
+        if (++remainingPrimaryPools == 1 && session.CanPairEntityDepth) BeginStockBodies(session);
+        int count = renderer.NativeTargetFormats(chunkTarget, chunkSlots)!.ColorFormats.Length;
+        return entry with { Slots = chunkSlots, Cull = chunkCull, Blend = ChunkBlend(count) };
+    }
+
+    private void ConsumePrimaryPool(VulkanDevice renderer, TerrainEntry entry, int? program, bool normalCull)
+    {
+        if (primaryStage != PrimaryStage.Right || background.Count != 0 || renderer.PrimaryPasses != primarySerial ||
+            entry.Slots != chunkSlots || entry.Cull != chunkCull || entry.Blend is not { } blend ||
+            !blend.AsSpan().SequenceEqual(ChunkBlend(blend.Length)) || !rightLiquidSelected ||
+            program != entry.Program || !ReferenceEquals(currentFramebuffer, platform!.FrameBuffers[0]) ||
+            !chunkDepthWrite || !chunkDepthTest || !normalCull)
+        {
+            RejectPrimaryPair("terrain dispatch");
+            return;
+        }
+        if (--remainingPrimaryPools != 0) return;
+        primaryStage = PrimaryStage.RightBodies;
+        if (pendingEntities.Count != 0) renderer.StartRightPrefix();
+        ReportOpaque("direct stereo primary: both eyes consumed stock terrain");
+    }
+
+    private bool CanConsumeBody(VulkanDevice renderer) =>
+        primaryStage == PrimaryStage.RightBodies && renderer.PrimaryPasses == primarySerial;
 
     private bool BeginPrimaryClear(int target)
     {
@@ -75,7 +111,7 @@ internal sealed partial class GameGraphicsAdapter
 
     private bool ConsumeBackground(int mesh, int program)
     {
-        if (primaryStage != PrimaryStage.Right || pairedPools.Count == 0) return false;
+        if (primaryStage != PrimaryStage.Right) return false;
         if (!background.TryDequeue(out var draw) || draw != (mesh, program) ||
             RequireDevice().PrimaryPasses != primarySerial)
         {

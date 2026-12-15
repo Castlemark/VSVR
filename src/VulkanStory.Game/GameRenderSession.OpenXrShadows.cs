@@ -64,6 +64,7 @@ internal sealed partial class GameRenderSession
             // Both eyes use the stock world-origin/light frustum and caster
             // coordinates. Retain its depth attachment and published matrices.
             cascade.Reused = true;
+            if (VulkanStory.Render.Vulkan.Vr.XrRuntime.ProfileTimedRun) Graphics.PairWork.ReusedCascades++;
             if (!loggedSharedOpenXrShadows)
             {
                 loggedSharedOpenXrShadows = true;

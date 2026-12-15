@@ -8,16 +8,11 @@ namespace VulkanStory.Render.Vulkan;
 public sealed unsafe partial class VulkanDevice
 {
     private readonly Dictionary<int, ShaderProgramDefinition> stereoOpaqueSources = new();
-    private readonly Dictionary<int, int> stereoOpaquePrograms = new();
+    private readonly Dictionary<int, StereoProgram> stereoOpaquePrograms = new();
     private int layerProgram, stereoMeshProgram;
-    private sealed class TerrainLayer
-    {
-        internal int Target;
-        internal int[] Images = [];
-        internal RenderTargetFormats? Formats;
-    }
-    private readonly List<TerrainLayer> terrainLayers = new();
-    private int liquidViews, liquidSource;
+    private readonly List<StereoLayer> terrainLayers = new();
+    private readonly StereoLayer liquidViews = new();
+    private int liquidSource;
     private ulong liquidClear, rightLiquidClear;
     internal int StereoLiquidDepth { get; private set; }
     internal AttachmentBlend[] OpaqueLayerWrites { get; private set; } = [];
@@ -53,9 +48,8 @@ public sealed unsafe partial class VulkanDevice
 
     internal int CreateStereoLiquidDepth(int width, int height)
     {
-        int id = _textures.Create((uint)width, (uint)height, Format.D32Sfloat, layers: 2);
+        int id = CreateStereoImage((uint)width, (uint)height, Format.D32Sfloat, eyeLocal: true);
         RecordGlInternalFormat(id, (int)TextureInternalFormat.DepthComponent32);
-        _textures.Get(id)!.SamplingLayer = 0;
         return id;
     }
 
@@ -74,18 +68,11 @@ public sealed unsafe partial class VulkanDevice
         if (_targets.Get(source) is not { DepthLayer: 0, DepthMipLevel: 0 } scene ||
             _textures.Get(scene.DepthTextureId) is not { SamplingLayer: 0, Format: Format.D32Sfloat } depth ||
             depth.Id != liquidClear || (liquidSource != 0 && liquidSource != source)) return false;
-        if (_targets.Get(liquidViews) is not { } old || old.DepthTextureId != scene.DepthTextureId ||
-            old.Width != scene.Width || old.Height != scene.Height)
-        {
-            ReleaseLiquidViews();
-            liquidViews = CreateFramebuffer((int)scene.Width, (int)scene.Height);
-            _targets.Get(liquidViews)!.ViewMask = 3;
-            if (scene.XrEyeSpace != null) MarkXrEyeSpaceTarget(liquidViews, "Multiview");
-            _targets.Attach(liquidViews, -1, scene.DepthTextureId);
-        }
+        EnsureStereoLayer(liquidViews, scene);
+        _targets.Attach(liquidViews.Target, -1, scene.DepthTextureId);
         liquidSource = source;
         StereoLiquidDepth = scene.DepthTextureId;
-        target = liquidViews;
+        target = liquidViews.Target;
         return true;
     }
 
@@ -116,12 +103,6 @@ public sealed unsafe partial class VulkanDevice
                 _frameTextureValues[i] = _frameTextureValues[i] with { View = depth.ViewOfLayer(layer) };
     }
 
-    private void ReleaseLiquidViews()
-    {
-        if (liquidViews != 0) DeleteFramebuffer(liquidViews);
-        liquidViews = 0; // The stock framebuffer owns the image.
-    }
-
     internal OpaqueBatch BeginTerrainMesh(int mesh, float x, float y, float z, int capacity)
     {
         if (activeBatches == opaqueBatches.Count) opaqueBatches.Add(new());
@@ -146,15 +127,16 @@ public sealed unsafe partial class VulkanDevice
             formats.StencilFormat != Format.Undefined || formats.ViewMask != 0 ||
             formats.ColorFormats.Length > 5 ||
             formats.ColorFormats.Any(f => f is not (Format.Undefined or Format.R8G8B8A8Unorm or Format.R16G16B16A16Sfloat))) return false;
-        if (!stereoOpaquePrograms.TryGetValue(source, out program))
+        if (!stereoOpaquePrograms.TryGetValue(source, out var prepared))
         {
             if (_nativeShaders?.Manifest.FindProgram(definition.PassName + "-stereo") == null) return false;
-            program = LinkProgram(definition with { PassName = definition.PassName + "-stereo" });
-            stereoOpaquePrograms[source] = program;
+            int id = LinkProgram(definition with { PassName = definition.PassName + "-stereo" });
+            prepared = PrepareStereoProgram(source, id, definition.PassName);
+            stereoOpaquePrograms[source] = prepared;
         }
-        if (!_programs.TryGetValue(program, out var linked) || !linked.IsNative ||
-            NativeVariantOf(program) != NativeVariantOf(source)) return false;
-        return EnsureLayerProgram("opaque-layer", ref layerProgram);
+        if (prepared.Copies == null || !_programs.ContainsKey(prepared.Id)) return false;
+        program = prepared.Id;
+        return true;
     }
 
     internal void BeginTerrainCapture() => activeBatches = 0;
@@ -183,12 +165,12 @@ public sealed unsafe partial class VulkanDevice
             formats.ColorFormats.Length != 1 ||
             formats.ColorFormats[0] is not (Format.R8G8B8A8Unorm or Format.R16G16B16A16Sfloat))
             return "incompatible color or depth target";
-        if (!EnsureLayerProgram("opaque-layer", ref layerProgram) ||
-            !EnsureLayerProgram("solid-stereo", ref stereoMeshProgram)) return "native solid or resolve shader unavailable";
+        if (!EnsureLayerProgram("solid-stereo", ref stereoMeshProgram)) return "native solid shader unavailable";
 
         int framebuffer;
         if (append)
         {
+            if (!EnsureLayerProgram("opaque-layer", ref layerProgram)) return "resolve shader unavailable";
             var retained = terrainLayers[layer];
             if (!formats.Equals(retained.Formats) || _targets.Get(retained.Target) is not { } prior ||
                 prior.Width != scene.Width || prior.Height != scene.Height) return "opaque target changed";
@@ -228,6 +210,8 @@ public sealed unsafe partial class VulkanDevice
     // right-eye call, including repeated draws of the same pool in different passes.
     internal bool TryAcquireTerrainLayer(int index, int target, uint slots, out int framebuffer)
     {
+        framebuffer = 0;
+        if (!EnsureLayerProgram("opaque-layer", ref layerProgram)) return false;
         if (index == terrainLayers.Count) terrainLayers.Add(new());
         try
         {
@@ -236,37 +220,30 @@ public sealed unsafe partial class VulkanDevice
         }
         catch (InvalidOperationException error) when (StereoAllocationFailed(error))
         {
-            framebuffer = 0;
             return false;
         }
     }
 
-    private int AcquireStereoTarget(TerrainLayer layer, int target, uint slots)
+    private int AcquireStereoTarget(StereoLayer layer, int target, uint slots)
     {
         var scene = _targets.Get(target)!;
         var formats = NativeTargetFormats(target, slots)!;
-        if (_targets.Get(layer.Target) is not { } old || old.Width != scene.Width || old.Height != scene.Height ||
-            !formats.Equals(layer.Formats))
+        if (EnsureStereoLayer(layer, scene, formats))
         {
-            ReleaseTerrainLayer(layer);
-            layer.Target = CreateFramebuffer((int)scene.Width, (int)scene.Height);
-            _targets.Get(layer.Target)!.ViewMask = 3;
-            if (scene.XrEyeSpace != null) MarkXrEyeSpaceTarget(layer.Target, "Multiview");
-            layer.Images = new int[formats.ColorFormats.Count(f => f != Format.Undefined) + 1];
             try
             {
+                layer.OwnedImages = new int[formats.ColorFormats.Count(f => f != Format.Undefined) + 1];
                 int image = 0;
                 for (int i = 0; i <= formats.ColorFormats.Length; i++)
                 {
                     bool depth = i == formats.ColorFormats.Length;
                     if (!depth && formats.ColorFormats[i] == Format.Undefined) continue;
-                    layer.Images[image] = _textures.Create(scene.Width, scene.Height,
-                        depth ? formats.DepthFormat : formats.ColorFormats[i], layers: 2);
-                    AttachFramebufferTextureLevel(layer.Target, depth ? 0x8D00 : 0x8CE0 + i, layer.Images[image++], 0);
+                    layer.OwnedImages[image] = CreateStereoImage(scene.Width, scene.Height,
+                        depth ? formats.DepthFormat : formats.ColorFormats[i]);
+                    AttachFramebufferTextureLevel(layer.Target, depth ? 0x8D00 : 0x8CE0 + i, layer.OwnedImages[image++], 0);
                 }
-                layer.Formats = formats;
             }
-            catch { ReleaseTerrainLayer(layer); throw; }
+            catch { ReleaseStereoLayer(layer); throw; }
         }
         if (OpaqueLayerWrites.Length != formats.ColorFormats.Length)
             OpaqueLayerWrites = Enumerable.Repeat(AttachmentBlend.Default, formats.ColorFormats.Length).ToArray();
@@ -276,7 +253,8 @@ public sealed unsafe partial class VulkanDevice
 
     internal void ReleaseOpaqueViews()
     {
-        ReleaseLiquidViews();
+        ResetLiquidPair();
+        ReleaseStereoLayer(liquidViews);
         TrimTerrainLayers(0);
     }
 
@@ -284,18 +262,9 @@ public sealed unsafe partial class VulkanDevice
     {
         while (terrainLayers.Count > count)
         {
-            ReleaseTerrainLayer(terrainLayers[^1]);
+            ReleaseStereoLayer(terrainLayers[^1]);
             terrainLayers.RemoveAt(terrainLayers.Count - 1);
         }
-    }
-
-    private void ReleaseTerrainLayer(TerrainLayer layer)
-    {
-        if (layer.Target != 0) DeleteFramebuffer(layer.Target);
-        foreach (int image in layer.Images) if (image != 0) DeleteTexture(image);
-        layer.Target = 0;
-        layer.Images = [];
-        layer.Formats = null;
     }
 
     internal readonly record struct WorldEyeInputs(float[] View, float[] Projection,
@@ -332,9 +301,9 @@ public sealed unsafe partial class VulkanDevice
     private readonly NativePipelineDescription resolveRequest = new() { DepthTest = true, DepthWrite = true };
     private static readonly string[] LayerSamplers = ["color0", "color1", "color2", "color3", "color4"];
 
-    private bool TryCompositeLayer(TerrainLayer layer, NativePassDescription pass, int eye, AttachmentBlend[] blend)
+    private bool TryCompositeLayer(StereoLayer layer, NativePassDescription pass, int eye, AttachmentBlend[] blend)
     {
-        var layerImages = layer.Images;
+        var layerImages = layer.OwnedImages;
         var formats = NativeTargetFormats(pass.FramebufferId, pass.ColorSlots);
         // Decline before recording any writes so the caller can draw this eye normally.
         if (formats == null || !formats.Equals(layer.Formats) ||

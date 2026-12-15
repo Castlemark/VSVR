@@ -32,7 +32,9 @@ internal sealed partial class GameGraphicsAdapter
     private AttachmentBlend[] chunkBlendCopy = [];
     private bool chunkBlendCopyEnabled;
     private GameRenderSession? opaqueSession;
-    private readonly Queue<(MeshDataPoolManager Pool, string Scope, int Program, int Layer)> pendingTerrain = new();
+    private readonly record struct TerrainEntry(MeshDataPoolManager Pool, string Scope, int Program, int Layer,
+        uint Slots = 0, CullModeFlags Cull = default, AttachmentBlend[]? Blend = null);
+    private readonly Queue<TerrainEntry> pendingTerrain = new();
     private int terrainLayers;
     private static class StockPool
     {
@@ -54,45 +56,43 @@ internal sealed partial class GameGraphicsAdapter
     private bool rightLiquidReady, liquidReplay, rightLiquidSelected, liquidOrderChanged;
     private readonly HashSet<string> terrainReports = new();
     private readonly HashSet<(string Scope, int Pass)> sharedPasses = new();
-    internal bool OpaqueLayerPending => pendingTerrain.Count != 0 || liquidOrderChanged || primaryStage == PrimaryStage.Rejected || pairedPools.Count != 0;
+    internal bool OpaqueLayerPending => pendingTerrain.Count != 0 || liquidOrderChanged || primaryStage == PrimaryStage.Rejected;
     internal struct StereoWork
     {
         internal long CullTicks, EntityTicks, TerrainBatches, DepthBatches, EntityDraws, MatchedEntities,
             EntityReplays, TerrainReplays, SolidDraws, ResolvedLayers, OitPools, AfterOitPools,
             MotionPools, ShadowPools, Parts, Commands, LumaBypasses, FxaaPasses, OrderedBodies, ChangedBodies, MissingBodies,
-            EmptySchedules, LocalBodies;
+            EmptySchedules, LocalBodies, LeftBodies, RightBodies, Reserved, Enabled, ReusedCascades, ScheduleTicks, ResolveBytes;
     }
     internal StereoWork PairWork;
 
     internal void BeginOpaquePair(GameRenderSession session, string? replay)
     {
         PairWork = default;
-        ResetPrimaryPair();
+        var renderer = RequireDevice();
+        renderer.BeginEntityPair();
         replay = BeginStereoMods(replay);
         opaqueSession = replay == null ? session : null;
         stockTerrain = opaqueSession != null && ChunkConsumerPatches.StockTraversal();
         if (opaqueSession != null && !stockTerrain) ReportOpaque("terrain replay: patched stock traversal");
-        RequireDevice().BeginEntityPair();
         rightLiquidReady = liquidReplay = rightLiquidSelected = liquidOrderChanged = false;
-        RequireDevice().ResetLiquidPair();
+        renderer.ResetLiquidPair();
         liquidPools = terrainLayers = 0;
         if (replay != null)
         {
-            RequireDevice().ReleaseOpaqueViews();
+            renderer.ReleaseOpaqueViews();
             ReportOpaque("full stereo replay: " + replay);
         }
     }
 
     internal void EndOpaquePair()
     {
-        ResetPrimaryPair();
+        var renderer = RequireDevice();
+        if (XrRuntime.ProfileTimedRun) (PairWork.Reserved, PairWork.Enabled) = renderer.EntityPrefixCounts;
+        ResetPrimaryPair(renderer);
         EndStereoMods();
         opaqueSession = null;
-        pendingTerrain.Clear();
-        pendingEntities.Clear();
-        scheduledBodies.Clear();
-        RequireDevice().ReserveEntityPrefix = false;
-        RequireDevice().TrimTerrainLayers(terrainLayers);
+        renderer.TrimTerrainLayers(terrainLayers);
     }
 
     private void ReportOpaque(string status)
@@ -167,19 +167,7 @@ internal sealed partial class GameGraphicsAdapter
             pendingTerrain.Dequeue();
             if (next.Layer == DirectPrimary)
             {
-                var state = pairedPools.Dequeue();
-                if (primaryStage != PrimaryStage.Right || background.Count != 0 || renderer.PrimaryPasses != primarySerial ||
-                    state.Slots != chunkSlots || state.Cull != chunkCull ||
-                    !state.Blend.AsSpan().SequenceEqual(ChunkBlend(state.Blend.Length)) ||
-                    !rightLiquidSelected || program?.ProgramId != next.Program ||
-                    !ReferenceEquals(currentFramebuffer, platform!.FrameBuffers[0]) ||
-                    !chunkDepthWrite || !chunkDepthTest || mode != EnumFrustumCullMode.CullNormal)
-                    RejectPrimaryPair("terrain dispatch");
-                else
-                {
-                    if (pairedPools.Count == 0 && pendingEntities.Count != 0) renderer.StartRightPrefix();
-                    ReportOpaque("direct stereo primary: both eyes consumed stock terrain");
-                }
+                ConsumePrimaryPool(renderer, next, program?.ProgramId, mode == EnumFrustumCullMode.CullNormal);
                 return true;
             }
             if (next.Scope == "chunk-OnRenderBefore")
@@ -231,8 +219,7 @@ internal sealed partial class GameGraphicsAdapter
         }
         bool stock = depth || (motion ? ReferenceEquals(program, liquidMotionShader) :
             ReferenceEquals(program, ShaderPrograms.Chunkopaque) || ReferenceEquals(program, ShaderPrograms.Chunktopsoil));
-        bool direct = chunkScopeName == "chunk-RenderOpaque" && primaryStage is (PrimaryStage.Background or PrimaryStage.Terrain) && background.Count > 0 &&
-            renderer.PrimaryPasses == primarySerial && renderer.CanPairPrimary(chunkTarget);
+        bool direct = chunkScopeName == "chunk-RenderOpaque" && CanRecordPrimaryPool(renderer);
         if (!depth && !direct && !StockOpaqueBlend())
         {
             ReportOpaque($"{chunkScopeName} pass {pass} replay: overlapping blended fragments require scene order");
@@ -258,7 +245,7 @@ internal sealed partial class GameGraphicsAdapter
         if (depth) { liquidPools++; rightLiquidReady = last; }
         if (renderer.OpaqueBatchCount == 0)
         {
-            pendingTerrain.Enqueue((pool, chunkScopeName, program.ProgramId, -1));
+            pendingTerrain.Enqueue(new(pool, chunkScopeName, program.ProgramId, -1));
             return true;
         }
         int layer = direct ? DirectPrimary : depth ? -1 : terrainLayers;
@@ -267,10 +254,6 @@ internal sealed partial class GameGraphicsAdapter
         if (direct)
         {
             destination = renderer.StereoPrimaryTarget;
-            bool first = primaryStage == PrimaryStage.Background;
-            primaryStage = PrimaryStage.Terrain;
-            if (first && session.CanPairEntityDepth) BeginStockBodies(session);
-            pairedPools.Enqueue((chunkSlots, chunkCull, ChunkBlend(renderer.NativeTargetFormats(scene, chunkSlots)!.ColorFormats.Length)));
         }
         else if (!depth)
         {
@@ -312,7 +295,8 @@ internal sealed partial class GameGraphicsAdapter
             ReportOpaque($"{chunkScopeName} pool replay: left target changed (slots {chunkSlots:X})");
             return false;
         }
-        pendingTerrain.Enqueue((pool, chunkScopeName, program.ProgramId, layer));
+        var entry = new TerrainEntry(pool, chunkScopeName, program.ProgramId, layer);
+        pendingTerrain.Enqueue(direct ? RecordPrimaryPool(session, renderer, entry) : entry);
         if (sharedPasses.Add((chunkScopeName, pass)))
         {
             int both = 0, left = 0, right = 0;
@@ -409,7 +393,15 @@ internal sealed partial class GameGraphicsAdapter
         if (renderer.NativeTargetFormats(chunkTarget, chunkSlots) is not { } formats) return false;
         var pass = StatedViewportPass("opaque-layer", chunkTarget, chunkSlots, [], PassFlags.AllowSplit);
         bool resolved = renderer.TryCompositeOpaqueLayer(layer, pass, eye, ChunkBlend(Math.Max(1, formats.ColorFormats.Length)));
-        if (resolved && XrRuntime.ProfileTimedRun) PairWork.ResolvedLayers++;
+        if (resolved && XrRuntime.ProfileTimedRun)
+        {
+            PairWork.ResolvedLayers++;
+            // Full-layer source footprint, not measured memory traffic.
+            int bytes = 4; // D32
+            foreach (var format in formats.ColorFormats)
+                bytes += format switch { Format.Undefined => 0, Format.R16G16B16A16Sfloat => 8, _ => 4 };
+            PairWork.ResolveBytes += (long)currentFramebuffer!.Width * currentFramebuffer.Height * bytes;
+        }
         return resolved;
     }
 

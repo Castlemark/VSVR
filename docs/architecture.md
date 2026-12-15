@@ -518,6 +518,12 @@ eligible meshes use one Multiview draw with eye-indexed cameras. This gives blen
 terrain a background in both eyes. Compatible opaque terrain then draws directly
 into both layers in pool order with the original attachment blend state.
 The right traversal checks background identity, pool order and draw state.
+Each terrain entry carries its own direct draw state. Only consumption of the
+last direct pool opens the right body stage. Primary and liquid framebuffer
+views borrow their attachments; intermediate layers own theirs. Only those
+intermediate paths require the layer resolve shader. Background and body
+variants validate the stock record layout and map push fields by name at link
+time rather than assuming a fixed sampler offset.
 A late disagreement withholds the pair and disables direct pairing until
 framebuffer recreation. Outside this prefix, compatible replacement draws
 can still resolve at their original position; blended draws replay in order.
@@ -537,6 +543,9 @@ can reserve disabled right-layer draws before the first body. Only matching
 right callbacks supply their private uniform records and enable them.
 A partial submission seals these commands. A mismatch or an intervening
 right scene draw leaves subsequent bodies on ordered per-eye rendering.
+Stereo registration snapshots determine replay policy and Luma dependencies
+once per registry revision. Attachment and motion plans are retained per
+framebuffer set and motion slot, not rebuilt on every eye switch.
 Final composition can sample the independent stereo TAA result directly when
 no registered pass needs Luma. FXAA and scenes that alias the final destination
 retain the materialized Luma pass. Stereo SSAO retains compact position-depth

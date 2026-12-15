@@ -39,6 +39,7 @@ public sealed unsafe partial class VulkanDevice
 
     internal bool ReserveEntityPrefix { get; set; }
     private int prefixCount, consumedPrefix;
+    internal (int Reserved, int Enabled) EntityPrefixCounts => (prefixCount, consumedPrefix);
     private readonly List<PrefixDraw> prefix = new();
 
     private sealed class PrefixDraw
