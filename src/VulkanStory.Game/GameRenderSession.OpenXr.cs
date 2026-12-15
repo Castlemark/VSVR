@@ -533,6 +533,7 @@ internal sealed partial class GameRenderSession
         int Width, int Height, Vector2 Jitter);
     private RightRaster? rightRaster;
     private (double X, double Y, double Z) rightPosition;
+    private readonly FrustumCulling rightFrustum = new();
     internal VulkanDevice.WorldEyeInputs RightWorld { get; private set; }
     internal int StockTerrainPass(MeshDataPoolManager pool)
     {
@@ -570,6 +571,7 @@ internal sealed partial class GameRenderSession
         FillView(rightWorldCamera, orientation, x, y, z);
         FillView(rightWorldOrigin, orientation, x - origin.X, y - origin.Y, z - origin.Z);
         FillEyeProjection(rightWorldPerspective, camera.ZNear, camera.ZFar, 1);
+        rightFrustum.CalcFrustumEquations(client.EntityPlayer.Pos.AsBlockPos, rightWorldPerspective, rightWorldCamera);
         for (int i = 0; i < 16; i++)
         {
             RightWorldView[i] = (float)rightWorldOrigin[i];
@@ -593,33 +595,21 @@ internal sealed partial class GameRenderSession
         return true;
     }
 
-    // Collect ranges without entering the right render loop or advancing history.
-    internal void CollectRightTerrain(MeshDataPoolManager pool, Vec3d position, string uniform, EnumFrustumCullMode mode)
+    internal FrustumCulling BeginPairedTerrain(FrustumCulling left)
     {
-        var client = eyeClient!;
-        var camera = client.MainCamera;
-        var (x, y, z) = PrepareRightWorldView();
-        var frustum = EyeFrustum(client);
-        var eye = camera.CameraEyePos;
-        var saved = (eye.X, eye.Y, eye.Z);
-        try
-        {
-            eye.Set(x, y, z);
-            Device.TerrainEyeIndex = 1;
-            frustum.CalcFrustumEquations(client.EntityPlayer.Pos.AsBlockPos, rightWorldPerspective, rightWorldCamera);
-            long tested = Performance.PerformanceCounters.OcclusionTests;
-            long culled = Performance.PerformanceCounters.OcclusionCulled;
-            pool.Render(position, uniform, mode);
-            earlyRightCull.Tested += Performance.PerformanceCounters.OcclusionTests - tested;
-            earlyRightCull.Culled += Performance.PerformanceCounters.OcclusionCulled - culled;
-        }
-        finally
-        {
-            Device.TerrainEyeIndex = 0;
-            eye.Set(saved.X, saved.Y, saved.Z);
-            frustum.CalcFrustumEquations(client.EntityPlayer.Pos.AsBlockPos,
-                OpenXrConsumerPatches.Perspective(client), camera.CameraMatrix);
-        }
+        var position = PrepareRightWorldView();
+        rightFrustum.ViewDistanceSq = left.ViewDistanceSq;
+        rightFrustum.lod0BiasSq = left.lod0BiasSq;
+        rightFrustum.lod2BiasSq = left.lod2BiasSq;
+        Performance.TerrainOcclusionCull.BeginPair(rightFrustum, Device.StereoOcclusion(1).Test, position);
+        return rightFrustum;
+    }
+
+    internal void EndPairedTerrain()
+    {
+        var work = Performance.TerrainOcclusionCull.EndPair();
+        earlyRightCull.Tested += work.Tested;
+        earlyRightCull.Culled += work.Culled;
     }
 
     private void RestoreEyeCamera()

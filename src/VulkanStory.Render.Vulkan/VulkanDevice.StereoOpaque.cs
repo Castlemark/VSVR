@@ -21,90 +21,30 @@ public sealed unsafe partial class VulkanDevice
     private ulong liquidClear, rightLiquidClear;
     internal int StereoLiquidDepth { get; private set; }
     internal AttachmentBlend[] OpaqueLayerWrites { get; private set; } = [];
-    private readonly Dictionary<int, OpaqueBatch> opaqueMeshes = new();
     private readonly List<OpaqueBatch> opaqueBatches = new();
-    private int activeBatches, rightBatchCursor;
+    private int activeBatches;
 
-    // The stock pool supplies borrowed GL byte offsets. Keep only retained mesh IDs,
-    // per-pool origin and the union of the two independently culled range lists.
+    // Stock order is common to both eyes. Emit a command only for the union.
     internal sealed class OpaqueBatch
     {
         internal int Mesh, Count;
         internal readonly byte[] Origin = new byte[12];
         internal int[] Starts = [], Sizes = [];
         internal uint[] Masks = [];
-        private readonly Dictionary<(int Low, int High, int Size), int> ranges = new();
-
-        internal void Reset(int mesh)
+        internal void Add(int first, int size, uint mask)
         {
-            Mesh = mesh;
-            Count = 0;
-            ranges.Clear();
-        }
-
-        internal void Add(int[] offsets, int[] sizes, int count, uint mask)
-        {
-            // A right batch is visited at most once. Most pools have identical
-            // visibility; emit their masks without hashing or moving spans.
-            if (mask == 2 && Count == count &&
-                Sizes.AsSpan(0, count).SequenceEqual(sizes.AsSpan(0, count)) &&
-                Starts.AsSpan(0, count * 2).SequenceEqual(offsets.AsSpan(0, count * 2)))
+            if (Count == Sizes.Length)
             {
-                Masks.AsSpan(0, count).Fill(3);
-                return;
-            }
-            if (Count + count > Sizes.Length)
-            {
-                int capacity = Math.Max(Count + count, Sizes.Length * 2);
+                int capacity = Math.Max(32, Sizes.Length * 2);
                 Array.Resize(ref Starts, capacity * 2);
                 Array.Resize(ref Sizes, capacity);
                 Array.Resize(ref Masks, capacity);
             }
-            if (mask == 1 || Count == 0)
-            {
-                offsets.AsSpan(0, count * 2).CopyTo(Starts.AsSpan(Count * 2));
-                sizes.AsSpan(0, count).CopyTo(Sizes.AsSpan(Count));
-                Masks.AsSpan(Count, count).Fill(mask);
-                Count += count;
-                return;
-            }
-            int leftCount = Count;
-            for (int i = 0; i < leftCount; i++)
-                ranges.TryAdd((Starts[2 * i], Starts[2 * i + 1], Sizes[i]), i);
-            Move(0, count, leftCount);
-            Count = 0;
-            int left = 0;
-            for (int i = 0; i < count; i++)
-            {
-                var key = (offsets[2 * i], offsets[2 * i + 1], sizes[i]);
-                // Preserve both subsequences. Only fold a right range into a
-                // left range if that cannot move it ahead of an earlier draw.
-                if (ranges.TryGetValue(key, out int existing) && existing >= left)
-                {
-                    int length = existing - left + 1;
-                    Move(count + left, Count, length);
-                    Count += length;
-                    Masks[Count - 1] = 3;
-                    left = existing + 1;
-                }
-                else
-                {
-                    Starts[Count * 2] = key.Item1;
-                    Starts[Count * 2 + 1] = key.Item2;
-                    Sizes[Count] = sizes[i];
-                    Masks[Count++] = 2;
-                }
-            }
-            Move(count + left, Count, leftCount - left);
-            Count += leftCount - left;
-        }
-
-        private void Move(int from, int to, int length)
-        {
-            if (length == 0 || from == to) return;
-            Array.Copy(Starts, from * 2, Starts, to * 2, length * 2);
-            Array.Copy(Sizes, from, Sizes, to, length);
-            Array.Copy(Masks, from, Masks, to, length);
+            long bytes = (long)first * sizeof(uint);
+            Starts[Count * 2] = (int)bytes;
+            Starts[Count * 2 + 1] = (int)(bytes >> 32);
+            Sizes[Count] = size;
+            Masks[Count++] = mask;
         }
     }
 
@@ -177,33 +117,17 @@ public sealed unsafe partial class VulkanDevice
         liquidViews = 0; // The stock framebuffer owns the image.
     }
 
-    internal void CaptureOpaqueRanges(int program, int mesh, int[] offsets, int[] sizes, int count, int eye)
+    internal OpaqueBatch BeginTerrainMesh(int mesh, float x, float y, float z)
     {
-        // A mesh visited out of order cannot be folded back into an earlier
-        // draw. Retain that occurrence with only the current eye's mask.
-        opaqueMeshes.TryGetValue(mesh, out var batch);
-        int expected = eye == 1 ? rightBatchCursor : activeBatches - 1;
-        int location = batch == null ? -1 :
-            expected >= 0 && expected < activeBatches && opaqueBatches[expected] == batch
-                ? expected : opaqueBatches.IndexOf(batch, 0, activeBatches);
-        if (batch == null || (eye == 1 ? location < rightBatchCursor : location != activeBatches - 1))
-        {
-            if (activeBatches == opaqueBatches.Count) opaqueBatches.Add(new());
-            batch = opaqueBatches[activeBatches];
-            location = eye == 1 ? rightBatchCursor : activeBatches;
-            if (eye == 1 && rightBatchCursor < activeBatches)
-            {
-                opaqueBatches.RemoveAt(activeBatches);
-                opaqueBatches.Insert(rightBatchCursor, batch);
-            }
-            activeBatches++;
-            batch.Reset(mesh);
-            opaqueMeshes[mesh] = batch;
-            if (!CopyWorldUniform(_programs[program], "origin", "vec3", batch.Origin))
-                throw new InvalidOperationException("Missing native terrain origin");
-        }
-        if (eye == 1) rightBatchCursor = location + 1;
-        batch.Add(offsets, sizes, count, 1u << eye);
+        if (activeBatches == opaqueBatches.Count) opaqueBatches.Add(new());
+        var batch = opaqueBatches[activeBatches++];
+        batch.Count = 0;
+        batch.Mesh = mesh;
+        var origin = System.Runtime.InteropServices.MemoryMarshal.Cast<byte, float>(batch.Origin.AsSpan());
+        origin[0] = x;
+        origin[1] = y;
+        origin[2] = z;
+        return batch;
     }
 
     internal bool PrepareOpaqueViews(int source, int target, uint slots, out int program)
@@ -227,11 +151,7 @@ public sealed unsafe partial class VulkanDevice
         return EnsureLayerProgram("opaque-layer", ref layerProgram);
     }
 
-    internal void BeginTerrainCapture()
-    {
-        opaqueMeshes.Clear();
-        activeBatches = rightBatchCursor = 0;
-    }
+    internal void BeginTerrainCapture() => activeBatches = 0;
 
     private bool EnsureLayerProgram(string name, ref int id)
     {

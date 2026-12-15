@@ -65,8 +65,11 @@ public sealed unsafe partial class VulkanDevice
 
     /// <summary>The terrain occlusion depth pyramid owner, created on first use.</summary>
     internal Culling.OcclusionDepth OcclusionDepth => TerrainEyeIndex is >= 0 and < 2
-        ? _stereoOcclusionDepths[TerrainEyeIndex] ??= new Culling.OcclusionDepth(this, _frames.FramesInFlight, preferRawDepth: true)
+        ? StereoOcclusion(TerrainEyeIndex)
         : _occlusionDepth ??= new Culling.OcclusionDepth(this, _frames.FramesInFlight);
+
+    internal Culling.OcclusionDepth StereoOcclusion(int eye) =>
+        _stereoOcclusionDepths[eye] ??= new Culling.OcclusionDepth(this, _frames.FramesInFlight, preferRawDepth: true);
 
     internal Culling.OcclusionCollectTiming? StereoOcclusionCollectTiming(int eye) =>
         _stereoOcclusionDepths[eye]?.LastCollectTiming;

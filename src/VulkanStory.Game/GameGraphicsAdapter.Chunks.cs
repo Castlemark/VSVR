@@ -1,5 +1,6 @@
 using VulkanStory.Render.Vulkan;
 using System.Diagnostics;
+using HarmonyLib;
 using VulkanStory.Render.Vulkan.Vr;
 using Silk.NET.Vulkan;
 using Vintagestory.Client;
@@ -33,7 +34,21 @@ internal sealed partial class GameGraphicsAdapter
     private GameRenderSession? opaqueSession;
     private readonly Queue<(MeshDataPoolManager Pool, string Scope, int Program, int Layer)> pendingTerrain = new();
     private int terrainLayers;
-    private int captureOpaqueProgram;
+    private static class StockPool
+    {
+        internal static readonly AccessTools.FieldRef<MeshDataPoolManager, List<MeshDataPool>> Pools =
+            AccessTools.FieldRefAccess<MeshDataPoolManager, List<MeshDataPool>>("pools");
+        internal static readonly AccessTools.FieldRef<MeshDataPoolManager, FrustumCulling> Culler =
+            AccessTools.FieldRefAccess<MeshDataPoolManager, FrustumCulling>("frustumCuller");
+        internal static readonly AccessTools.FieldRef<MeshDataPool, List<ModelDataPoolLocation>> Parts =
+            AccessTools.FieldRefAccess<MeshDataPool, List<ModelDataPoolLocation>>("poolLocations");
+        internal static readonly AccessTools.FieldRef<MeshDataPool, Vec3i> Origin =
+            AccessTools.FieldRefAccess<MeshDataPool, Vec3i>("poolOrigin");
+        internal static readonly AccessTools.FieldRef<MeshDataPool, MeshRef> Mesh =
+            AccessTools.FieldRefAccess<MeshDataPool, MeshRef>("modelRef");
+        internal static readonly AccessTools.FieldRef<MeshDataPool, int> Dimension =
+            AccessTools.FieldRefAccess<MeshDataPool, int>("dimensionId");
+    }
     private int liquidPools;
     private bool rightLiquidReady, liquidReplay, rightLiquidSelected, liquidOrderChanged;
     private readonly HashSet<string> terrainReports = new();
@@ -165,20 +180,15 @@ internal sealed partial class GameGraphicsAdapter
             ReportOpaque($"{chunkScopeName} pass {pass} replay: incompatible program, culling, depth, blend or framebuffer");
             return false;
         }
-        if (depth) { liquidPools++; rightLiquidReady = last; }
-        renderer.BeginTerrainCapture();
-        captureOpaqueProgram = program.ProgramId;
         long start = XrRuntime.ProfileTimedRun ? Stopwatch.GetTimestamp() : 0;
-        try
+        if (uniform != "origin" || !CollectStereoPool(session, renderer, pool, position))
         {
-            pool.Render(position, uniform, mode);
-            session.CollectRightTerrain(pool, position, uniform, mode);
+            if (depth) { liquidReplay = true; rightLiquidReady = false; }
+            ReportOpaque($"{chunkScopeName} pool replay: custom transform or mesh");
+            return false;
         }
-        finally
-        {
-            captureOpaqueProgram = 0;
-            if (XrRuntime.ProfileTimedRun) PairWork.CullTicks += Stopwatch.GetTimestamp() - start;
-        }
+        if (XrRuntime.ProfileTimedRun) PairWork.CullTicks += Stopwatch.GetTimestamp() - start;
+        if (depth) { liquidPools++; rightLiquidReady = last; }
         if (renderer.OpaqueBatchCount == 0)
         {
             pendingTerrain.Enqueue((pool, chunkScopeName, program.ProgramId, -1));
@@ -248,6 +258,54 @@ internal sealed partial class GameGraphicsAdapter
         return true;
     }
 
+    private bool CollectStereoPool(GameRenderSession session, VulkanDevice renderer, MeshDataPoolManager manager, Vec3d position)
+    {
+        var pools = StockPool.Pools(manager);
+        foreach (var pool in pools)
+            if (StockPool.Dimension(pool) != 0 || StockPool.Parts(pool).Count > 0 &&
+                (StockPool.Mesh(pool) is not VAO { Disposed: false } vao || vao.VaoId == 0 || StockPool.Origin(pool) == null))
+                return false;
+
+        renderer.BeginTerrainCapture();
+        var left = StockPool.Culler(manager);
+        var right = session.BeginPairedTerrain(left);
+        try
+        {
+            foreach (var pool in pools)
+            {
+                VulkanDevice.OpaqueBatch? batch = null;
+                pool.indicesGroupsCount = pool.RenderedTriangles = pool.AllocatedTris = 0;
+                foreach (var part in StockPool.Parts(pool))
+                {
+                    // Both LOD tests must see the same incoming hysteresis bit.
+                    bool previous = part.FrustumVisible;
+                    bool l = part.IsVisible(EnumFrustumCullMode.CullNormal, left);
+                    bool leftState = part.FrustumVisible;
+                    part.FrustumVisible = previous;
+                    bool r = part.IsVisible(EnumFrustumCullMode.CullNormal, right);
+                    part.FrustumVisible |= leftState;
+                    int size = part.IndicesEnd - part.IndicesStart;
+                    pool.AllocatedTris += size / 3;
+                    if (!l && !r) continue;
+                    if (batch == null)
+                    {
+                        var origin = StockPool.Origin(pool);
+                        batch = renderer.BeginTerrainMesh(MeshHandle((VAO)StockPool.Mesh(pool)),
+                            (float)(origin.X - position.X), (float)(origin.Y - position.Y), (float)(origin.Z - position.Z));
+                    }
+                    batch.Add(part.IndicesStart, size, (l ? 1u : 0) | (r ? 2u : 0));
+                    pool.RenderedTriangles += size / 3;
+                }
+                if (batch == null) continue;
+                pool.indicesGroupsCount = batch.Count;
+                Array.Copy(batch.Starts, pool.indicesStartsByte, batch.Count * 2);
+                Array.Copy(batch.Sizes, pool.indicesSizes, batch.Count);
+            }
+        }
+        finally { session.EndPairedTerrain(); }
+        return true;
+    }
+
     private bool StockOpaqueBlend()
     {
         if (!chunkBlend) return true;
@@ -314,11 +372,6 @@ internal sealed partial class GameGraphicsAdapter
         var renderer = RequireDevice();
         if (!chunkScopeActive || vao.VaoId == 0 || vao.Disposed) return false;
         int handle = MeshHandle(vao);
-        if (captureOpaqueProgram != 0)
-        {
-            renderer.CaptureOpaqueRanges(captureOpaqueProgram, handle, starts, sizes, groups, renderer.TerrainEyeIndex);
-            return true;
-        }
         if (!TryOpenChunkPipeline(handle, out var pipeline, out int textureCount))
             return RefuseOpenChunkDraw();
         if (renderer.DrawNativeMeshMulti(pipeline!, handle, starts, sizes, groups, chunkTextures.AsSpan(0, textureCount)))

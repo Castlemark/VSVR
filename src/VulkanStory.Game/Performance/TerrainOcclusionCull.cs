@@ -31,6 +31,27 @@ internal static class TerrainOcclusionCull
     [ThreadStatic] private static CullSnapshot? cullSnapshot;
     [ThreadStatic] private static StereoBounds? stereoBounds;
     private readonly record struct CullSnapshot(IOcclusionTest? Test, OcclusionCamera? Camera);
+    [ThreadStatic] private static FrustumCulling? pairedRight;
+    [ThreadStatic] private static CullSnapshot rightSnapshot;
+    [ThreadStatic] private static (double X, double Y, double Z) rightPosition;
+    [ThreadStatic] private static (long Tested, long Culled) rightCounts;
+
+    internal static void BeginPair(FrustumCulling right, IOcclusionTest? test, (double X, double Y, double Z) position)
+    {
+        BeforeCullPool(EnumFrustumCullMode.CullNormal, out _);
+        pairedRight = right;
+        rightSnapshot = new(test, test?.Source);
+        rightPosition = position;
+        rightCounts = default;
+    }
+
+    internal static (long Tested, long Culled) EndPair()
+    {
+        pairedRight = null;
+        rightSnapshot = default;
+        cullSnapshot = null;
+        return rightCounts;
+    }
 
     internal sealed class StereoBounds
     {
@@ -123,14 +144,17 @@ internal static class TerrainOcclusionCull
     }
 
     // Main thread, once per visible chunk part per main-camera pass.
-    private static void Postfix(ModelDataPoolLocation __instance, EnumFrustumCullMode mode, ref bool __result)
+    private static void Postfix(ModelDataPoolLocation __instance, EnumFrustumCullMode mode, FrustumCulling culler, ref bool __result)
     {
         if (!__result || mode != EnumFrustumCullMode.CullNormal) return;
         if (PerformancePatchSet.Current?.TerrainOcclusionCull != true) return;
-        var test = cullSnapshot is { } snapshot ? snapshot.Test : Source;
-        var captured = cullSnapshot is { } current ? current.Camera : test?.Source;
+        bool right = pairedRight != null && ReferenceEquals(culler, pairedRight);
+        var active = right ? rightSnapshot : cullSnapshot;
+        var test = active is { } snapshot ? snapshot.Test : Source;
+        var captured = active is { } current ? current.Camera : test?.Source;
         if (test == null || captured == null) return;
-        if (camera?.Invoke() is not { } now) return;
+        if ((right ? rightPosition : camera?.Invoke()) is not { } now) return;
+        if (right) rightCounts.Tested++;
         Interlocked.Increment(ref PerformanceCounters.OcclusionTests);
         Sphere sphere = __instance.FrustumCullSphere;
         var half = stereoBounds is { } bounds && cullSnapshot != null
@@ -139,6 +163,7 @@ internal static class TerrainOcclusionCull
         if (IsOccluded(sphere, half, captured, now, test))
         {
             __result = false;
+            if (right) rightCounts.Culled++;
             Interlocked.Increment(ref PerformanceCounters.OcclusionCulled);
         }
     }

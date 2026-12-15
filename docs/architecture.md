@@ -496,6 +496,11 @@ generation and vendor latency pacing stay inactive in stereo, retaining saved
 desktop settings. VR requires basic Vulkan Multiview. For compatible equal-size
 eyes, stock depth-writing terrain pools (including cutouts, topsoil, liquid
 depth and liquid motion) draw into two layers with separate visibility.
+For ordinary stock pools, one traversal evaluates each part against both
+frusta and their respective occlusion snapshots. Both tests start from the
+same stock LOD flag and retain its union for the next traversal. Visible
+parts emit indirect view masks in pool order, without a second range merge.
+Special dimensions and custom transforms keep the game's own traversal.
 Liquid depth accumulates directly in a two-layer depth image. Each eye
 samples its own view without an intermediate depth resolve. Other shared pools
 resolve at their original draw position, applying the scene blend once.
