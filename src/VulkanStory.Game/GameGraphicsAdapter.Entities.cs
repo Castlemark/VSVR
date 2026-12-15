@@ -176,7 +176,7 @@ internal sealed partial class GameGraphicsAdapter
     private readonly List<PendingEntity> pendingEntities = new();
     private readonly List<VulkanDevice.EntityView> entityViews = new();
     private readonly HashSet<string> entityReports = new();
-    private long entityLayerBudget;
+    private int reportedSharedEntities;
 
     private bool EntityReplay(string reason)
     {
@@ -206,7 +206,7 @@ internal sealed partial class GameGraphicsAdapter
                 if (entry.Revision != revision || entry.Program != program.ProgramId || entry.Texture != texture ||
                     entry.Motion != motion || !renderer.MatchesEntityView(entry.View, program.ProgramId, target.FboId, motion))
                     return EntityReplay("geometry, material, pose, view or temporal history changed");
-                if (!renderer.TryCompositeOpaqueLayer(entry.View.Layer, NativeEntityPassFor(target.FboId), 1, stock.Description.Blend))
+                if (!renderer.TryCompositeEntity(entry.View, target.FboId, 1, stock.Description.Blend))
                     return EntityReplay("right target changed");
                 if (entityReports.Add("shared"))
                     platform.Logger.Notification("VulkanStory: OpenXR entityanimated multiview viewMask=3: one mesh draw consumed by both eyes");
@@ -217,24 +217,33 @@ internal sealed partial class GameGraphicsAdapter
         if (!session.PrepareRightEntityView()) return EntityReplay("world camera unavailable");
         if (pendingEntities.Count == entityViews.Count) entityViews.Add(new());
         var view = entityViews[pendingEntities.Count];
-        string? reason = renderer.PrepareEntityView(view, stock, target.FboId, terrainLayers, motion,
-            session.RightWorld, ref entityLayerBudget, out var stereo, out int framebuffer);
+        string? reason = renderer.PrepareEntityView(view, stock, target.FboId, mesh.VaoId, motion,
+            session.RightWorld, out var stereo, out int framebuffer);
         if (reason != null) return EntityReplay(reason);
-        terrainLayers++;
         ResolveNativeEntityTextures(stereo!, program.ProgramId, sampler, texture);
         var pass = NativeEntityPassFor(framebuffer);
         pass.Reads = nativeEntityReads;
+        pass.Scissor = view.Region;
         try
         {
             if (!renderer.BeginNativePass(pass) ||
                 !renderer.DrawNativeMesh(stereo!, mesh.VaoId, nativeEntityTextures, requirePipeline: true))
                 throw new InvalidOperationException("Multiview entity: " + renderer.NativeDrawRefusal);
         }
-        finally { renderer.EndNativePass(); }
+        finally
+        {
+            pass.Scissor = null;
+            renderer.EndNativePass();
+        }
         RuntimeStats.drawCallsCount++;
-        if (!renderer.TryCompositeOpaqueLayer(view.Layer, NativeEntityPassFor(target.FboId), 0, stock.Description.Blend))
+        if (!renderer.TryCompositeEntity(view, target.FboId, 0, stock.Description.Blend))
             return EntityReplay("left target changed");
         pendingEntities.Add(new(entity, mesh, revision, program.ProgramId, texture, motion, view));
+        if (pendingEntities.Count > reportedSharedEntities)
+        {
+            reportedSharedEntities = pendingEntities.Count;
+            platform.Logger.Notification("VulkanStory: OpenXR entity Multiview: {0} draws in one stereo target this pair", reportedSharedEntities);
+        }
         return true;
     }
 

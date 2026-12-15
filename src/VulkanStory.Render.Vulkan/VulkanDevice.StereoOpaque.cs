@@ -188,7 +188,7 @@ public sealed unsafe partial class VulkanDevice
         return _programs.TryGetValue(id, out var linked) && linked.IsNative;
     }
 
-    internal string? DrawStereoSolid(int mesh, int target, int layer, string name, ref long budget, bool reserveEntity,
+    internal string? DrawStereoSolid(int mesh, int target, int layer, string name, ref long budget,
         float[] left, float[] right, System.Numerics.Vector3 offset, System.Numerics.Vector3 color)
     {
         int layout = NativeMeshLayoutId(mesh);
@@ -201,13 +201,6 @@ public sealed unsafe partial class VulkanDevice
             return "incompatible color or depth target";
         long bytes = 2L * scene.Width * scene.Height * (formats.ColorFormats[0] == Format.R16G16B16A16Sfloat ? 12 : 8);
         if (bytes > budget) return "ordered layer memory limit";
-        // The optional mod mesh and stock bodies both target Primary. Keep
-        // room for one full MRT body even when a cheaper solid arrives first.
-        if (reserveEntity)
-        {
-            long body = EntityLayerBytes(target);
-            if (body <= budget && body > budget - bytes) return "reserved entity layer";
-        }
         if (!EnsureLayerProgram("opaque-layer", ref layerProgram) ||
             !EnsureLayerProgram("solid-stereo", ref stereoMeshProgram)) return "native solid or resolve shader unavailable";
 
@@ -239,7 +232,11 @@ public sealed unsafe partial class VulkanDevice
     internal int AcquireTerrainLayer(int index, int target, uint slots)
     {
         if (index == terrainLayers.Count) terrainLayers.Add(new());
-        var layer = terrainLayers[index];
+        return AcquireStereoTarget(terrainLayers[index], target, slots);
+    }
+
+    private int AcquireStereoTarget(TerrainLayer layer, int target, uint slots)
+    {
         var scene = _targets.Get(target)!;
         var formats = NativeTargetFormats(target, slots)!;
         if (_targets.Get(layer.Target) is not { } old || old.Width != scene.Width || old.Height != scene.Height ||
@@ -273,6 +270,7 @@ public sealed unsafe partial class VulkanDevice
 
     internal void ReleaseOpaqueViews()
     {
+        ReleaseTerrainLayer(entityTarget);
         ReleaseRightLiquidDepth();
         TrimTerrainLayers(0);
     }
@@ -324,8 +322,10 @@ public sealed unsafe partial class VulkanDevice
     // against that eye's earlier passes. The ordinary later passes see their
     // original scene attachments, including motion, G-buffer and depth.
     internal bool TryCompositeOpaqueLayer(int index, NativePassDescription pass, int eye, AttachmentBlend[] blend)
+        => TryCompositeLayer(terrainLayers[index], pass, eye, blend);
+
+    private bool TryCompositeLayer(TerrainLayer layer, NativePassDescription pass, int eye, AttachmentBlend[] blend)
     {
-        var layer = terrainLayers[index];
         var layerImages = layer.Images;
         var formats = NativeTargetFormats(pass.FramebufferId, pass.ColorSlots);
         // Decline before recording any writes so the caller can draw this eye normally.

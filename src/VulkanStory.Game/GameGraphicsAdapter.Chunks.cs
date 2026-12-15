@@ -42,7 +42,8 @@ internal sealed partial class GameGraphicsAdapter
     {
         replay = BeginStereoMods(replay);
         opaqueSession = replay == null ? session : null;
-        entityLayerBudget = 512L << 20;
+        modLayerBudget = 512L << 20;
+        RequireDevice().BeginEntityPair();
         rightLiquidReady = liquidReplay = false;
         rightLiquidTarget = liquidPools = terrainLayers = 0;
         if (replay != null)

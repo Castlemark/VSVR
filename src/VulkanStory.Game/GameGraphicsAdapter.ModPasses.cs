@@ -244,6 +244,8 @@ internal sealed partial class GameGraphicsAdapter
         }
     }
 
+    private long modLayerBudget;
+
     private void RunModPass(VulkanStoryPassRegistration registration)
     {
         VulkanStoryPassDecl decl = registration.Decl;
@@ -345,7 +347,7 @@ internal sealed partial class GameGraphicsAdapter
         var left = Mat4f.Mul(new float[16], projection, frame.CameraMatrixOrigin);
         var right = Mat4f.Mul(new float[16], session.RightWorld.Projection, session.RightWorld.View);
         return RequireDevice().DrawStereoSolid(MeshHandle(vao), target.FboId, terrainLayers,
-            plan.Declaration.Name, ref entityLayerBudget, pendingEntities.Count == 0, left, right, solid.Offset, solid.Color);
+            plan.Declaration.Name, ref modLayerBudget, left, right, solid.Offset, solid.Color);
     }
 
     private ModPassPlan PlanFor(VulkanStoryPassRegistration registration)

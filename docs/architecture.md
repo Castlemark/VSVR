@@ -501,12 +501,13 @@ blend once. The right liquid depth is also resolved privately for shared
 color draws. Missing liquid inputs select pool replay. Transparent OIT color
 draws stay in each eye's original order: overlapping fragments require that
 eye's completed scene depth, unavailable for the right eye during left rendering.
-Stock opaque animated bodies can share a retained mesh draw and pose with
-eye-indexed current and previous transforms. Each eye consumes its own layer
-at the visible submesh call, depth-tested against that eye's scene. The right
-call must match the predicted inputs, entity, mesh revision and material.
-Unmatched layers expire with the pair. Right-only bodies, changed inputs,
-fades and draws beyond the 512 MiB entity layer budget use ordered replay.
+Stock opaque animated bodies draw into one reusable two-layer target. Each
+draw reserves the union of its projected joint bounds in both eyes until
+the pair ends. An unbounded draw needs the whole target. Each eye resolves
+only its reserved rectangle at the visible submesh call, depth-tested against
+that eye's scene. The right call must match the predicted inputs, entity,
+mesh revision and material. Overlapping reservations, right-only bodies,
+changed inputs and fades use ordered replay.
 Late pose sampling remains planned. See
 [stereo rendering](rendering.md#stereo-rendering) and the
 [simulated stereo harness](headless-harness.md#simulated-stereo).
