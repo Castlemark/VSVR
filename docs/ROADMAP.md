@@ -116,6 +116,14 @@ Provide a server companion mod that streams head and hand poses so other players
 - Align client interpolation with OpenXR's predicted display time without changing the authoritative server or physics tick clock.
 - Sample poses again near submission using synchronized per-frame uniform buffers so the CPU never overwrites matrices the GPU is still using.
 
+### Improve reprojection
+
+Offer an optional mode targeting 60 fresh stereo frames per second at 120 Hz on Steam Frame streamed wirelessly from Windows SteamVR. Keep native rendering as the default. Reprojected frames do not count toward the [V1 Native Cadence target](vulkanstory-vr-v1-spec.md).
+
+- Submit per-eye depth aligned with the final color images through `XR_KHR_composition_layer_depth` to improve positional reprojection.
+- Request 120 Hz through `XR_FB_display_refresh_rate` when available and use SteamVR's half-rate pacing where supported. Report active refresh rate, game frame times and actual motion smoothing separately where observable. A 60 FPS cap alone cannot force SteamVR to synthesize frames.
+- Defer `XR_VALVE_app_space_delta_pose` for in-game movement until Valve documents its use for streaming. Windows SteamVR advertises it but not `XR_EXT_frame_synthesis` or `XR_FB_space_warp`. Reuse per-eye motion vectors only if the connected PC runtime exposes a compatible submission path.
+
 ### OpenXR diagnostics and recovery
 
 - Enable optional `XR_EXT_debug_utils` object names and messages when renderer diagnostics are requested.
