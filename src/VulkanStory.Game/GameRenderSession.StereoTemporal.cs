@@ -60,12 +60,12 @@ internal sealed partial class GameRenderSession
 
     private void SelectStereoUpscaler(RendererSettingsState settings)
     {
+        var desktop = settings.Settings;
         if (Graphics.StereoTrial is { } trial)
         {
-            stereoSelection = new(trial.Provider, trial.Quality, trial.Provider, null);
+            stereoSelection = new(desktop.Upscaler, desktop.UpscalerQuality, trial.Provider, null);
             return;
         }
-        var desktop = settings.Settings;
         // Device availability is diagnostic only. No provider has passed stereo
         // validation; retain the renderer's native gate without planning a desktop context.
         string? unavailable = ProbeStereoProviderUnavailable ? "simulated provider unavailable" :

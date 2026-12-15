@@ -8,6 +8,9 @@ namespace VulkanStory.Render.Vulkan;
 /// <summary>FSR 4 shared-image exchange between Vulkan submissions and the DX12 reconstruction runtime.</summary>
 public sealed unsafe partial class VulkanDevice
 {
+    internal readonly record struct StereoExchange(int Eye, ulong Fence, int Slot, ulong Wait, ulong Ready, ulong Done);
+    internal StereoExchange? StereoFsr4Exchange { get; private set; }
+
     /// <summary>Creates the Vulkan-imported image sets and fence for the supplied FSR 4 runtime/plan.</summary>
     internal bool TryCreateFsr4SharedFrames(Fsr4Runtime runtime, in UpscalerPlan plan,
         out Fsr4SharedFrames? shared, out string reason) =>
@@ -92,6 +95,9 @@ public sealed unsafe partial class VulkanDevice
         images.Output.RecordCopyTo(commands, output);
         _bindless?.Flush();
         _frames.SubmitExternalPartial(shared.SharedSemaphore, prepared.DoneByDx12, 0);
+        if (stereo)
+            StereoFsr4Exchange = new StereoExchange(TerrainEyeIndex, shared.SharedSemaphore.Handle,
+                images.Slot, prepared.WaitForDx12, prepared.ReadyForDx12, prepared.DoneByDx12);
         // Two rotations show first use and reuse of every shared set, not GPU completion.
         if (stereo && prepared.DoneByDx12 <= 12)
             AddDiagnostic($"FSR 4 stereo submitted frame={_frameCounter} eye={TerrainEyeIndex} " +

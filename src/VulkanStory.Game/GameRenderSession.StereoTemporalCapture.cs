@@ -23,7 +23,8 @@ internal sealed partial class GameRenderSession
         ? "quality" : ProbeQuality is "quality" or "performance" ? ProbeQuality : null;
 
     internal static bool SimulatedUiComparison(XrRuntime? runtime) =>
-        runtime is SimulatedXrRuntime && ProbeQuality != null;
+        runtime is SimulatedXrRuntime && (ProbeQuality != null ||
+            (StereoTemporalCaptureEnabled && TrialProvider != null && stereoTemporalFault == null));
 
     private bool capturedComparisonPanel, comparisonOpened;
 

@@ -4,7 +4,8 @@ internal sealed partial class GameRenderSession
 {
     // Not a renderer setting. Never select a provider based on saved desktop preferences.
     private static readonly string? requestedTrial = Environment.GetEnvironmentVariable("VULKANSTORY_STEREO_SR_TRIAL");
-    private static string? TrialProvider => stereoTemporalFault == null &&
+    private static string? TrialProvider => (stereoTemporalFault == null ||
+        (HeadlessHarnessOptions.Stereo && stereoTemporalFault == "vendor-right-failure")) &&
         requestedTrial is "xess" or "fsr3" or "fsr4" ? requestedTrial : null;
     private bool trialAttempted;
     private int trialPairs, trialWarmupFailures;
@@ -100,6 +101,13 @@ internal sealed partial class GameRenderSession
                 trial.Failure = error ?? "SDK dispatch refused";
                 return;
             }
+            if (StereoTemporalProbeActive && stereoTemporalFault == "vendor-right-failure" &&
+                stereoTemporalProbePair == 1 && eye == 1)
+            {
+                injectedUpscalerFailure = true;
+                trial.Failure = "injected failure after right-eye SDK dispatch";
+                return;
+            }
             if (!Device.UpscaleDepthNearest(primary.DepthTextureId, composite.DepthTextureId))
             {
                 trial.Failure = "late overlay depth blit unsupported";
@@ -113,7 +121,8 @@ internal sealed partial class GameRenderSession
                     plan.RenderWidth, plan.RenderHeight, plan.DisplayWidth, plan.DisplayHeight,
                     constants.Reset, constants.JitterX, constants.JitterY, constants.FovRadians,
                     frame.Color, frame.Depth, frame.MaterialMotionSource, frame.Motion, frame.Output,
-                    frame.Composition, composite = composite.ColorTextureIds[0]
+                    frame.Composition, composite = composite.ColorTextureIds[0],
+                    exchange = trial.Provider == "fsr4" ? Device.StereoFsr4Exchange : null
                 };
         }
         catch (Exception failure) { trial.Failure = failure.Message; }
@@ -128,7 +137,8 @@ internal sealed partial class GameRenderSession
         failedHeight = PrimaryTarget?.Height;
         failureReason = trial.Failure ?? failureReason ?? "incomplete eye composition or reset";
         // Give demand-compiled motion pipelines a bounded warmup; SDK failures are terminal.
-        if (++trialWarmupFailures >= 8) trial.Failure ??= failureReason;
+        if (trialPairs > 0 || OpenXrEye == 1 || ++trialWarmupFailures >= 8)
+            trial.Failure ??= failureReason;
         platform.Logger.Warning("VulkanStory: stereo {0} trial rejected eye {1}: {2}; withholding pair.",
             trial.Provider, OpenXrEye, failureReason);
         return false;

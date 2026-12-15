@@ -205,6 +205,72 @@ def check_recovery(directory):
         last = pair
 
 
+def check_vendor(directory, provider, quality, failure):
+    fences = {}
+    slots = {}
+    last_done = [0, 0]
+    for n in range(8):
+        prefix = directory / f"stereo-temporal-{n:04}"
+        pair = json.loads(prefix.with_suffix(".json").read_text(encoding="utf-8-sig"))
+        rejected = failure and n == 1
+        native = failure and n > 1
+        check(pair["worldAdvances"] == 1 and pair["submitted"] == (not rejected and n != 5)
+              and pair["renderedEyes"] == (1 if rejected else 2)
+              and pair["selectedUpscaler"] == ("off" if native else provider),
+              f"{prefix}: unexpected selection, replay or fallback")
+        check(pair["requestedUpscaler"] == pair["desktopUpscalerAfter"] and
+              pair["requestedQuality"] == pair["desktopQualityAfter"] and
+              pair["requestedFrameGeneration"] == pair["desktopFrameGenerationAfter"] and
+              pair["effectiveFrameGeneration"] == "off" and pair["hostGeneratedPresents"] == 0,
+              f"{prefix}: desktop selection changed or frame generation active")
+        if rejected:
+            check(pair["failedEye"] == 1 and pair["eyes"][1] is None and not pair["reusable"]
+                  and "injected" in pair["failureReason"], f"{prefix}: wrong failure")
+        for i in range(pair["renderedEyes"]):
+            eye = pair["eyes"][i]
+            output = eye["recommendedWidth"], eye["recommendedHeight"]
+            source = eye["internalWidth"], eye["internalHeight"]
+            with Image.open(f"{prefix}-eye{i}.png") as image:
+                check(image.size == output == (eye["Width"], eye["Height"]) and
+                      np.asarray(image.convert("L")).std() > 1, f"{prefix}: invalid eye {i}")
+            d = eye["dispatch"]
+            if native:
+                check(d is None and not eye["upscaled"] and source == output, f"{prefix}: not native")
+                continue
+            check(eye["upscaled"] and eye["motionValid"] and d["Provider"] == provider and
+                  d["Quality"] == quality and d["eye"] == i and d["Output"] != d["composite"]
+                  and (d["RenderWidth"], d["RenderHeight"]) == source
+                  and (d["DisplayWidth"], d["DisplayHeight"]) == output
+                  and all(a < b for a, b in zip(source, output))
+                  and d["Reset"] == (n in (0, 3, 6)), f"{prefix}: incorrect eye {i} dispatch")
+            if i:
+                left = pair["eyes"][0]
+                check(left["displayTime"] == eye["displayTime"] and left["worldPlayer"] == eye["worldPlayer"]
+                      and left["dispatch"]["FrameId"] == d["FrameId"], f"{prefix}: inconsistent views")
+            if provider == "fsr4":
+                sync = d["exchange"]
+                key = i, sync["Slot"]
+                check(sync["Eye"] == i and sync["Fence"] != 0 and sync["Slot"] == n % 3
+                      and sync["Ready"] > last_done[i] and sync["Fence"] == fences.setdefault(i, sync["Fence"])
+                      and sync["Wait"] == slots.get(key, 0) and sync["Wait"] < sync["Ready"] < sync["Done"],
+                      f"{prefix}: incorrect shared fence reuse")
+                slots[key] = sync["Done"]
+                last_done[i] = sync["Done"]
+            if n == 2:
+                folder = Path(f"{prefix}-eye{i}-inputs")
+                motion = pfm(folder / "2-SDK-motion-rgba16f.pfm", source, 3)
+                depth = pfm(folder / "0-Primary-depth-depth.pfm", source, 1)
+                result = pfm(folder / "1-History-color-rgba16f.pfm", output, 3)
+                check(np.ptp(depth) > 0 and np.count_nonzero(abs(motion[..., :2]) > .01) > 100,
+                      f"{folder}: missing depth or motion")
+                with Image.open(directory / f"hud-eye{i}-before.png") as image:
+                    edges = np.diff(np.asarray(image.convert("L"), dtype=float))
+                check(np.corrcoef(edges.ravel(), np.diff(result[::-1].mean(axis=2)).ravel())[0, 1] > .7,
+                      f"{folder}: presented scene does not match SDK output")
+    if provider == "fsr4" and not failure:
+        check(len(set(fences.values())) == 2 and len(slots) == 6, "FSR 4 rings not independent")
+
+
 def compare_ui(native, test):
     for i, size in enumerate(((1440, 1600), (1536, 1472))):
         for layer in ("hud", "panel"):
@@ -225,10 +291,19 @@ def compare_ui(native, test):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--vendor", choices=["fsr3", "fsr4", "xess"])
+    parser.add_argument("--mode", default="quality")
+    parser.add_argument("--failure", action="store_true")
     parser.add_argument("native", type=Path)
     parser.add_argument("test", type=Path, nargs="?")
     parser.add_argument("quality", choices=["quality", "performance"], nargs="?")
     args = parser.parse_args()
+    if args.vendor:
+        check_vendor(args.test or args.native, args.vendor, args.mode, args.failure)
+        if args.test and not args.failure:
+            compare_ui(args.native, args.test)
+        print("Vendor stereo harness passed; headset qualification still required.")
+        parser.exit()
     if not args.test:
         check_recovery(args.native)
         parser.exit(message="Stereo recovery capture checks passed.\n")

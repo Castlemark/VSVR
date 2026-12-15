@@ -393,6 +393,25 @@ above for diagnosis only. For real OpenXR, omit all simulated capture variables
 and compare against a fresh launch without the trial. No trial qualifies a
 provider without visual headset checks.
 
+For an automated comparison, first capture `simulated-native` with no vendor
+trial, then remove the fault variable and run one vendor per fresh directory.
+Use the asymmetric dimensions above, leave the HUD visible and wait for the
+automatic inventory comparison (`panel-eye1-after.png`). With Python, NumPy
+and Pillow, run:
+
+```powershell
+python scripts\check-stereo-reconstruction.py --vendor fsr4 NATIVE_DIRECTORY TRIAL_DIRECTORY
+python scripts\check-stereo-reconstruction.py --vendor fsr4 --failure FAILURE_DIRECTORY
+```
+
+For the second run only, keep the trial selected and set
+`VULKANSTORY_STEREO_TEMPORAL_FAULT=vendor-right-failure`. The second eye is
+rejected after SDK dispatch on attempt 1. The next pair must be native.
+Use `--mode` for non-default quality. For equal eye sizes, supply only the
+trial directory to skip the asymmetric UI comparison. FSR 4 receipts check
+separate timelines and slot reuse, not GPU execution times. Never use these
+capture runs as headset benchmarks.
+
 For paired upscaler fallback, run `upscaler-unavailable`,
 `upscaler-unavailable-spatial`, and `upscaler-right-failure` as separate simulated
 client launches with the same capture variables and a fresh output directory for
