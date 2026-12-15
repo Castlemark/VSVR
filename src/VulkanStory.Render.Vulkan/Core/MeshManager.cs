@@ -921,7 +921,7 @@ internal sealed unsafe class MeshManager : IDisposable
     public void DrawMulti(
         CommandBuffer commandBuffer, int meshId,
         int[] indicesStarts, int[] indicesSizes, int groupCount, VulkanBuffer indirectScratch,
-        ulong indirectOffset, ReadOnlySpan<uint> viewMasks = default)
+        ulong indirectOffset, ReadOnlySpan<DrawIndexedIndirectCommand> prepared = default)
     {
         VulkanMesh? mesh = Get(meshId);
         if (mesh == null || groupCount <= 0) return;
@@ -940,9 +940,9 @@ internal sealed unsafe class MeshManager : IDisposable
                 " capacity " + capacity);
         }
 
-        WriteIndirectCommands(new Span<DrawIndexedIndirectCommand>(commands, count), indicesStarts, indicesSizes);
-        if (!viewMasks.IsEmpty)
-            for (int index = 0; index < count; index++) commands[index].FirstInstance = viewMasks[index];
+        var destination = new Span<DrawIndexedIndirectCommand>(commands, count);
+        if (prepared.IsEmpty) WriteIndirectCommands(destination, indicesStarts, indicesSizes);
+        else prepared[..count].CopyTo(destination);
 
         _context.Api.CmdDrawIndexedIndirect(commandBuffer, indirectScratch.Handle, indirectOffset, (uint)count,
             (uint)sizeof(DrawIndexedIndirectCommand));

@@ -284,7 +284,7 @@ public sealed unsafe partial class VulkanDevice
     /// set. Every native draw binds through here.
     /// </summary>
     [MethodImpl(MethodImplOptions.NoInlining)]
-    private bool BindProgramSets(CommandBuffer commandBuffer, ShaderProgramResources program, int meshId)
+    private bool BindProgramSets(CommandBuffer commandBuffer, ShaderProgramResources program, int meshId, uint? privateRecord)
     {
         DrainForgottenFrameTextures();
         Vk api = _context.Api;
@@ -347,7 +347,7 @@ public sealed unsafe partial class VulkanDevice
 
         if (program.Interface.UsesStorageSet)
         {
-            if (!BindStorageSet(commandBuffer, program, meshId)) return false;
+            if (!BindStorageSet(commandBuffer, program, meshId, privateRecord)) return false;
         }
         return true;
     }
@@ -360,7 +360,7 @@ public sealed unsafe partial class VulkanDevice
     /// buffer at every binding the program does not read. A set naming a ring offset is
     /// new every frame, so it comes from the slot's arena.
     /// </summary>
-    private bool BindStorageSet(CommandBuffer commandBuffer, ShaderProgramResources program, int meshId)
+    private bool BindStorageSet(CommandBuffer commandBuffer, ShaderProgramResources program, int meshId, uint? privateRecord)
     {
         SharedPipelineLayout shared = _sharedLayout!;
         VulkanBuffer placeholder = _placeholderUniforms!;
@@ -377,7 +377,8 @@ public sealed unsafe partial class VulkanDevice
         ShaderProgramResources snapshotProgram = program;
         if (program.Interface.HasUniformBlock)
         {
-            if (snapshotProgram.HasSnapshotFor(_frameCounter))
+            if (privateRecord is { } reserved) recordOffset = reserved;
+            else if (snapshotProgram.HasSnapshotFor(_frameCounter))
             {
                 // Nothing written since this program's last draw this frame took its snapshot.
                 recordOffset = snapshotProgram.SnapshotOffset;

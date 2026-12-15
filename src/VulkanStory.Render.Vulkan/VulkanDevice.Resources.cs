@@ -638,14 +638,21 @@ public sealed unsafe partial class VulkanDevice
     /// one place that converts them.
     /// </summary>
     internal bool DrawNativeMeshMulti(NativePipeline pipeline, int meshId, int[] indicesStarts, int[] indicesSizes,
-        int groupCount, ReadOnlySpan<NativeTexture> textures, ReadOnlySpan<uint> viewMasks = default)
+        int groupCount, ReadOnlySpan<NativeTexture> textures) =>
+        DrawMulti(pipeline, meshId, indicesStarts, indicesSizes, groupCount, textures, default);
+
+    internal bool DrawTerrainBatch(NativePipeline pipeline, OpaqueBatch batch, ReadOnlySpan<NativeTexture> textures) =>
+        DrawMulti(pipeline, batch.Mesh, [], [], batch.Count, textures, batch.Commands.AsSpan(0, batch.Count));
+
+    private bool DrawMulti(NativePipeline pipeline, int meshId, int[] indicesStarts, int[] indicesSizes,
+        int groupCount, ReadOnlySpan<NativeTexture> textures, ReadOnlySpan<DrawIndexedIndirectCommand> prepared)
     {
         if (groupCount <= 0 || indicesStarts == null || indicesSizes == null) return false;
-        if (!viewMasks.IsEmpty && (viewMasks.Length != groupCount || !_context.DrawIndirectFirstInstanceEnabled ||
+        if (!prepared.IsEmpty && (prepared.Length != groupCount || !_context.DrawIndirectFirstInstanceEnabled ||
             pipeline.Description.Targets?.ViewMask != 3)) return false;
         if (!NativeMeshIsDrawable(pipeline, meshId, out VulkanMesh? mesh)) return false;
         if (!BeginNativeDraw(pipeline, textures, meshId, out CommandBuffer commandBuffer, out VulkanFramebuffer? target,
-            requirePipeline: !viewMasks.IsEmpty))
+            requirePipeline: !prepared.IsEmpty))
         {
             return false;
         }
@@ -661,11 +668,14 @@ public sealed unsafe partial class VulkanDevice
                 " indirectOffset=" + indirectOffset + " viewMask=" + target.ViewMask);
         }
 
-        _meshes.DrawMulti(commandBuffer, meshId, indicesStarts, indicesSizes, groupCount, indirect, indirectOffset, viewMasks);
+        _meshes.DrawMulti(commandBuffer, meshId, indicesStarts, indicesSizes, groupCount, indirect, indirectOffset, prepared);
         if (_gpuTimestamps != null)
         {
             long indices = 0;
-            for (int i = 0; i < groupCount; i++) indices += indicesSizes[i];
+            if (prepared.IsEmpty)
+                for (int i = 0; i < groupCount; i++) indices += indicesSizes[i];
+            else
+                foreach (var command in prepared) indices += command.IndexCount;
             _gpuTimestamps.AddIndices(indices);
         }
         NoteNativeDraw(NativeDrawKind.Indirect);

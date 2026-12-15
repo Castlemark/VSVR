@@ -40,16 +40,15 @@ internal sealed partial class GameGraphicsAdapter
         if (ConsumeBackground(handle, pipeline.ProgramId)) return;
         var request = StatedViewportPass("Sky/" + CurrentTargetId, CurrentTargetId, slots, [sky, glow], PassFlags.AllowSplit);
         ReadOnlySpan<NativeTexture> textures = [new(nativeSky.Samplers[0], sky), new(nativeSky.Samplers[1], glow)];
+        if (modelView is { Length: >= 16 }) renderer.WriteNative(pipeline, nativeSky.Uniforms[0], modelView.AsSpan(0, 16));
+        if (PairBackground(request, pipeline, handle, textures, request.Reads, true)) return;
         try
         {
             if (renderer.BeginNativePass(request))
             {
-                if (modelView is { Length: >= 16 }) renderer.WriteNative(pipeline, nativeSky.Uniforms[0], modelView.AsSpan(0, 16));
                 if (renderer.DrawNativeMesh(pipeline, handle, textures))
                 {
                     RuntimeStats.drawCallsCount++;
-                    renderer.EndNativePass();
-                    PairBackground(request, pipeline, handle, textures, request.Reads, true, true);
                 }
             }
         }

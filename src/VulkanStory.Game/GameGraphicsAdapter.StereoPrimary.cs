@@ -11,14 +11,16 @@ internal sealed partial class GameGraphicsAdapter
     private const int DirectPrimary = -2;
     private readonly Queue<(int Mesh, int Program)> background = new();
     private long primarySerial;
-    private bool primaryReady, pairedTerrain, rightPrimary, primaryInvalid, primaryReplay;
-    internal bool PairedTerrainComplete => pairedTerrain && !primaryInvalid && RequireDevice().PrimaryPasses == primarySerial;
+    private enum PrimaryStage { Replay, Background, Terrain, Right, Rejected }
+    private PrimaryStage primaryStage;
+    private bool primaryReplay;
+    internal bool PairedTerrainComplete => primaryStage == PrimaryStage.Terrain && RequireDevice().PrimaryPasses == primarySerial;
     private readonly Queue<(uint Slots, CullModeFlags Cull, AttachmentBlend[] Blend)> pairedPools = new();
 
     private void ResetPrimaryPair()
     {
         background.Clear();
-        primaryReady = pairedTerrain = rightPrimary = primaryInvalid = false;
+        primaryStage = PrimaryStage.Replay;
         pairedPools.Clear();
     }
 
@@ -28,20 +30,24 @@ internal sealed partial class GameGraphicsAdapter
         if (opaqueSession == null || !stockTerrain || primaryReplay) return false;
         if (renderer.TerrainEyeIndex == 1)
         {
-            if (!pairedTerrain) return false;
-            if (rightPrimary || target != platform!.FrameBuffers[0].FboId || Stated.ScissorEnabled)
+            if (primaryStage == PrimaryStage.Replay || primaryStage == PrimaryStage.Background) return false;
+            if (primaryStage != PrimaryStage.Terrain || target != platform!.FrameBuffers[0].FboId || Stated.ScissorEnabled)
             {
                 RejectPrimaryPair("right clear changed");
                 return false;
             }
-            rightPrimary = true;
+            primaryStage = PrimaryStage.Right;
             renderer.ReserveEntityPrefix = false;
             primarySerial = renderer.PrimaryPasses;
             return true;
         }
-        if (pairedTerrain) RejectPrimaryPair("repeated primary clear");
+        if (primaryStage == PrimaryStage.Terrain)
+        {
+            RejectPrimaryPair("repeated primary clear");
+            return false;
+        }
         background.Clear();
-        primaryReady = false;
+        primaryStage = PrimaryStage.Replay;
         if (!renderer.CanPairPrimary(target) || Stated.ScissorEnabled || !Stated.DepthWrite) return false;
         int colors = FrameState.Ssao ? 4 : 2;
         if ((Stated.DrawBuffers(target) & ((1u << colors) - 1)) != (1u << colors) - 1) return false;
@@ -57,19 +63,19 @@ internal sealed partial class GameGraphicsAdapter
         if (!renderer.ClearBothPrimaryLayers) return;
         renderer.ClearBothPrimaryLayers = false;
         primarySerial = renderer.PrimaryPasses;
-        primaryReady = true;
+        primaryStage = PrimaryStage.Background;
     }
 
     private void RejectPrimaryPair(string reason)
     {
-        primaryReplay = primaryInvalid = true;
-        primaryReady = false;
+        primaryReplay = true;
+        primaryStage = PrimaryStage.Rejected;
         ReportOpaque("direct primary order changed; withholding pair and using ordered replay: " + reason);
     }
 
     private bool ConsumeBackground(int mesh, int program)
     {
-        if (!rightPrimary || pairedPools.Count == 0) return false;
+        if (primaryStage != PrimaryStage.Right || pairedPools.Count == 0) return false;
         if (!background.TryDequeue(out var draw) || draw != (mesh, program) ||
             RequireDevice().PrimaryPasses != primarySerial)
         {
@@ -79,19 +85,20 @@ internal sealed partial class GameGraphicsAdapter
         return true;
     }
 
-    private void PairBackground(NativePassDescription pass, NativePipeline pipeline, int mesh,
-        ReadOnlySpan<NativeTexture> textures, ReadOnlySpan<int> reads, bool sky, bool follow)
+    private bool PairBackground(NativePassDescription pass, NativePipeline pipeline, int mesh,
+        ReadOnlySpan<NativeTexture> textures, ReadOnlySpan<int> reads, bool follow)
     {
         var renderer = RequireDevice();
-        if (!primaryReady || pairedTerrain || renderer.TerrainEyeIndex != 0) return;
-        if (renderer.PrimaryPasses != primarySerial + 1 || opaqueSession?.PrepareRightEntityView() != true ||
-            !renderer.DrawRightBackground(pass, pipeline, mesh, textures, reads, opaqueSession.RightWorld, sky, follow))
+        if (primaryStage != PrimaryStage.Background || renderer.TerrainEyeIndex != 0) return false;
+        if (!rightLiquidReady || !renderer.LiquidDepthReady || renderer.PrimaryPasses != primarySerial ||
+            opaqueSession?.PrepareRightEntityView() != true ||
+            !renderer.DrawStereoBackground(pass, pipeline, mesh, textures, reads, opaqueSession.RightWorld, follow))
         {
-            primaryReady = false;
-            return;
+            primaryStage = PrimaryStage.Replay;
+            return false;
         }
-        primarySerial = renderer.PrimaryPasses;
         background.Enqueue((mesh, pipeline.ProgramId));
         RuntimeStats.drawCallsCount++;
+        return true;
     }
 }

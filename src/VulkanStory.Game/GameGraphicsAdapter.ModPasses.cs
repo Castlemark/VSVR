@@ -34,6 +34,7 @@ internal sealed partial class GameGraphicsAdapter
     private VulkanStoryPassRegistration[][] stereoMods = [];
     private long stereoModsVersion = -1;
     private bool stereoModsActive, stereoModsFailed;
+    private bool stereoNeedsLuma;
     internal bool ModsRequireFullReplay { get; private set; }
     private readonly Dictionary<VulkanStoryPassDecl, int> pendingMods = new();
     private readonly HashSet<VulkanStoryPassDecl> completedMods = new();
@@ -49,11 +50,14 @@ internal sealed partial class GameGraphicsAdapter
     private string? BeginStereoMods(string? replay)
     {
         stereoMods = VulkanStoryModPasses.StereoSnapshot(ref stereoModsVersion, stereoMods);
+        stereoNeedsLuma = false;
         stereoModsActive = true;
         stereoModsFailed = false;
         foreach (var slot in stereoMods)
         foreach (var pass in slot)
         {
+            stereoNeedsLuma |= pass.Decl.Reads.Contains(EnumVulkanStoryAttachment.Luma) ||
+                pass.Decl.Writes.Contains(EnumVulkanStoryAttachment.Luma);
             string? cause = pass.Decl.StereoScope switch
             {
                 VulkanStoryStereoScope.EyeLocal => null,

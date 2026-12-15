@@ -207,12 +207,12 @@ internal sealed partial class GameGraphicsAdapter
             {
                 globalTime = (float)platform!.EllapsedMs / 1000f;
                 WriteGodRayUniforms(renderer, pipeline, inputTarget, stereo, nativeGodRays.Uniforms, globalTime, outerRing);
-                drawn = renderer.DrawNativeFullscreen(pipeline, new[]
-                {
+                drawn = renderer.DrawNativeFullscreen(pipeline,
+                [
                     new NativeTexture(nativeGodRays.Samplers[0], scene),
                     new NativeTexture(nativeGodRays.Samplers[1], glow),
                     new NativeTexture(nativeGodRays.Samplers[2], stereo ? mask : glow),
-                }, requirePipeline || stereo);
+                ], requirePipeline || stereo);
             }
         }
         finally
@@ -284,6 +284,7 @@ internal sealed partial class GameGraphicsAdapter
         FrameBufferRef? target = NativePostTarget(buffers, LumaIndex);
         FrameBufferRef? primary = NativePostTarget(buffers, PrimaryIndex);
         bool fxaa = GameFrameBindings.RenderFxaa(platform!) && !TaaResolvedThisFrame && !UpscaledThisFrame;
+        if (fxaa && VulkanStory.Render.Vulkan.Vr.XrRuntime.ProfileTimedRun) PairWork.FxaaPasses++;
         if (fxaa && (primary == null || primary.ColorTextureIds == null || primary.ColorTextureIds.Length < 1))
         {
             LegacyPostLuma(scene);
@@ -309,9 +310,9 @@ internal sealed partial class GameGraphicsAdapter
 
         // The Luma case of LoadFrameBuffer turns blending off and leaves it off.
         Stated.SetBlendEnabled(false);
-        if (BeginNativePostPass("Post/" + LumaIndex, target.FboId, new[] { source }, transient: false))
+        if (BeginNativePostPass("Post/" + LumaIndex, target.FboId, [source], transient: false))
         {
-            RequireDevice().DrawNativeFullscreen(pipeline, new[] { new NativeTexture(pass.Samplers[0], source) }, requirePipeline: true);
+            RequireDevice().DrawNativeFullscreen(pipeline, [new NativeTexture(pass.Samplers[0], source)], requirePipeline: true);
         }
         RequireDevice().EndNativePass();
     }

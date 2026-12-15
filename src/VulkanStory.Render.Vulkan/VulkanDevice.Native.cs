@@ -616,7 +616,8 @@ public sealed unsafe partial class VulkanDevice
     // writes and VulkanStats.Note* are plain reads/arithmetic/Interlocked only.
     [MethodImpl(MethodImplOptions.NoInlining)]
     private bool BeginNativeDraw(NativePipeline pipeline, ReadOnlySpan<NativeTexture> textures, int meshId,
-        out CommandBuffer commandBuffer, out VulkanFramebuffer? target, bool requirePipeline = false, int instanceCount = 1)
+        out CommandBuffer commandBuffer, out VulkanFramebuffer? target, bool requirePipeline = false, int instanceCount = 1,
+        uint? privateRecord = null)
     {
         commandBuffer = default;
         target = null;
@@ -828,7 +829,7 @@ public sealed unsafe partial class VulkanDevice
             BitConverter.TryWriteBytes(_pushShadow.AsSpan(sampler.PushOffset, ProgramInterfaceLayout.SlotBytes), slot);
         }
 
-        if (!BindProgramSets(commandBuffer, program, meshId))
+        if (!BindProgramSets(commandBuffer, program, meshId, privateRecord))
             return RefuseNativeDraw("uniform ring exhausted; this draw has no valid snapshot");
         EmitNativeDynamicState(commandBuffer, bound, pass, pipeline);
 

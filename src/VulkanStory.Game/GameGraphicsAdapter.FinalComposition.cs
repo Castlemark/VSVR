@@ -30,7 +30,8 @@ internal sealed partial class GameGraphicsAdapter
         var buffers = platform!.FrameBuffers;
         var primary = NativePostTarget(buffers, PrimaryIndex) ?? throw new InvalidOperationException("Final primary target is missing.");
         var composite = UpscaledThisFrame ? NativePostTarget(buffers, UpscaledSceneIndex) ?? primary : primary;
-        var luma = NativePostTarget(buffers, LumaIndex) ?? throw new InvalidOperationException("Final luma target is missing.");
+        int scene = UseResolvedScene ? taaResolvedColor :
+            NativePostTarget(buffers, LumaIndex)?.ColorTextureIds[0] ?? throw new InvalidOperationException("Final luma target is missing.");
         var bloom = NativePostTarget(buffers, BlurVerticalLowResIndex) ?? throw new InvalidOperationException("Final bloom target is missing.");
         var rays = NativePostTarget(buffers, GodRaysIndex) ?? throw new InvalidOperationException("Final god-ray target is missing.");
         ShaderProgramFinal final = ShaderPrograms.Final;
@@ -40,7 +41,7 @@ internal sealed partial class GameGraphicsAdapter
         int ao = ssao ? debug && AmbientOcclusionTexture != 0 ? AmbientOcclusionTexture :
             NativePostTarget(buffers, NativeSsaoBlurVerticalIndex)?.ColorTextureIds[0] ?? 0 : 0;
         ReadOnlySpan<int> inputs = stackalloc int[]
-            { luma.ColorTextureIds[0], PostGlowTexture(), bloom.ColorTextureIds[0], rays.ColorTextureIds[0], ao };
+            { scene, PostGlowTexture(), bloom.ColorTextureIds[0], rays.ColorTextureIds[0], ao };
         uint slots = UpscaledThisFrame ? 1u : ~(1u << 1);
         ReadOnlySpan<int> reads = ao > 0 && !inputs[..4].Contains(ao) ? inputs : inputs[..4];
         SetFramebuffer(composite, keepViewport: !UpscaledThisFrame);

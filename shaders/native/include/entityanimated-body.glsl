@@ -56,6 +56,9 @@
 layout(push_constant, scalar) uniform OptimumDraw
 {
     OPTIMUM_SAMPLER_SLOT(sampler2D, entityTex);
+#ifdef XR_ENTITY
+    OPTIMUM_SAMPLER_SLOT(sampler2D, rightLiquidDepth);
+#endif
 
     int addRenderFlags;
     int extraGlow;

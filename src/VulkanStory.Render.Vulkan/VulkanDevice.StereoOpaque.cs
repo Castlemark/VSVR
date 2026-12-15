@@ -29,22 +29,21 @@ public sealed unsafe partial class VulkanDevice
     {
         internal int Mesh, Count;
         internal readonly byte[] Origin = new byte[12];
-        internal int[] Starts = [], Sizes = [];
-        internal uint[] Masks = [];
+        internal DrawIndexedIndirectCommand[] Commands = [];
         internal void Add(int first, int size, uint mask)
         {
-            if (Count == Sizes.Length)
+            if (Count != 0)
             {
-                int capacity = Math.Max(32, Sizes.Length * 2);
-                Array.Resize(ref Starts, capacity * 2);
-                Array.Resize(ref Sizes, capacity);
-                Array.Resize(ref Masks, capacity);
+                ref var last = ref Commands[Count - 1];
+                if (last.FirstInstance == mask && last.FirstIndex + last.IndexCount == first &&
+                    last.IndexCount % 3 == 0 && size % 3 == 0)
+                {
+                    last.IndexCount += (uint)size;
+                    return;
+                }
             }
-            long bytes = (long)first * sizeof(uint);
-            Starts[Count * 2] = (int)bytes;
-            Starts[Count * 2 + 1] = (int)(bytes >> 32);
-            Sizes[Count] = size;
-            Masks[Count++] = mask;
+            Commands[Count++] = new DrawIndexedIndirectCommand
+                { FirstIndex = (uint)first, IndexCount = (uint)size, InstanceCount = 1, FirstInstance = mask };
         }
     }
 
@@ -104,6 +103,12 @@ public sealed unsafe partial class VulkanDevice
     private void SelectLiquidLayer(VulkanTexture depth, uint layer)
     {
         _targets.Attach(liquidSource, -1, StereoLiquidDepth, layer);
+        SelectSamplingLayer(depth, layer);
+    }
+
+    private void SelectSamplingLayer(VulkanTexture depth, uint layer)
+    {
+        if (depth.SamplingLayer == layer) return;
         depth.SamplingLayer = layer;
         // Unnamed frame samplers retain the previous draw's descriptor.
         for (int i = 0; i < _frameTextureValues.Length; i++)
@@ -117,11 +122,12 @@ public sealed unsafe partial class VulkanDevice
         liquidViews = 0; // The stock framebuffer owns the image.
     }
 
-    internal OpaqueBatch BeginTerrainMesh(int mesh, float x, float y, float z)
+    internal OpaqueBatch BeginTerrainMesh(int mesh, float x, float y, float z, int capacity)
     {
         if (activeBatches == opaqueBatches.Count) opaqueBatches.Add(new());
         var batch = opaqueBatches[activeBatches++];
         batch.Count = 0;
+        if (batch.Commands.Length < capacity) batch.Commands = new DrawIndexedIndirectCommand[Math.Max(capacity, batch.Commands.Length * 2)];
         batch.Mesh = mesh;
         var origin = System.Runtime.InteropServices.MemoryMarshal.Cast<byte, float>(batch.Origin.AsSpan());
         origin[0] = x;

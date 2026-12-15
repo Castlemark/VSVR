@@ -499,7 +499,9 @@ depth and liquid motion) draw into two layers with separate visibility.
 For ordinary stock pools, one traversal evaluates each part against both
 frusta and their respective occlusion snapshots. Both tests start from the
 same stock LOD flag and retain its union for the next traversal. Visible
-parts emit indirect view masks in pool order, without a second range merge.
+parts emit indexed indirect commands in pool order. Adjacent triangle ranges
+with the same view mask coalesce, leaving stock per-part bookkeeping intact.
+Camera movement padding is computed once per eye per paired traversal.
 Special dimensions and custom transforms keep the game's own traversal.
 Liquid depth accumulates directly in a two-layer depth image. When the complete
 stock pool sequence and target match, a single clear initializes both layers
@@ -512,7 +514,7 @@ Equal-size eyes share a two-layer primary framebuffer. Color, glow, optional
 G-buffer, motion and depth expose one layer to ordinary eye passes. Transparent
 rendering follows the same depth layer. A full primary clear can initialize
 both layers. Stock sky and celestial callbacks still run in each eye; their
-right draws use the right camera during left submission. This gives blended
+eligible meshes use one Multiview draw with eye-indexed cameras. This gives blended
 terrain a background in both eyes. Compatible opaque terrain then draws directly
 into both layers in pool order with the original attachment blend state.
 The right traversal checks background identity, pool order and draw state.
@@ -532,6 +534,10 @@ can reserve disabled right-layer draws before the first body. Only matching
 right callbacks supply their private uniform records and enable them.
 A partial submission seals these commands. A mismatch or an intervening
 right scene draw leaves subsequent bodies on ordered per-eye rendering.
+Final composition can sample the independent stereo TAA result directly when
+no registered pass needs Luma. FXAA and scenes that alias the final destination
+retain the materialized Luma pass. Stereo SSAO retains compact position-depth
+taps to reduce bandwidth across the sampling kernel.
 Late pose sampling remains planned. See
 [stereo rendering](rendering.md#stereo-rendering) and the
 [simulated stereo harness](headless-harness.md#simulated-stereo).

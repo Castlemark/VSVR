@@ -205,8 +205,11 @@ internal sealed partial class GameGraphicsAdapter
         bool motion = FrameState.MotionWriteActive;
         if (renderer.TerrainEyeIndex == 1)
         {
-            if (!rightPrimary || pairedPools.Count != 0 || primaryInvalid || renderer.PrimaryPasses != primarySerial)
+            if (primaryStage != PrimaryStage.Right || pairedPools.Count != 0 || renderer.PrimaryPasses != primarySerial)
+            {
+                if (XrRuntime.ProfileTimedRun) PairWork.OrderedBodies++;
                 return EntityReplay("earlier right scene work requires ordered draw");
+            }
             renderer.ReserveEntityPrefix = false;
             // Skipped left bodies stay left-only. Never enable a command earlier
             // than one already consumed, even when the right traversal reorders.
@@ -214,18 +217,24 @@ internal sealed partial class GameGraphicsAdapter
                 (!ReferenceEquals(next.Entity, entity) || !ReferenceEquals(next.Mesh, mesh)))
                 pendingEntities.Dequeue();
             if (!pendingEntities.TryDequeue(out var entry))
+            {
+                if (XrRuntime.ProfileTimedRun) PairWork.MissingBodies++;
                 return EntityReplay("right-only or no compatible left draw");
+            }
             ResolveNativeEntityTextures(stock, program.ProgramId, sampler, texture);
             if (entry.Revision != revision || entry.Program != program.ProgramId || entry.Texture != texture ||
                 entry.Motion != motion || !renderer.TryIncludeRightEntity(entry.View, program.ProgramId, target.FboId, motion, nativeEntityTextures))
+            {
+                if (XrRuntime.ProfileTimedRun) PairWork.ChangedBodies++;
                 return EntityReplay("sealed command or changed geometry, material, pose, view or history");
+            }
             if (XrRuntime.ProfileTimedRun) PairWork.MatchedEntities++;
             if (entityReports.Add("shared"))
                 platform.Logger.Notification("VulkanStory: OpenXR entityanimated multiview viewMask=3: direct primary draw consumed by both eyes");
             return true;
         }
         long start = XrRuntime.ProfileTimedRun ? Stopwatch.GetTimestamp() : 0;
-        if (!pairedTerrain || !session.CanPairEntityDepth || !session.PrepareRightEntityView())
+        if (primaryStage != PrimaryStage.Terrain || !session.CanPairEntityDepth || !session.PrepareRightEntityView())
             return EntityReplay("unpaired terrain depth or camera");
         if (pendingEntities.Count == entityViews.Count) entityViews.Add(new());
         var view = entityViews[pendingEntities.Count];
@@ -233,14 +242,16 @@ internal sealed partial class GameGraphicsAdapter
             session.RightWorld, out var stereo);
         if (XrRuntime.ProfileTimedRun) PairWork.EntityTicks += Stopwatch.GetTimestamp() - start;
         if (reason != null) return EntityReplay(reason);
-        ResolveNativeEntityTextures(stereo!, program.ProgramId, sampler, texture);
+        ResolveNativeEntityTextures(stock, program.ProgramId, sampler, texture);
         var pass = stereoEntityPass;
         pass.FramebufferId = renderer.StereoPrimaryTarget;
-        pass.Reads = nativeEntityReads;
+        Span<int> reads = stackalloc int[nativeEntityReads.Length + 1];
+        nativeEntityReads.CopyTo(reads);
+        reads[^1] = renderer.StereoLiquidDepth;
         try
         {
             using var timing = XrRuntime.ProfileTimedRun ? renderer.BeginGpuSection("xr_mv_entity") : default;
-            if (!renderer.BeginNativePass(pass) ||
+            if (!renderer.BeginNativePass(pass, reads) ||
                 !renderer.DrawStereoEntity(view, stereo!, mesh.VaoId, nativeEntityTextures))
                 throw new InvalidOperationException("Multiview entity: " + renderer.NativeDrawRefusal);
         }

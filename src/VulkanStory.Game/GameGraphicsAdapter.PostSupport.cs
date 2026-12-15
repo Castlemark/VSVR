@@ -186,7 +186,16 @@ internal sealed partial class GameGraphicsAdapter
         RequireDevice();
         RenderBloomPost(scene, glow);
         if (!GodRaysInScene) RenderGodRaysPost(scene, glow);
-        RenderLumaPost(scene);
+        // Primary and upscaled scenes are also final composition destinations.
+        // Only the independent TAA history can be sampled without a self-copy.
+        if (UseResolvedScene)
+        {
+            if (VulkanStory.Render.Vulkan.Vr.XrRuntime.ProfileTimedRun) PairWork.LumaBypasses++;
+        }
+        else RenderLumaPost(scene);
         FinishPostStages();
     }
+
+    private bool UseResolvedScene => stereoModsActive && !stereoNeedsLuma && stereoTaaEye >= 0 &&
+        TaaResolvedThisFrame && !UpscaledThisFrame && taaResolvedColor > 0;
 }

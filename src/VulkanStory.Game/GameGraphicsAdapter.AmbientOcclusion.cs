@@ -200,14 +200,14 @@ internal sealed partial class GameGraphicsAdapter
             }
             device.WriteNative(pipeline, nativeSsao.Uniforms[4], stereo ? 1 : 0);
             if (ProfileSsaoDetail) device.GpuMark(stereo ? "ao_ssao_draw_compact_depth" : "ao_ssao_draw");
-            device.DrawNativeFullscreen(pipeline, new[]
-            {
+            device.DrawNativeFullscreen(pipeline,
+            [
                 new NativeTexture(nativeSsao.Samplers[0], gPosition),
                 new NativeTexture(nativeSsao.Samplers[1], gNormal),
                 new NativeTexture(nativeSsao.Samplers[2], noise),
                 new NativeTexture(nativeSsao.Samplers[3], revealage),
                 new NativeTexture(nativeSsao.Samplers[4], depthTaps),
-            });
+            ]);
         }
         finally { device.EndNativePass(); }
     }

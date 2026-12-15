@@ -190,7 +190,8 @@ public sealed unsafe partial class VulkanDevice
         if (resources.IsNative) _programVariants[programId] = nativeDetail;
         _programNames[programId] = program.PassName ?? "";
         if (OpenXr != null && resources.IsNative &&
-            passName is "chunkopaque" or "chunktopsoil" or "chunkliquiddepth" or "chunkliquidmotion" or "entityanimated")
+            passName is "chunkopaque" or "chunktopsoil" or "chunkliquiddepth" or "chunkliquidmotion" or "entityanimated" or
+                "sky" or "nightsky" or "celestialobject" or "standard")
             stereoOpaqueSources[programId] = program;
         // Pipelines an earlier launch used with this exact program start compiling now.
         int prewarming = _pipelines.PrewarmFor(resources);

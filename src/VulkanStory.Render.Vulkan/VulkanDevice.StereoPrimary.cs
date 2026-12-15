@@ -62,11 +62,7 @@ public sealed unsafe partial class VulkanDevice
             _targets.Attach(primaryBoth, slot, id);
             _targets.Attach(primaryRight, slot, id, 1);
             _targets.Attach(source, slot, id, layer);
-            if (texture.SamplingLayer == layer) continue;
-            texture.SamplingLayer = layer;
-            for (int i = 0; i < _frameTextureValues.Length; i++)
-                if (_frameTextureValues[i].Resource == texture.Id)
-                    _frameTextureValues[i] = _frameTextureValues[i] with { View = texture.ViewOfLayer(layer) };
+            SelectSamplingLayer(texture, layer);
         }
         if (_targets.Get(transparent)?.DepthTextureId == scene.DepthTextureId)
             _targets.Attach(transparent, -1, scene.DepthTextureId, layer);
@@ -75,35 +71,54 @@ public sealed unsafe partial class VulkanDevice
     internal bool CanPairPrimary(int target) => target == primarySource && primaryBoth != 0 &&
         _targets.Get(target) is { DepthLayer: 0 } scene && scene.DepthTextureId == _targets.Get(primaryBoth)?.DepthTextureId;
 
-    internal bool DrawRightBackground(NativePassDescription pass, NativePipeline pipeline, int mesh,
-        ReadOnlySpan<NativeTexture> textures, ReadOnlySpan<int> reads, WorldEyeInputs right, bool sky, bool follow)
+    private NativeTexture BindStereoLiquid(NativePipeline stock, NativePipeline stereo)
     {
-        string view = sky ? "modelViewMatrix" : "viewMatrix";
-        Span<byte> previous = stackalloc byte[128];
+        var slot = stereo.Sampler("rightLiquidDepth");
+        // The additional sampler precedes the stock scalar push fields.
+        // BeginNativeDraw fills all sampler slots from the texture list.
+        if (stock.Program.PushShadow is { } push && push.Length > slot.PushOffset)
+            push.AsSpan(slot.PushOffset).CopyTo(stereo.Program.PushShadow.AsSpan(slot.PushOffset + Shaders.ProgramInterfaceLayout.SlotBytes));
+        return new(slot, StereoLiquidDepth, RightEye: true);
+    }
+
+    internal bool DrawStereoBackground(NativePassDescription pass, NativePipeline stock, int mesh,
+        ReadOnlySpan<NativeTexture> textures, ReadOnlySpan<int> reads, WorldEyeInputs right, bool follow)
+    {
         if (!CanPairPrimary(pass.FramebufferId) ||
-            !CopyWorldUniform(pipeline.Program, view, "mat4", previous[..64]) ||
-            !CopyWorldUniform(pipeline.Program, "projectionMatrix", "mat4", previous[64..])) return false;
-        Span<float> rotation = stackalloc float[16];
-        right.View.CopyTo(rotation);
-        if (follow) rotation[12] = rotation[13] = rotation[14] = 0;
+            !PrepareOpaqueViews(stock.ProgramId, pass.FramebufferId, pass.ColorSlots, out int stereo)) return false;
+        var request = stock.Description.CopyForRetention();
+        request.ProgramId = stereo;
+        request.PassName = _programNames[stereo];
+        request.Targets = NativeTargetFormats(primaryBoth, pass.ColorSlots)!;
+        var pipeline = RequestNativePipeline(request, out _, reuseDescription: true);
+        if (pipeline == null) return false;
+        pipeline.Program.SetUniform(0, stock.Program.UniformShadow);
+        if (_programNames[stock.ProgramId] == "standard") BindRightWorld(pipeline, right);
+        else
+        {
+            Span<float> rotation = stackalloc float[16];
+            right.View.CopyTo(rotation);
+            if (follow) rotation[12] = rotation[13] = rotation[14] = 0;
+            WriteNative(pipeline, pipeline.Uniform("rightView"), rotation);
+            WriteNative(pipeline, pipeline.Uniform("rightProjection"), right.Projection);
+        }
+        Span<NativeTexture> samples = stackalloc NativeTexture[textures.Length + 1];
+        Span<int> inputs = stackalloc int[reads.Length + 1];
+        textures.CopyTo(samples);
+        reads.CopyTo(inputs);
+        samples[^1] = BindStereoLiquid(stock, pipeline);
+        inputs[^1] = StereoLiquidDepth;
         int source = pass.FramebufferId;
-        int rateEye = _xrRateEye;
         try
         {
-            SetXrFoveationEye(1);
-            pass.FramebufferId = primaryRight;
-            if (!BeginNativePass(pass, reads)) return false;
-            WriteNative(pipeline, pipeline.Uniform(view), rotation);
-            WriteNative(pipeline, pipeline.Uniform("projectionMatrix"), right.Projection);
-            return DrawNativeMesh(pipeline, mesh, textures, requirePipeline: true);
+            pass.FramebufferId = primaryBoth;
+            if (!BeginNativePass(pass, reads.Contains(StereoLiquidDepth) ? reads : inputs)) return false;
+            return DrawNativeMesh(pipeline, mesh, samples, requirePipeline: true);
         }
         finally
         {
             EndNativePass();
-            SetXrFoveationEye(rateEye);
             pass.FramebufferId = source;
-            WriteNative(pipeline, pipeline.Uniform(view), previous[..64]);
-            WriteNative(pipeline, pipeline.Uniform("projectionMatrix"), previous[64..]);
         }
     }
 }

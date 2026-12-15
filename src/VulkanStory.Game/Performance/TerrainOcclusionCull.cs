@@ -30,21 +30,33 @@ internal static class TerrainOcclusionCull
     private static Action? capture, reset;
     [ThreadStatic] private static CullSnapshot? cullSnapshot;
     [ThreadStatic] private static CullSnapshot? previousSnapshot;
-    [ThreadStatic] private static (double X, double Y, double Z)? leftPosition;
+    [ThreadStatic] private static double leftGrowth, rightGrowth;
     [ThreadStatic] private static (long Tested, long Culled) leftCounts;
     private readonly record struct CullSnapshot(IOcclusionTest? Test, OcclusionCamera? Camera);
     [ThreadStatic] private static FrustumCulling? pairedRight;
     [ThreadStatic] private static CullSnapshot rightSnapshot;
-    [ThreadStatic] private static (double X, double Y, double Z) rightPosition;
     [ThreadStatic] private static (long Tested, long Culled) rightCounts;
+
+    internal static uint VisibleEyes(ModelDataPoolLocation part, FrustumCulling left, FrustumCulling right)
+    {
+        // Both stock LOD tests must see the same incoming hysteresis bit.
+        bool previous = part.FrustumVisible;
+        bool l = part.IsVisible(EnumFrustumCullMode.CullNormal, left);
+        bool leftState = part.FrustumVisible;
+        part.FrustumVisible = previous;
+        bool r = part.IsVisible(EnumFrustumCullMode.CullNormal, right);
+        part.FrustumVisible |= leftState;
+        return (l ? 1u : 0) | (r ? 2u : 0);
+    }
 
     internal static void BeginPair(FrustumCulling right, IOcclusionTest? test, (double X, double Y, double Z) position)
     {
-        leftPosition = camera?.Invoke();
         BeforeCullPool(EnumFrustumCullMode.CullNormal, out previousSnapshot);
         pairedRight = right;
         rightSnapshot = new(test, test?.Source);
-        rightPosition = position;
+        leftGrowth = cullSnapshot?.Camera is { } captured && camera?.Invoke() is { } now
+            ? MovementPadding(captured, now) : double.NaN;
+        rightGrowth = rightSnapshot.Camera is { } other ? MovementPadding(other, position) : double.NaN;
         leftCounts = rightCounts = default;
     }
 
@@ -132,12 +144,14 @@ internal static class TerrainOcclusionCull
         var test = active is { } snapshot ? snapshot.Test : Source;
         var captured = active is { } current ? current.Camera : test?.Source;
         if (test == null || captured == null) return;
-        if ((right ? rightPosition : pairedRight != null ? leftPosition : camera?.Invoke()) is not { } now) return;
+        double growth = pairedRight != null ? right ? rightGrowth : leftGrowth :
+            camera?.Invoke() is { } now ? MovementPadding(captured, now) : double.NaN;
+        if (!double.IsFinite(growth)) return;
         if (right) rightCounts.Tested++;
         else if (pairedRight != null) leftCounts.Tested++;
         else Interlocked.Increment(ref PerformanceCounters.OcclusionTests);
         Sphere sphere = __instance.FrustumCullSphere;
-        if (IsOccluded(sphere, BaseHalfSize(sphere), captured, now, test))
+        if (IsOccluded(sphere, BaseHalfSize(sphere), growth, test))
         {
             __result = false;
             if (right) rightCounts.Culled++;
@@ -148,18 +162,21 @@ internal static class TerrainOcclusionCull
 
     internal static bool StockOccluded(in Sphere sphere, OcclusionCamera captured,
         (double X, double Y, double Z) now, IOcclusionTest test) =>
-        IsOccluded(sphere, BaseHalfSize(sphere), captured, now, test);
+        IsOccluded(sphere, BaseHalfSize(sphere), MovementPadding(captured, now), test);
 
     // The game's "sphere" stores each half-extent multiplied by sqrt(3).
     private static (double X, double Y, double Z) BaseHalfSize(in Sphere sphere) =>
         (sphere.radius / Sqrt3, sphere.radiusY / Sqrt3, sphere.radiusZ / Sqrt3);
 
-    private static bool IsOccluded(in Sphere sphere, (double X, double Y, double Z) half, OcclusionCamera captured,
-        (double X, double Y, double Z) now, IOcclusionTest test)
+    private static double MovementPadding(OcclusionCamera captured, (double X, double Y, double Z) now)
     {
         // Apply model overhang and movement padding separately for each eye's captured camera.
         double dx = now.X - captured.CameraX, dy = now.Y - captured.CameraY, dz = now.Z - captured.CameraZ;
-        double grow = Math.Sqrt(dx * dx + dy * dy + dz * dz) + BoxPadding;
+        return Math.Sqrt(dx * dx + dy * dy + dz * dz) + BoxPadding;
+    }
+
+    private static bool IsOccluded(in Sphere sphere, (double X, double Y, double Z) half, double grow, IOcclusionTest test)
+    {
         double hx = half.X + grow, hy = half.Y + grow, hz = half.Z + grow;
         return test.IsOccluded(sphere.x - hx, sphere.y - hy, sphere.z - hz, sphere.x + hx, sphere.y + hy, sphere.z + hz);
     }

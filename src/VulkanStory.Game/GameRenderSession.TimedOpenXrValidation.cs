@@ -133,6 +133,17 @@ internal sealed partial class GameRenderSession
         stereoWork.EntityDraws += work.EntityDraws;
         stereoWork.MatchedEntities += work.MatchedEntities;
         stereoWork.EntityReplays += work.EntityReplays;
+        stereoWork.OitPools += work.OitPools;
+        stereoWork.AfterOitPools += work.AfterOitPools;
+        stereoWork.MotionPools += work.MotionPools;
+        stereoWork.Parts += work.Parts;
+        stereoWork.Commands += work.Commands;
+        stereoWork.LumaBypasses += work.LumaBypasses;
+        stereoWork.FxaaPasses += work.FxaaPasses;
+        stereoWork.ShadowPools += work.ShadowPools;
+        stereoWork.OrderedBodies += work.OrderedBodies;
+        stereoWork.ChangedBodies += work.ChangedBodies;
+        stereoWork.MissingBodies += work.MissingBodies;
         stereoWork.SolidDraws += work.SolidDraws;
         profileTerrainWallTicks += Device.StereoOcclusionCollectWallTicks;
         for (int eye = 0; eye < profileTerrain.Length; eye++)
@@ -167,6 +178,14 @@ internal sealed partial class GameRenderSession
         platform.Logger.Notification("VulkanStory XR Multiview totals: entity draws={0}, consumed by both={1}, replay calls={2}, left preparation={3:F3} ms, mod solids={4}",
             stereoWork.EntityDraws, stereoWork.MatchedEntities, stereoWork.EntityReplays,
             Stopwatch.GetElapsedTime(0, stereoWork.EntityTicks).TotalMilliseconds, stereoWork.SolidDraws);
+        platform.Logger.Notification("VulkanStory XR Multiview pools: OIT={0}, after OIT={1}, liquid motion={2}, other replay={3}, visible parts={4}, commands={5}, direct scene inputs={6}",
+            stereoWork.OitPools, stereoWork.AfterOitPools, stereoWork.MotionPools,
+            stereoWork.TerrainReplays - stereoWork.OitPools - stereoWork.AfterOitPools - stereoWork.MotionPools,
+            stereoWork.Parts, stereoWork.Commands, stereoWork.LumaBypasses);
+        platform.Logger.Notification("VulkanStory XR right body replay: ordered={0}, no match={1}, changed or sealed={2}",
+            stereoWork.OrderedBodies, stereoWork.MissingBodies, stereoWork.ChangedBodies);
+        platform.Logger.Notification("VulkanStory XR rendered shadow pools={0}, FXAA luma passes={1}",
+            stereoWork.ShadowPools, stereoWork.FxaaPasses);
         long windowStart = start + openXrWarmupSeconds * Stopwatch.Frequency;
         long windowEnd = windowStart + OpenXrMeasurementSeconds * Stopwatch.Frequency;
         platform.Logger.Notification("[DEBUG-a4f2] XR profile: clock ticks [{0}, {1}); gaps at 90 Hz (<16.67 ms / <27.78 ms / longer): {2} / {3} / {4}.",

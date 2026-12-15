@@ -70,12 +70,11 @@ internal sealed partial class GameGraphicsAdapter
             int target = CurrentTargetId;
             var request = StatedViewportPass(NativeTargetPassName(name, target), target, slots,
                 Array.Empty<int>(), PassFlags.AllowSplit, celestialPassRequest);
+            if (PairBackground(request, pipeline, handle, textures, reads[..readCount], !blending)) return;
             if (renderer.BeginNativePass(request, reads[..readCount]) &&
                 renderer.DrawNativeMesh(pipeline, handle, textures))
             {
                 RuntimeStats.drawCallsCount++;
-                renderer.EndNativePass();
-                PairBackground(request, pipeline, handle, textures, reads[..readCount], false, !blending);
             }
         }
         finally { renderer.EndNativePass(); }

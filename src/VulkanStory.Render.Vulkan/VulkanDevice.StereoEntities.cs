@@ -14,8 +14,9 @@ public sealed unsafe partial class VulkanDevice
         internal ulong Serial;
         internal DrawIndexedIndirectCommand* Command;
         internal int Target;
-        internal byte[] Globals = [];
+        internal int Globals;
         internal NativeTexture[] Textures = [];
+        internal NativeTexture RightLiquid;
     }
 
     internal readonly record struct PoseSnapshot(ClientUniformBuffer Buffer, uint Version, byte[] Bytes)
@@ -31,6 +32,7 @@ public sealed unsafe partial class VulkanDevice
     internal void BeginEntityPair()
     {
         entityPoses.Clear();
+        globalsCount = 0;
         prefixCount = consumedPrefix = 0;
         ReserveEntityPrefix = false;
     }
@@ -46,7 +48,7 @@ public sealed unsafe partial class VulkanDevice
         internal ulong Revision, Serial;
         internal NativeTexture[] Textures = [];
         internal byte[] Push = [];
-        internal byte[] Globals = [];
+        internal int Globals;
         internal PoseSnapshot Animation, Previous;
         internal nint Record;
         internal DrawIndexedIndirectCommand* Command;
@@ -71,7 +73,7 @@ public sealed unsafe partial class VulkanDevice
             if (draw.Serial != _frames.Current.RecordingSerial || draw.State != state ||
                 draw.Pipeline != pipeline || draw.Mesh != mesh || draw.Revision != mesh!.GeometryRevision ||
                 !textures.SequenceEqual(draw.Textures) || !program.PushShadow.AsSpan().SequenceEqual(draw.Push) ||
-                !_frameGlobals.AsSpan().SequenceEqual(draw.Globals) ||
+                !MatchesGlobals(draw.Globals) ||
                 (draw.Animation.Buffer != null && !MatchesPose("Animation", draw.Animation)) ||
                 (draw.Previous.Buffer != null && !MatchesPose("AnimationPrev", draw.Previous))) return false;
             program.UniformShadow.CopyTo(new Span<byte>((void*)draw.Record, program.UniformShadow.Length));
@@ -98,17 +100,15 @@ public sealed unsafe partial class VulkanDevice
             pass.FramebufferId = primaryRight;
             if (!BeginNativePass(pass, reads) ||
                 !_frames.Current.TryAllocateUniforms(program.UniformShadow.Length, out var allocation)) return false;
-            // Never let an ordinary draw reuse this private, late-written record.
-            program.NoteSnapshot(_frameCounter, allocation.Offset);
-            if (!BeginNativeDraw(pipeline, textures, meshId, out var commands, out _, requirePipeline: true) ||
-                _boundRecordOffset != allocation.Offset) return false;
+            if (!BeginNativeDraw(pipeline, textures, meshId, out var commands, out _, requirePipeline: true,
+                    privateRecord: allocation.Offset)) return false;
             slot.Record = allocation.Pointer;
             slot.Pipeline = pipeline;
             slot.State = state;
             slot.Mesh = mesh!;
             slot.Revision = mesh!.GeometryRevision;
             Save(ref slot.Push, program.PushShadow);
-            Save(ref slot.Globals, _frameGlobals);
+            slot.Globals = CaptureGlobals();
             SaveTextures(ref slot.Textures, textures);
             slot.Command = RecordEntityCommand(commands, mesh, 0, 0);
             slot.Serial = _frames.Current.RecordingSerial;
@@ -116,7 +116,6 @@ public sealed unsafe partial class VulkanDevice
         }
         finally
         {
-            program.NoteSnapshot(unchecked(_frameCounter - 1), 0);
             EndNativePass();
             pass.FramebufferId = primarySource;
             SetXrFoveationEye(eye);
@@ -125,6 +124,24 @@ public sealed unsafe partial class VulkanDevice
     }
 
     private long prefixSerial;
+    private readonly List<(uint Version, byte[] Bytes)> globals = new();
+    private int globalsCount;
+
+    private int CaptureGlobals()
+    {
+        if (globalsCount > 0 && globals[globalsCount - 1].Version == _frameGlobalsVersion) return globalsCount - 1;
+        if (globalsCount == globals.Count) globals.Add((0, new byte[_frameGlobals.Length]));
+        var bytes = globals[globalsCount].Bytes;
+        _frameGlobals.CopyTo(bytes, 0);
+        globals[globalsCount] = (_frameGlobalsVersion, bytes);
+        return globalsCount++;
+    }
+
+    private bool MatchesGlobals(int index)
+    {
+        var snapshot = globals[index];
+        return snapshot.Version == _frameGlobalsVersion || _frameGlobals.AsSpan().SequenceEqual(snapshot.Bytes);
+    }
     internal void StartRightPrefix()
     {
         prefixSerial = PrimaryPasses;
@@ -168,7 +185,7 @@ public sealed unsafe partial class VulkanDevice
         // Never touch the mapped slot after its recording has ended.
         if (!_frameActive || view.Serial != _frames.Current.RecordingSerial || view.Target != target ||
             prefixCount != consumedPrefix || !textures.SequenceEqual(view.Textures) ||
-            !_frameGlobals.AsSpan().SequenceEqual(view.Globals) ||
+            !MatchesGlobals(view.Globals) ||
             target != primarySource || _targets.Get(target)?.DepthLayer != 1) return false;
         var source = _programs[program];
         if (!source.UniformShadow.AsSpan().SequenceEqual(view.Record) ||
@@ -220,7 +237,7 @@ public sealed unsafe partial class VulkanDevice
         view.Pose = CapturePose(pose);
         view.PreviousPose = motion ? CapturePose(_clientUniformBuffers.Buffers[previous]) : default;
         pipeline.Program.SetUniform(0, source.UniformShadow);
-        source.PushShadow.CopyTo(pipeline.Program.PushShadow!, 0);
+        view.RightLiquid = BindStereoLiquid(stock, pipeline);
         BindRightWorld(pipeline, right);
         return null;
     }
@@ -228,11 +245,14 @@ public sealed unsafe partial class VulkanDevice
     internal bool DrawStereoEntity(EntityView view, NativePipeline pipeline, int meshId, ReadOnlySpan<NativeTexture> textures)
     {
         if (!NativeMeshIsDrawable(pipeline, meshId, out var mesh)) return false;
-        if (!BeginNativeDraw(pipeline, textures, meshId, out var commands, out var target, requirePipeline: true) ||
+        Span<NativeTexture> samples = stackalloc NativeTexture[textures.Length + 1];
+        textures.CopyTo(samples);
+        samples[^1] = view.RightLiquid;
+        if (!BeginNativeDraw(pipeline, samples, meshId, out var commands, out var target, requirePipeline: true) ||
             target?.Id != primaryBoth) return false;
         SaveTextures(ref view.Textures, textures);
         ReserveEntityPrefix = false;
-        Save(ref view.Globals, _frameGlobals);
+        view.Globals = CaptureGlobals();
         view.Command = RecordEntityCommand(commands, mesh!, 1, 1);
         view.Serial = _frames.Current.RecordingSerial;
         return true;

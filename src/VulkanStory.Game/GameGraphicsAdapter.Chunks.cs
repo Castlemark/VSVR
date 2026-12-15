@@ -54,11 +54,12 @@ internal sealed partial class GameGraphicsAdapter
     private bool rightLiquidReady, liquidReplay, rightLiquidSelected, liquidOrderChanged;
     private readonly HashSet<string> terrainReports = new();
     private readonly HashSet<(string Scope, int Pass)> sharedPasses = new();
-    internal bool OpaqueLayerPending => pendingTerrain.Count != 0 || liquidOrderChanged || primaryInvalid || pairedPools.Count != 0;
+    internal bool OpaqueLayerPending => pendingTerrain.Count != 0 || liquidOrderChanged || primaryStage == PrimaryStage.Rejected || pairedPools.Count != 0;
     internal struct StereoWork
     {
         internal long CullTicks, EntityTicks, TerrainBatches, DepthBatches, EntityDraws, MatchedEntities,
-            EntityReplays, TerrainReplays, SolidDraws, ResolvedLayers;
+            EntityReplays, TerrainReplays, SolidDraws, ResolvedLayers, OitPools, AfterOitPools,
+            MotionPools, ShadowPools, Parts, Commands, LumaBypasses, FxaaPasses, OrderedBodies, ChangedBodies, MissingBodies;
     }
     internal StereoWork PairWork;
 
@@ -101,8 +102,22 @@ internal sealed partial class GameGraphicsAdapter
     internal bool TrySharedOpaquePool(MeshDataPoolManager pool, Vec3d position, string uniform, EnumFrustumCullMode mode)
     {
         if (!stockTerrain || opaqueSession is not { } session) return false;
+        if (chunkScopeName == "chunk-RenderShadow")
+        {
+            if (XrRuntime.ProfileTimedRun) PairWork.ShadowPools++;
+            return false;
+        }
         bool shared = TryStereoPool(session, pool, position, uniform, mode);
-        if (!shared && XrRuntime.ProfileTimedRun) PairWork.TerrainReplays++;
+        if (!shared && XrRuntime.ProfileTimedRun)
+        {
+            PairWork.TerrainReplays++;
+            switch (chunkScopeName)
+            {
+                case "chunk-RenderOIT": PairWork.OitPools++; break;
+                case "chunk-RenderAfterOIT": PairWork.AfterOitPools++; break;
+                case "chunk-liquid-motion": PairWork.MotionPools++; break;
+            }
+        }
         return shared;
     }
 
@@ -151,7 +166,7 @@ internal sealed partial class GameGraphicsAdapter
             if (next.Layer == DirectPrimary)
             {
                 var state = pairedPools.Dequeue();
-                if (!rightPrimary || background.Count != 0 || renderer.PrimaryPasses != primarySerial ||
+                if (primaryStage != PrimaryStage.Right || background.Count != 0 || renderer.PrimaryPasses != primarySerial ||
                     state.Slots != chunkSlots || state.Cull != chunkCull ||
                     !state.Blend.AsSpan().SequenceEqual(ChunkBlend(state.Blend.Length)) ||
                     !rightLiquidSelected || program?.ProgramId != next.Program ||
@@ -160,7 +175,7 @@ internal sealed partial class GameGraphicsAdapter
                     RejectPrimaryPair("terrain dispatch");
                 else
                 {
-                    if (pairedPools.Count == 0 && !primaryInvalid) renderer.StartRightPrefix();
+                    if (pairedPools.Count == 0) renderer.StartRightPrefix();
                     ReportOpaque("direct stereo primary: both eyes consumed stock terrain");
                 }
                 return true;
@@ -189,7 +204,7 @@ internal sealed partial class GameGraphicsAdapter
         // exist here. A nearest-fragment layer would lose overlapping surfaces.
         if (chunkScopeName == "chunk-RenderOIT")
         {
-            ReportOpaque($"OIT {program?.PassName} pass replay: per-eye scene depth and overlapping blend contributions");
+            ReportOpaque("OIT pass replay: per-eye scene depth and overlapping blend contributions");
             return false;
         }
         bool depth = chunkScopeName == "chunk-OnRenderBefore";
@@ -214,7 +229,7 @@ internal sealed partial class GameGraphicsAdapter
         }
         bool stock = depth || (motion ? ReferenceEquals(program, liquidMotionShader) :
             ReferenceEquals(program, ShaderPrograms.Chunkopaque) || ReferenceEquals(program, ShaderPrograms.Chunktopsoil));
-        bool direct = chunkScopeName == "chunk-RenderOpaque" && primaryReady && background.Count > 0 &&
+        bool direct = chunkScopeName == "chunk-RenderOpaque" && primaryStage is (PrimaryStage.Background or PrimaryStage.Terrain) && background.Count > 0 &&
             renderer.PrimaryPasses == primarySerial && renderer.CanPairPrimary(chunkTarget);
         if (!depth && !direct && !StockOpaqueBlend())
         {
@@ -250,7 +265,7 @@ internal sealed partial class GameGraphicsAdapter
         if (direct)
         {
             destination = renderer.StereoPrimaryTarget;
-            pairedTerrain = true;
+            primaryStage = PrimaryStage.Terrain;
             renderer.ReserveEntityPrefix = session.CanPairEntityDepth;
             pairedPools.Enqueue((chunkSlots, chunkCull, ChunkBlend(renderer.NativeTargetFormats(scene, chunkSlots)!.ColorFormats.Length)));
         }
@@ -279,8 +294,7 @@ internal sealed partial class GameGraphicsAdapter
                 if (!TryOpenChunkPipeline(batch.Mesh, out var pipeline, out int textures, stereo))
                     throw new InvalidOperationException("Could not open multiview opaque terrain pipeline");
                 renderer.BindOpaqueViews(pipeline!, program.ProgramId, batch, session.RightWorld);
-                if (!renderer.DrawNativeMeshMulti(pipeline!, batch.Mesh, batch.Starts, batch.Sizes, batch.Count,
-                    chunkTextures.AsSpan(0, textures), batch.Masks.AsSpan(0, batch.Count)))
+                if (!renderer.DrawTerrainBatch(pipeline!, batch, chunkTextures.AsSpan(0, textures)))
                     throw new InvalidOperationException("Multiview opaque draw: " + renderer.NativeDrawRefusal);
                 RuntimeStats.drawCallsCount++;
             }
@@ -302,8 +316,9 @@ internal sealed partial class GameGraphicsAdapter
             for (int i = 0; i < renderer.OpaqueBatchCount; i++)
             {
                 var batch = renderer.OpaqueBatchAt(i);
-                foreach (uint mask in batch.Masks.AsSpan(0, batch.Count))
+                foreach (var command in batch.Commands.AsSpan(0, batch.Count))
                 {
+                    uint mask = command.FirstInstance;
                     if (mask == 3) both++;
                     else if (mask == 1) left++;
                     else right++;
@@ -332,31 +347,33 @@ internal sealed partial class GameGraphicsAdapter
             {
                 VulkanDevice.OpaqueBatch? batch = null;
                 pool.indicesGroupsCount = pool.RenderedTriangles = pool.AllocatedTris = 0;
-                foreach (var part in StockPool.Parts(pool))
+                var parts = StockPool.Parts(pool);
+                foreach (var part in parts)
                 {
-                    // Both LOD tests must see the same incoming hysteresis bit.
-                    bool previous = part.FrustumVisible;
-                    bool l = part.IsVisible(EnumFrustumCullMode.CullNormal, left);
-                    bool leftState = part.FrustumVisible;
-                    part.FrustumVisible = previous;
-                    bool r = part.IsVisible(EnumFrustumCullMode.CullNormal, right);
-                    part.FrustumVisible |= leftState;
+                    uint mask = Performance.TerrainOcclusionCull.VisibleEyes(part, left, right);
                     int size = part.IndicesEnd - part.IndicesStart;
                     pool.AllocatedTris += size / 3;
-                    if (!l && !r) continue;
+                    if (mask == 0) continue;
                     if (batch == null)
                     {
                         var origin = StockPool.Origin(pool);
                         batch = renderer.BeginTerrainMesh(MeshHandle((VAO)StockPool.Mesh(pool)),
-                            (float)(origin.X - position.X), (float)(origin.Y - position.Y), (float)(origin.Z - position.Z));
+                            (float)(origin.X - position.X), (float)(origin.Y - position.Y), (float)(origin.Z - position.Z), parts.Count);
                     }
-                    batch.Add(part.IndicesStart, size, (l ? 1u : 0) | (r ? 2u : 0));
+                    batch.Add(part.IndicesStart, size, mask);
+                    // Stock bookkeeping remains per part, independent of Vulkan coalescing.
+                    int group = pool.indicesGroupsCount++;
+                    long offset = (long)part.IndicesStart * sizeof(uint);
+                    pool.indicesStartsByte[group * 2] = (int)offset;
+                    pool.indicesStartsByte[group * 2 + 1] = (int)(offset >> 32);
+                    pool.indicesSizes[group] = size;
                     pool.RenderedTriangles += size / 3;
                 }
-                if (batch == null) continue;
-                pool.indicesGroupsCount = batch.Count;
-                Array.Copy(batch.Starts, pool.indicesStartsByte, batch.Count * 2);
-                Array.Copy(batch.Sizes, pool.indicesSizes, batch.Count);
+                if (batch != null && XrRuntime.ProfileTimedRun)
+                {
+                    PairWork.Parts += pool.indicesGroupsCount;
+                    PairWork.Commands += batch.Count;
+                }
             }
         }
         finally { session.EndPairedTerrain(); }
