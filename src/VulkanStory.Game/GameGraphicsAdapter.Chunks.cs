@@ -76,10 +76,11 @@ internal sealed partial class GameGraphicsAdapter
         {
             if (!pendingTerrain.TryPeek(out var next) || next.Scope != chunkScopeName ||
                 !ReferenceEquals(next.Pool, pool)) return false;
-            if (program?.ProgramId != next.Program) throw new InvalidOperationException("Stereo terrain program changed mid-pair");
             pendingTerrain.Dequeue();
-            if (next.Layer >= 0) CompositeOpaque(next.Layer, 1);
-            return true;
+            if (program?.ProgramId == next.Program && (next.Layer < 0 || TryCompositeOpaque(next.Layer, 1)))
+                return true;
+            ReportOpaque($"{chunkScopeName} right-eye replay: program or target changed (slots {chunkSlots:X})");
+            return false;
         }
         // Neither the right opaque/entity depth nor its prior OIT contributions
         // exist here. A nearest-fragment layer would lose overlapping surfaces.
@@ -158,12 +159,26 @@ internal sealed partial class GameGraphicsAdapter
             chunkTarget = scene;
             if (chunkPassOpen) { chunkPassOpen = false; renderer.EndNativePass(); }
         }
-        CompositeOpaque(layer, 0);
+        if (!TryCompositeOpaque(layer, 0))
+        {
+            if (depth) { liquidReplay = true; rightLiquidReady = false; }
+            ReportOpaque($"{chunkScopeName} pool replay: left target changed (slots {chunkSlots:X})");
+            return false;
+        }
         if (depth)
         {
             // The ordinary liquid framebuffer is reused by the second eye.
             // Keep its depth available to both views during the first eye's color passes.
-            try { chunkTarget = rightLiquidTarget; CompositeOpaque(layer, 1); }
+            try
+            {
+                chunkTarget = rightLiquidTarget;
+                if (!TryCompositeOpaque(layer, 1))
+                {
+                    liquidReplay = true;
+                    rightLiquidReady = false;
+                    ReportOpaque("terrain color replay: incompatible right liquid depth target");
+                }
+            }
             finally { chunkTarget = scene; }
         }
         pendingTerrain.Enqueue((pool, chunkScopeName, program.ProgramId, layer));
@@ -206,11 +221,12 @@ internal sealed partial class GameGraphicsAdapter
         return true;
     }
 
-    private void CompositeOpaque(int layer, int eye)
+    private bool TryCompositeOpaque(int layer, int eye)
     {
         var renderer = RequireDevice();
+        if (renderer.NativeTargetFormats(chunkTarget, chunkSlots) is not { } formats) return false;
         var pass = StatedViewportPass("opaque-layer", chunkTarget, chunkSlots, [], PassFlags.AllowSplit);
-        renderer.CompositeOpaqueLayer(layer, pass, eye, ChunkBlend(Math.Max(1, renderer.NativeTargetFormats(chunkTarget, chunkSlots)!.ColorFormats.Length)));
+        return renderer.TryCompositeOpaqueLayer(layer, pass, eye, ChunkBlend(Math.Max(1, formats.ColorFormats.Length)));
     }
 
     /// <summary>Captures target/write-mask and fixed draw state for a named terrain pool; native pass opening is deferred to its first draw.</summary>

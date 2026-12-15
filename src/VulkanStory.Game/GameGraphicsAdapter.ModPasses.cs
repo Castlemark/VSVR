@@ -285,17 +285,21 @@ internal sealed partial class GameGraphicsAdapter
                     else ReportMod(registration, "isolated pass replay", reason);
                 }
             }
-            if (layer >= 0)
+            if (layer >= 0 && RequireDevice().TryCompositeOpaqueLayer(layer, new NativePassDescription
             {
-                RequireDevice().CompositeOpaqueLayer(layer, new NativePassDescription
-                {
-                    Name = plan.Declaration.Name, FramebufferId = targetId,
-                    ColorSlots = 1, Flags = PassFlags.AllowSplit
-                }, eye, [AttachmentBlend.Default]);
+                Name = plan.Declaration.Name, FramebufferId = targetId,
+                ColorSlots = 1, Flags = PassFlags.AllowSplit
+            }, eye, [AttachmentBlend.Default]))
+            {
                 if (eye == 1) ReportMod(registration, "Multiview viewMask=3", "one opaque mesh draw, both eyes resolved");
             }
             else
             {
+                if (layer >= 0)
+                {
+                    if (eye == 0) pendingMods[decl] = -1;
+                    ReportMod(registration, "isolated pass replay", "target changed");
+                }
                 if (decl.MotionWriter != null) motion = BeginModMotionWriter(decl.MotionWriter);
                 if (eye < 0) decl.Draw(decl);
                 else

@@ -323,12 +323,16 @@ public sealed unsafe partial class VulkanDevice
     // Insert only covered samples at the original pool boundary, depth testing
     // against that eye's earlier passes. The ordinary later passes see their
     // original scene attachments, including motion, G-buffer and depth.
-    internal void CompositeOpaqueLayer(int index, NativePassDescription pass, int eye, AttachmentBlend[] blend)
+    internal bool TryCompositeOpaqueLayer(int index, NativePassDescription pass, int eye, AttachmentBlend[] blend)
     {
         var layer = terrainLayers[index];
         var layerImages = layer.Images;
         var formats = NativeTargetFormats(pass.FramebufferId, pass.ColorSlots);
-        if (formats == null || !layer.Formats!.Equals(formats)) throw new InvalidOperationException("Stereo terrain target changed mid-pair");
+        // Decline before recording any writes so the caller can draw this eye normally.
+        if (formats == null || !formats.Equals(layer.Formats) ||
+            _targets.Get(layer.Target) is not { } source ||
+            _targets.Get(ResolveNativeFramebuffer(pass.FramebufferId)) is not { } destination ||
+            source.Width != destination.Width || source.Height != destination.Height) return false;
         var pipeline = RequestNativePipeline(new NativePipelineDescription
         {
             ProgramId = layerProgram, Targets = formats, Blend = blend,
@@ -350,6 +354,7 @@ public sealed unsafe partial class VulkanDevice
             WriteNative(pipeline, pipeline.Uniform("eyeLayer"), eye);
             if (!DrawNativeFullscreen(pipeline, bindings, requirePipeline: true))
                 throw new InvalidOperationException(NativeDrawRefusal);
+            return true;
         }
         finally
         {

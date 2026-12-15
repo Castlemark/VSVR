@@ -206,7 +206,8 @@ internal sealed partial class GameGraphicsAdapter
                 if (entry.Revision != revision || entry.Program != program.ProgramId || entry.Texture != texture ||
                     entry.Motion != motion || !renderer.MatchesEntityView(entry.View, program.ProgramId, target.FboId, motion))
                     return EntityReplay("geometry, material, pose, view or temporal history changed");
-                renderer.CompositeOpaqueLayer(entry.View.Layer, NativeEntityPassFor(target.FboId), 1, stock.Description.Blend);
+                if (!renderer.TryCompositeOpaqueLayer(entry.View.Layer, NativeEntityPassFor(target.FboId), 1, stock.Description.Blend))
+                    return EntityReplay("right target changed");
                 if (entityReports.Add("shared"))
                     platform.Logger.Notification("VulkanStory: OpenXR entityanimated multiview viewMask=3: one mesh draw consumed by both eyes");
                 return true;
@@ -231,7 +232,8 @@ internal sealed partial class GameGraphicsAdapter
         }
         finally { renderer.EndNativePass(); }
         RuntimeStats.drawCallsCount++;
-        renderer.CompositeOpaqueLayer(view.Layer, NativeEntityPassFor(target.FboId), 0, stock.Description.Blend);
+        if (!renderer.TryCompositeOpaqueLayer(view.Layer, NativeEntityPassFor(target.FboId), 0, stock.Description.Blend))
+            return EntityReplay("left target changed");
         pendingEntities.Add(new(entity, mesh, revision, program.ProgramId, texture, motion, view));
         return true;
     }
