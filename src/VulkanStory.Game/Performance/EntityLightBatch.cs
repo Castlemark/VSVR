@@ -27,8 +27,6 @@ internal static class EntityLightBatch
     private static ConditionalWeakTable<SystemRenderEntities, Batch> batches = new();
     [ThreadStatic] private static Batch? current;
     private static readonly AccessTools.FieldRef<ClientSystem, ClientMain> Game = AccessTools.FieldRefAccess<ClientSystem, ClientMain>("game");
-    private static readonly AccessTools.FieldRef<ClientMain, Dictionary<long, EntityRenderer>> Renderers =
-        AccessTools.FieldRefAccess<ClientMain, Dictionary<long, EntityRenderer>>("EntityRenderers");
     private delegate ushort ReadPackedLight(ChunkData data, int index, out int saturation);
     private static readonly ReadPackedLight ReadPacked = (AccessTools.Method(typeof(ChunkData), "ReadLight",
         [typeof(int), typeof(int).MakeByRefType()]) ?? throw new MissingMethodException(typeof(ChunkData).FullName, "ReadLight(int,out int)"))
@@ -59,7 +57,7 @@ internal static class EntityLightBatch
         batch.Requests.Clear(); batch.Lights.Clear();
         batch.Accessor = game.BlockAccessor;
         ClientWorldMap map = game.WorldMap;
-        foreach (var pair in Renderers(game))
+        foreach (var pair in EntityConsumerPatches.Renderers(game))
         {
             EntityRenderer renderer = pair.Value;
             if (!renderer.entity.IsRendered || renderer is not EntityShapeRenderer) continue;

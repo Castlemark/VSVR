@@ -53,7 +53,7 @@ internal sealed partial class GameRenderSession
                 right[12] = right[13] = right[14] = 0;
                 capturedRightTerrain = device.CaptureRightTerrain(primary.DepthTextureId, new OcclusionCamera(
                     right, (float[])RightWorld.Projection.Clone(), rightPosition.X, rightPosition.Y, rightPosition.Z));
-                device.ReserveEntityPrefix = capturedRightTerrain;
+                if (capturedRightTerrain) Graphics.BeginStockBodies(this);
             }
         }
         if (device.OcclusionDepth.Capture(primary.DepthTextureId, new OcclusionCamera(view, projection, x, y, z)))

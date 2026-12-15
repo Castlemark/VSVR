@@ -177,6 +177,15 @@ internal sealed partial class GameGraphicsAdapter
     private readonly record struct PendingEntity(object Entity, VAO Mesh, long Revision, int Program,
         int Texture, bool Motion, VulkanDevice.EntityView View);
     private readonly Queue<PendingEntity> pendingEntities = new();
+    private readonly HashSet<object> scheduledBodies = new(ReferenceEqualityComparer.Instance);
+
+    internal void BeginStockBodies(GameRenderSession session)
+    {
+        if (primaryStage != PrimaryStage.Terrain || !session.CanPairEntityDepth) return;
+        session.ScheduleStockBodies(scheduledBodies);
+        RequireDevice().ReserveEntityPrefix = scheduledBodies.Count != 0;
+        if (XrRuntime.ProfileTimedRun && scheduledBodies.Count == 0) PairWork.EmptySchedules++;
+    }
     private readonly NativePassDescription stereoEntityPass = new()
     {
         Name = "Entities/MultiviewBody", ColorSlots = uint.MaxValue, Flags = PassFlags.AllowSplit
@@ -203,6 +212,11 @@ internal sealed partial class GameGraphicsAdapter
             return EntityReplay("outside stock opaque body dispatch");
 
         bool motion = FrameState.MotionWriteActive;
+        if (!scheduledBodies.Contains(entity))
+        {
+            if (XrRuntime.ProfileTimedRun) PairWork.LocalBodies++;
+            return EntityReplay("eye-local or outside paired stock schedule");
+        }
         if (renderer.TerrainEyeIndex == 1)
         {
             if (primaryStage != PrimaryStage.Right || pairedPools.Count != 0 || renderer.PrimaryPasses != primarySerial)
@@ -234,7 +248,7 @@ internal sealed partial class GameGraphicsAdapter
             return true;
         }
         long start = XrRuntime.ProfileTimedRun ? Stopwatch.GetTimestamp() : 0;
-        if (primaryStage != PrimaryStage.Terrain || !session.CanPairEntityDepth || !session.PrepareRightEntityView())
+        if (primaryStage != PrimaryStage.Terrain || !session.CanPairEntityDepth)
             return EntityReplay("unpaired terrain depth or camera");
         if (pendingEntities.Count == entityViews.Count) entityViews.Add(new());
         var view = entityViews[pendingEntities.Count];

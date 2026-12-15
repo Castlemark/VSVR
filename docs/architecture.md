@@ -526,7 +526,10 @@ draws stay in each eye's original order: overlapping fragments require that
 eye's completed scene depth, unavailable for the right eye during left rendering.
 Stock animated bodies draw directly into layered Primary with scene blending
 and independent depth. When occlusion is enabled, both terrain depth snapshots
-precede the bodies. A body starts left-only. Its ordered right callback can
+precede the bodies. The scheduler filters left-visible animated shapes against
+the right frustum and available occlusion data without invoking preparation
+callbacks again. This predicts eligibility only: excluded draws render normally
+and each candidate starts left-only. Its ordered right callback can
 enable the second view before submission if mesh revision, textures, material,
 pose, camera and history match. Overlapping bodies need no screen rectangles.
 Earlier stock standard and animated meshes (including first-person hands)

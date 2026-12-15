@@ -22,6 +22,8 @@ internal static class EntityConsumerPatches
     private static readonly MethodInfo Batched = AccessTools.Method(typeof(EntityRenderer), nameof(EntityRenderer.DoRender3DOpaqueBatched), [typeof(float), typeof(bool)])!;
     private static readonly MethodInfo After = AccessTools.Method(typeof(EntityRenderer), nameof(EntityRenderer.DoRender3DAfterOIT), [typeof(float), typeof(bool)])!;
     private static readonly MethodInfo OpaqueDispatch = AccessTools.Method(typeof(SystemRenderEntities), "OnRenderOpaque3D", [typeof(float)])!;
+    internal static readonly AccessTools.FieldRef<ClientMain, Dictionary<long, EntityRenderer>> Renderers =
+        AccessTools.FieldRefAccess<ClientMain, Dictionary<long, EntityRenderer>>("EntityRenderers");
     private static readonly MethodInfo AfterDispatch = AccessTools.Method(typeof(SystemRenderEntities), "OnRenderAfterOIT", [typeof(float)])!;
     private static readonly MethodInfo ShadowDispatch = AccessTools.Method(typeof(SystemRenderEntities), "OnRenderFrameShadows", [typeof(float)])!;
     private static void Check(IReadOnlyList<CodeInstruction> body)

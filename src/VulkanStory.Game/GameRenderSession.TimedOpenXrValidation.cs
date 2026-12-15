@@ -144,6 +144,8 @@ internal sealed partial class GameRenderSession
         stereoWork.OrderedBodies += work.OrderedBodies;
         stereoWork.ChangedBodies += work.ChangedBodies;
         stereoWork.MissingBodies += work.MissingBodies;
+        stereoWork.EmptySchedules += work.EmptySchedules;
+        stereoWork.LocalBodies += work.LocalBodies;
         stereoWork.SolidDraws += work.SolidDraws;
         profileTerrainWallTicks += Device.StereoOcclusionCollectWallTicks;
         for (int eye = 0; eye < profileTerrain.Length; eye++)
@@ -186,6 +188,8 @@ internal sealed partial class GameRenderSession
             stereoWork.OrderedBodies, stereoWork.MissingBodies, stereoWork.ChangedBodies);
         platform.Logger.Notification("VulkanStory XR rendered shadow pools={0}, FXAA luma passes={1}",
             stereoWork.ShadowPools, stereoWork.FxaaPasses);
+        platform.Logger.Notification("VulkanStory XR empty stock schedules={0}, eye-local body calls={1}",
+            stereoWork.EmptySchedules, stereoWork.LocalBodies);
         long windowStart = start + openXrWarmupSeconds * Stopwatch.Frequency;
         long windowEnd = windowStart + OpenXrMeasurementSeconds * Stopwatch.Frequency;
         platform.Logger.Notification("[DEBUG-a4f2] XR profile: clock ticks [{0}, {1}); gaps at 90 Hz (<16.67 ms / <27.78 ms / longer): {2} / {3} / {4}.",

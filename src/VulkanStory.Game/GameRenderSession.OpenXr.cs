@@ -591,6 +591,28 @@ internal sealed partial class GameRenderSession
         return true;
     }
 
+    // IsRendered is still the stock left-eye result here. Do not call BeforeRender
+    // speculatively: it can rebuild the mesh and update lighting and visual state.
+    internal void ScheduleStockBodies(HashSet<object> candidates)
+    {
+        if (!PrepareRightEntityView()) return;
+        var test = Performance.PerformancePatchSet.Current?.EntityOcclusionCull == true
+            ? Device.StereoOcclusion(1).Test : null;
+        var captured = test?.Source;
+        foreach (var pair in EntityConsumerPatches.Renderers(eyeClient!))
+        {
+            var renderer = pair.Value;
+            var entity = renderer.entity;
+            if (!entity.IsRendered || renderer is not Vintagestory.GameContent.EntityShapeRenderer ||
+                entity.AnimManager?.Animator == null) continue;
+            var pos = entity.Pos;
+            if (!rightFrustum.SphereInFrustum((float)pos.X, (float)pos.InternalY, (float)pos.Z, entity.FrustumSphereRadius)) continue;
+            if (captured != null && entity is not Vintagestory.API.Common.EntityPlayer &&
+                Performance.EntityOcclusionCull.HiddenFrom(entity, captured, rightPosition, test!)) continue;
+            candidates.Add(entity);
+        }
+    }
+
     internal FrustumCulling BeginPairedTerrain(FrustumCulling left)
     {
         var position = PrepareRightWorldView();

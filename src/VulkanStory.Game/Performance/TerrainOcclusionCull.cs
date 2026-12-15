@@ -251,12 +251,18 @@ internal static class EntityOcclusionCull
         if (PerformancePatchSet.Current?.EntityOcclusionCull != true || entity is EntityPlayer) return false;
         if (TerrainOcclusionCull.Source is not { Source: { } captured } test || TerrainOcclusionCull.CameraNow() is not { } now) return false;
         Interlocked.Increment(ref PerformanceCounters.EntityOcclusionTests);
+        if (!HiddenFrom(entity, captured, now, test)) return false;
+        Interlocked.Increment(ref PerformanceCounters.EntityOcclusionCulled);
+        return true;
+    }
+
+    internal static bool HiddenFrom(Entity entity, OcclusionCamera captured,
+        (double X, double Y, double Z) now, IOcclusionTest test)
+    {
         // The game's own frustum sphere for this entity, as a box, grown by camera and entity movement since the capture.
         double dx = now.X - captured.CameraX, dy = now.Y - captured.CameraY, dz = now.Z - captured.CameraZ;
         double r = entity.FrustumSphereRadius + Math.Sqrt(dx * dx + dy * dy + dz * dz) + MovementMargin;
         double x = entity.Pos.X, y = entity.Pos.InternalY, z = entity.Pos.Z;
-        if (!test.IsOccluded(x - r, y - r, z - r, x + r, y + r, z + r)) return false;
-        Interlocked.Increment(ref PerformanceCounters.EntityOcclusionCulled);
-        return true;
+        return test.IsOccluded(x - r, y - r, z - r, x + r, y + r, z + r);
     }
 }

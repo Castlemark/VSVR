@@ -59,7 +59,8 @@ internal sealed partial class GameGraphicsAdapter
     {
         internal long CullTicks, EntityTicks, TerrainBatches, DepthBatches, EntityDraws, MatchedEntities,
             EntityReplays, TerrainReplays, SolidDraws, ResolvedLayers, OitPools, AfterOitPools,
-            MotionPools, ShadowPools, Parts, Commands, LumaBypasses, FxaaPasses, OrderedBodies, ChangedBodies, MissingBodies;
+            MotionPools, ShadowPools, Parts, Commands, LumaBypasses, FxaaPasses, OrderedBodies, ChangedBodies, MissingBodies,
+            EmptySchedules, LocalBodies;
     }
     internal StereoWork PairWork;
 
@@ -89,6 +90,7 @@ internal sealed partial class GameGraphicsAdapter
         opaqueSession = null;
         pendingTerrain.Clear();
         pendingEntities.Clear();
+        scheduledBodies.Clear();
         RequireDevice().ReserveEntityPrefix = false;
         RequireDevice().TrimTerrainLayers(terrainLayers);
     }
@@ -175,7 +177,7 @@ internal sealed partial class GameGraphicsAdapter
                     RejectPrimaryPair("terrain dispatch");
                 else
                 {
-                    if (pairedPools.Count == 0) renderer.StartRightPrefix();
+                    if (pairedPools.Count == 0 && pendingEntities.Count != 0) renderer.StartRightPrefix();
                     ReportOpaque("direct stereo primary: both eyes consumed stock terrain");
                 }
                 return true;
@@ -265,8 +267,9 @@ internal sealed partial class GameGraphicsAdapter
         if (direct)
         {
             destination = renderer.StereoPrimaryTarget;
+            bool first = primaryStage == PrimaryStage.Background;
             primaryStage = PrimaryStage.Terrain;
-            renderer.ReserveEntityPrefix = session.CanPairEntityDepth;
+            if (first && session.CanPairEntityDepth) BeginStockBodies(session);
             pairedPools.Enqueue((chunkSlots, chunkCull, ChunkBlend(renderer.NativeTargetFormats(scene, chunkSlots)!.ColorFormats.Length)));
         }
         else if (!depth)
