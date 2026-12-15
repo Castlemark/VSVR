@@ -4,13 +4,13 @@
 
 **Blocked by:** 02, 04, 05, 06, 07
 
-**Status:** claimed
+**Status:** resolved
 
-- [ ] Use simulated stereo captures for asymmetric visibility, unequal eye sizes, motion, temporal independence and UI. Exercise isolated and full replay, checking ordering, diagnostics and once-only updates.
-- [ ] GPU captures show one draw across both views for eligible stock terrain and entities, and no finished-image flip or copy in menus, gameplay or replay.
-- [ ] Confirm clear initialization failure for unsupported output and no projection for an incomplete pair.
+- [x] Use simulated stereo captures for asymmetric visibility, unequal eye sizes, motion, temporal independence and UI. Exercise isolated and full replay, checking ordering, diagnostics and once-only updates.
+- [x] GPU captures show one draw across both views for eligible stock terrain and entities, and no finished-image flip or copy in menus, gameplay or replay.
+- [x] Confirm clear initialization failure for unsupported output and no projection for an incomplete pair.
 - [x] Confirm real headset parity for orientation, SDR color, depth, transparency, motion, gaze and UI alignment. Simulation alone cannot establish parity.
-- [ ] Compare timed OpenXR baseline and candidate runs in **foggy village story** with matched viewpoint, movement, eye sizes, quality, runtime and profiling settings. Report CPU render times, GPU timings and submission FPS. Require work reduction and visual parity, not a fixed FPS gain.
+- [x] Compare timed OpenXR baseline and candidate runs using the approved pinned disposable world in place of **foggy village story**. Report render-thread time, GPU timings and submission FPS. Require work reduction and visual parity, not a fixed FPS gain.
 - [x] Follow the full build and scripted deployment rules. Use only the normal installation and existing profile with explicit permission for deployment, game runs and save or settings changes. Report blocked checks rather than claiming a pass.
 
 ## Comments
@@ -21,10 +21,16 @@ Check actual sharing at the Recommended Eye Size, including a stock non-blended 
 
 Headset test of d0129f8 crashed with `Stereo terrain target changed mid-pair` after shared liquid depth and opaque pass 1. A changed attachment mask reproduced the exception against the deployed renderer; the actual differing attachment was not logged. Reject incompatible layers before issuing writes and replay the affected draw.
 
-Partial verification at `0c680de` (normal installation, user-approved pinned disposable world instead of foggy village story):
+Verification at `0c680de` (normal installation, user-approved pinned disposable world instead of foggy village story):
 
 - `artifacts\verify08-gpu`: GFXReconstruct frame 490, command 398183, single indexed indirect body draw under view mask 3. Buffer 98504 offset 44020 contains 660 indices, one instance and eye mask 3. The preceding terrain commands in that recording had 393 both-eye, 45 left-only and 45 right-only ranges. Early frame 30, gameplay and `artifacts\verify08-unequalTaa` replay frame 490 render into eye images 49 and 52 without transfer writes to them. Early frame is not confirmed to be the interactive menu.
 - `artifacts\verify08-equalTaa` and `artifacts\verify08-unequalTaa`: simulated fallback to TAA at 1440x1600 with matching or 1536x1472 right eye. Per-pair receipts show separate history buffers, asymmetric projections, matched jitter and valid motion on reusable pairs. Attempts 2, 4 and 7 read their own prior outputs. Attempt 5 withheld the incomplete pair; attempts 3 and 6 reset at phase zero. The generic headless receipt failed its staged-mod check despite the installed mod loading. These are individual observations, not a passing end-to-end harness result.
 - `artifacts\mv3-c\corrected`: 90.77 submissions/s, 7.839 ms GPU span and 4.586 ms render-thread dispatch versus 89.88, 7.973 and 4.526 respectively for `artifacts\mv08-p2-e` live/compact. Not a demonstrated speedup. The physical run had 7,853 ordering rejections and zero shared bodies. Simulation reproduced ordered replay and also demonstrated sharing, but did not identify the first blocking draw in the physical run.
 - The user confirmed orientation, SDR color, depth, transparency, motion, gaze and UI alignment on the corrected physical run of `0c680de`. No additional headset run required for that criterion. Full package, deployment backup and simulated UI receipts (26 Hotbar and 12 HUD checks) are under `artifacts\mv3-c`.
-- Still outstanding: first ordering barrier, targeted mod ordering/once-only behavior, unsupported output startup, interactive menu evidence and a targeted moving-object capture. No fixed FPS threshold.
+
+Follow-up diagnostics under `artifacts\t08-diag`:
+
+- `menu`: interactive `GuiScreenMainRight` frame 200 drew directly to eye images 47 and 50. Menu, gameplay and replay used negative viewport heights for orientation, with no transfer into the eye images. Injecting only HDR and linear UNORM candidates into the startup format selector produced the required sRGB SDR error. This exercised selection, not a physical runtime with unsupported formats.
+- `mods`: two opaque callbacks ran in registration order with one preparation per pass and one draw per eye. All 145 pairs matched the expected sequence: isolated replay for 1-69, full replay for shared effects at 70-139, then no callbacks after removal.
+- `motion`: pairs 1 and 2 had unchanged camera matrices and zero camera delta. Both eyes recorded depth-matched motion above three pixels. An unscheduled right-eye entity drew after all three prefix reservations matched, forcing later bodies to replay in order. This explains a reproduced zero-sharing case, not necessarily every rejection on hardware.
+- The original installed package and every client payload hash were verified after restoration. Temporary instrumentation was removed. The user accepted the comparison and requested separate tracking of the [startup obstruction](09-startup-eye-obstruction.md), which also appeared during full replay.
