@@ -19,8 +19,8 @@ internal sealed partial class GameRenderSession
     private static bool SimulatedStereoUpscalerRequest => ProbeQuality != null || (HeadlessHarnessOptions.Stereo &&
         stereoTemporalFault is ("upscaler-unavailable" or "upscaler-unavailable-spatial" or "upscaler-right-failure"));
 
-    internal static bool SimulatedReconstruction(XrRuntime? runtime) =>
-        runtime is SimulatedXrRuntime && ProbeQuality is "quality" or "performance";
+    internal static string? InitialStereoQuality => HeadlessHarnessOptions.Stereo && stereoTemporalFault == "upscaler-right-failure"
+        ? "quality" : ProbeQuality is "quality" or "performance" ? ProbeQuality : null;
 
     internal static bool SimulatedUiComparison(XrRuntime? runtime) =>
         runtime is SimulatedXrRuntime && ProbeQuality != null;
@@ -43,8 +43,8 @@ internal sealed partial class GameRenderSession
         if (layer == "panel" && eye == 1 && stage == "after") capturedComparisonPanel = true;
     }
 
-    internal static int SimulatedRenderSize(int size) =>
-        Math.Max(1, ProbeQuality == "quality" ? (size * 2 + 1) / 3 : size / 2);
+    private int worldAdvances;
+    internal void ObserveWorldAdvance() => worldAdvances++;
     private readonly object?[] stereoTemporalEyes = new object?[2];
     private int stereoTemporalProbePair;
     private string? injectedStereoEyeFault;
@@ -55,14 +55,17 @@ internal sealed partial class GameRenderSession
     private bool StereoTemporalProbeActive => stereoTemporalCaptureThisPair;
     private bool ProbeStereoProviderUnavailable => SimulatedStereoUpscalerRequest &&
         stereoTemporalFault is "upscaler-unavailable" or "upscaler-unavailable-spatial";
-    private bool StereoTemporalRecoveryProbe => stereoTemporalFault is "taa-decline" or "motion-incomplete" or "missing-terrain";
+    private bool StereoTemporalRecoveryProbe => stereoTemporalFault is "taa-decline" or "motion-incomplete" or "missing-terrain" or "upscaler-right-failure";
     internal bool ProbeMissingTerrain()
     {
         if (!StereoTemporalProbeActive || stereoTemporalFault != "missing-terrain" || stereoTemporalProbePair < 2) return false;
         injectedStereoEyeFault = stereoTemporalFault;
         return true;
     }
-    private int StereoTemporalProbeLimit => stereoTemporalFault == "taa-decline" ? 11 : 8;
+    private bool ReconstructionRecovery => stereoTemporalFault == "upscaler-right-failure";
+    private string? RequestedProbeQuality => ReconstructionRecovery && stereoTemporalProbePair >= 11
+        ? "performance" : InitialStereoQuality;
+    private int StereoTemporalProbeLimit => ReconstructionRecovery ? 13 : stereoTemporalFault == "taa-decline" ? 11 : 8;
     private bool ProbeCutsStereoHistory => !StereoTemporalRecoveryProbe && stereoTemporalProbePair == 3;
     private bool ProbeDropsRightEye => !StereoTemporalRecoveryProbe && stereoTemporalProbePair == 5;
     private bool ProbeDeniesStereoTaaPreparation => StereoTemporalProbeActive && stereoTemporalFault == "upscaler-unavailable-spatial";
@@ -82,11 +85,9 @@ internal sealed partial class GameRenderSession
 
     private bool ProbeRejectsStereoUpscalerEye()
     {
-        // Override only acceptance of the right eye. Real stereo TAA can have
-        // written history by now; rejecting the pair must invalidate it too.
-        // No vendor provider is selected or evaluated by this probe.
         if (!StereoTemporalProbeActive || stereoTemporalFault != "upscaler-right-failure" ||
-            stereoTemporalProbePair != 1 || OpenXrEye != 1 || !eyeSceneBlitted)
+            stereoTemporalProbePair != 1 || OpenXrEye != 1 || stereoRenderedEyes != 1 ||
+            Graphics.StereoReconstructionQuality == null)
             return false;
         injectedUpscalerFailure = true;
         return true;
@@ -118,14 +119,22 @@ internal sealed partial class GameRenderSession
     private void BeginStereoTemporalCapture(XrRuntime xr)
     {
         stereoTemporalCaptureThisPair = StereoTemporalCaptureEnabled && diagnosticWorldReady &&
-            composition?.Holding != true && stereoTemporalProbePair < StereoTemporalProbeLimit && xr is SimulatedXrRuntime;
+            (TrialProvider == null || trialAttempted) && composition?.Holding != true &&
+            stereoTemporalProbePair < StereoTemporalProbeLimit && xr is SimulatedXrRuntime;
         if (!stereoTemporalCaptureThisPair) return;
         desktopGenerationBefore = services.RendererSettings.Settings.FrameGeneration;
         if (stereoTemporalProbePair == 0) Directory.CreateDirectory(HeadlessHarnessOptions.FrameDirectory!);
         Array.Clear(stereoTemporalEyes);
+        worldAdvances = 0;
         injectedUpscalerFailure = false;
         injectedStereoEyeFault = null;
         var simulated = (SimulatedXrRuntime)xr;
+        if (ReconstructionRecovery)
+        {
+            if (stereoTemporalProbePair == 5) simulated.AdvanceSessionGeneration();
+            if (stereoTemporalProbePair == 7) simulated.SetRightEyeFov(.85f);
+            if (stereoTemporalProbePair == 9) Temporal.RequestHistoryReset(EnumTemporalResetReason.WorldLoad);
+        }
         // Small tracked turns between samples, then withhold the right eye at submission.
         simulated.SetHeadYaw(stereoTemporalProbePair * .012f);
         simulated.DropRightEyeThisFrame = ProbeDropsRightEye;
@@ -141,15 +150,19 @@ internal sealed partial class GameRenderSession
         WriteHeadlessPng(Path.Combine(HeadlessHarnessOptions.FrameDirectory!, $"{prefix}-eye{eye}.png"),
             image.Width, image.Height, image.Pixels);
         bool taa = Graphics.TaaResolvedThisFrame;
-        bool simulated = SimulatedReconstruction(Device.OpenXr);
-        if (taa && (stereoTemporalProbePair is 1 or 2 || (simulated && ProbeCutsStereoHistory)) && PrimaryTarget is { } primary &&
+        bool simulated = Graphics.StereoReconstructionQuality != null;
+        bool recoverySample = ReconstructionRecovery && stereoTemporalProbePair is 2 or 3 or 4 or 5 or 7 or 9 or 11;
+        bool sdk = Graphics.StereoTrial != null && Graphics.UpscaledThisFrame;
+        if ((taa || sdk) && (stereoTemporalProbePair is 1 or 2 || recoverySample || ((simulated || sdk) && ProbeCutsStereoHistory)) && PrimaryTarget is { } primary &&
             Device.ReadTextureForParity(primary.ColorTextureIds[Graphics.FrameState.MotionAttachment]) is { } motion &&
             Device.ReadTextureForParity(primary.DepthTextureId) is { } depth)
         {
             string directory = Path.Combine(HeadlessHarnessOptions.FrameDirectory!, $"{prefix}-eye{eye}-inputs");
             HeadlessParityDump.Write(directory, 0, "Primary", "motion", motion);
             HeadlessParityDump.Write(directory, 0, "Primary", "depth", depth);
-            if (simulated && Device.ReadTextureForParity(primary.ColorTextureIds[0]) is { } color &&
+            if (sdk && Device.ReadTextureForParity(Graphics.PreparedSdkMotionTexture) is { } prepared)
+                HeadlessParityDump.Write(directory, 2, "SDK", "motion", prepared);
+            if ((simulated || sdk || recoverySample) && Device.ReadTextureForParity(primary.ColorTextureIds[0]) is { } color &&
                 Device.ReadTextureForParity(Graphics.PostSceneTexture()) is { } history)
             {
                 HeadlessParityDump.Write(directory, 0, "Primary", "color", color);
@@ -167,6 +180,7 @@ internal sealed partial class GameRenderSession
             internalWidth = PrimaryTarget?.Width,
             internalHeight = PrimaryTarget?.Height,
             upscaled = Graphics.UpscaledThisFrame,
+            dispatch = sdk ? trialEyes[eye] : null,
             motionValid,
             taa,
             resolve = taa ? Graphics.TaaResolveCapture : null
@@ -176,6 +190,14 @@ internal sealed partial class GameRenderSession
     private void CaptureStereoTemporalOutcome(bool submitted, bool reusable)
     {
         if (!StereoTemporalProbeActive) return;
+        // Start the failure sequence with a completed reduced pair, not pipeline warmup.
+        if (stereoTemporalProbePair == 0 &&
+            ((ReconstructionRecovery && (!reusable || Graphics.StereoReconstructionQuality == null)) ||
+             (Graphics.StereoTrial is { Failure: null } && !reusable)))
+        {
+            stereoTemporalCaptureThisPair = false;
+            return;
+        }
         string prefix = $"stereo-temporal-{stereoTemporalProbePair:D4}";
         File.WriteAllText(Path.Combine(HeadlessHarnessOptions.FrameDirectory!, $"{prefix}.json"),
             JsonSerializer.Serialize(new
@@ -183,7 +205,10 @@ internal sealed partial class GameRenderSession
                 submitted, reusable, selectedTaa = stereoPairTaa, requestedTaa = services.RendererSettings.Settings.Taa,
                 requestedUpscaler = stereoSelection.Provider,
                 requestedQuality = stereoSelection.Quality,
-                probeQuality = ProbeQuality,
+                probeQuality = Graphics.StereoTrial?.Quality ?? Graphics.StereoReconstructionQuality ?? ProbeQuality ?? "native",
+                worldAdvances, failedEye, failedWidth, failedHeight, failureReason,
+                sessionGeneration = Device.OpenXr!.SessionGeneration,
+                worldLoadReset = ReconstructionRecovery && stereoTemporalProbePair == 9,
                 selectedUpscaler = stereoSelection.Selected,
                 declineReason = stereoSelection.DeclineReason,
                 desktopUpscalerAfter = services.RendererSettings.Settings.Upscaler,

@@ -6,9 +6,15 @@
 
 **Status:** claimed
 
-Worktree: C:\Users\Marc\Git\vs-sr07
-
 - [ ] Demonstrate independent XeSS contexts and Eye Temporal State across frames and per-eye sizing for supported quality choices, or document the blocker and keep XeSS disabled.
 - [ ] If supported, compare against native in disposable world save on a real OpenXR headset. Confirm active XeSS and reduced Internal Eye Sizes, not fallback.
 - [ ] Verify correct eye order, stable depth, no cross-eye imagery or distracting trails during head turns and movement past nearby objects, and sharp menus when opened.
 - [ ] Record verdict, reasons, quality, GPU, headset/runtime and comparable frame times where measurable. Missing headset evidence cannot count as a pass.
+
+## Comments
+
+Controlled check: request Quality with unequal Recommended Eye Sizes. Require two successful context creations, each eye's reduced SDK plan and successful execution on consecutive moving frames. Reject a pair and require both histories to restart. Repeat for the other reduced XeSS modes; Native AA is not evidence of upscaling. These checks do not establish headset image quality.
+
+Source assessment only: ReScaleFrame `3e3a7de7`, `runtime/managed/ReScaleFrame.Vulkan/Upscale/UpscalerSession.cs` registers one `xess` backend. Sharing it would mix history at equal sizes or retire the prior plan at unequal sizes. `XessBackend.cs` (`BringUp`, `TryPlan`, `Evaluate`, `RetireFeature`) owns the handle and intermediate textures per instance, queries `xessGetOptimalInputResolution` and defers context destruction. Two instances are feasible to try on the negotiated device. XeSS `de0fb9c1`, `doc/xess_sr_developer_guide_english.md` § Thread safety requires serialization on the initialization thread.
+
+Integrated result: independent XeSS Quality plans dispatched successfully for unequal simulated eyes, including reset after rejection (artifacts/runs/sr04b-xess). SteamVR reported no headset. Real visual and timing comparison pending; normal stereo XeSS stays disabled.

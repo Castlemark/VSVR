@@ -113,7 +113,8 @@ internal sealed partial class GameRenderSession : IDisposable
             session.device.OpenXrSimulatedEyeSize = HeadlessHarnessOptions.StereoEyeSize;
             session.device.OpenXrSimulatedRightEyeSize = HeadlessHarnessOptions.StereoRightEyeSize;
             services.RendererSettings.StereoRendering = session.device.OpenXrEnabled;
-            services.RendererSettings.SimulatedStereoUpscalerRequest = SimulatedStereoUpscalerRequest;
+            services.RendererSettings.SimulatedStereoUpscalerRequest = SimulatedStereoUpscalerRequest ||
+                (session.device.OpenXrEnabled && TrialProvider != null);
             session.device.NativeShadersEnabled = services.RendererSettings.Settings.NativeShaders;
             session.device.EnableStreamline = services.RendererSettings.Settings.Streamline;
             session.device.LatencySelection = services.RendererSettings.LatencySelection;
@@ -209,6 +210,8 @@ internal sealed partial class GameRenderSession : IDisposable
             ScreenManager.FrameProfiler.Begin(null);
             ScreenManager.FrameProfiler.Mark("sleep");
             GameFrameBindings.Adopt(platform, settings);
+            ApplyStereoRecoveryTargets();
+            ApplyStereoTrialTargets();
             ApplyPendingProviderTargets();
             Graphics.FrameState = Graphics.FrameState with { Ssao = settings.Ssao, MotionWriteActive = false };
             Graphics.UpscaledThisFrame = Graphics.UpscaledCompositeReady = Graphics.SceneNoHudCaptured = false;
@@ -369,8 +372,10 @@ internal sealed partial class GameRenderSession : IDisposable
         Graphics.RenderSceneGodRays();
         if (services.RendererSettings.StereoRendering)
         {
-            if (Temporal.StereoEyeTaa && !ProbeDeclinesStereoTaaResolve())
-                Graphics.RenderTaaResolve(Temporal, StereoTemporalProbeActive);
+            if (OpenXrEye >= 0 && Graphics.StereoTrial is { } trial)
+                RenderStereoTrial(trial);
+            else if (Temporal.StereoEyeTaa && !ProbeDeclinesStereoTaaResolve())
+                Graphics.RenderTaaResolve(Temporal, StereoTemporalProbeActive, ProbeRejectsStereoUpscalerEye());
         }
         else if (RenderUpscaler()) CaptureSrInputs();
         else
@@ -514,6 +519,7 @@ internal sealed partial class GameRenderSession : IDisposable
             graphics?.ReleaseLiquidMotionProgram();
             graphics?.ReleaseQuadMotionProgram();
             graphics?.ReloadSceneGodRaysProgram();
+            graphics?.StereoTrial?.Dispose();
             upscalers?.Dispose(); upscalers = null;
             menuPanels?.Dispose(); menuPanels = null;
             // Device disposal waits owned GPU work/presentation while SDL lives.

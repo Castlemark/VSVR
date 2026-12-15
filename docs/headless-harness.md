@@ -385,14 +385,24 @@ Optional faults use the same simulated-client seam. Set
   submission must retire it. The regular captures still observe composed output
   rather than the held presentation image.
 
+For controlled vendor comparisons only, set `VULKANSTORY_STEREO_SR_TRIAL` to
+`fsr3`, `fsr4` or `xess` for one process with no temporal fault. Quality defaults
+to `quality` (`VULKANSTORY_STEREO_SR_QUALITY`). Check that both eyes actually
+submitted reduced plans in the client log. Use the simulated capture variables
+above for diagnosis only. For real OpenXR, omit all simulated capture variables
+and compare against a fresh launch without the trial. No trial qualifies a
+provider without visual headset checks.
+
 For paired upscaler fallback, run `upscaler-unavailable`,
 `upscaler-unavailable-spatial`, and `upscaler-right-failure` as separate simulated
 client launches with the same capture variables and a fresh output directory for
 each. These modes supply an unsaved stereo-only upscaler request. The spatial
 variant makes pair TAA preparation unavailable; the failure variant rejects
-the second eye on attempt 1 after the first eye has completed, using built-in
-TAA to exercise real temporal writes. None of these probes initializes a VR
-upscaler. Leave the normal world's offscreen rendering and post effects enabled.
+the second eye on attempt 1 after the first eye has completed a simulated
+reduced resolve. It captures 13 attempts, including native recovery and a
+quality change. Run `scripts/check-stereo-reconstruction.py` on its directory
+with the asymmetric sizes above. These fault probes never dispatch a vendor.
+Leave the normal world's offscreen rendering and post effects enabled.
 
 For each approved launch, set `$env:VULKANSTORY_STEREO_TEMPORAL_FAULT` to the
 probe name, then use `Start-Process -FilePath (Join-Path $game 'Vintagestory.exe') -WorkingDirectory $game`

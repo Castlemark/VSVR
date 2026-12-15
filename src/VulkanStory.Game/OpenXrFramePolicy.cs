@@ -58,7 +58,12 @@ internal static class OpenXrFramePolicy
     internal static bool RunStockGameLoop(ClientMain client)
     {
         // Zero dt avoids stock time advancement, but is not a side-effect contract for mods.
-        if (!IsRightEye()) return true;
+        if (!IsRightEye())
+        {
+            if (GameRenderSession.StereoTemporalCaptureEnabled && TryEyeSession(out var session))
+                session.ObserveWorldAdvance();
+            return true;
+        }
         client.MainRenderLoop(0);
         return false;
     }

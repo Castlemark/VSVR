@@ -64,7 +64,9 @@ internal sealed partial class GameRenderSession
         RendererSettings settings = services.RendererSettings.Settings;
         bool stereo = services.RendererSettings.StereoRendering;
         PublishSettingsAvailability();
-        string sr = Graphics.UpscaledThisFrame ? services.RendererSettings.EffectiveUpscaler : "off";
+        string sr = Graphics.StereoTrial is { } trial
+            ? stereoSubmittedTaa.HasValue ? trial.Provider : "off"
+            : Graphics.UpscaledThisFrame ? services.RendererSettings.EffectiveUpscaler : "off";
         string fg = frameGeneration!.EffectiveProvider + ": " + frameGeneration.PreparationStatus;
         bool taaResolved = stereo ? stereoSubmittedTaa == true : Graphics.TaaResolvedThisFrame;
         bool motionValid = stereo ? stereoSubmittedMotionValid : Temporal.Snapshot().MotionValid;
@@ -117,7 +119,9 @@ internal sealed partial class GameRenderSession
                 false => "spatial",
                 null => "no world pair submitted"
             };
-            text += "\n" + Device.OpenXrStatus + "\nVR reconstruction: " + reconstruction + "; vendor upscalers inactive.";
+            text += "\n" + Device.OpenXrStatus + "\nVR reconstruction: " +
+                (Graphics.StereoTrial == null ? reconstruction + "; vendor upscalers inactive." :
+                    "controlled trial: " + sr + " / " + Graphics.StereoTrial.Quality);
         }
         Volatile.Write(ref presentation, text);
     }

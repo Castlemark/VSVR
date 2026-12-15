@@ -5,6 +5,8 @@ Stand still with HUD visible; inventory opens automatically after 0007.json. Wai
 for panel-eye1-after.png. Inspect comparison PNGs at 100% for sharp hotbar,
 panel text and ray/marker (native left, simulated right).
 python scripts/check-stereo-reconstruction.py NATIVE TEST quality
+For upscaler-right-failure, wait for stereo-temporal-0012.json (no inventory).
+Run python scripts/check-stereo-reconstruction.py RECOVERY
 Requires Pillow and numpy. Not vendor qualification.
 """
 import argparse
@@ -52,7 +54,12 @@ def check_samples(folder, source, output, resolve, presented):
             return np.corrcoef(edges, np.diff(reference[::-1]).ravel())[0, 1]
 
         score = correlation(actual.mean(axis=2))
-        check(score > .7 and score > correlation(stretch) + .05, f"{folder}: resolve not presented")
+        # On reset the resolve intentionally samples only the current frame.
+        check(score > .7 and (resolve["resetHistory"] or score > correlation(stretch) + .05),
+              f"{folder}: resolve not presented")
+    if source == output:
+        # Native final composition overwrites Primary.
+        return motion
     # Independent current-only reference. On the cut it must match the resolve;
     # on moving frames accumulation must measurably depart from this image.
     def taps(axis):
@@ -133,6 +140,71 @@ def check_run(directory, mode):
         previous = pair["eyes"]
 
 
+def check_recovery(directory):
+    sizes = [(1440, 1600), (1536, 1472)]
+    quality = [(960, 1067), (1024, 981)]
+    previous = None
+    for n in range(13):
+        prefix = directory / f"stereo-temporal-{n:04}"
+        pair = json.loads(prefix.with_suffix(".json").read_text(encoding="utf-8-sig"))
+        requested = (pair["requestedUpscaler"], pair["requestedQuality"], pair["requestedFrameGeneration"])
+        if n == 0:
+            desktop = requested
+            check(pair["submitted"] and pair["reusable"] and pair["selectedUpscaler"] == "simulated",
+                  f"{prefix}: missing reduced baseline")
+            previous = pair["eyes"]
+        check(requested == desktop == (pair["desktopUpscalerAfter"], pair["desktopQualityAfter"],
+                                       pair["desktopFrameGenerationAfter"]), f"{prefix}: desktop changed")
+        if not n:
+            continue
+        failed = n == 1
+        native = n == 2
+        source = sizes if native else quality if n < 11 else [(720, 800), (768, 736)]
+        check(pair["probeQuality"] == ("native" if native else "quality" if n < 11 else "performance"),
+              f"{prefix}: wrong quality")
+        check(pair["submitted"] == pair["reusable"] == (not failed) and
+              pair["selectedUpscaler"] == ("off" if native else "simulated") and
+              pair["renderedEyes"] == (1 if failed else 2) and pair["worldAdvances"] == 1 and
+              pair["injectedUpscalerFailure"] == failed, f"{prefix}: unsafe recovery")
+        if failed:
+            check(pair["eyes"][1] is None and pair["failedEye"] == 1 and
+                  (pair["failedWidth"], pair["failedHeight"]) == quality[1] and
+                  "injected" in pair["failureReason"], f"{prefix}: expected reduced right-eye failure")
+        else:
+            a, b = pair["eyes"]
+            check(a["resolve"]["frameId"] == b["resolve"]["frameId"] and
+                  a["displayTime"] == b["displayTime"] and a["worldPlayer"] == b["worldPlayer"],
+                  f"{prefix}: different world frames")
+        if n == 5:
+            check(pair["sessionGeneration"] != last["sessionGeneration"], f"{prefix}: session unchanged")
+        if n == 7:
+            check(b["resolve"]["currentProjection"] != previous[1]["resolve"]["currentProjection"],
+                  f"{prefix}: projection unchanged")
+        if n == 9:
+            check(pair["worldLoadReset"], f"{prefix}: missing world reset")
+        for i in range(pair["renderedEyes"]):
+            eye = pair["eyes"][i]
+            r = eye["resolve"]
+            with Image.open(f"{prefix}-eye{i}.png") as image:
+                check(image.size == sizes[i] == (r["width"], r["height"]) and
+                      np.asarray(image.convert("RGB")).std() > 1 and
+                      source[i] == (eye["internalWidth"], eye["internalHeight"]) and
+                      eye["upscaled"] == (not native) and
+                      r["reconstruction"] == ("stereo-accumulator" if native else "simulated"),
+                      f"{prefix} eye {i}: incorrect raster or resolve")
+            if n in (2, 3, 5, 7, 9, 11):
+                check(r["resetHistory"], f"{prefix}: reused rejected history")
+            elif previous:
+                old = previous[i]["resolve"]
+                check(not r["resetHistory"] and r["readTextures"] == old["writeTextures"] and
+                      r["previousProjection"] == old["currentProjection"], f"{prefix}: lost continuity")
+            if n in (2, 3, 4, 5, 7, 9, 11):
+                check_samples(Path(f"{prefix}-eye{i}-inputs"), source[i], sizes[i], r,
+                              directory / f"recovery-{n}-eye{i}-before.png")
+        previous = pair["eyes"]
+        last = pair
+
+
 def compare_ui(native, test):
     for i, size in enumerate(((1440, 1600), (1536, 1472))):
         for layer in ("hud", "panel"):
@@ -154,9 +226,14 @@ def compare_ui(native, test):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("native", type=Path)
-    parser.add_argument("test", type=Path)
-    parser.add_argument("quality", choices=["quality", "performance"])
+    parser.add_argument("test", type=Path, nargs="?")
+    parser.add_argument("quality", choices=["quality", "performance"], nargs="?")
     args = parser.parse_args()
+    if not args.test:
+        check_recovery(args.native)
+        parser.exit(message="Stereo recovery capture checks passed.\n")
+    if not args.quality:
+        parser.error("Specify quality or performance for UI comparison.")
     check_run(args.native, "native")
     check_run(args.test, args.quality)
     compare_ui(args.native, args.test)

@@ -25,7 +25,7 @@ internal sealed class GameTemporalOwner(ClientPlatformWindows platform, VulkanDe
 
     private readonly ViewHistory mono = new();
     private readonly ViewHistory[] eyes = [new(), new()];
-    private int stereoEye = -1, stereoPhase;
+    private int stereoEye = -1, stereoPhase, stereoPhases;
     private float stereoDelta;
     private bool stereoTaa, motionShaderEnabled;
     private ViewHistory Active => stereoEye < 0 ? mono : eyes[stereoEye];
@@ -47,11 +47,12 @@ internal sealed class GameTemporalOwner(ClientPlatformWindows platform, VulkanDe
     internal StandardMotionHistory StandardMotion => Active.Standard ??= new StandardMotionHistory(State, EntityMotion, reason => RejectMotionDraw(reason));
     internal InstanceMotionHistory InstanceMotion => Active.Instance ??= new InstanceMotionHistory(State, EntityMotion);
 
-    internal void SelectStereoEye(int eye, bool taa = false, int phase = 0, float delta = 0)
+    internal void SelectStereoEye(int eye, bool taa = false, int phase = 0, float delta = 0, int phases = 8)
     {
         stereoEye = eye;
         stereoTaa = taa;
         stereoPhase = phase;
+        stereoPhases = phases;
         stereoDelta = delta;
     }
 
@@ -134,7 +135,7 @@ internal sealed class GameTemporalOwner(ClientPlatformWindows platform, VulkanDe
             State.AdvanceForFrame(device.LatencyFrameId, stereoDelta * 1000f,
                 primary?.Width ?? client.Width, primary?.Height ?? client.Height, 1f,
                 client.MainCamera.ZNear, client.MainCamera.ZFar, client.MainCamera.Fov, client.shUniforms,
-                stereoTaa, stereoTaa, jitterPhaseCountOverride: 8, jitterPhaseOverride: stereoPhase);
+                stereoTaa, stereoTaa, jitterPhaseCountOverride: stereoPhases, jitterPhaseOverride: stereoPhase);
             return;
         }
         bool temporal = !settings.StereoRendering && (settings.EffectiveTaa || settings.UpscalerReplacesTaa || settings.Settings.FrameGeneration != "off");

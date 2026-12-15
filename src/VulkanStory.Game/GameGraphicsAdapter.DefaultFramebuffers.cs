@@ -21,6 +21,8 @@ internal sealed partial class GameGraphicsAdapter
     internal const int SceneNoHudIndex = 23, UiTargetIndex = 24, GeneratedFrameIndex = 25;
     internal const int SdkMotionIndex = 26;
     internal const int QuadMotionIndex = 27;
+    internal const int StereoSdkOutputIndex = 28;
+    internal StereoProviderTrial? StereoTrial { get; set; }
     private const int GlR32f = 0x822E;
     private List<FrameBufferRef>? allocatedFramebuffers;
     private List<FrameBufferRef>? leftStereoFramebuffers, rightStereoFramebuffers;
@@ -69,6 +71,11 @@ internal sealed partial class GameGraphicsAdapter
     }
     private void DisableUpscaler(string reason)
     {
+        if (StereoTrial is { } trial)
+        {
+            trial.Failure ??= reason;
+            return;
+        }
         RequireFramebufferHost().DisableUpscaler(reason);
         AllocatedUpscalerPlan = null;
         UpscaledThisFrame = UpscaledCompositeReady = false;
@@ -152,7 +159,7 @@ internal sealed partial class GameGraphicsAdapter
             }
             // Both distinct sets are outstanding before either allocation starts.
             ReserveStereoFrameWorkspace(renderer, left, right);
-            if (left == right)
+            if (xrWorkspaceCount == 1)
             {
                 var targets = BuildEyeFramebuffers(0, left, alternate: false);
                 leftStereoFramebuffers = targets;
@@ -202,10 +209,13 @@ internal sealed partial class GameGraphicsAdapter
         allocatedFramebuffers = targets;
         bool right = ReferenceEquals(targets, rightStereoFramebuffers);
         PublishMotionAttachment(right ? rightStereoMotion : leftStereoMotion);
+        AllocatedUpscalerPlan = StereoTrial?.Plan(right ? 1 : 0);
         AdoptTaaTargets(targets, !taaDisabled);
         sceneNoHudIndex = targets[SceneNoHudIndex] == null ? -1 : SceneNoHudIndex;
         uiTargetIndex = targets[UiTargetIndex] == null ? -1 : UiTargetIndex;
     }
+
+    internal string? StereoReconstructionQuality { get; set; } = GameRenderSession.InitialStereoQuality;
 
     private List<FrameBufferRef> BuildFramebuffers((int Width, int Height) clientSize, bool alternate)
     {
@@ -250,11 +260,21 @@ internal sealed partial class GameGraphicsAdapter
         int shadowMapQuality = settings.ShadowMapQuality;
         if (!alternate) allocatedFramebuffers = list;
         bool upscaling = false;
-        bool simulated = GameRenderSession.SimulatedReconstruction(renderer.OpenXr);
+        if (xr && StereoTrial is { } trial)
+        {
+            var plan = trial.Plan(alternate ? 1 : 0);
+            AllocatedUpscalerPlan = plan;
+            width = plan.RenderWidth;
+            height = plan.RenderHeight;
+            upscaling = true;
+            list.Add(null!); // StereoSdkOutputIndex, never the final composition destination.
+        }
+        bool simulated = xr && StereoReconstructionQuality != null;
         if (simulated)
         {
-            width = GameRenderSession.SimulatedRenderSize(displayWidth);
-            height = GameRenderSession.SimulatedRenderSize(displayHeight);
+            int Reduced(int size) => Math.Max(1, StereoReconstructionQuality == "quality" ? (size * 2 + 1) / 3 : size / 2);
+            width = Reduced(displayWidth);
+            height = Reduced(displayHeight);
         }
         if (!xr && TryPlanUpscale(displayWidth, displayHeight, out int plannedWidth, out int plannedHeight))
         {
@@ -503,8 +523,11 @@ internal sealed partial class GameGraphicsAdapter
         {
             try
             {
+                if (xr)
+                    list[StereoSdkOutputIndex] = CreateOwnedTarget(displayWidth, displayHeight,
+                        withDepth: false, storage: true);
                 list[UpscaledSceneIndex] = CreateOwnedTarget(displayWidth, displayHeight,
-                    withDepth: true, storage: true);
+                    withDepth: true, storage: !xr);
             }
             catch (Exception error)
             {

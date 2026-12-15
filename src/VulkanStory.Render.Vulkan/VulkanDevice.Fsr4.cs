@@ -21,6 +21,12 @@ public sealed unsafe partial class VulkanDevice
     {
         using GpuSection gpuSection = BeginGpuSection("upscale_fsr4");
         if (!_frameActive) return -3;
+        bool stereo = OpenXr is { ShouldRender: true };
+        if (stereo && !shared.TryBindStereoEye(runtime, TerrainEyeIndex))
+        {
+            AddDiagnostic($"FSR 4 rejected mismatched stereo runtime or eye {TerrainEyeIndex}");
+            return -8;
+        }
         VulkanTexture? color = _textures.Get(frame.Color), depth = _textures.Get(frame.Depth),
             sourceMotion = _textures.Get(frame.Motion), motion = _textures.Get(motionRg),
             output = _textures.Get(frame.Output);
@@ -86,6 +92,13 @@ public sealed unsafe partial class VulkanDevice
         images.Output.RecordCopyTo(commands, output);
         _bindless?.Flush();
         _frames.SubmitExternalPartial(shared.SharedSemaphore, prepared.DoneByDx12, 0);
+        // Two rotations show first use and reuse of every shared set, not GPU completion.
+        if (stereo && prepared.DoneByDx12 <= 12)
+            AddDiagnostic($"FSR 4 stereo submitted frame={_frameCounter} eye={TerrainEyeIndex} " +
+                $"fence={shared.SharedSemaphore.Handle:X} set={images.Slot} " +
+                $"wait={prepared.WaitForDx12} ready={prepared.ReadyForDx12} done={prepared.DoneByDx12} " +
+                $"inputs={frame.Color},{frame.Depth},{frame.Motion} output={frame.Output} " +
+                $"{plan.RenderWidth}x{plan.RenderHeight}->{plan.DisplayWidth}x{plan.DisplayHeight} reset={native.Reset}");
         Checkpoint(Commands, CheckpointMarker.FrameBegin(_frameCounter));
         _dynamicState.Invalidate();
         return 0;

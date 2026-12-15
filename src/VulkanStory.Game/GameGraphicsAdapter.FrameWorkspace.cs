@@ -115,7 +115,13 @@ internal sealed partial class GameGraphicsAdapter
     private void ReserveStereoFrameWorkspace(VulkanDevice renderer, (int Width, int Height) left,
         (int Width, int Height) right)
     {
-        xrWorkspaceCount = left == right ? 1 : 2;
+        // SDK image handles must identify a single eye, even for equal extents.
+        xrWorkspaceCount = left == right && StereoTrial == null ? 1 : 2;
+        if (StereoTrial is { } trial)
+        {
+            left = (trial.Plan(0).RenderWidth, trial.Plan(0).RenderHeight);
+            right = (trial.Plan(1).RenderWidth, trial.Plan(1).RenderHeight);
+        }
         UpdateCommonFrameWorkspaceReserve(renderer, left.Width, left.Height, replacingTargets: true);
         if (xrWorkspaceCount == 2)
             UpdateCommonFrameWorkspaceReserve(renderer, right.Width, right.Height, replacingTargets: true, slot: 1);
@@ -131,7 +137,7 @@ internal sealed partial class GameGraphicsAdapter
         var settings = RequireFramebufferHost().Settings();
         int stereoEyes = xrWorkspaceCount switch { 1 => 2, 2 => 1, _ => 0 };
         workspace.Plan(width, height, settings.SsaoQuality > 0, stereoEyes,
-            settings.TaaRequested && !taaDisabled, renderer.EstimateTextureImageAllocationBytes);
+            settings.TaaRequested && !taaDisabled && StereoTrial == null, renderer.EstimateTextureImageAllocationBytes);
         if (replacingTargets)
         {
             workspace.OwnedBytes = 0;

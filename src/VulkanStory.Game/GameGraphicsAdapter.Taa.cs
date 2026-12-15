@@ -97,7 +97,9 @@ internal sealed partial class GameGraphicsAdapter
     /// <summary>Resolves scene color into the current history target when temporal inputs and target readiness permit, then records the resolved output.</summary>
     /// <param name="temporal">Matching camera/history owner for this real frame.</param>
     /// <returns>True when this frame resolved to native TAA history; false when readiness or pass setup decline.</returns>
-    internal bool RenderTaaResolve(GameTemporalOwner temporal, bool captureStereo = false)
+    /// <param name="captureStereo">Record resolve inputs for the stereo receipt.</param>
+    /// <param name="injectFailure">Decline the simulated provider after validating its reduced inputs.</param>
+    internal bool RenderTaaResolve(GameTemporalOwner temporal, bool captureStereo = false, bool injectFailure = false)
     {
         RequireDevice();
         TaaResolvedThisFrame = false;
@@ -132,9 +134,11 @@ internal sealed partial class GameGraphicsAdapter
         TaaSampleBank? oldBank = stereo ? null : taaSampleBanks![(taaParity ^ 1) & 1];
         TemporalFrameState frame = temporal.State;
         (float[]? inverse, float[] previous) = JitteredReprojection(frame, primary.Width, primary.Height);
-        bool reconstruct = stereo && GameRenderSession.SimulatedReconstruction(device!.OpenXr);
+        bool reconstruct = stereo && StereoReconstructionQuality != null;
         if (reconstruct && (primary.Width >= write.Width || primary.Height >= write.Height))
         { TaaReadiness = "simulated reconstruction requires reduced inputs"; return false; }
+        if (reconstruct && injectFailure)
+        { TaaReadiness = "injected simulated reconstruction failure"; return false; }
         bool matchingWindow = frame.JitterPhaseCount == 8;
         bool reset = frame.Reset || !TaaHistoryValid || !matchingWindow ||
             !frame.WasViewCaptured(EnumTemporalView.World) || inverse == null;
@@ -361,7 +365,8 @@ internal sealed partial class GameGraphicsAdapter
     {
         RequireDevice();
         if (TaaResolvedThisFrame) return taaResolvedColor;
-        if (UpscaledThisFrame && NativePostTarget(platform!.FrameBuffers, UpscaledSceneIndex) is { } upscaled)
+        int output = StereoTrial == null ? UpscaledSceneIndex : StereoSdkOutputIndex;
+        if (UpscaledThisFrame && NativePostTarget(platform!.FrameBuffers, output) is { } upscaled)
             return upscaled.ColorTextureIds[0];
         return FramebufferAt(EnumFrameBuffer.Primary).ColorTextureIds[0];
     }

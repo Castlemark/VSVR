@@ -11,6 +11,7 @@ internal sealed class Fsr4SharedFrames : IFsr4SharedFrames
     /// <summary>One shared color, depth, motion and output set with its most recent DX12 completion value.</summary>
     internal sealed class ImageSet : IDisposable
     {
+        public required int Slot { get; init; }
         public required VulkanSharedImage Color { get; init; }
         public required VulkanSharedImage Depth { get; init; }
         public required VulkanSharedImage Motion { get; init; }
@@ -30,6 +31,7 @@ internal sealed class Fsr4SharedFrames : IFsr4SharedFrames
     private readonly ImageSet[] sets;
     private ulong nextFenceValue = 1;
     private int nextSet;
+    private int stereoEye = -1;
     private bool disposed;
     private Exception? releaseFailure;
 
@@ -44,6 +46,14 @@ internal sealed class Fsr4SharedFrames : IFsr4SharedFrames
 
     /// <summary>Imported Vulkan timeline semaphore backed by the shared DX12 fence.</summary>
     public Semaphore SharedSemaphore => fence.Semaphore;
+
+    /// <summary>Keep a controlled stereo dispatch on its original runtime and eye across frame reuse.</summary>
+    public bool TryBindStereoEye(Fsr4Runtime owner, int eye)
+    {
+        if (!ReferenceEquals(runtime, owner) || eye is not (0 or 1)) return false;
+        if (stereoEye < 0) stereoEye = eye;
+        return stereoEye == eye;
+    }
 
     /// <summary>Creates three independent shared image sets and their shared fence.</summary>
     /// <param name="context">Borrowed Vulkan context; must outlive the shared resources.</param>
@@ -75,7 +85,7 @@ internal sealed class Fsr4SharedFrames : IFsr4SharedFrames
                         (uint)plan.RenderHeight, Format.R16G16Sfloat);
                     output = Create(context, runtime, (uint)plan.DisplayWidth,
                         (uint)plan.DisplayHeight, Format.R16G16B16A16Sfloat, true);
-                    sets[i] = new ImageSet { Color = color, Depth = depth,
+                    sets[i] = new ImageSet { Slot = i, Color = color, Depth = depth,
                         Motion = motion, Output = output };
                 }
                 catch

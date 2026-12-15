@@ -25,7 +25,10 @@ internal sealed partial class GameRenderSession
         RequireOwner();
         if (!ReferenceEquals(client.Platform, platform)) throw new InvalidOperationException("Terrain belongs to another platform.");
         if (graphics == null || TerrainChunks(client) is not { } chunks) return;
-        graphics.ApplyTerrainLodBias(chunks.textureIds, services.RendererSettings.EffectiveTerrainLodBias);
+        float bias = OpenXrEye >= 0 && graphics.StereoTrial is { } trial
+            ? Math.Clamp(trial.Plan(OpenXrEye).LodBias, -3f, 1f)
+            : services.RendererSettings.EffectiveTerrainLodBias;
+        graphics.ApplyTerrainLodBias(chunks.textureIds, bias);
     }
     private void ReloadTerrainShaders()
     {

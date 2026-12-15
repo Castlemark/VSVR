@@ -1,0 +1,86 @@
+using VulkanStory.Contracts;
+using VulkanStory.Render.Vulkan;
+using VulkanStory.Settings;
+
+namespace VulkanStory.Game;
+
+/// <summary>Controlled SR trial only. Keep both eyes on the Vulkan initialization thread.</summary>
+internal sealed class StereoProviderTrial : IDisposable
+{
+    private readonly IUpscalerBackend[] eyes;
+    private readonly UpscalerPlan[] plans = new UpscalerPlan[2];
+
+    private StereoProviderTrial(string provider, Action<string> log)
+    {
+        IUpscalerBackend Create() => provider switch
+        {
+            "xess" => new XessBackend(log),
+            "fsr3" => new Fsr3Backend(log),
+            "fsr4" => new Fsr4Backend(log),
+            _ => throw new ArgumentOutOfRangeException(nameof(provider))
+        };
+        eyes = [Create(), Create()];
+    }
+
+    internal string Provider => eyes[0].Id;
+    internal string Quality => plans[0].Quality;
+    internal int Phases => TemporalMath.JitterPhaseCount(1f / Math.Min(plans[0].RenderScale, plans[1].RenderScale));
+    internal string? Failure { get; set; }
+    internal UpscalerPlan Plan(int eye) => plans[eye];
+
+    /// <summary>Open one fixed pair after device negotiation; replace it when either extent or quality changes.</summary>
+    internal static StereoProviderTrial? TryOpen(VulkanDevice device, RuntimeUpscalers registry, string provider,
+        (int Width, int Height) left, (int Width, int Height) right, string quality,
+        float lodBiasOffset, Action<string> log, out string? error)
+    {
+        error = registry.Unavailable(provider);
+        if (error != null) return null;
+        // The backend silently maps unknown tokens to Quality.
+        if (!RendererChoices.Contains("UpscalerQuality", quality, xess: provider == "xess"))
+        {
+            error = $"Unknown {provider} quality: {quality}";
+            return null;
+        }
+
+        device.UpscalerHandles(out nint instance, out nint physical, out nint logical);
+        var pair = new StereoProviderTrial(provider, log);
+        bool opened = false;
+        try
+        {
+            for (int eye = 0; eye < 2; eye++)
+            {
+                var size = eye == 0 ? left : right;
+                var backend = pair.eyes[eye];
+                if (!backend.BringUp(device, instance, physical, logical) ||
+                    !backend.TryPlan(size.Width, size.Height, quality, lodBiasOffset, out var plan))
+                {
+                    error = $"{provider} eye {eye}: {backend.Unavailable ?? "context or sizing refused"}";
+                    return null;
+                }
+                if (plan.RenderWidth >= size.Width || plan.RenderHeight >= size.Height)
+                {
+                    error = $"{provider} eye {eye}: {quality} did not reduce both dimensions";
+                    return null;
+                }
+                pair.plans[eye] = plan;
+                log($"Stereo trial {provider}/{quality} eye={eye} plan={plan.RenderWidth}x{plan.RenderHeight} -> {size.Width}x{size.Height}");
+            }
+            opened = true;
+            return pair;
+        }
+        finally
+        {
+            if (!opened) pair.Dispose();
+        }
+    }
+
+    /// <summary>Supply this eye's prepared motion and temporal reset, including after rejected submissions.</summary>
+    internal bool Evaluate(int eye, in UpscalerFrame frame, out string? error) =>
+        eyes[eye].Evaluate(plans[eye], frame, out error);
+
+    public void Dispose()
+    {
+        try { eyes[0].Dispose(); }
+        finally { eyes[1].Dispose(); }
+    }
+}
