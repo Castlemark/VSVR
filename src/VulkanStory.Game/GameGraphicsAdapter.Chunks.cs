@@ -56,7 +56,12 @@ internal sealed partial class GameGraphicsAdapter
     private bool rightLiquidReady, liquidReplay, rightLiquidSelected, liquidOrderChanged;
     private readonly HashSet<string> terrainReports = new();
     private readonly HashSet<(string Scope, int Pass)> sharedPasses = new();
-    internal bool OpaqueLayerPending => pendingTerrain.Count != 0 || liquidOrderChanged || primaryStage == PrimaryStage.Rejected;
+    internal bool FinishRightTerrain()
+    {
+        if (remainingPrimaryPools != 0 && primaryStage != PrimaryStage.Rejected)
+            RejectPrimaryPair("missing right terrain pool");
+        return pendingTerrain.Count == 0 && !liquidOrderChanged && primaryStage != PrimaryStage.Rejected;
+    }
     internal struct StereoWork
     {
         internal long CullTicks, EntityTicks, TerrainBatches, DepthBatches, EntityDraws, MatchedEntities,
@@ -164,6 +169,8 @@ internal sealed partial class GameGraphicsAdapter
                 }
                 return false;
             }
+            if (GameRenderSession.StereoTemporalCaptureEnabled && next.Layer == DirectPrimary &&
+                remainingPrimaryPools == 1 && session.ProbeMissingTerrain()) return true;
             pendingTerrain.Dequeue();
             if (next.Layer == DirectPrimary)
             {

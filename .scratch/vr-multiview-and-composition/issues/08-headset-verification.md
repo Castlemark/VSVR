@@ -34,3 +34,13 @@ Follow-up diagnostics under `artifacts\t08-diag`:
 - `mods`: two opaque callbacks ran in registration order with one preparation per pass and one draw per eye. All 145 pairs matched the expected sequence: isolated replay for 1-69, full replay for shared effects at 70-139, then no callbacks after removal.
 - `motion`: pairs 1 and 2 had unchanged camera matrices and zero camera delta. Both eyes recorded depth-matched motion above three pixels. An unscheduled right-eye entity drew after all three prefix reservations matched, forcing later bodies to replay in order. This explains a reproduced zero-sharing case, not necessarily every rejection on hardware.
 - The original installed package and every client payload hash were verified after restoration. Temporary instrumentation was removed. The user accepted the comparison and requested separate tracking of the [startup obstruction](09-startup-eye-obstruction.md), which also appeared during full replay.
+
+## Review follow-up
+
+Local evidence under `artifacts\review-final` (normal installation, fresh copies of the approved pinned world):
+
+- `red` and `terrain`: the `missing-terrain` probe in `docs\headless-harness.md` omits the last direct right pool whenever requested from attempt 2. Before the fix, attempts 2-7 all failed submission. Pair cleanup erased the outstanding work without disabling direct pairing. The final package withheld only attempt 2 and submitted both eyes on 3-7 using ordered replay. Framebuffer recreation remains the reset point.
+- Ticket 07, `wall`: a temporary eye-local opaque `StereoMesh` wrote Primary color and depth. The magenta rectangle spanned X -0.24 to 0 m at Z -0.35 m, with fixed yaw and 1440x1600 eyes. Frame 490 queue submission 399619 used command buffer 229 with one 39-index draw (398408, one instance, view mask 3). Earlier recordings were not submitted. At row 750 of pair 4 the left/right spans were 432-864 and 140-572, within two pixels of predicted edges. No fallback callback ran.
+- Ticket 05, `cross\cross.png`: rows show pairs 1, 2, 3, 4, 6 and 7, left/right columns. A stock trader moved laterally at 4 m behind the same edge. Pair 3 showed the trader around the edge only on the right. Both eyes saw matching head, arm and clothing poses after emergence. Pair 7's upper-body crop matched best at 187 pixels of horizontal disparity (predicted 186.7). Faint shading followed the hidden silhouette on the color/depth-only wall. This verifies visible pose and placement, not the cause of that shading or a shared GPU draw for this specific trader.
+
+The mesh and trader used temporary fixtures removed before the final build. These checks use individual eye images, GPU commands and submission receipts, not a passing generic staged-mod receipt.

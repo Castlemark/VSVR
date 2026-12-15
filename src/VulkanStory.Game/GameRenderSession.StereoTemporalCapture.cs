@@ -18,7 +18,13 @@ internal sealed partial class GameRenderSession
     private bool droppedFirstStereoWorldSubmission, observedFirstStereoWorldSubmission;
 
     private bool StereoTemporalProbeActive => stereoTemporalCaptureThisPair;
-    private bool StereoTemporalRecoveryProbe => stereoTemporalFault is "taa-decline" or "motion-incomplete";
+    private bool StereoTemporalRecoveryProbe => stereoTemporalFault is "taa-decline" or "motion-incomplete" or "missing-terrain";
+    internal bool ProbeMissingTerrain()
+    {
+        if (!StereoTemporalProbeActive || stereoTemporalFault != "missing-terrain" || stereoTemporalProbePair < 2) return false;
+        injectedStereoEyeFault = stereoTemporalFault;
+        return true;
+    }
     private int StereoTemporalProbeLimit => stereoTemporalFault == "taa-decline" ? 11 : 8;
     private bool ProbeCutsStereoHistory => !StereoTemporalRecoveryProbe && stereoTemporalProbePair == 3;
     private bool ProbeDropsRightEye => !StereoTemporalRecoveryProbe && stereoTemporalProbePair == 5;

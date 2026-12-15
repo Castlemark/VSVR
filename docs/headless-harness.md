@@ -338,6 +338,24 @@ These files describe renderer/simulated submission, not headset delivery.
 Optional faults use the same simulated-client seam. Set
 `VULKANSTORY_STEREO_TEMPORAL_FAULT` to one value per run and use a fresh output directory:
 
+- `missing-terrain` (matching eye sizes, direct stock terrain): from attempt 2
+  onward omit the last direct right-eye terrain pool whenever it is requested.
+  With unchanged framebuffers, check the eight receipts:
+
+  ```powershell
+  $pairs = 0..7 | ForEach-Object {
+      Get-Content -Raw (Join-Path $env:VULKANSTORY_HEADLESS_FRAMES ('stereo-temporal-{0:D4}.json' -f $_)) |
+          ConvertFrom-Json
+  }
+  if (!$pairs[1].submitted -or $pairs[2].injectedStereoEyeFault -ne 'missing-terrain' -or
+      $pairs[2].submitted -or $pairs[2].reusable) { throw 'Missing pool was not exercised and withheld' }
+  foreach ($pair in $pairs[3..7]) {
+      if (!$pair.submitted -or $pair.renderedEyes -ne 2 -or $pair.injectedStereoEyeFault) {
+          throw 'Ordered replay did not sustain stereo submission'
+      }
+  }
+  ```
+
 - `motion-incomplete` (TAA enabled): withdraw right-eye motion coverage before
   the real resolve on attempt 1. Expect rejection on 1, spatial pairs on 2–3,
   a TAA restart on 4, and history reuse on 5.

@@ -247,7 +247,7 @@ internal sealed partial class GameRenderSession
                     Device.OpenXr!.SuppressFrame("Failed or unmatched mod pass; withholding incomplete stereo pair.");
                     return false;
                 }
-                if (eye == 1 && Graphics.OpaqueLayerPending)
+                if (eye == 1 && !Graphics.FinishRightTerrain())
                 {
                     Device.OpenXr!.SuppressFrame("Right terrain pool missing; withholding incomplete stereo pair.");
                     return false;
