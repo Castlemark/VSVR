@@ -501,8 +501,11 @@ frusta and their respective occlusion snapshots. Both tests start from the
 same stock LOD flag and retain its union for the next traversal. Visible
 parts emit indirect view masks in pool order, without a second range merge.
 Special dimensions and custom transforms keep the game's own traversal.
-Liquid depth accumulates directly in a two-layer depth image. Each eye
-samples its own view without an intermediate depth resolve. Other shared pools
+Liquid depth accumulates directly in a two-layer depth image. When the complete
+stock pool sequence and target match, the right eye selects its layer before
+shader setup, retaining the framebuffer transitions and atlas updates. Foreign
+patches on the traversal detected at pair start select ordered terrain replay.
+Each eye samples its own view without an intermediate depth resolve. Other shared pools
 resolve at their original draw position, applying the scene blend once.
 Missing liquid inputs select pool replay. Transparent OIT color
 draws stay in each eye's original order: overlapping fragments require that

@@ -50,6 +50,7 @@ internal sealed partial class GameGraphicsAdapter
             AccessTools.FieldRefAccess<MeshDataPool, int>("dimensionId");
     }
     private int liquidPools;
+    private bool stockTerrain;
     private bool rightLiquidReady, liquidReplay, rightLiquidSelected, liquidOrderChanged;
     private readonly HashSet<string> terrainReports = new();
     private readonly HashSet<(string Scope, int Pass)> sharedPasses = new();
@@ -66,6 +67,8 @@ internal sealed partial class GameGraphicsAdapter
         PairWork = default;
         replay = BeginStereoMods(replay);
         opaqueSession = replay == null ? session : null;
+        stockTerrain = opaqueSession != null && ChunkConsumerPatches.StockTraversal();
+        if (opaqueSession != null && !stockTerrain) ReportOpaque("terrain replay: patched stock traversal");
         RequireDevice().BeginEntityPair();
         rightLiquidReady = liquidReplay = rightLiquidSelected = liquidOrderChanged = false;
         RequireDevice().ResetLiquidPair();
@@ -94,10 +97,34 @@ internal sealed partial class GameGraphicsAdapter
 
     internal bool TrySharedOpaquePool(MeshDataPoolManager pool, Vec3d position, string uniform, EnumFrustumCullMode mode)
     {
-        if (opaqueSession is not { } session) return false;
+        if (!stockTerrain || opaqueSession is not { } session) return false;
         bool shared = TryStereoPool(session, pool, position, uniform, mode);
         if (!shared && XrRuntime.ProfileTimedRun) PairWork.TerrainReplays++;
         return shared;
+    }
+
+    internal bool ConsumeLiquidStage(ChunkRenderer chunks)
+    {
+        if (!stockTerrain || opaqueSession == null || !rightLiquidReady || rightLiquidSelected ||
+            RequireDevice().TerrainEyeIndex != 1 || liquidPools != chunks.textureIds.Length ||
+            !Stated.DepthTest || !Stated.DepthWrite || Stated.ScissorEnabled ||
+            Stated.DrawBuffers(CurrentTargetId) != 0 || ShaderProgramBase.CurrentShaderProgram != null ||
+            !ReferenceEquals(currentFramebuffer, platform!.FrameBuffers[(int)EnumFrameBuffer.LiquidDepth])) return false;
+
+        var pools = chunks.poolsByRenderPass[4];
+        int count = 0;
+        foreach (var entry in pendingTerrain)
+        {
+            if (count == liquidPools) break;
+            if (entry.Scope != "chunk-OnRenderBefore" || entry.Program != ShaderPrograms.Chunkliquiddepth.ProgramId ||
+                !ReferenceEquals(entry.Pool, pools[count])) return false;
+            count++;
+        }
+        if (count != liquidPools || !RequireDevice().UseRightLiquidLayer(CurrentTargetId)) return false;
+        while (count-- > 0) pendingTerrain.Dequeue();
+        rightLiquidSelected = true;
+        ReportOpaque("paired liquid stage: selected right depth without shader or pool replay");
+        return true;
     }
 
     private bool TryStereoPool(GameRenderSession session, MeshDataPoolManager pool, Vec3d position, string uniform, EnumFrustumCullMode mode)

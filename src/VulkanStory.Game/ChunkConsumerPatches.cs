@@ -79,9 +79,48 @@ internal static class ChunkConsumerPatches
         }
         return found;
     }
-    private static IEnumerable<CodeInstruction> Transpiler(IEnumerable<CodeInstruction> instructions, MethodBase __originalMethod)
+    private static readonly MethodInfo[] SharedTraversal =
+    [
+        Pool, AccessTools.Method(typeof(MeshDataPool), nameof(MeshDataPool.FrustumCull)),
+        AccessTools.Method(typeof(ModelDataPoolLocation), nameof(ModelDataPoolLocation.IsVisible)),
+        Target("OnRenderBefore"), Target("RenderOpaque"), Target("RenderAfterOIT")
+    ];
+
+    internal static bool StockTraversal()
+    {
+        foreach (var method in SharedTraversal)
+            if (Harmony.GetPatchInfo(method)?.Owners.Any(owner => !Performance.PerformancePatchSet.IsOwnOwner(owner)) == true)
+                return false;
+        return true;
+    }
+
+    private static bool ConsumeLiquidStage(ChunkRenderer chunks) => Adapter()?.ConsumeLiquidStage(chunks) == true;
+
+    private static IEnumerable<CodeInstruction> Transpiler(IEnumerable<CodeInstruction> instructions, MethodBase __originalMethod,
+        ILGenerator generator)
     {
         var body = instructions.ToList(); Check(__originalMethod, body);
+        if (__originalMethod.Name == "OnRenderBefore")
+        {
+            // Retain both framebuffer transitions, clear and atlas updates. Only
+            // bypass the balanced matrix/shader scope for a complete right stage.
+            var padding = AccessTools.Field(typeof(ChunkRenderer), "subPixelPaddingY");
+            var pop = AccessTools.Method(typeof(ClientMain), "GlPopMatrix", Type.EmptyTypes);
+            int start = body.FindIndex(i => i.StoresField(padding));
+            int end = body.FindIndex(i => i.Calls(pop));
+            int draw = body.FindIndex(i => i.Calls(Pool));
+            if (start >= 0 && start < draw && draw < end && end + 1 < body.Count &&
+                body.Count(i => i.Calls(pop)) == 1 && !body.Any(i => i.blocks.Count != 0))
+            {
+                var done = generator.DefineLabel();
+                body[end + 1].labels.Add(done);
+                body.InsertRange(start + 1, [
+                    new CodeInstruction(OpCodes.Ldarg_0),
+                    new CodeInstruction(OpCodes.Call, AccessTools.Method(typeof(ChunkConsumerPatches), nameof(ConsumeLiquidStage))),
+                    new CodeInstruction(OpCodes.Brtrue, done)
+                ]);
+            }
+        }
         int foliage = __originalMethod.Name == "RenderShadow" ? FoliageShadowSite(body) : -1;
         bool profilePools = ProfileOpaquePools && __originalMethod.Name == "RenderOpaque";
         int poolSite = 0;
