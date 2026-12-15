@@ -166,7 +166,7 @@ internal sealed unsafe class VulkanImage : IDisposable
 
     public VulkanImage(
         VulkanContext context, uint width, uint height, Format format,
-        ImageUsageFlags usage, ImageAspectFlags aspect)
+        ImageUsageFlags usage, ImageAspectFlags aspect, ImageCreateFlags flags = 0)
     {
         _context = context;
         Width = width;
@@ -176,6 +176,7 @@ internal sealed unsafe class VulkanImage : IDisposable
         var createInfo = new ImageCreateInfo
         {
             SType = StructureType.ImageCreateInfo,
+            Flags = flags,
             ImageType = ImageType.Type2D,
             Format = format,
             Extent = new Extent3D(width, height, 1),

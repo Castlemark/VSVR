@@ -22,6 +22,11 @@ public sealed unsafe partial class VulkanDevice
     private readonly (int Framebuffer, int Color, int Depth)[] openXrLoadingBackdrops = new (int, int, int)[2];
     private int openXrLoadingBackdropSlot = -1;
     private int openXrCopiedSlots;
+    private readonly Dictionary<ulong, int> openXrColorViews = [];
+    private readonly (int Framebuffer, int Depth)[] openXrMenuEyes = new (int, int)[2];
+    private (int Framebuffer, int Color, int Depth) savedMenuRaster;
+    private int savedMenuBinding, savedMenuRedirect;
+    private int directMenuEye = -1;
     internal static readonly (byte R, byte G, byte B) OpenXrMarkerRim = (36, 67, 83);
     internal static readonly (byte R, byte G, byte B) OpenXrMarkerCore = (126, 196, 226);
     private bool openXrRightDefaultActive;
@@ -83,7 +88,62 @@ public sealed unsafe partial class VulkanDevice
         OpenXr?.BeginFrame();
     }
 
-    // Keep the eye raster intact when drawing a loading backdrop or a flat desktop mirror.
+    internal void BeginOpenXrMenuEye(int eye)
+    {
+        RequireFrameLifetime();
+        if (OpenXr is not { ShouldRender: true } xr || directMenuEye != -1)
+            throw new XrCompositionException("No ready OpenXR menu eye");
+        Image image = xr.Image(eye);
+        var (width, height) = xr.EyeExtent(eye);
+        _targets.EndPass(Commands);
+        _targets.EndRendering(Commands);
+        if (!openXrColorViews.TryGetValue(image.Handle, out int color))
+        {
+            var usage = ImageUsageFlags.ColorAttachmentBit | ImageUsageFlags.TransferDstBit;
+            if (xr is SimulatedXrRuntime) usage |= ImageUsageFlags.TransferSrcBit;
+            // Match the old encoded-byte blending while the compositor still sees sRGB.
+            color = _textures.BorrowColorAttachment(image, (uint)width, (uint)height, xr.TransferFormat, usage);
+            openXrColorViews.Add(image.Handle, color);
+        }
+        ref var target = ref openXrMenuEyes[eye];
+        if (target.Framebuffer == 0)
+        {
+            int depth = _textures.Create((uint)width, (uint)height, Format.D32Sfloat);
+            target = (_targets.Create((uint)width, (uint)height), depth);
+            _targets.Attach(target.Framebuffer, -1, depth);
+        }
+        _targets.Attach(target.Framebuffer, 0, color);
+        // Discard the old contents, ordering against simulated reuse or an
+        // incomplete world pair replaced by the retained loading panel.
+        _textures.Get(color)!.Sync.Reset(PipelineStageFlags2.AllCommandsBit);
+        savedMenuRaster = (_defaultFramebuffer, _defaultColor, _defaultDepth);
+        savedMenuBinding = BoundFramebufferId;
+        savedMenuRedirect = _defaultRedirect;
+        _defaultRedirect = 0;
+        (_defaultFramebuffer, _defaultColor, _defaultDepth) = (target.Framebuffer, color, target.Depth);
+        directMenuEye = eye;
+    }
+
+    internal void EndOpenXrMenuEye()
+    {
+        try
+        {
+            var color = _textures.Get(_defaultColor)!;
+            _targets.EndPass(Commands);
+            _targets.EndRendering(Commands);
+            _targets.FlushPendingClears(Commands, color);
+            _textures.TransitionTexture(Commands, color, ImageLayout.ColorAttachmentOptimal);
+        }
+        finally
+        {
+            (_defaultFramebuffer, _defaultColor, _defaultDepth) = savedMenuRaster;
+            _defaultRedirect = savedMenuRedirect;
+            directMenuEye = -1;
+            _targets.Bind(Commands, savedMenuBinding);
+        }
+    }
+
+    // Keep the eye raster intact when drawing a diagnostic projection or a flat desktop mirror.
     internal void SelectOpenXrCompositionScratch(int? eye)
     {
         _targets.EndPass(Commands);
@@ -124,9 +184,16 @@ public sealed unsafe partial class VulkanDevice
                 (_defaultFramebuffer, _defaultColor, _defaultDepth));
     }
 
-    internal void CopyOpenXrEye(int eye)
+    internal void FinishOpenXrEye(int eye)
     {
         if (OpenXr is not { ShouldRender: true } xr) return;
+        if (directMenuEye >= 0)
+        {
+            if (eye != directMenuEye || _defaultFramebuffer != openXrMenuEyes[eye].Framebuffer)
+                throw new XrCompositionException("The menu eye target changed during composition");
+            xr.MarkCopied(eye);
+            return;
+        }
         var (width, height) = xr.EyeExtent(eye);
         var source = DefaultColorTexture() ?? throw new XrCompositionException("The eye frame has no finished colour image");
         if (source.Width != (uint)width || source.Height != (uint)height)

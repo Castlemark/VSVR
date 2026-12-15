@@ -77,6 +77,7 @@ internal sealed unsafe class VulkanTexture : IDisposable
     private bool _disposed;
 
     public Image Image { get; init; }
+    internal bool BorrowedImage { get; init; }
     public MemoryAllocation Allocation { get; init; }
     public ImageView View { get; init; }
 
@@ -308,7 +309,7 @@ internal sealed unsafe class VulkanTexture : IDisposable
         }
         _mipViews.Clear();
         if (View.Handle != 0) api.DestroyImageView(_context.Device, View, null);
-        if (Image.Handle != 0) api.DestroyImage(_context.Device, Image, null);
+        if (!BorrowedImage && Image.Handle != 0) api.DestroyImage(_context.Device, Image, null);
         if (Allocation.IsValid) _context.Allocator.Free(Allocation);
     }
 }
@@ -481,6 +482,24 @@ internal sealed unsafe partial class TextureManager : IDisposable
         if (_freeIds.Count > 0) return _freeIds.Pop();
         _textures.Add(null);
         return _textures.Count - 1;
+    }
+
+    internal int BorrowColorAttachment(Image image, uint width, uint height, Format format, ImageUsageFlags usage)
+    {
+        var info = new ImageViewCreateInfo
+        {
+            SType = StructureType.ImageViewCreateInfo, Image = image, ViewType = ImageViewType.Type2D,
+            Format = format, SubresourceRange = new ImageSubresourceRange(ImageAspectFlags.ColorBit, 0, 1, 0, 1),
+        };
+        VulkanResult.Check(_context.Api.CreateImageView(_context.Device, &info, null, out ImageView view),
+            "vkCreateImageView (borrowed color attachment)");
+        var texture = new VulkanTexture(_context)
+        {
+            BorrowedImage = true, Image = image, View = view, Format = format, Width = width, Height = height,
+            MipLevels = 1, Layers = 1, Aspect = ImageAspectFlags.ColorBit, Usage = usage,
+        };
+        try { return Register(texture); }
+        catch { texture.Dispose(); throw; }
     }
 
     private int Register(VulkanTexture texture, int reservedName = 0)

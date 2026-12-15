@@ -464,8 +464,12 @@ OpenXR replays this per-draw world path for each eye. Eligible shadow cascades
 are shared by default; remaining shadow draws are replayed. Shared
 world updates, animation and particle ticks advance once per logical frame;
 view-dependent visibility and drawing use each eye's pose and projection. The
-second replay uses zero delta time for render callbacks. Each completed raster
-eye is copied into the runtime's image. A running real OpenXR session skips
+second replay uses zero delta time for render callbacks. Each completed world
+eye is copied into the runtime's image. The front-end Menu Panel and Menu
+Pointer instead draw directly into a borrowed UNORM view of each acquired,
+ready sRGB eye image. Mutable-format swapchains preserve blending in encoded
+RGB while OpenXR still receives sRGB. The projection corrects Y.
+A running real OpenXR session skips
 primary desktop presentation, even on frames without a submitted layer.
 Gameplay HUD artwork capture owns one retained target per stock artwork slot
 and shares framebuffer state restoration with Dialog Workspace capture.
@@ -489,7 +493,7 @@ after late overlays. Scaled presentation keeps separate filtering. The
 eight jitter phases do not require eight stored samples. Only desktop uses
 the finite-window sample banks and separate cache passes. Vendor temporal upscaling, frame
 generation and vendor latency pacing stay inactive in stereo, retaining saved
-desktop settings. Multiview, direct XR composition and late pose sampling remain planned. See
+desktop settings. Multiview, direct world composition and late pose sampling remain planned. See
 [stereo rendering](rendering.md#stereo-rendering) and the
 [simulated stereo harness](headless-harness.md#simulated-stereo).
 

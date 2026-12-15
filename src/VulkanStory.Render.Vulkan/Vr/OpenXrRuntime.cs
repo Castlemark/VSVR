@@ -326,21 +326,22 @@ internal sealed unsafe partial class OpenXrRuntime : XrRuntime
         var formats = new long[count];
         fixed (long* values = formats)
             Check(api.EnumerateSwapchainFormats(session, count, &count, values), "xrEnumerateSwapchainFormats");
-        // The game's final colour is gamma encoded. A raw copy into an sRGB XR image
-        // preserves that encoding, instead of applying a second gamma conversion.
         foreach (V.Format candidate in new[] { V.Format.R8G8B8A8Srgb, V.Format.B8G8R8A8Srgb })
         {
             if (!formats.Contains((long)candidate)) continue;
+            context!.Api.GetPhysicalDeviceFormatProperties(context.PhysicalDevice, candidate, out V.FormatProperties output);
+            const V.FormatFeatureFlags direct = V.FormatFeatureFlags.ColorAttachmentBit | V.FormatFeatureFlags.TransferDstBit;
+            if ((output.OptimalTilingFeatures & direct) != direct) continue;
+            // Menu blending and the world transfer texture both use the encoded UNORM format.
             V.Format transfer = candidate == V.Format.B8G8R8A8Srgb ? V.Format.B8G8R8A8Unorm : V.Format.R8G8B8A8Unorm;
             context!.Api.GetPhysicalDeviceFormatProperties(context.PhysicalDevice, transfer, out V.FormatProperties formatProperties);
             const V.FormatFeatureFlags required = V.FormatFeatureFlags.BlitDstBit | V.FormatFeatureFlags.TransferSrcBit |
-                V.FormatFeatureFlags.TransferDstBit | V.FormatFeatureFlags.SampledImageBit | V.FormatFeatureFlags.ColorAttachmentBit;
+                V.FormatFeatureFlags.TransferDstBit | V.FormatFeatureFlags.SampledImageBit |
+                V.FormatFeatureFlags.ColorAttachmentBit | V.FormatFeatureFlags.ColorAttachmentBlendBit;
             if ((formatProperties.OptimalTilingFeatures & required) == required) { ColorFormat = candidate; break; }
         }
         if (ColorFormat == V.Format.Undefined)
-            throw new NotSupportedException("OpenXR and the GPU provide no compatible RGBA/BGRA sRGB eye/transfer format pair.");
-        // TODO(VR-01): add linear/HDR outputs with an explicit colour-space conversion,
-        // rather than treating a UNORM/HDR swapchain as gamma-encoded desktop bytes.
+            throw new NotSupportedException("OpenXR requires RGBA8 or BGRA8 sRGB SDR eyes with matching blendable UNORM views and world transfer support.");
         try
         {
             for (int eye = 0; eye < 2; eye++) CreateSwapchain(eye, EyeExtent(eye));
@@ -352,11 +353,13 @@ internal sealed unsafe partial class OpenXrRuntime : XrRuntime
     {
         var (width, height) = extent;
         var info = new SwapchainCreateInfo { Type = StructureType.SwapchainCreateInfo,
-            UsageFlags = SwapchainUsageFlags.ColorAttachmentBit | SwapchainUsageFlags.TransferDstBit,
+            UsageFlags = SwapchainUsageFlags.ColorAttachmentBit | SwapchainUsageFlags.TransferDstBit |
+                SwapchainUsageFlags.MutableFormatBit,
             Format = (long)ColorFormat, SampleCount = 1,
             Width = (uint)width, Height = (uint)height, FaceCount = 1, ArraySize = 1, MipCount = 1 };
         Swapchain chain;
-        Check(api.CreateSwapchain(session, &info, &chain), $"xrCreateSwapchain (slot {slot}, {width}x{height})");
+        Check(api.CreateSwapchain(session, &info, &chain),
+            $"xrCreateSwapchain (mutable sRGB SDR {ColorFormat} with {TransferFormat} view required, slot {slot}, {width}x{height})");
         swapchains[slot] = chain;
         uint count;
         Check(api.EnumerateSwapchainImages(chain, 0, &count, null), "xrEnumerateSwapchainImages");
@@ -520,11 +523,18 @@ internal sealed unsafe partial class OpenXrRuntime : XrRuntime
         // positions. Keep the per-session heading when a frame has no usable pair.
         if (count != 2 || (viewState.ViewStateFlags & valid) != valid)
         { FrameStatus = "Eye tracking is not valid; submitting no scene layer."; return; }
-        for (int eye = 0; eye < 2; eye++)
+        try
         {
-            if (!AcquireImage(eye)) return;
+            for (int eye = 0; eye < 2; eye++)
+                if (!AcquireImage(eye)) return;
+            SampleEyeGaze();
         }
-        SampleEyeGaze();
+        catch
+        {
+            ShouldRender = false;
+            EndFrame();
+            throw;
+        }
         if (terminal || lossPending) return;
         ShouldRender = true;
         FrameStatus = "Eye images acquired and ready.";
@@ -654,26 +664,49 @@ internal sealed unsafe partial class OpenXrRuntime : XrRuntime
         FrameStatus = reason ?? "Scene transition/loading hold; submitting no scene layer.";
     }
 
-    // Called after the renderer has submitted both copies to the binding's graphics
+    private void ReleaseHeldImage(int eye)
+    {
+        if (!imageReady[eye] && !WaitForImage(eye)) return;
+        var release = new SwapchainImageReleaseInfo { Type = StructureType.SwapchainImageReleaseInfo };
+        long releaseStart = ProfileTimedRun ? Stopwatch.GetTimestamp() : 0;
+        Result released;
+        lock (context!.QueueLock) released = api.ReleaseSwapchainImage(swapchains[eye], &release);
+        if (ProfileTimedRun) RecordCallTiming(XrProfileCall.xrReleaseSwapchainImage, releaseStart);
+        if (!Lost(released)) Check(released, "xrReleaseSwapchainImage");
+        imageHeld[eye] = imageReady[eye] = false;
+    }
+
+    // Called after the renderer has submitted eye writes to the binding's graphics
     // queue. xrEndFrame shares that queue's external-synchronization lock.
     internal override void EndFrame(FrameTimeline? submittedTimeline = null, ulong submittedValue = 0)
     {
         if (!frameOpen) return;
         leftGaze = rightGaze = null;
         if (terminal) { ClearFrame(); return; }
-        for (int eye = 0; eye < imageHeld.Length; eye++)
+        // A failed wait/release retains ownership. Drain the other eye before
+        // retrying, and never submit this pair even if the retry succeeds.
+        for (int attempt = 0; attempt < 2; attempt++)
         {
-            if (!imageHeld[eye]) continue;
-            if (!imageReady[eye] && !WaitForImage(eye)) { ClearFrame(); return; }
-            var release = new SwapchainImageReleaseInfo { Type = StructureType.SwapchainImageReleaseInfo };
-            Result released;
-            long releaseStart = ProfileTimedRun ? Stopwatch.GetTimestamp() : 0;
-            lock (context!.QueueLock) released = api.ReleaseSwapchainImage(swapchains[eye], &release);
-            if (ProfileTimedRun) RecordCallTiming(XrProfileCall.xrReleaseSwapchainImage, releaseStart);
-            if (!Lost(released)) Check(released, "xrReleaseSwapchainImage");
-            imageHeld[eye] = false;
-            imageReady[eye] = false;
-            if (terminal) { ClearFrame(); return; }
+            for (int eye = 0; eye < imageHeld.Length; eye++)
+            {
+                if (!imageHeld[eye]) continue;
+                try { ReleaseHeldImage(eye); }
+                catch (Exception error) when (error is InvalidOperationException or TimeoutException)
+                {
+                    ShouldRender = false;
+                    FrameStatus = $"Discarding stereo frame: eye {eye}: {error.Message}";
+                }
+                if (terminal) { ClearFrame(); return; }
+            }
+            if (!imageHeld[0] && !imageHeld[1]) break;
+        }
+        if (imageHeld[0] || imageHeld[1])
+        {
+            // No further frame calls are safe. Leave reclamation to swapchain
+            // destruction after the device owner drains submitted GPU work.
+            StopForLoss($"Image cleanup failed after retry. {FrameStatus}");
+            ClearFrame();
+            return;
         }
         var projectionViews = stackalloc CompositionLayerProjectionView[2];
         for (int eye = 0; eye < 2; eye++)
@@ -802,7 +835,7 @@ internal sealed unsafe partial class OpenXrRuntime : XrRuntime
     public override void Dispose()
     {
         // The Vulkan device owner drains GPU work before disposing XR; its borrowed
-        // images must not be destroyed while our submitted copy commands reference them.
+        // images must not be destroyed while our submitted commands reference them.
         if (frameOpen) { ShouldRender = false; EndFrame(); }
         DestroySwapchains();
         DestroyMenuModels();

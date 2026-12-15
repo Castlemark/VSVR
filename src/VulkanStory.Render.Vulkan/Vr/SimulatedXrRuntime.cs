@@ -92,7 +92,8 @@ internal sealed class SimulatedXrRuntime : XrRuntime
             {
                 var (width, height) = EyeExtent(eye);
                 ValidateEyeExtent(device, eye, (uint)width, (uint)height);
-                images[eye] = new VulkanImage(device, (uint)width, (uint)height, ColorFormat, usage, V.ImageAspectFlags.ColorBit);
+                images[eye] = new VulkanImage(device, (uint)width, (uint)height, ColorFormat, usage,
+                    V.ImageAspectFlags.ColorBit, V.ImageCreateFlags.CreateMutableFormatBit);
             }
         }
         catch { Dispose(); throw; }

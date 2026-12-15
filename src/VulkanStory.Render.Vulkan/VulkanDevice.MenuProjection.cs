@@ -68,6 +68,7 @@ public sealed unsafe partial class VulkanDevice
     {
         var (width, height) = OpenXr!.EyeExtent(eye);
         const int target = PassDeclaration.DefaultFramebuffer;
+        bool direct = directMenuEye == eye && _defaultFramebuffer == openXrMenuEyes[eye].Framebuffer;
         if (clear is { } color)
         {
             ClearNativeColor(target, 0, color.X, color.Y, color.Z, color.W);
@@ -78,6 +79,7 @@ public sealed unsafe partial class VulkanDevice
         Matrix4x4 matrix = clip is { } planes
             ? MenuViewProjection(xr.Eye(eye), anchor ?? xr.MenuAnchor, planes.Near, planes.Far)
             : MenuViewProjection(xr.MenuEye(eye), anchor ?? xr.MenuAnchor);
+        if (direct) matrix *= Matrix4x4.CreateScale(1, -1, 1);
         ref int cachedProgram = ref (mapDepthProbe ? ref mapDepthProbeProgram : ref menuProjectionProgram);
         int program = cachedProgram == 0 ? cachedProgram = LinkMenuProjection(mapDepthProbe) : cachedProgram;
         var formats = NativeTargetFormats(target, 1) ?? throw new XrCompositionException("Menu targets unavailable");
@@ -151,7 +153,8 @@ public sealed unsafe partial class VulkanDevice
                     DepthWrite = (surface.PanelDepth && surface.WritePanelDepth) ||
                         (!surface.BlendVertexAlpha && !surface.Premultiplied),
                     DepthCompare = surface.PanelDepth ? CompareOp.LessOrEqual : CompareOp.Less,
-                    Cull = surface.BlendVertexAlpha ? CullModeFlags.BackBit : CullModeFlags.None,
+                    Cull = !surface.BlendVertexAlpha ? CullModeFlags.None :
+                        direct ? CullModeFlags.FrontBit : CullModeFlags.BackBit,
                 }, out string reason) ?? throw new XrCompositionException($"Menu pipeline ({formats}): {reason}");
                 texture[0] = new(pipeline.Sampler("albedo"), image);
                 if (drawShadows && surface.Shadow is { } shadow)

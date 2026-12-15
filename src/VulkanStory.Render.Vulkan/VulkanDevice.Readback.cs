@@ -384,8 +384,22 @@ public sealed unsafe partial class VulkanDevice
         VulkanTexture? texture = _textures.Get(textureId);
         if (texture == null || texture.Cube || texture.Layers > 1) return null;
         if (!TextureReadbackFormats.HasParityDecoder(texture.Format)) return null;
+        if (texture.BorrowedImage && (texture.Usage & ImageUsageFlags.TransferSrcBit) == 0) return null;
 
         byte[] data = ReadBackLevel0(texture);
+        if (texture.BorrowedImage)
+        {
+            // Simulated eye storage is top-first. Existing GL parity observers
+            // consume bottom-first RGBA rows; only reorder their CPU snapshot.
+            int stride = checked((int)texture.Width * 4);
+            byte[] row = new byte[stride];
+            for (int top = 0, bottom = data.Length - stride; top < bottom; top += stride, bottom -= stride)
+            {
+                Array.Copy(data, top, row, 0, stride);
+                Array.Copy(data, bottom, data, top, stride);
+                Array.Copy(row, 0, data, bottom, stride);
+            }
+        }
         int glInternalFormat = texture.GlInternalFormat != 0
             ? texture.GlInternalFormat
             : TextureDump.GlInternalFormatOf(texture.Format);

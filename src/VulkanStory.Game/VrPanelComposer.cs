@@ -5,7 +5,7 @@ using VulkanStory.Render.Vulkan.Vr;
 
 namespace VulkanStory.Game;
 
-internal sealed class VrPanelComposer(Action<string> logError, VrPanelComposer.DrawEye draw, Action<int> copy)
+internal sealed class VrPanelComposer(Action<string> logError, VrPanelComposer.DrawEye draw, Action<int> finish)
 {
     internal delegate void DrawEye(int eye, VrMenuPanels.Visuals visuals, Vector4? background);
     private readonly Dictionary<(string Panel, int? Eye, string Stage, string Detail), (long LastLog, int Repeats)> failures = [];
@@ -28,7 +28,7 @@ internal sealed class VrPanelComposer(Action<string> logError, VrPanelComposer.D
                 device.ClearNativeDepth(PassDeclaration.DefaultFramebuffer, 1f);
             device.DrawMenuProjection(eye, visuals.Controllers, null, visuals.Anchor);
             device.DrawMenuProjection(eye, visuals.Pointer, null, visuals.Anchor);
-        }, device.CopyOpenXrEye) { }
+        }, device.FinishOpenXrEye) { }
 
     internal interface IWorldEyeObserver
     {
@@ -62,7 +62,7 @@ internal sealed class VrPanelComposer(Action<string> logError, VrPanelComposer.D
             if (!TryEye(xr, VrMenuPanels.WorldPanelName, eye, dialog)) return WorldEyeResult.DialogFailed;
             observer?.AfterDialog(eye, dialog);
         }
-        else if (!TryCopyEye(xr, "Gameplay HUD", eye)) return WorldEyeResult.HudFailed;
+        else if (!TryFinishEye(xr, "Gameplay HUD", eye)) return WorldEyeResult.HudFailed;
 
         observer?.AfterEye(eye);
         return WorldEyeResult.Composed;
@@ -85,21 +85,21 @@ internal sealed class VrPanelComposer(Action<string> logError, VrPanelComposer.D
         if (!xr.ShouldRender) return false;
         try { draw(eye, visuals, background); }
         catch (XrCompositionException error) { return Drop(xr, panel, eye, "draw panel and pointer", error); }
-        if (!TryCopyEye(xr, panel, eye)) return false;
+        if (!TryFinishEye(xr, panel, eye)) return false;
         if (eye == 1 && background.HasValue) xr.MarkComposedMenu();
         return true;
     }
 
-    private bool TryCopyEye(XrRuntime xr, string panel, int eye)
+    private bool TryFinishEye(XrRuntime xr, string panel, int eye)
     {
         try
         {
-            copy(eye);
+            finish(eye);
             return true;
         }
         catch (XrCompositionException error)
         {
-            return Drop(xr, panel, eye, "copy eye to OpenXR", error);
+            return Drop(xr, panel, eye, "finish OpenXR eye", error);
         }
     }
 

@@ -200,8 +200,7 @@ internal sealed partial class VrMenuPanels
             for (int eye = 0; eye < 2; eye++)
             {
                 preparingEye = eye;
-                if (retained) Device.SelectOpenXrCompositionScratch(eye);
-                else Device.SelectOpenXrDefaultFramebuffer(eye);
+                Device.BeginOpenXrMenuEye(eye);
                 try
                 {
                     if (!composer.TryEye(Xr, panel, eye, visuals, retained ? new Vector4(0, 0, 0, 1) : MenuSkyBlue))
@@ -212,10 +211,7 @@ internal sealed partial class VrMenuPanels
                     if (!retained) RecordControlDepthEye(eye, visuals);
                     observeEye?.Invoke(eye);
                 }
-                finally
-                {
-                    if (retained) Device.SelectOpenXrCompositionScratch(null);
-                }
+                finally { Device.EndOpenXrMenuEye(); }
             }
             return true;
         }
@@ -224,7 +220,11 @@ internal sealed partial class VrMenuPanels
             EndPointer(enteringGameplay: retained);
             return composer.Drop(Xr, panel, preparingEye, "prepare menu image", error);
         }
-        finally { Device.SelectOpenXrDefaultFramebuffer(0); }
+        catch
+        {
+            Xr.DiscardProjection();
+            throw;
+        }
     }
 
     internal void StartWorldFrame(GuiManager? manager, float delta, bool controlDepthEnabled)
