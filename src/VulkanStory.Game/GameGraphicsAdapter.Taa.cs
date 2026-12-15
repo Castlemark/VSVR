@@ -131,7 +131,10 @@ internal sealed partial class GameGraphicsAdapter
         TaaSampleBank? newBank = stereo ? null : taaSampleBanks![taaParity & 1];
         TaaSampleBank? oldBank = stereo ? null : taaSampleBanks![(taaParity ^ 1) & 1];
         TemporalFrameState frame = temporal.State;
-        (float[]? inverse, float[] previous) = JitteredReprojection(frame, write.Width, write.Height);
+        (float[]? inverse, float[] previous) = JitteredReprojection(frame, primary.Width, primary.Height);
+        bool reconstruct = stereo && GameRenderSession.SimulatedReconstruction(device!.OpenXr);
+        if (reconstruct && (primary.Width >= write.Width || primary.Height >= write.Height))
+        { TaaReadiness = "simulated reconstruction requires reduced inputs"; return false; }
         bool matchingWindow = frame.JitterPhaseCount == 8;
         bool reset = frame.Reset || !TaaHistoryValid || !matchingWindow ||
             !frame.WasViewCaptured(EnumTemporalView.World) || inverse == null;
@@ -149,7 +152,7 @@ internal sealed partial class GameGraphicsAdapter
                 previousProjection = (float[])frame.GetPrevProjection(EnumTemporalView.World).Clone(),
                 cameraDelta = new[] { frame.CameraPosDelta.X, frame.CameraPosDelta.Y, frame.CameraPosDelta.Z },
                 resetHistory = reset, windowSize = stereo ? 0 : 8, jitterPhaseCount = frame.JitterPhaseCount,
-                reconstruction = stereo ? "stereo-accumulator" : "finite-window",
+                reconstruction = reconstruct ? "simulated" : stereo ? "stereo-accumulator" : "finite-window",
                 jitterPhase = frame.JitterPhase,
                 readFbo = read.FboId, writeFbo = write.FboId,
                 readTextures = (int[])read.ColorTextureIds.Clone(), writeTextures = (int[])write.ColorTextureIds.Clone(),
@@ -178,6 +181,7 @@ internal sealed partial class GameGraphicsAdapter
         taaResolvedColor = write.ColorTextureIds[0]; taaResolvedGlow = write.ColorTextureIds[1];
         TaaHistoryValid = matchingWindow; taaParity ^= 1; TaaResolvedThisFrame = true;
         TaaReadHistoryThisFrame = !reset;
+        if (reconstruct) UpscaledThisFrame = true;
         TaaReadiness = "ready";
         return true;
     }
@@ -356,9 +360,10 @@ internal sealed partial class GameGraphicsAdapter
     internal int PostSceneTexture()
     {
         RequireDevice();
+        if (TaaResolvedThisFrame) return taaResolvedColor;
         if (UpscaledThisFrame && NativePostTarget(platform!.FrameBuffers, UpscaledSceneIndex) is { } upscaled)
             return upscaled.ColorTextureIds[0];
-        return TaaResolvedThisFrame ? taaResolvedColor : FramebufferAt(EnumFrameBuffer.Primary).ColorTextureIds[0];
+        return FramebufferAt(EnumFrameBuffer.Primary).ColorTextureIds[0];
     }
     internal int PostGlowTexture()
     {

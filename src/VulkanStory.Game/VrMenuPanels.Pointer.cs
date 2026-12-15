@@ -20,7 +20,16 @@ internal sealed partial class VrMenuPanels
     private int BuildMenuPointerSurfaces(Span<VulkanDevice.MenuSurface> surfaces, VrMenuPanelGeometry geometry,
         Vector3 localHead, RaisedControl? control)
     {
-        if (menuRay is not { } ray) return 0;
+        var sample = menuRay;
+        if (sample == null && HasWorldPanel && GameRenderSession.SimulatedUiComparison(Xr))
+        {
+            // Render a fixed controller aim without dispatching clicks or hover events.
+            var origin = localHead + new Vector3(.22f, -.24f, -.25f);
+            var aimPoint = geometry.SurfacePoint(.5f, .5f);
+            sample = new GameInputBridge.MenuRay(origin, Vector3.Normalize(aimPoint - origin), aimPoint,
+                new Vector2(.5f), FlatHit: aimPoint);
+        }
+        if (sample is not { } ray) return 0;
         int count = 0;
         if (menuPointerMesh == 0) UploadMenuPointerMeshes();
         var forward = ray.Direction;

@@ -1,4 +1,6 @@
 using Vintagestory.Client.NoObf;
+using Vintagestory.GameContent;
+using Vintagestory.Client;
 using VulkanStory.Render.Vulkan.Vr;
 
 namespace VulkanStory.Game;
@@ -37,7 +39,7 @@ internal sealed partial class GameRenderSession
     private bool? stereoSubmittedTaa;
     private readonly record struct StereoSelection(string Provider, string Quality, string Selected, string? Unavailable)
     {
-        internal string? DeclineReason => Provider == "off" ? null : Unavailable == null
+        internal string? DeclineReason => Provider == "off" || Selected == "simulated" ? null : Unavailable == null
             ? "not verified for VR" : $"not verified for VR; {Unavailable}";
     }
     private StereoSelection stereoSelection;
@@ -49,7 +51,8 @@ internal sealed partial class GameRenderSession
         // validation; retain the renderer's native gate without planning a desktop context.
         string? unavailable = ProbeStereoProviderUnavailable ? "simulated provider unavailable" :
             desktop.Upscaler == "off" ? null : upscalers!.Unavailable(desktop.Upscaler);
-        var next = new StereoSelection(desktop.Upscaler, desktop.UpscalerQuality, settings.EffectiveUpscaler, unavailable);
+        string selected = SimulatedReconstruction(Device.OpenXr) ? "simulated" : settings.EffectiveUpscaler;
+        var next = new StereoSelection(desktop.Upscaler, desktop.UpscalerQuality, selected, unavailable);
         if (next == stereoSelection) return;
         stereoSelection = next;
         if (next.DeclineReason is { } reason)
@@ -60,6 +63,14 @@ internal sealed partial class GameRenderSession
     private void BeginStereoTemporalPair(XrRuntime xr, ClientMain client, float delta)
     {
         BeginStereoTemporalCapture(xr);
+        if (SimulatedUiComparison(xr) && stereoTemporalProbePair == StereoTemporalProbeLimit && !comparisonOpened)
+        {
+            comparisonOpened = true;
+            scenarioGui ??= new();
+            var inventory = scenarioGui.LoadedGuis(client)!.OfType<GuiDialogInventory>().Single();
+            if (!inventory.IsOpened() && !inventory.TryOpen())
+                throw new InvalidOperationException("Stereo comparison inventory did not open.");
+        }
         var settings = services.RendererSettings;
         SelectStereoUpscaler(settings);
         stereoPairMotionValid = true;
@@ -68,7 +79,7 @@ internal sealed partial class GameRenderSession
         currentStereoPair = new(xr, xr.SessionGeneration, client, client.EntityPlayer?.Pos.Dimension ?? 0,
             camera.ZNear, camera.ZFar, camera.Fov, EyeProjection.Read(xr, 0), EyeProjection.Read(xr, 1),
             Temporal.StereoResetRevision);
-        bool taaRequested = stereoSelection.Selected == "off" && settings.EffectiveTaa &&
+        bool taaRequested = (stereoSelection.Selected is "off" or "simulated") && settings.EffectiveTaa &&
             platform.DoPostProcessingEffects && GameFramebufferBindings.OffscreenEnabled(platform);
         if (!taaRequested || stereoTaaRetryPair?.Compatible(currentStereoPair) != true)
             ClearStereoTaaBackoff();
@@ -89,6 +100,8 @@ internal sealed partial class GameRenderSession
 
     private bool AcceptStereoEyeReconstruction()
     {
+        if (stereoSelection.Selected == "simulated" && (!Graphics.UpscaledThisFrame || !Graphics.UpscaledCompositeReady))
+            return false;
         if (stereoPairTaa && !Graphics.TaaResolvedThisFrame)
         {
             // This eye already rasterized with jitter. Do not mix it with a

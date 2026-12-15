@@ -250,6 +250,12 @@ internal sealed partial class GameGraphicsAdapter
         int shadowMapQuality = settings.ShadowMapQuality;
         if (!alternate) allocatedFramebuffers = list;
         bool upscaling = false;
+        bool simulated = GameRenderSession.SimulatedReconstruction(renderer.OpenXr);
+        if (simulated)
+        {
+            width = GameRenderSession.SimulatedRenderSize(displayWidth);
+            height = GameRenderSession.SimulatedRenderSize(displayHeight);
+        }
         if (!xr && TryPlanUpscale(displayWidth, displayHeight, out int plannedWidth, out int plannedHeight))
         {
             upscaling = true;
@@ -433,8 +439,8 @@ internal sealed partial class GameGraphicsAdapter
             list[15] = CreateColorTarget(ssaoWidth, ssaoHeight, EnumTextureInternalFormat.Rgba8);
         }
 
-        int postWidth = upscaling ? displayWidth : width;
-        int postHeight = upscaling ? displayHeight : height;
+        int postWidth = upscaling || simulated ? displayWidth : width;
+        int postHeight = upscaling || simulated ? displayHeight : height;
         list[2] = CreateColorTarget(postWidth / 2, postHeight / 2, EnumTextureInternalFormat.Rgba8);
         list[3] = CreateColorTarget(postWidth / 2, postHeight / 2, EnumTextureInternalFormat.Rgba8);
         list[9] = CreateColorTarget(postWidth / 4, postHeight / 4, EnumTextureInternalFormat.Rgba8);
@@ -443,19 +449,19 @@ internal sealed partial class GameGraphicsAdapter
         list[7] = CreateColorTarget(postWidth / 2, postHeight / 2, EnumTextureInternalFormat.Rgba16f);
         list[10] = CreateColorTarget(postWidth, postHeight, EnumTextureInternalFormat.Rgba16f);
 
-        // Optimum: TAA history, render-resolution like Primary. Two slots so the
+        // History lives on the resolve's output grid. Two slots so the
         // resolve reads last frame's parity while writing this frame's; never
         // cleared per frame (ClearFrameBuffer(Primary) only touches Primary).
         if (taaRequested)
         {
             try
             {
-                list[TaaHistoryIndexA] = CreateHistoryTarget(width, height);
-                list[TaaHistoryIndexB] = CreateHistoryTarget(width, height);
+                list[TaaHistoryIndexA] = CreateHistoryTarget(postWidth, postHeight);
+                list[TaaHistoryIndexB] = CreateHistoryTarget(postWidth, postHeight);
                 if (sharedStereo)
                 {
-                    sharedRasterRightHistory[0] = CreateHistoryTarget(width, height);
-                    sharedRasterRightHistory[1] = CreateHistoryTarget(width, height);
+                    sharedRasterRightHistory[0] = CreateHistoryTarget(postWidth, postHeight);
+                    sharedRasterRightHistory[1] = CreateHistoryTarget(postWidth, postHeight);
                 }
             }
             catch (Exception error)
@@ -491,7 +497,9 @@ internal sealed partial class GameGraphicsAdapter
                 EnumTextureInternalFormat.Rgba8);
         }
 
-        if (upscaling)
+        if (simulated)
+            list[UpscaledSceneIndex] = CreateOwnedTarget(displayWidth, displayHeight, withDepth: true, storage: false);
+        else if (upscaling)
         {
             try
             {

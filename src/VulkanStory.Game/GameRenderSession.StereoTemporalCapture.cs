@@ -9,8 +9,42 @@ internal sealed partial class GameRenderSession
         Environment.GetEnvironmentVariable("VULKANSTORY_STEREO_TEMPORAL_CAPTURE") == "1";
     private static readonly string? stereoTemporalFault = StereoTemporalCaptureEnabled
         ? Environment.GetEnvironmentVariable("VULKANSTORY_STEREO_TEMPORAL_FAULT") : null;
-    private static bool SimulatedStereoUpscalerRequest => HeadlessHarnessOptions.Stereo &&
-        stereoTemporalFault is ("upscaler-unavailable" or "upscaler-unavailable-spatial" or "upscaler-right-failure");
+    private static string? ProbeQuality => HeadlessHarnessOptions.Stereo ? stereoTemporalFault switch
+    {
+        "simulated-native" => "native",
+        "simulated-quality" => "quality",
+        "simulated-performance" => "performance",
+        _ => null
+    } : null;
+    private static bool SimulatedStereoUpscalerRequest => ProbeQuality != null || (HeadlessHarnessOptions.Stereo &&
+        stereoTemporalFault is ("upscaler-unavailable" or "upscaler-unavailable-spatial" or "upscaler-right-failure"));
+
+    internal static bool SimulatedReconstruction(XrRuntime? runtime) =>
+        runtime is SimulatedXrRuntime && ProbeQuality is "quality" or "performance";
+
+    internal static bool SimulatedUiComparison(XrRuntime? runtime) =>
+        runtime is SimulatedXrRuntime && ProbeQuality != null;
+
+    private bool capturedComparisonPanel, comparisonOpened;
+
+    private string? ComparisonLayer(bool dialog, bool pointer)
+    {
+        if (!SimulatedUiComparison(Device.OpenXr)) return null;
+        if (stereoTemporalProbePair == 2 && !dialog && StereoTemporalProbeActive) return "hud";
+        return stereoTemporalProbePair >= StereoTemporalProbeLimit && !capturedComparisonPanel &&
+            dialog && pointer ? "panel" : null;
+    }
+
+    private void CaptureComparison(string layer, int eye, string stage)
+    {
+        var image = ReadCaptureTarget();
+        WriteHeadlessPng(Path.Combine(HeadlessHarnessOptions.FrameDirectory!, $"{layer}-eye{eye}-{stage}.png"),
+            image.Width, image.Height, image.Pixels);
+        if (layer == "panel" && eye == 1 && stage == "after") capturedComparisonPanel = true;
+    }
+
+    internal static int SimulatedRenderSize(int size) =>
+        Math.Max(1, ProbeQuality == "quality" ? (size * 2 + 1) / 3 : size / 2);
     private readonly object?[] stereoTemporalEyes = new object?[2];
     private int stereoTemporalProbePair;
     private string? injectedStereoEyeFault;
@@ -107,17 +141,29 @@ internal sealed partial class GameRenderSession
         WriteHeadlessPng(Path.Combine(HeadlessHarnessOptions.FrameDirectory!, $"{prefix}-eye{eye}.png"),
             image.Width, image.Height, image.Pixels);
         bool taa = Graphics.TaaResolvedThisFrame;
-        if (taa && (stereoTemporalProbePair is 1 or 2) && PrimaryTarget is { } primary &&
+        bool simulated = SimulatedReconstruction(Device.OpenXr);
+        if (taa && (stereoTemporalProbePair is 1 or 2 || (simulated && ProbeCutsStereoHistory)) && PrimaryTarget is { } primary &&
             Device.ReadTextureForParity(primary.ColorTextureIds[Graphics.FrameState.MotionAttachment]) is { } motion &&
             Device.ReadTextureForParity(primary.DepthTextureId) is { } depth)
         {
             string directory = Path.Combine(HeadlessHarnessOptions.FrameDirectory!, $"{prefix}-eye{eye}-inputs");
             HeadlessParityDump.Write(directory, 0, "Primary", "motion", motion);
             HeadlessParityDump.Write(directory, 0, "Primary", "depth", depth);
+            if (simulated && Device.ReadTextureForParity(primary.ColorTextureIds[0]) is { } color &&
+                Device.ReadTextureForParity(Graphics.PostSceneTexture()) is { } history)
+            {
+                HeadlessParityDump.Write(directory, 0, "Primary", "color", color);
+                HeadlessParityDump.Write(directory, 1, "History", "color", history);
+            }
         }
+        var recommended = Device.OpenXr!.EyeExtent(eye);
+        var player = eyeClient?.EntityPlayer?.Pos;
         stereoTemporalEyes[eye] = new
         {
             image.Width, image.Height,
+            recommendedWidth = recommended.Width, recommendedHeight = recommended.Height,
+            displayTime = Device.OpenXr!.FrameTimeSeconds,
+            worldPlayer = player == null ? null : new { player.Dimension, player.X, player.Y, player.Z },
             internalWidth = PrimaryTarget?.Width,
             internalHeight = PrimaryTarget?.Height,
             upscaled = Graphics.UpscaledThisFrame,
@@ -137,6 +183,7 @@ internal sealed partial class GameRenderSession
                 submitted, reusable, selectedTaa = stereoPairTaa, requestedTaa = services.RendererSettings.Settings.Taa,
                 requestedUpscaler = stereoSelection.Provider,
                 requestedQuality = stereoSelection.Quality,
+                probeQuality = ProbeQuality,
                 selectedUpscaler = stereoSelection.Selected,
                 declineReason = stereoSelection.DeclineReason,
                 desktopUpscalerAfter = services.RendererSettings.Settings.Upscaler,

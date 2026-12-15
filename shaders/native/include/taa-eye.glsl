@@ -8,7 +8,7 @@ bool finiteVector(vec4 v) { return !any(isnan(v)) && !any(isinf(v)); }
 
 // Gather returns w,z on the first row and x,y on the next. Both depth samplers clamp.
 void depthGrid(sampler2D image, vec2 pixel, out float grid[9]) {
-    vec2 inv = 1.0 / renderSize;
+    vec2 inv = 1.0 / vec2(textureSize(image, 0));
     vec4 a = textureGather(image, pixel * inv);
     vec4 b = textureGather(image, (pixel + vec2(1, 0)) * inv);
     vec4 c = textureGather(image, (pixel + vec2(0, 1)) * inv);
@@ -23,7 +23,7 @@ vec3 unproject(vec4 h) {
 }
 
 vec4 currentSample(sampler2D image, ivec2 base, vec2 f, out vec4 lo, out vec4 hi) {
-    ivec2 limit = ivec2(renderSize) - 1;
+    ivec2 limit = textureSize(image, 0) - 1;
     ivec2 p = clamp(base, ivec2(0), limit);
     ivec2 q = clamp(base + 1, ivec2(0), limit);
     vec4 a = texelFetch(image, p, 0);
@@ -64,11 +64,17 @@ vec4 filteredHistory(sampler2D image, vec2 uv, bool lowContrast) {
 
 void resolveEye(sampler2D scene, sampler2D glow, sampler2D priorScene, sampler2D priorGlow,
                 sampler2D depth, sampler2D motionImage, sampler2D priorDepth) {
-    ivec2 pixel = ivec2(clamp(texCoord * renderSize, vec2(0), renderSize - 1.0));
-    ivec2 base = pixel + ivec2(floor(jitterPx));
+    // renderSize is the history/output grid. Motion and jitter are in raster
+    // pixels; preserve the fractional location of each output sample there.
+    vec2 raster = vec2(textureSize(scene, 0));
+    vec2 outputCenter = floor(texCoord * renderSize) + 0.5;
+    vec2 center = outputCenter * (raster / renderSize);
+    ivec2 pixel = ivec2(clamp(center, vec2(0), raster - 1.0));
+    vec2 offset = center - (vec2(pixel) + 0.5) + jitterPx;
+    ivec2 base = pixel + ivec2(floor(offset));
     vec4 lo, hi, glowLo, glowHi;
-    outColor = currentSample(scene, base, fract(jitterPx), lo, hi);
-    outGlow = currentSample(glow, base, fract(jitterPx), glowLo, glowHi);
+    outColor = currentSample(scene, base, fract(offset), lo, hi);
+    outGlow = currentSample(glow, base, fract(offset), glowLo, glowHi);
     outDepth = vec4(0);
     float grid[9];
     depthGrid(depth, vec2(pixel), grid);
@@ -79,8 +85,7 @@ void resolveEye(sampler2D scene, sampler2D glow, sampler2D priorScene, sampler2D
         if (grid[i] < closest) { closest = grid[i]; selected = i; }
         farthest = max(farthest, grid[i]);
     }
-    vec2 center = vec2(pixel) + 0.5;
-    vec2 ndc = center / renderSize * 2.0 - 1.0;
+    vec2 ndc = (vec2(pixel) + 0.5) / raster * 2.0 - 1.0;
     vec4 h = invViewProjJittered * vec4(ndc, grid[4] * 2.0 - 1.0, 1.0);
     vec3 world = unproject(h);
     float linearDepth = -(viewMatrix * vec4(world, 1.0)).z;
@@ -89,11 +94,11 @@ void resolveEye(sampler2D scene, sampler2D glow, sampler2D priorScene, sampler2D
     bool needColor = any(notEqual(lo, hi)), needGlow = any(notEqual(glowLo, glowHi));
     if (resetHistory != 0 || (!needColor && !needGlow)) return;
 
-    ivec2 chosen = clamp(pixel + ivec2(selected % 3, selected / 3) - 1, ivec2(0), ivec2(renderSize) - 1);
+    ivec2 chosen = clamp(pixel + ivec2(selected % 3, selected / 3) - 1, ivec2(0), ivec2(raster) - 1);
     vec4 motion = texelFetch(motionImage, chosen, 0);
     if (!finiteVector(motion) || motion.b >= 1.0) return;
     if (selected != 4) {
-        ndc = (vec2(chosen) + 0.5) / renderSize * 2.0 - 1.0;
+        ndc = (vec2(chosen) + 0.5) / raster * 2.0 - 1.0;
         h = invViewProjJittered * vec4(ndc, closest * 2.0 - 1.0, 1.0);
         world = unproject(h);
         linearDepth = -(viewMatrix * vec4(world, 1.0)).z;
@@ -110,10 +115,10 @@ void resolveEye(sampler2D scene, sampler2D glow, sampler2D priorScene, sampler2D
             previous = prevViewProj * vec4(dir, 0.0);
         } else previous = prevViewProj * vec4(world + cameraDelta, 1.0);
         if (!finiteVector(previous) || previous.w <= 1e-6) return;
-        mv = (previous.xy / previous.w * 0.5 + 0.5) * renderSize - unjittered;
+        mv = (previous.xy / previous.w * 0.5 + 0.5) * raster - unjittered;
     }
-    vec2 uv = (center + mv) / renderSize;
-    vec2 priorPixel = unjittered + mv + prevJitterPx;
+    vec2 uv = (center + mv) / raster;
+    vec2 priorPixel = (unjittered + mv + prevJitterPx) * (renderSize / raster);
     if (!finiteVector(vec4(uv, priorPixel)) || any(lessThan(uv, vec2(0))) ||
         any(greaterThan(uv, vec2(1)))) return;
     float old[9];

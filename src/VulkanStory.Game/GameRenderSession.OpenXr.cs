@@ -306,6 +306,8 @@ internal sealed partial class GameRenderSession
                         minimap = MenuPanels.PrepareGameplayMinimap(view, layout, hudOpacity, eyeClient, mapHeightCapture,
                             observer?.Elevation);
                     }
+                    var comparison = ComparisonLayer(hasDialog, !dialogVisuals.Pointer.IsEmpty);
+                    if (comparison != null) CaptureComparison(comparison, eye, "before");
                     var result = MenuPanels.ComposeWorldEye(eye, minimap, hud, chat, GameplayAimForEye(),
                         dialogVisuals, hasDialog, observer);
                     if (result != VrPanelComposer.WorldEyeResult.Composed)
@@ -314,6 +316,7 @@ internal sealed partial class GameRenderSession
                             openXrMirrorTexture = dialogMirror;
                         return false;
                     }
+                    if (comparison != null) CaptureComparison(comparison, eye, "after");
                     CaptureStereoTemporalEye(eye, motionValid);
                     eyeComposition.Complete();
                 }
