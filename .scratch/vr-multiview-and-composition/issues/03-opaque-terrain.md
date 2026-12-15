@@ -4,7 +4,7 @@
 
 **Blocked by:** None (can start immediately)
 
-**Status:** ready-for-agent
+**Status:** claimed
 
 - [ ] VR requires basic Vulkan Multiview. Renderer-owned geometry and eye-indexed terrain inputs produce one GPU draw across both views for each eligible draw, not two replays. Keep game-specific adaptation outside the renderer.
 - [ ] Shared updates advance once. Visible terrain includes candidates from either eye; asymmetric projections and independent occlusion show a one-eye-only surface in the correct eye.

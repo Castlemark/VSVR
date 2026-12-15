@@ -30,7 +30,7 @@ float getSkyMurkiness() {
 	return 1-(ldepth1+ldepth2+ldepth3)/3.0;
 }
 
-float getUnderwaterMurkiness() {
+float getUnderwaterMurkiness(sampler2D eyeLiquidDepth) {
 	if (cameraUnderwater > 0.7) {
 		return 0.0;
 	}
@@ -41,13 +41,17 @@ float getUnderwaterMurkiness() {
 	// so lets do that.
 	float ldepth = linearDepth(
 		max(
-			texture(liquidDepth, gl_FragCoord.xy/frameSize.xy).r,
-			texture(liquidDepth, (gl_FragCoord.xy + vec2(0,3))/frameSize.xy).r
+			texture(eyeLiquidDepth, gl_FragCoord.xy/frameSize.xy).r,
+			texture(eyeLiquidDepth, (gl_FragCoord.xy + vec2(0,3))/frameSize.xy).r
 		)
 	);
 
 	float fdepth = linearDepth(gl_FragCoord.z);
 	return clamp(max(0.0, fdepth - ldepth)*350.0, 0.0, 1.0);
+}
+
+float getUnderwaterMurkiness() {
+	return getUnderwaterMurkiness(liquidDepth);
 }
 
 vec3 applyUnderwaterEffects(vec3 color, float murkiness) {

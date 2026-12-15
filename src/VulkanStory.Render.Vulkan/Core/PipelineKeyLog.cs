@@ -32,6 +32,7 @@ internal sealed class PipelineKeyLogEntry
     public required VertexAttribute[] Attributes { get; init; }
     public required Format[] ColorFormats { get; init; }
     public required Format DepthFormat { get; init; }
+    public uint ViewMask { get; init; }
 
     /// <summary>Exactly one per colour format: the pipeline builder pads a short blend array with the default.</summary>
     public required AttachmentBlend[] Blend { get; init; }
@@ -65,6 +66,7 @@ internal sealed class PipelineKeyLogEntry
             Attributes = (VertexAttribute[])request.VertexLayout.Attributes.Clone(),
             ColorFormats = (Format[])colors.Clone(),
             DepthFormat = request.Targets.DepthFormat,
+            ViewMask = request.Targets.ViewMask,
             Blend = blend,
             PolygonMode = request.PolygonMode,
             Topology = request.Topology,
@@ -76,7 +78,7 @@ internal sealed class PipelineKeyLogEntry
     {
         Program = program,
         VertexLayout = new VertexLayoutDescription(Bindings, Attributes),
-        Targets = new RenderTargetFormats(ColorFormats, DepthFormat),
+        Targets = new RenderTargetFormats(ColorFormats, DepthFormat) { ViewMask = ViewMask },
         Blend = Blend,
         PolygonMode = PolygonMode,
         Topology = Topology,
@@ -121,6 +123,7 @@ internal sealed class PipelineKeyLogEntry
         writer.Write(ColorFormats.Length);
         foreach (Format format in ColorFormats) writer.Write((int)format);
         writer.Write((int)DepthFormat);
+        writer.Write(ViewMask);
 
         writer.Write(Blend.Length);
         foreach (AttachmentBlend blend in Blend)
@@ -168,6 +171,7 @@ internal sealed class PipelineKeyLogEntry
         var colors = new Format[colorCount];
         for (int i = 0; i < colorCount; i++) colors[i] = (Format)reader.ReadInt32();
         var depth = (Format)reader.ReadInt32();
+        uint viewMask = reader.ReadUInt32();
 
         int blendCount = reader.ReadInt32();
         if (blendCount != colorCount) return null;
@@ -195,6 +199,7 @@ internal sealed class PipelineKeyLogEntry
             Attributes = attributes,
             ColorFormats = colors,
             DepthFormat = depth,
+            ViewMask = viewMask,
             Blend = blend,
             PolygonMode = (PolygonMode)reader.ReadInt32(),
             Topology = (PrimitiveTopology)reader.ReadInt32(),
@@ -218,7 +223,7 @@ internal sealed class PipelineKeyLog
     internal const uint FileMagic = 0x4C4B504F;
 
     /// <summary>Bumped whenever the entry layout or the meaning of a hash in it changes.</summary>
-    internal const uint FormatVersion = 1;
+    internal const uint FormatVersion = 2;
 
     public const int DefaultCapacity = 4096;
 

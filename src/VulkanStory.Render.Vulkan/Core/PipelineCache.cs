@@ -1070,6 +1070,7 @@ internal sealed unsafe class GraphicsPipelineCache : IDisposable
                 var renderingInfo = new PipelineRenderingCreateInfo
                 {
                     SType = StructureType.PipelineRenderingCreateInfo,
+                    ViewMask = request.Targets.ViewMask,
                     PNext = shadingRate ? &rateInfo : null,
                     ColorAttachmentCount = (uint)request.Targets.ColorFormats.Length,
                     PColorAttachmentFormats = request.Targets.ColorFormats.Length == 0 ? null : colorFormatsPtr,

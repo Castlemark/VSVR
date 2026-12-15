@@ -30,6 +30,7 @@ internal sealed class GameTemporalOwner(ClientPlatformWindows platform, VulkanDe
     private bool stereoTaa, motionShaderEnabled;
     private ViewHistory Active => stereoEye < 0 ? mono : eyes[stereoEye];
     internal TemporalFrameState State => Active.State;
+    internal TemporalFrameState RightBeforeAdvance => eyes[1].State;
     internal uint StereoResetRevision { get; private set; }
     internal bool StereoEyeTaa => stereoEye >= 0 && stereoTaa;
     internal EntityMotionHistory EntityMotion => Active.Entity ??=

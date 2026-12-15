@@ -685,6 +685,12 @@ public sealed unsafe partial class VulkanDevice : IDisposable, ILatencyStageList
         _targets.ScopeClosing = _queryRing.OnScopeClosing;
         _targets.ScopeClosed = _queryRing.OnScopeClosed;
         _targets.ScopeOpened = _queryRing.OnScopeOpened;
+        _targets.InvalidateMultiviewState = () =>
+        {
+            _nativeBoundDefaultsSerial = _nativeBoundPipelineSerial = 0;
+            ForgetBoundDescriptors();
+            _dynamicState.Invalidate();
+        };
         _shaderCompiler = new ShaderCompiler
         {
             BinaryCache = cacheRoot == null ? null : new ShaderBinaryCache(System.IO.Path.Combine(cacheRoot, "spirv")),

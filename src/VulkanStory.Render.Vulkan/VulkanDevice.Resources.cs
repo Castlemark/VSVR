@@ -636,11 +636,14 @@ public sealed unsafe partial class VulkanDevice
     /// one place that converts them.
     /// </summary>
     internal bool DrawNativeMeshMulti(NativePipeline pipeline, int meshId, int[] indicesStarts, int[] indicesSizes,
-        int groupCount, ReadOnlySpan<NativeTexture> textures)
+        int groupCount, ReadOnlySpan<NativeTexture> textures, ReadOnlySpan<uint> viewMasks = default)
     {
         if (groupCount <= 0 || indicesStarts == null || indicesSizes == null) return false;
+        if (!viewMasks.IsEmpty && (viewMasks.Length != groupCount || !_context.DrawIndirectFirstInstanceEnabled ||
+            pipeline.Description.Targets?.ViewMask != 3)) return false;
         if (!NativeMeshIsDrawable(pipeline, meshId, out VulkanMesh? mesh)) return false;
-        if (!BeginNativeDraw(pipeline, textures, meshId, out CommandBuffer commandBuffer, out VulkanFramebuffer? target))
+        if (!BeginNativeDraw(pipeline, textures, meshId, out CommandBuffer commandBuffer, out VulkanFramebuffer? target,
+            requirePipeline: !viewMasks.IsEmpty))
         {
             return false;
         }
@@ -653,10 +656,10 @@ public sealed unsafe partial class VulkanDevice
         {
             RenderTrace.Write("native multidraw mesh=" + meshId + " program=" + pipeline.ProgramId + " pass='" +
                 _nativePass!.Name + "' target=" + target.Id + " groups=" + groupCount +
-                " indirectOffset=" + indirectOffset);
+                " indirectOffset=" + indirectOffset + " viewMask=" + target.ViewMask);
         }
 
-        _meshes.DrawMulti(commandBuffer, meshId, indicesStarts, indicesSizes, groupCount, indirect, indirectOffset);
+        _meshes.DrawMulti(commandBuffer, meshId, indicesStarts, indicesSizes, groupCount, indirect, indirectOffset, viewMasks);
         if (_gpuTimestamps != null)
         {
             long indices = 0;

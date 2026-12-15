@@ -211,6 +211,11 @@ internal sealed partial class GameRenderSession
         var previousBounds = Performance.TerrainOcclusionCull.SetStereoBounds(sharedBounds);
         try
         {
+            earlyRightCull = default;
+            Graphics.BeginOpaquePair(this, Device.OpenXr!.EyeExtent(0) != Device.OpenXr.EyeExtent(1)
+                ? "unequal Recommended Eye Sizes" : !SharedOpenXrShadowsEnabled
+                ? "independent shadow cascades" : !Device.SupportsIndirectViewMasks
+                ? "drawIndirectFirstInstance unavailable" : null);
             for (int eye = 0; eye < 2; eye++)
             {
                 OpenXrEye = eye;
@@ -230,11 +235,17 @@ internal sealed partial class GameRenderSession
                     long tested = Performance.PerformanceCounters.OcclusionTests;
                     long culled = Performance.PerformanceCounters.OcclusionCulled;
                     render(manager, eye == 0 ? delta : 0);
+                    int adjustment = eye == 0 ? -1 : 1;
                     profileTerrainFrame[eye] = (
-                        Performance.PerformanceCounters.OcclusionTests - tested,
-                        Performance.PerformanceCounters.OcclusionCulled - culled);
+                        Performance.PerformanceCounters.OcclusionTests - tested + adjustment * earlyRightCull.Tested,
+                        Performance.PerformanceCounters.OcclusionCulled - culled + adjustment * earlyRightCull.Culled);
                 }
                 else render(manager, eye == 0 ? delta : 0);
+                if (eye == 1 && Graphics.OpaqueLayerPending)
+                {
+                    Device.OpenXr!.SuppressFrame("Right opaque pool missing; withholding incomplete stereo pair.");
+                    return false;
+                }
                 Device.SetXrFoveationEye(-1);
                 Graphics.ComposeUiTarget();
                 if (!AcceptStereoEyeReconstruction()) return false;
@@ -307,6 +318,7 @@ internal sealed partial class GameRenderSession
         }
         finally
         {
+            Graphics.EndOpaquePair();
             observer?.FinishFrame();
             MenuPanels.FinishWorldCaptureFrame();
             Performance.TerrainOcclusionCull.SetStereoBounds(previousBounds);
@@ -323,8 +335,6 @@ internal sealed partial class GameRenderSession
         }
         if (dialogMirror != 0 && composition?.Holding != true)
             openXrMirrorTexture = dialogMirror;
-        // TODO(VR-01): replace the per-eye draw replay with multiview after terrain,
-        // entities, post effects and mod passes all expose eye-indexed inputs.
         return composition?.Holding != true;
     }
 
@@ -483,10 +493,13 @@ internal sealed partial class GameRenderSession
     }
 
     internal void FillEyeProjection(double[] output, double near, double far)
+        => FillEyeProjection(output, near, far, OpenXrEye);
+
+    private void FillEyeProjection(double[] output, double near, double far, int index)
     {
         // The game adapter uses OpenGL [-1,1] depth. The Vulkan shader path already
         // remaps it; copying a native Vulkan [0,1] tutorial matrix here would remap twice.
-        var eye = Device.OpenXr!.Eye(OpenXrEye);
+        var eye = Device.OpenXr!.Eye(index);
         double left = Math.Tan(eye.AngleLeft), right = Math.Tan(eye.AngleRight);
         double bottom = Math.Tan(eye.AngleDown), top = Math.Tan(eye.AngleUp);
         Array.Clear(output);
@@ -494,6 +507,79 @@ internal sealed partial class GameRenderSession
         output[8] = (right + left) / (right - left); output[9] = (top + bottom) / (top - bottom);
         output[10] = -(far + near) / (far - near); output[11] = -1;
         output[14] = -2 * far * near / (far - near);
+    }
+
+    private readonly double[] rightTerrainCamera = new double[16], rightTerrainOrigin = new double[16],
+        rightTerrainPerspective = new double[16];
+    private (long Tested, long Culled) earlyRightCull;
+    internal readonly float[] RightTerrainView = new float[16], RightTerrainProjection = new float[16];
+    internal bool IsStockOpaquePool(MeshDataPoolManager pool) =>
+        eyeCameraApplied && eyeClient != null && TerrainChunks(eyeClient) is { } chunks &&
+        chunks.poolsByRenderPass[0] is { } opaque && Array.IndexOf(opaque, pool) >= 0;
+
+    internal bool StockLiquidPool(MeshDataPoolManager pool, int index, out bool last)
+    {
+        last = false;
+        if (!eyeCameraApplied || eyeClient == null || TerrainChunks(eyeClient) is not { } chunks ||
+            index >= chunks.textureIds.Length || !ReferenceEquals(chunks.poolsByRenderPass[4][index], pool)) return false;
+        last = index + 1 == chunks.textureIds.Length;
+        return true;
+    }
+
+    // Cull without entering the right render loop or advancing history. Only
+    // liquid depth draws immediately; opaque ranges are collected for Multiview.
+    internal void CollectRightTerrain(MeshDataPoolManager pool, Vec3d position, string uniform, EnumFrustumCullMode mode,
+        bool liquidDepth = false)
+    {
+        var client = eyeClient!;
+        var camera = client.MainCamera;
+        var xr = Device.OpenXr!;
+        var right = xr.Eye(1);
+        var offset = Vector3.Transform((right.Position - xr.Eye(0).Position) * .5f, eyeToGameRotation);
+        var orientation = Quaternion.Normalize(Quaternion.Concatenate(right.Orientation, eyeToGameRotation));
+        double x = centreEyeX + offset.X, y = centreEyeY + offset.Y, z = centreEyeZ + offset.Z;
+        var origin = client.EntityPlayer.CameraPos;
+        FillView(rightTerrainCamera, orientation, x, y, z);
+        FillView(rightTerrainOrigin, orientation, x - origin.X, y - origin.Y, z - origin.Z);
+        FillEyeProjection(rightTerrainPerspective, camera.ZNear, camera.ZFar, 1);
+        for (int i = 0; i < 16; i++)
+        {
+            RightTerrainView[i] = (float)rightTerrainOrigin[i];
+            RightTerrainProjection[i] = (float)rightTerrainPerspective[i];
+        }
+        if (Temporal.State.JitterActive)
+            Temporal.State.ApplyJitterCopy(rightTerrainPerspective).CopyTo(RightTerrainProjection, 0);
+        var frustum = EyeFrustum(client);
+        var eye = camera.CameraEyePos;
+        var saved = (eye.X, eye.Y, eye.Z);
+        try
+        {
+            eye.Set(x, y, z);
+            Device.TerrainEyeIndex = 1;
+            frustum.CalcFrustumEquations(client.EntityPlayer.Pos.AsBlockPos, rightTerrainPerspective, rightTerrainCamera);
+            if (liquidDepth)
+            {
+                ShaderPrograms.Chunkliquiddepth.ModelViewMatrix = RightTerrainView;
+                ShaderPrograms.Chunkliquiddepth.ProjectionMatrix = RightTerrainProjection;
+            }
+            long tested = Performance.PerformanceCounters.OcclusionTests;
+            long culled = Performance.PerformanceCounters.OcclusionCulled;
+            pool.Render(position, uniform, mode);
+            earlyRightCull.Tested += Performance.PerformanceCounters.OcclusionTests - tested;
+            earlyRightCull.Culled += Performance.PerformanceCounters.OcclusionCulled - culled;
+        }
+        finally
+        {
+            Device.TerrainEyeIndex = 0;
+            eye.Set(saved.X, saved.Y, saved.Z);
+            frustum.CalcFrustumEquations(client.EntityPlayer.Pos.AsBlockPos,
+                OpenXrConsumerPatches.Perspective(client), camera.CameraMatrix);
+            if (liquidDepth)
+            {
+                ShaderPrograms.Chunkliquiddepth.ModelViewMatrix = client.CurrentModelViewMatrix;
+                ShaderPrograms.Chunkliquiddepth.ProjectionMatrix = client.CurrentProjectionMatrix;
+            }
+        }
     }
 
     private void RestoreEyeCamera()

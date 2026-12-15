@@ -26,6 +26,7 @@
     <Compile Include="VulkanDevice.cs" />
     <Compile Include="VulkanDevice.LatencyHost.cs" />
     <Compile Include="VulkanDevice.OpenXr.cs" />
+    <Compile Include="VulkanDevice.StereoOpaque.cs" />
     <Compile Include="VulkanDevice.MenuProjection.cs" />
     <Compile Include="VulkanDevice.XrFoveation.cs" />
     <Compile Include="Core\VulkanContext.XrFoveation.cs" />

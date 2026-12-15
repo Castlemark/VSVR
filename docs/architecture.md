@@ -460,7 +460,7 @@ temporal reconstruction (TAA or vendor SR), display-resolution post-processing,
 HUD-free scene capture, separately composited UI, final composition, presentation
 or frame generation. Screenshots read the completed composition.
 
-OpenXR replays this per-draw world path for each eye. Eligible shadow cascades
+OpenXR replays the world path per eye except for shared draws. Eligible shadow cascades
 are shared by default; remaining shadow draws are replayed. Shared
 world updates, animation and particle ticks advance once per logical frame;
 view-dependent visibility and drawing use each eye's pose and projection. The
@@ -493,7 +493,12 @@ after late overlays. Scaled presentation keeps separate filtering. The
 eight jitter phases do not require eight stored samples. Only desktop uses
 the finite-window sample banks and separate cache passes. Vendor temporal upscaling, frame
 generation and vendor latency pacing stay inactive in stereo, retaining saved
-desktop settings. Multiview, direct world composition and late pose sampling remain planned. See
+desktop settings. VR requires basic Vulkan Multiview. For compatible equal-size
+eyes, one stock opaque terrain pool draws into two layers with separate visibility
+and liquid depth. A private right-eye liquid prepass leaves the ordinary per-eye
+passes in place. Each eye composites its layer at the original pool boundary,
+applying the scene blend once. Missing liquid inputs select pool replay.
+Direct world composition and late pose sampling remain planned. See
 [stereo rendering](rendering.md#stereo-rendering) and the
 [simulated stereo harness](headless-harness.md#simulated-stereo).
 

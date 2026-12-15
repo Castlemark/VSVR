@@ -189,6 +189,8 @@ public sealed unsafe partial class VulkanDevice
         // so a native pipeline request can state the variant it expects.
         if (resources.IsNative) _programVariants[programId] = nativeDetail;
         _programNames[programId] = program.PassName ?? "";
+        if (OpenXr != null && resources.IsNative && passName == "chunkopaque")
+            stereoOpaqueSources[programId] = program;
         // Pipelines an earlier launch used with this exact program start compiling now.
         int prewarming = _pipelines.PrewarmFor(resources);
         if (prewarming > 0 && RenderTrace.Enabled)
@@ -337,6 +339,8 @@ public sealed unsafe partial class VulkanDevice
     public void DeleteProgram(int programId)
     {
         if (!_programs.Remove(programId, out ShaderProgramResources? program)) return;
+        stereoOpaqueSources.Remove(programId);
+        if (stereoOpaquePrograms.Remove(programId, out int stereo)) DeleteProgram(stereo);
         ProgramDeleted?.Invoke(programId);
         _programNames.Remove(programId);
         _activeVertexInputLocations.Remove(programId);

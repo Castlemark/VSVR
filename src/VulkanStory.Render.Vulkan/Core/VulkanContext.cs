@@ -1155,13 +1155,19 @@ internal sealed unsafe partial class VulkanContext : IDisposable, IVulkanProvide
         bool pipelineCacheControl = vulkan13Query.PipelineCreationCacheControl;
         // Optional: combined entity draws read their draw count from a buffer.
         // Without it each entity draw keeps its own indirect command.
-        var vulkan12Query = new PhysicalDeviceVulkan12Features { SType = StructureType.PhysicalDeviceVulkan12Features };
+        var multiview = new PhysicalDeviceMultiviewFeatures { SType = StructureType.PhysicalDeviceMultiviewFeatures };
+        var vulkan12Query = new PhysicalDeviceVulkan12Features { SType = StructureType.PhysicalDeviceVulkan12Features,
+            PNext = options.OpenXr != null ? &multiview : null };
         var vulkan12QueryRoot = new PhysicalDeviceFeatures2
         {
             SType = StructureType.PhysicalDeviceFeatures2,
             PNext = &vulkan12Query,
         };
         Api.GetPhysicalDeviceFeatures2(PhysicalDevice, &vulkan12QueryRoot);
+        if (options.OpenXr != null && !multiview.Multiview)
+            throw new NotSupportedException("OpenXR requires Vulkan multiview on the headset GPU.");
+        multiview.MultiviewGeometryShader = false;
+        multiview.MultiviewTessellationShader = false;
 
         var vulkan13 = new PhysicalDeviceVulkan13Features
         {
@@ -1267,6 +1273,7 @@ internal sealed unsafe partial class VulkanContext : IDisposable, IVulkanProvide
 
         void* optionalFeatures = null;
         if (shadingRate.AttachmentFragmentShadingRate) optionalFeatures = &shadingRate;
+        if (options.OpenXr != null) { multiview.PNext = optionalFeatures; optionalFeatures = &multiview; }
         if (wantDeviceFault) { faultFeatures.PNext = optionalFeatures; optionalFeatures = &faultFeatures; }
         if (colorWriteTier == ColorWriteTier.DynamicEnable)
         { colorWriteFeatures.PNext = optionalFeatures; optionalFeatures = &colorWriteFeatures; }

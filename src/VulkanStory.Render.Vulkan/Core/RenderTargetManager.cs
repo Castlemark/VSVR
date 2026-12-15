@@ -38,6 +38,8 @@ internal sealed class VulkanFramebuffer
     }
     public int DepthTextureId;
     public uint DepthLayer;
+    internal uint ViewMask;
+    internal bool ClearViews;
     public uint DepthMipLevel;
     public AttachmentSlot Stencil;
 
@@ -115,6 +117,8 @@ internal sealed unsafe class RenderTargetManager : IDisposable
     /// GL counts samples across framebuffer changes, Vulkan only within a scope.
     /// </summary>
     public Action<CommandBuffer>? ScopeOpened;
+    internal Action? InvalidateMultiviewState;
+    private bool multiviewActive;
 
     /// <summary>Runs right before <c>vkCmdEndRendering</c>, still inside the scope (ends a running query).</summary>
     public Action<CommandBuffer>? ScopeClosing;
@@ -523,7 +527,8 @@ internal sealed unsafe class RenderTargetManager : IDisposable
                 SType = StructureType.RenderingAttachmentInfo,
                 // The slot's layer, not the whole image: an array attached once
                 // per layer must reach a different layer each time.
-                ImageView = texture.ViewOfLayer(slot.Layer, slot.MipLevel, framebuffer.LinearColorAttachments),
+                ImageView = framebuffer.ViewMask != 0 ? texture.View :
+                    texture.ViewOfLayer(slot.Layer, slot.MipLevel, framebuffer.LinearColorAttachments),
                 ImageLayout = ImageLayout.ColorAttachmentOptimal,
                 // LOAD preserves what is already there, which is GL's model: a
                 // framebuffer keeps its contents until something clears it.
@@ -547,7 +552,8 @@ internal sealed unsafe class RenderTargetManager : IDisposable
                 depthAttachment = new RenderingAttachmentInfo
                 {
                     SType = StructureType.RenderingAttachmentInfo,
-                    ImageView = depth.ViewOfLayer(framebuffer.DepthLayer, framebuffer.DepthMipLevel),
+                    ImageView = framebuffer.ViewMask != 0 ? depth.View :
+                        depth.ViewOfLayer(framebuffer.DepthLayer, framebuffer.DepthMipLevel),
                     ImageLayout = depthLayout,
                     LoadOp = AttachmentLoadOp.Load,
                     StoreOp = AttachmentStoreOp.Store,
@@ -585,6 +591,12 @@ internal sealed unsafe class RenderTargetManager : IDisposable
 
         _barriers.Flush(commandBuffer);
 
+        if (framebuffer.ClearViews)
+        {
+            depthAttachment.LoadOp = AttachmentLoadOp.Clear;
+            depthAttachment.ClearValue = new ClearValue { DepthStencil = new ClearDepthStencilValue(1, 0) };
+            framebuffer.ClearViews = false;
+        }
         fixed (RenderingAttachmentInfo* attachmentsPtr = attachments)
         {
             var shadingRate = new RenderingFragmentShadingRateAttachmentInfoKHR
@@ -597,6 +609,7 @@ internal sealed unsafe class RenderTargetManager : IDisposable
             var rendering = new RenderingInfo
             {
                 SType = StructureType.RenderingInfo,
+                ViewMask = framebuffer.ViewMask,
                 PNext = shadingRateView.Handle != 0 ? &shadingRate : null,
                 RenderArea = new Rect2D(new Offset2D(0, 0), new Extent2D(framebuffer.Width, framebuffer.Height)),
                 LayerCount = 1,
@@ -630,6 +643,8 @@ internal sealed unsafe class RenderTargetManager : IDisposable
         for (int i = 0; i < count; i++) _openViews[i] = attachments[i].ImageView;
 
         _renderingActive = true;
+        multiviewActive = framebuffer.ViewMask != 0;
+        if (multiviewActive) InvalidateMultiviewState?.Invoke();
         _needsRestart = false;
         ScopesOpened++;
         VulkanStats.NoteScopeOpened();
@@ -646,6 +661,7 @@ internal sealed unsafe class RenderTargetManager : IDisposable
         if (!_renderingActive) return;
         ScopeClosing?.Invoke(commandBuffer);
         _context.Api.CmdEndRendering(commandBuffer);
+        if (multiviewActive) InvalidateMultiviewState?.Invoke();
         _renderingActive = false;
         ScopeClosed?.Invoke(commandBuffer);
     }
@@ -857,7 +873,8 @@ internal sealed unsafe class RenderTargetManager : IDisposable
             depthFormat = _textures.Get(framebuffer.DepthTextureId)?.Format ?? Format.Undefined;
         }
 
-        framebuffer.FormatsId = _formats.Intern(new RenderTargetFormats(colorFormats, depthFormat, StencilFormatOf(framebuffer), SamplesOf(framebuffer)));
+        framebuffer.FormatsId = _formats.Intern(new RenderTargetFormats(colorFormats, depthFormat, StencilFormatOf(framebuffer), SamplesOf(framebuffer))
+            { ViewMask = framebuffer.ViewMask });
         return framebuffer.FormatsId;
     }
 
@@ -873,7 +890,7 @@ internal sealed unsafe class RenderTargetManager : IDisposable
     [MethodImpl(MethodImplOptions.NoInlining)]
     public bool ScopeFormatsMatch(VulkanFramebuffer framebuffer, RenderTargetFormats? expected)
     {
-        if (expected is null) return false;
+        if (expected is null || expected.ViewMask != framebuffer.ViewMask) return false;
 
         uint colorSlots = ~framebuffer.PassExclusion;
         int count = DeclaredColorCount(framebuffer, colorSlots);
@@ -909,7 +926,7 @@ internal sealed unsafe class RenderTargetManager : IDisposable
         RenderTargetFormats result = framebuffer.PreviousDeclaredFormats is { } previous &&
             previous.Matches(colorFormats, depth, stencil, samples)
             ? previous
-            : new RenderTargetFormats(colorFormats.ToArray(), depth, stencil, samples);
+            : new RenderTargetFormats(colorFormats.ToArray(), depth, stencil, samples) { ViewMask = framebuffer.ViewMask };
         framebuffer.PreviousDeclaredFormats = framebuffer.RecentDeclaredFormats;
         framebuffer.RecentDeclaredFormats = result;
         return result;

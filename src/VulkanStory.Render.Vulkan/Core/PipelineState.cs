@@ -153,6 +153,7 @@ internal sealed class RenderTargetFormats : IEquatable<RenderTargetFormats>
 {
     /// <summary>Ordered color attachment formats included in rendering/pipeline compatibility. Read-only after construction.</summary>
     public Format[] ColorFormats { get; }
+    internal uint ViewMask { get; init; }
     /// <summary>Depth attachment format included in rendering/pipeline compatibility.</summary>
     public Format DepthFormat { get; }
     public Format StencilFormat { get; }
@@ -169,7 +170,7 @@ internal sealed class RenderTargetFormats : IEquatable<RenderTargetFormats>
 
     /// <inheritdoc/>
     public bool Equals(RenderTargetFormats? other) =>
-        other is not null && Matches(other.ColorFormats, other.DepthFormat, other.StencilFormat, other.Samples);
+        other is not null && ViewMask == other.ViewMask && Matches(other.ColorFormats, other.DepthFormat, other.StencilFormat, other.Samples);
 
     internal bool Matches(ReadOnlySpan<Format> colors, Format depth, Format stencil, SampleCountFlags samples)
     {
@@ -191,6 +192,7 @@ internal sealed class RenderTargetFormats : IEquatable<RenderTargetFormats>
     {
         var hash = new HashCode();
         hash.Add(DepthFormat);
+        hash.Add(ViewMask);
         hash.Add(StencilFormat);
         hash.Add(Samples);
         foreach (Format format in ColorFormats) hash.Add(format);

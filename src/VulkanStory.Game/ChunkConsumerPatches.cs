@@ -125,7 +125,11 @@ internal static class ChunkConsumerPatches
         try
         {
             graphics.BeginChunkPool(name, gpuLabel);
-            try { pool.Render(position, uniform, mode); }
+            try
+            {
+                if (!graphics.TrySharedOpaquePool(pool, position, uniform, mode))
+                    pool.Render(position, uniform, mode);
+            }
             finally { graphics.EndChunkPool(); }
         }
         finally { if (motion) graphics.EndMotionWrite(); }
