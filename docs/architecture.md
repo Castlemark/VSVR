@@ -502,8 +502,9 @@ same stock LOD flag and retain its union for the next traversal. Visible
 parts emit indirect view masks in pool order, without a second range merge.
 Special dimensions and custom transforms keep the game's own traversal.
 Liquid depth accumulates directly in a two-layer depth image. When the complete
-stock pool sequence and target match, the right eye selects its layer before
-shader setup, retaining the framebuffer transitions and atlas updates. Foreign
+stock pool sequence and target match, a single clear initializes both layers
+before drawing. The right eye selects its layer instead of clearing again,
+retaining the framebuffer transitions, viewport and atlas updates. Foreign
 patches on the traversal detected at pair start select ordered terrain replay.
 Each eye samples its own view without an intermediate depth resolve. Other shared pools
 resolve at their original draw position, applying the scene blend once.

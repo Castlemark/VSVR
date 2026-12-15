@@ -92,10 +92,10 @@ public sealed unsafe partial class VulkanDevice
 
     internal bool LiquidDepthReady => liquidClear != 0 && _textures.Get(StereoLiquidDepth)?.Id == liquidClear;
 
-    internal bool UseRightLiquidLayer(int source)
+    internal bool UseRightLiquidLayer(int source, bool pairedClear = false)
     {
         if (source != liquidSource || _targets.Get(source)?.DepthTextureId != StereoLiquidDepth ||
-            _textures.Get(StereoLiquidDepth) is not { } depth || depth.Id != rightLiquidClear ||
+            _textures.Get(StereoLiquidDepth) is not { } depth || (!pairedClear && depth.Id != rightLiquidClear) ||
             depth.Id != liquidClear) return false;
         if (depth.SamplingLayer != 1) SelectLiquidLayer(depth, 1);
         return true;

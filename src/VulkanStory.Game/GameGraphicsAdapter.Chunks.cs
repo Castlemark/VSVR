@@ -120,10 +120,11 @@ internal sealed partial class GameGraphicsAdapter
                 !ReferenceEquals(entry.Pool, pools[count])) return false;
             count++;
         }
-        if (count != liquidPools || !RequireDevice().UseRightLiquidLayer(CurrentTargetId)) return false;
+        if (count != liquidPools || !RequireDevice().UseRightLiquidLayer(CurrentTargetId, pairedClear: true)) return false;
+        Viewport(currentFramebuffer!.Width, currentFramebuffer.Height);
         while (count-- > 0) pendingTerrain.Dequeue();
         rightLiquidSelected = true;
-        ReportOpaque("paired liquid stage: selected right depth without shader or pool replay");
+        ReportOpaque("paired liquid stage: selected right depth without redundant clear, shader or pool replay");
         return true;
     }
 

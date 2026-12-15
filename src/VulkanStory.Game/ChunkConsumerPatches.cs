@@ -79,11 +79,13 @@ internal static class ChunkConsumerPatches
         }
         return found;
     }
+    private static readonly MethodInfo Clear = AccessTools.Method(typeof(ClientPlatformAbstract), "ClearFrameBuffer", [typeof(EnumFrameBuffer)]);
     private static readonly MethodInfo[] SharedTraversal =
     [
         Pool, AccessTools.Method(typeof(MeshDataPool), nameof(MeshDataPool.FrustumCull)),
         AccessTools.Method(typeof(ModelDataPoolLocation), nameof(ModelDataPoolLocation.IsVisible)),
-        Target("OnRenderBefore"), Target("RenderOpaque"), Target("RenderAfterOIT")
+        Target("OnRenderBefore"), Target("RenderOpaque"), Target("RenderAfterOIT"),
+        AccessTools.Method(typeof(ClientPlatformWindows), "ClearFrameBuffer", [typeof(EnumFrameBuffer)])
     ];
 
     internal static bool StockTraversal()
@@ -94,7 +96,12 @@ internal static class ChunkConsumerPatches
         return true;
     }
 
-    private static bool ConsumeLiquidStage(ChunkRenderer chunks) => Adapter()?.ConsumeLiquidStage(chunks) == true;
+    private static bool PrepareLiquidStage(ClientPlatformAbstract platform, EnumFrameBuffer kind, ChunkRenderer chunks)
+    {
+        if (kind == EnumFrameBuffer.LiquidDepth && Adapter()?.ConsumeLiquidStage(chunks) == true) return true;
+        platform.ClearFrameBuffer(kind);
+        return false;
+    }
 
     private static IEnumerable<CodeInstruction> Transpiler(IEnumerable<CodeInstruction> instructions, MethodBase __originalMethod,
         ILGenerator generator)
@@ -102,22 +109,30 @@ internal static class ChunkConsumerPatches
         var body = instructions.ToList(); Check(__originalMethod, body);
         if (__originalMethod.Name == "OnRenderBefore")
         {
-            // Retain both framebuffer transitions, clear and atlas updates. Only
-            // bypass the balanced matrix/shader scope for a complete right stage.
+            // Keep the atlas updates on both paths. The paired clear already
+            // initialized both layers before either eye drew liquid geometry.
+            int clear = body.FindIndex(i => i.Calls(Clear));
             var padding = AccessTools.Field(typeof(ChunkRenderer), "subPixelPaddingY");
             var pop = AccessTools.Method(typeof(ClientMain), "GlPopMatrix", Type.EmptyTypes);
             int start = body.FindIndex(i => i.StoresField(padding));
             int end = body.FindIndex(i => i.Calls(pop));
             int draw = body.FindIndex(i => i.Calls(Pool));
-            if (start >= 0 && start < draw && draw < end && end + 1 < body.Count &&
+            if (clear >= 0 && clear < start && start < draw && draw < end && end + 1 < body.Count &&
+                body.Count(i => i.Calls(Clear)) == 1 && body.Count(i => i.StoresField(padding)) == 1 &&
                 body.Count(i => i.Calls(pop)) == 1 && !body.Any(i => i.blocks.Count != 0))
             {
                 var done = generator.DefineLabel();
+                var paired = generator.DeclareLocal(typeof(bool));
                 body[end + 1].labels.Add(done);
                 body.InsertRange(start + 1, [
-                    new CodeInstruction(OpCodes.Ldarg_0),
-                    new CodeInstruction(OpCodes.Call, AccessTools.Method(typeof(ChunkConsumerPatches), nameof(ConsumeLiquidStage))),
+                    new CodeInstruction(OpCodes.Ldloc, paired),
                     new CodeInstruction(OpCodes.Brtrue, done)
+                ]);
+                body[clear].opcode = OpCodes.Ldarg_0;
+                body[clear].operand = null;
+                body.InsertRange(clear + 1, [
+                    new CodeInstruction(OpCodes.Call, AccessTools.Method(typeof(ChunkConsumerPatches), nameof(PrepareLiquidStage))),
+                    new CodeInstruction(OpCodes.Stloc, paired)
                 ]);
             }
         }
