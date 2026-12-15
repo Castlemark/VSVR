@@ -408,7 +408,10 @@ For the second run only, keep the trial selected and set
 `VULKANSTORY_STEREO_TEMPORAL_FAULT=vendor-right-failure`. The second eye is
 rejected after SDK dispatch on attempt 1. The next pair must be native.
 Use `--mode` for non-default quality. For equal eye sizes, supply only the
-trial directory to skip the asymmetric UI comparison. FSR 4 receipts check
+trial directory to skip the asymmetric UI comparison. Use nearby textured
+geometry: the equal-size check requires each SDK result to match its own
+world input more closely than the opposite eye. A distant or flat scene
+can be inconclusive and will fail this check. FSR 4 receipts check
 separate timelines and slot reuse, not GPU execution times. Never use these
 capture runs as headset benchmarks.
 

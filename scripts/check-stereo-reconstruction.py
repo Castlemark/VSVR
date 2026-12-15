@@ -267,6 +267,18 @@ def check_vendor(directory, provider, quality, failure):
                     edges = np.diff(np.asarray(image.convert("L"), dtype=float))
                 check(np.corrcoef(edges.ravel(), np.diff(result[::-1].mean(axis=2)).ravel())[0, 1] > .7,
                       f"{folder}: presented scene does not match SDK output")
+                # Compare to the original world inputs, not just the SDK result:
+                # a copied or swapped eye could otherwise agree at both stages.
+                if pair["eyes"][0]["Width"] == pair["eyes"][1]["Width"] and \
+                        pair["eyes"][0]["Height"] == pair["eyes"][1]["Height"]:
+                    reduced = Image.fromarray(result.mean(axis=2)).resize(source, Image.Resampling.BILINEAR)
+                    resolved = np.diff(np.asarray(reduced)).ravel()
+                    scores = []
+                    for j in (i, 1 - i):
+                        raw = Path(f"{prefix}-eye{j}-inputs") / "0-Primary-color-rgba16f.pfm"
+                        primary = pfm(raw, source, 3).mean(axis=2)
+                        scores.append(np.corrcoef(resolved, np.diff(primary).ravel())[0, 1])
+                    check(scores[0] > scores[1] + .05, f"{folder}: ambiguous or wrong source eye: {scores}")
     if provider == "fsr4" and not failure:
         check(len(set(fences.values())) == 2 and len(slots) == 6, "FSR 4 rings not independent")
 
