@@ -55,12 +55,14 @@ internal sealed partial class GameGraphicsAdapter
         if (NativePostTarget(targets, TaaHistoryIndexA) is { ColorTextureIds.Length: >= 3 } history)
         {
             int resolve = OwnedProgram("taa-resolve", ref taaResolveProgram, ref taaResolveFailed);
-            if (resolve > 0)
+            if (resolve > 0 && xrWorkspaceCount != 0)
+                NativePostPipeline(nativeTaaResolve, resolve, history.FboId, 7u, NativeOpaqueBlend(7u), false, false, CompareOp.Less);
+            else if (resolve > 0)
             {
                 NativePostPipeline(nativeTaaResolve, resolve, history.FboId, 5u, NativeOpaqueBlend(5u), false, false, CompareOp.Less);
                 NativePostPipeline(nativeTaaResolve, resolve, history.FboId, 2u, NativeOpaqueBlend(2u), false, false, CompareOp.Less);
             }
-            if (taaSampleBanks is { } banks)
+            if (xrWorkspaceCount == 0 && taaSampleBanks is { } banks)
             {
                 int cache = OwnedProgram("taa-cache", ref taaCacheProgram, ref taaCacheFailed);
                 if (cache > 0)

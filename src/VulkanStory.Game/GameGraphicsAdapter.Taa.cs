@@ -8,7 +8,7 @@ using VulkanStory.Render.Vulkan.Graph;
 
 namespace VulkanStory.Game;
 
-// Native TAA stores individual samples and transports its finite window each frame.
+// Desktop transports a finite window; stereo resolves directly into each eye's history.
 internal sealed partial class GameGraphicsAdapter
 {
     private static readonly string[] TaaWindowUniformNames =
@@ -112,13 +112,16 @@ internal sealed partial class GameGraphicsAdapter
         if (primary?.ColorTextureIds is not { Length: >= 2 } || motion < 0 || primary.ColorTextureIds.Length <= motion ||
             primary.DepthTextureId <= 0 || write?.ColorTextureIds is not { Length: >= 3 } || read?.ColorTextureIds is not { Length: >= 3 })
         { TaaReadiness = "TAA colour, depth, motion or history target unavailable"; TaaHistoryValid = false; return false; }
-        if (!EnsureTaaSampleBanks(write.Width, write.Height)) return false;
-        int cacheProgram = OwnedProgram("taa-cache", ref taaCacheProgram, ref taaCacheFailed);
+        bool stereo = temporal.StereoEyeTaa;
+        if (stereo != (stereoTaaEye >= 0))
+        { TaaReadiness = "TAA eye selection mismatch"; InvalidateTaaSampleWindow(); return false; }
+        if (!stereo && !EnsureTaaSampleBanks(write.Width, write.Height)) return false;
+        int cacheProgram = stereo ? 0 : OwnedProgram("taa-cache", ref taaCacheProgram, ref taaCacheFailed);
         int program = OwnedProgram("taa-resolve", ref taaResolveProgram, ref taaResolveFailed);
-        if (cacheProgram <= 0 || program <= 0)
+        if ((!stereo && cacheProgram <= 0) || program <= 0)
         { TaaReadiness = "TAA sample transport or resolve shader unavailable"; InvalidateTaaSampleWindow(); return false; }
-        TaaSampleBank newBank = taaSampleBanks![taaParity & 1];
-        TaaSampleBank oldBank = taaSampleBanks![(taaParity ^ 1) & 1];
+        TaaSampleBank? newBank = stereo ? null : taaSampleBanks![taaParity & 1];
+        TaaSampleBank? oldBank = stereo ? null : taaSampleBanks![(taaParity ^ 1) & 1];
         TemporalFrameState frame = temporal.State;
         (float[]? inverse, float[] previous) = JitteredReprojection(frame, write.Width, write.Height);
         bool matchingWindow = frame.JitterPhaseCount == 8;
@@ -137,17 +140,30 @@ internal sealed partial class GameGraphicsAdapter
                 currentProjection = (float[])frame.GetProjection(EnumTemporalView.World).Clone(),
                 previousProjection = (float[])frame.GetPrevProjection(EnumTemporalView.World).Clone(),
                 cameraDelta = new[] { frame.CameraPosDelta.X, frame.CameraPosDelta.Y, frame.CameraPosDelta.Z },
-                resetHistory = reset, windowSize = 8, jitterPhaseCount = frame.JitterPhaseCount,
+                resetHistory = reset, windowSize = stereo ? 0 : 8, jitterPhaseCount = frame.JitterPhaseCount,
+                reconstruction = stereo ? "stereo-accumulator" : "finite-window",
                 jitterPhase = frame.JitterPhase,
                 readFbo = read.FboId, writeFbo = write.FboId,
                 readTextures = (int[])read.ColorTextureIds.Clone(), writeTextures = (int[])write.ColorTextureIds.Clone(),
-                oldSamples = new { lowFbo = oldBank.Low.FboId, highFbo = oldBank.High.FboId,
+                oldSamples = oldBank == null ? null : new { lowFbo = oldBank.Low.FboId, highFbo = oldBank.High.FboId,
                     scene = (int[])oldBank.SceneSamples.Clone(), glow = (int[])oldBank.GlowSamples.Clone(), count = oldBank.CountTexture },
-                newSamples = new { lowFbo = newBank.Low.FboId, highFbo = newBank.High.FboId,
+                newSamples = newBank == null ? null : new { lowFbo = newBank.Low.FboId, highFbo = newBank.High.FboId,
                     scene = (int[])newBank.SceneSamples.Clone(), glow = (int[])newBank.GlowSamples.Clone(), count = newBank.CountTexture }
             };
-        bool drawn = DrawTaaSampleWindow(cacheProgram, program, primary, write, read,
-            newBank, oldBank, frame, inverse, previous, reset);
+        bool drawn;
+        if (stereo)
+        {
+            // Stage 2 reuses the resolve binding layout. Only sample0..3 and the three
+            // guide textures are read. Supply valid descriptors even for unused slots.
+            int scene = primary.ColorTextureIds[0], depth = primary.DepthTextureId;
+            int[] inputs = [scene, primary.ColorTextureIds[1], read.ColorTextureIds[0], read.ColorTextureIds[1],
+                scene, scene, scene, scene, depth, primary.ColorTextureIds[motion], read.ColorTextureIds[2], depth, depth];
+            drawn = DrawTaaWindowStage(nativeTaaResolve, program, write, 7u, inputs,
+                frame, inverse, previous, reset, 2);
+        }
+        else
+            drawn = DrawTaaSampleWindow(cacheProgram, program, primary, write, read,
+                newBank!, oldBank!, frame, inverse, previous, reset);
         if (!drawn) { TaaReadiness = "TAA sample transport or resolve draw declined"; InvalidateTaaSampleWindow(); return false; }
         taaResolvedColor = write.ColorTextureIds[0]; taaResolvedGlow = write.ColorTextureIds[1];
         TaaHistoryValid = matchingWindow; taaParity ^= 1; TaaResolvedThisFrame = true;
@@ -164,14 +180,12 @@ internal sealed partial class GameGraphicsAdapter
         int[] highInputs = CacheInputs(1);
         int[] colorInputs = ResolveInputs(newBank.SceneSamples, oldBank.SceneSamples);
         int[] glowInputs = ResolveInputs(newBank.GlowSamples, oldBank.GlowSamples);
-        bool shareValidity = newBank.LowValidity != 0;
-        const int SharedValidityStageBit = 2;
         try
         {
             return DrawTaaWindowStage(nativeTaaCache, cacheProgram, newBank.Low, 255u, lowInputs,
-                       frame, inverse, previous, reset, shareValidity ? SharedValidityStageBit : 0) &&
-                   DrawTaaWindowStage(nativeTaaCache, cacheProgram, newBank.High, shareValidity ? 255u : 127u, highInputs,
-                       frame, inverse, previous, reset, shareValidity ? SharedValidityStageBit | 1 : 1) &&
+                       frame, inverse, previous, reset, 0) &&
+                   DrawTaaWindowStage(nativeTaaCache, cacheProgram, newBank.High, 127u, highInputs,
+                       frame, inverse, previous, reset, 1) &&
                    DrawTaaWindowStage(nativeTaaResolve, resolveProgram, write, 5u, colorInputs,
                        frame, inverse, previous, reset, 0) &&
                    DrawTaaWindowStage(nativeTaaResolve, resolveProgram, write, 2u, glowInputs,
@@ -187,14 +201,12 @@ internal sealed partial class GameGraphicsAdapter
         {
             int start = stage == 0 ? 0 : 3;
             int[] checks = stage == 0 ? [3, 4, 5, 6] : [0, 1, 2, 6];
-            int firstCheck = stage == 1 && newBank.LowValidity != 0
-                ? newBank.LowValidity : oldBank.SceneSamples[checks[0]];
             return [primary.ColorTextureIds[0], primary.ColorTextureIds[1], primary.DepthTextureId,
                 primary.ColorTextureIds[FrameState.MotionAttachment], read.ColorTextureIds[2], oldBank.CountTexture,
                 oldBank.SceneSamples[start], oldBank.GlowSamples[start],
                 oldBank.SceneSamples[start + 1], oldBank.GlowSamples[start + 1],
                 oldBank.SceneSamples[start + 2], oldBank.GlowSamples[start + 2],
-                firstCheck, oldBank.SceneSamples[checks[1]],
+                oldBank.SceneSamples[checks[0]], oldBank.SceneSamples[checks[1]],
                 oldBank.SceneSamples[checks[2]], oldBank.SceneSamples[checks[3]]];
         }
 
@@ -210,7 +222,7 @@ internal sealed partial class GameGraphicsAdapter
         var renderer = RequireDevice();
         using VulkanDevice.GpuSection gpuSection = renderer.BeginGpuSection(
             pass.PassName == "taa-cache" ? ((stage & 1) == 0 ? "taa_cache_low" : "taa_cache_high") :
-            (stage == 0 ? "taa_resolve_color" : "taa_resolve_glow"));
+            stage == 2 ? "taa_resolve_stereo" : (stage == 0 ? "taa_resolve_color" : "taa_resolve_glow"));
         NativePipeline? pipeline = NativePostPipeline(pass, program, target.FboId, slots,
             NativeOpaqueBlend(slots), false, false, CompareOp.Less);
         if (pipeline == null) return StatedTaaWindowStage(pass, program, target, slots, inputs,
@@ -347,6 +359,7 @@ internal sealed partial class GameGraphicsAdapter
         taaCacheFailed = taaResolveFailed = taaSharpenFailed = false;
         nativeTaaCache.Pipeline = nativeTaaResolve.Pipeline = nativeTaaSharpen.Pipeline = null;
         ownedUniforms.Clear(); taaParity = 0; taaResolvedColor = taaResolvedGlow = 0;
+        ResetStereoTaaHistory();
         InvalidateTaaSampleWindow();
     }
 }

@@ -17,7 +17,6 @@ internal sealed partial class GameGraphicsAdapter
     }
 
     private readonly FrameWorkspace[] frameWorkspaces = [new(), new()];
-    private readonly ulong[] stereoTaaSampleReserve = new ulong[2];
     private int xrWorkspaceCount;
 
     private void ReserveStereoFrameWorkspace(VulkanDevice renderer, (int Width, int Height) left,
@@ -27,17 +26,7 @@ internal sealed partial class GameGraphicsAdapter
         UpdateCommonFrameWorkspaceReserve(renderer, left.Width, left.Height, replacingTargets: true);
         if (xrWorkspaceCount == 2)
             UpdateCommonFrameWorkspaceReserve(renderer, right.Width, right.Height, replacingTargets: true, slot: 1);
-        bool taa = RequireFramebufferHost().Settings().TaaRequested;
-        stereoTaaSampleReserve[0] = taa ? EstimateSamples(left) : 0;
-        stereoTaaSampleReserve[1] = !taa ? 0 : left == right ? stereoTaaSampleReserve[0] : EstimateSamples(right);
         PublishCachedTaaWorkspaceReserve(renderer);
-
-        ulong EstimateSamples((int Width, int Height) extent)
-        {
-            ulong Image(Format format) => renderer.EstimateColorImageAllocationBytes(extent.Width, extent.Height, format);
-            return checked(14 * Image(Format.R16G16B16A16Sfloat) + 14 * Image(Format.R8G8B8A8Unorm) +
-                2 * Image(Format.R32Sfloat) + 2 * Image(Format.R8Unorm));
-        }
     }
 
     // The native TAA promise also needs the scene that feeds it. SR can shrink
@@ -98,9 +87,6 @@ internal sealed partial class GameGraphicsAdapter
     private ulong StereoFrameWorkspaceReserveBytes(VulkanDevice renderer)
     {
         ulong reserve = 0;
-        if (reserveStereoTaaSamples && postSettings?.EffectiveTaa == true)
-            for (int eye = 0; eye < stereoTaaWindows.Length; eye++)
-                reserve = checked(reserve + Outstanding(stereoTaaSampleReserve[eye], stereoTaaWindows[eye].OwnedBytes));
         bool possibleAo = CanReserveGtaoWorkspace(frameWorkspaces[0].Ssao);
         for (int slot = 0; slot < xrWorkspaceCount; slot++)
         {

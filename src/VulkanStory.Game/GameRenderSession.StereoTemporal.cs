@@ -53,7 +53,6 @@ internal sealed partial class GameRenderSession
         if (waitingToRetry) stereoTaaSpatialPairsRemaining--;
         stereoPairTaa = taaRequested && !waitingToRetry &&
             !ProbeDeniesStereoTaaPreparation && Graphics.PrepareStereoTaa();
-        if (!stereoPairTaa) Graphics.ReleaseStereoTaaSampleTargets();
         stereoPairDelta = delta;
         stereoHistoryReusable = stereoPairTaa && submittedStereoHistory?.Compatible(currentStereoPair) == true;
         if (stereoHistoryReusable) stereoPhase = (stereoPhase + 1) % 8;
@@ -96,7 +95,6 @@ internal sealed partial class GameRenderSession
             stereoTaaRetryPair = pair;
             stereoTaaRetryDelay = Math.Clamp(stereoTaaRetryDelay * 2, 2, 8);
             stereoTaaSpatialPairsRemaining = stereoTaaRetryDelay;
-            Graphics.ReleaseStereoTaaSampleTargets();
         }
         currentStereoPair = null;
     }

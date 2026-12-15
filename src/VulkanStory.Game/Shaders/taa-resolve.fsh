@@ -1,7 +1,7 @@
 #version 330 core
 // Optimum-derived camera/depth guide; eight-sample transported TAA window.
 // Raw cached scene/glow samples live on the fixed output-centre grid.
-// Raster depth remains separate guide metadata. No accumulated output is cached.
+// Stereo stage 2 instead accumulates a single prior resolve per eye.
 
 uniform sampler2D sample0;
 uniform sampler2D sample1;
@@ -215,7 +215,7 @@ HistoryGuide buildGuide(sampler2D currentDepth, sampler2D currentMotion,
 	if (!finiteVector(vec4(guide.historyUv, depthUv)) || resetHistory != 0 ||
 	    any(lessThan(guide.historyUv, vec2(0.0))) ||
 	    any(greaterThan(guide.historyUv, vec2(1.0)))) return guide;
-	int count = historyPrefix(oldCount, guide.historyUv);
+	int count = stage == 2 ? 1 : historyPrefix(oldCount, guide.historyUv);
 	if (count == 0) return guide; // No reads of fresh or unavailable old samples.
 	float historyNearest = texture(oldDepth, depthUv).r;
 	if (!finiteFloat(historyNearest)) return guide;
@@ -290,8 +290,58 @@ bool windowMean(HistoryGuide guide, out vec4 current, out vec4 mean) {
 	return finiteVector(mean);
 }
 
+// Fold each pair of positive inner Catmull weights into a hardware-linear tap.
+vec4 stereoHistory(sampler2D image, vec2 uv) {
+	vec2 p = uv * renderSize - 0.5;
+	vec2 base = floor(p) + 0.5;
+	vec4 x = catmullWeights(fract(p.x)), y = catmullWeights(fract(p.y));
+	vec3 wx = vec3(x.x, x.y + x.z, x.w), wy = vec3(y.x, y.y + y.z, y.w);
+	vec3 sx = (base.x + vec3(-1.0, x.z / wx.y, 2.0)) / renderSize.x;
+	vec3 sy = (base.y + vec3(-1.0, y.z / wy.y, 2.0)) / renderSize.y;
+	vec4 sum = vec4(0.0);
+	for (int j = 0; j < 3; ++j)
+	for (int i = 0; i < 3; ++i)
+		sum += textureLod(image, vec2(sx[i], sy[j]), 0.0) * (wx[i] * wy[j]);
+	return sum;
+}
+
+// Primary can be nearest/repeat. Reconstruct at the fixed output center explicitly,
+// reusing its four raster taps as bounds for the accumulated signal.
+vec4 stereoCurrent(sampler2D image, ivec2 pixel, out vec4 lo, out vec4 hi) {
+	ivec2 base = pixel + ivec2(floor(jitterPx));
+	vec2 f = fract(jitterPx);
+	vec4 a = texelFetch(image, bilinearPixel(base, 0), 0);
+	vec4 b = texelFetch(image, bilinearPixel(base, 1), 0);
+	vec4 c = texelFetch(image, bilinearPixel(base, 2), 0);
+	vec4 d = texelFetch(image, bilinearPixel(base, 3), 0);
+	lo = min(min(a, b), min(c, d));
+	hi = max(max(a, b), max(c, d));
+	return mix(mix(a, b, f.x), mix(c, d, f.x), f.y);
+}
+
+void resolveStereo(HistoryGuide guide, sampler2D scene, sampler2D glow,
+                   sampler2D priorScene, sampler2D priorGlow) {
+	vec4 low, high, glowLow, glowHigh;
+	outColor = stereoCurrent(scene, guide.pixel, low, high);
+	outGlow = stereoCurrent(glow, guide.pixel, glowLow, glowHigh);
+	outDepth = vec4(guide.linearDepth);
+	if (guide.nOld == 0 || guide.reactive >= 1.0) return;
+	vec4 history = stereoHistory(priorScene, guide.historyUv);
+	if (!finiteVector(history)) return;
+	float weight = 0.875 * (1.0 - guide.reactive);
+	outColor = mix(outColor, clamp(history, low, high), weight);
+	if (!guide.sparseDepthMismatch) {
+		vec4 previousGlow = textureLod(priorGlow, guide.historyUv, 0.0);
+		outGlow = mix(outGlow, clamp(previousGlow, glowLow, glowHigh), weight);
+	}
+}
+
 void main() {
 	HistoryGuide guide = buildGuide(depthTex, motionTex, historyDepth, historyCount);
+	if (stage == 2) {
+		resolveStereo(guide, sample0, sample1, sample2, sample3);
+		return;
+	}
 	vec4 current, mean;
 	if (!windowMean(guide, current, mean)) mean = current;
 	// Reactivity controls displayed response; it never alters stored sample ages.

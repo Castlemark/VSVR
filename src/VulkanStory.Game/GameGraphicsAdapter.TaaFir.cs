@@ -10,8 +10,7 @@ namespace VulkanStory.Game;
 
 internal sealed partial class GameGraphicsAdapter
 {
-    // Seven separate preceding inputs, transported between banks. Resolved
-    // history remains in the original public slots and is never a cache input.
+    // Only desktop transports individual samples. Stereo accumulates into the public history pair.
     private sealed class TaaSampleBank
     {
         internal FrameBufferRef Low = new();
@@ -19,22 +18,19 @@ internal sealed partial class GameGraphicsAdapter
         internal int[] SceneSamples = new int[7];
         internal int[] GlowSamples = new int[7];
         internal int CountTexture;
-        internal int LowValidity;
     }
 
     private sealed class TaaWindow
     {
-        internal TaaSampleBank[]? Banks;
         internal bool Valid;
         internal int Parity;
-        internal ulong OwnedBytes;
     }
 
     private readonly TaaWindow monoTaaWindow = new();
     private readonly TaaWindow[] stereoTaaWindows = [new(), new()];
     private int stereoTaaEye = -1;
     private TaaWindow ActiveTaaWindow => stereoTaaEye < 0 ? monoTaaWindow : stereoTaaWindows[stereoTaaEye];
-    private TaaSampleBank[]? taaSampleBanks { get => ActiveTaaWindow.Banks; set => ActiveTaaWindow.Banks = value; }
+    private TaaSampleBank[]? taaSampleBanks;
     private int taaWorkspaceWidth, taaWorkspaceHeight;
     private ulong taaWorkspaceExpectedBytes, taaWorkspaceOwnedBytes, taaSampleAllocationBytes;
     private ulong aoWorkspaceExpectedBytes, aoWorkspaceOwnedBytes;
@@ -138,7 +134,7 @@ internal sealed partial class GameGraphicsAdapter
     /// <summary>Allocates active native TAA cache targets before preparation can allocate geometry buffers.</summary>
     internal void PrepareTaaSampleTargets(IReadOnlyList<FrameBufferRef> targets)
     {
-        if (postSettings?.EffectiveTaa == true && TaaTargetsReady &&
+        if (xrWorkspaceCount == 0 && postSettings?.EffectiveTaa == true && TaaTargetsReady &&
             targets.Count > PrimaryIndex && targets[PrimaryIndex] is { Disposed: false } primary)
             EnsureTaaSampleBanks(primary.Width, primary.Height);
     }
@@ -168,10 +164,8 @@ internal sealed partial class GameGraphicsAdapter
             bank.High.Width == width && bank.High.Height == height))
             return true;
 
-        bool shareValidity = stereoTaaEye >= 0;
-        long bytes = checked((long)width * height * (shareValidity ? 178 : 176));
-        if (stereoTaaEye < 0)
-            UpdateTaaWorkspaceReserve(Math.Max(width, taaWorkspaceWidth), Math.Max(height, taaWorkspaceHeight));
+        long bytes = checked((long)width * height * 176);
+        UpdateTaaWorkspaceReserve(Math.Max(width, taaWorkspaceWidth), Math.Max(height, taaWorkspaceHeight));
         bool replacing = taaSampleBanks != null;
         ReleaseTaaSampleBanks();
         // A dimension change must not retain the previous banks while
@@ -182,20 +176,8 @@ internal sealed partial class GameGraphicsAdapter
         try
         {
             foreach (TaaSampleBank bank in taaSampleBanks)
-                AllocateTaaSampleBank(bank, width, height, shareValidity);
-            if (stereoTaaEye < 0) UpdateTaaWorkspaceReserve(taaWorkspaceWidth, taaWorkspaceHeight);
-            else
-            {
-                foreach (var bank in taaSampleBanks)
-                {
-                    foreach (int texture in bank.SceneSamples) ActiveTaaWindow.OwnedBytes += renderer.TextureAllocationBytes(texture);
-                    foreach (int texture in bank.GlowSamples) ActiveTaaWindow.OwnedBytes += renderer.TextureAllocationBytes(texture);
-                    ActiveTaaWindow.OwnedBytes += renderer.TextureAllocationBytes(bank.CountTexture);
-                    if (bank.LowValidity != 0)
-                        ActiveTaaWindow.OwnedBytes += renderer.TextureAllocationBytes(bank.LowValidity);
-                }
-                PublishCachedTaaWorkspaceReserve(renderer);
-            }
+                AllocateTaaSampleBank(bank, width, height);
+            UpdateTaaWorkspaceReserve(taaWorkspaceWidth, taaWorkspaceHeight);
             return true;
         }
         catch (Exception error)
@@ -212,11 +194,11 @@ internal sealed partial class GameGraphicsAdapter
         }
     }
 
-    private void AllocateTaaSampleBank(TaaSampleBank bank, int width, int height, bool shareValidity)
+    private void AllocateTaaSampleBank(TaaSampleBank bank, int width, int height)
     {
         var renderer = RequireDevice();
         InitializeTaaSampleFramebuffer(bank.Low, width, height, 8);
-        InitializeTaaSampleFramebuffer(bank.High, width, height, shareValidity ? 8 : 7);
+        InitializeTaaSampleFramebuffer(bank.High, width, height, 7);
         for (int age = 0; age < bank.SceneSamples.Length; age++)
         {
             FrameBufferRef target = age < 4 ? bank.Low : bank.High;
@@ -230,23 +212,10 @@ internal sealed partial class GameGraphicsAdapter
 
             int glow = renderer.CreateTexture2D(width, height,
                 EnumTextureInternalFormat.Rgba8, EnumTexturePixelFormat.Rgba, IntPtr.Zero, false);
-            // Both passes sample current glow. Store it in the high pass's spare slot
-            // so the low pass can publish validity without a ninth attachment.
-            FrameBufferRef glowTarget = shareValidity && age == 0 ? bank.High : target;
-            int glowSlot = shareValidity && age == 0 ? 7 : slot + 1;
-            bank.GlowSamples[age] = glowTarget.ColorTextureIds[glowSlot] = glow;
+            bank.GlowSamples[age] = target.ColorTextureIds[slot + 1] = glow;
             SetupTextureSampler(glow, 9729, 33071);
-            renderer.AttachTexture(glowTarget.FboId,
-                (EnumFramebufferAttachment)((int)EnumFramebufferAttachment.ColorAttachment0 + glowSlot), glow, 0);
-        }
-        if (shareValidity)
-        {
-            const int glR8 = 0x8229;
-            bank.LowValidity = renderer.CreateTexture2DRaw(width, height, glR8, IntPtr.Zero, 1);
-            bank.Low.ColorTextureIds[1] = bank.LowValidity;
-            SetupTextureSampler(bank.LowValidity, 9728, 33071);
-            renderer.AttachTexture(bank.Low.FboId,
-                (EnumFramebufferAttachment)((int)EnumFramebufferAttachment.ColorAttachment0 + 1), bank.LowValidity, 0);
+            renderer.AttachTexture(target.FboId,
+                (EnumFramebufferAttachment)((int)EnumFramebufferAttachment.ColorAttachment0 + slot + 1), glow, 0);
         }
         bank.CountTexture = renderer.CreateTexture2DRaw(width, height, GlR32f, IntPtr.Zero, 4);
         bank.High.ColorTextureIds[6] = bank.CountTexture;
@@ -254,7 +223,7 @@ internal sealed partial class GameGraphicsAdapter
         renderer.AttachTexture(bank.High.FboId,
             (EnumFramebufferAttachment)((int)EnumFramebufferAttachment.ColorAttachment0 + 6), bank.CountTexture, 0);
         StateDrawBuffers(bank.Low.FboId, 255);
-        StateDrawBuffers(bank.High.FboId, shareValidity ? 255 : 127);
+        StateDrawBuffers(bank.High.FboId, 127);
         bool lowComplete = renderer.CheckFramebufferComplete(bank.Low.FboId, out string lowStatus);
         bool highComplete = renderer.CheckFramebufferComplete(bank.High.FboId, out string highStatus);
         if (!lowComplete || !highComplete)
@@ -276,16 +245,14 @@ internal sealed partial class GameGraphicsAdapter
     /// <summary>Retires the auxiliary native-TAA images while the session device is still alive.</summary>
     internal void ReleaseTaaSampleTargets()
     {
-        ReleaseTaaSampleBanks(monoTaaWindow);
-        foreach (var eye in stereoTaaWindows) ReleaseTaaSampleBanks(eye);
+        ResetStereoTaaHistory();
+        ReleaseTaaSampleBanks();
     }
 
-    private void ReleaseTaaSampleBanks() => ReleaseTaaSampleBanks(ActiveTaaWindow);
-
-    private void ReleaseTaaSampleBanks(TaaWindow window)
+    private void ReleaseTaaSampleBanks()
     {
-        window.Valid = false;
-        if (window.Banks is not { } banks) return;
+        monoTaaWindow.Valid = false;
+        if (taaSampleBanks is not { } banks) return;
         var renderer = RequireLifecycleDevice();
         renderer.EndNativePass();
         renderer.EndStagePass();
@@ -302,16 +269,10 @@ internal sealed partial class GameGraphicsAdapter
             }
             if (bank.CountTexture > 0) renderer.DeleteTexture(bank.CountTexture);
             bank.CountTexture = 0;
-            if (bank.LowValidity > 0) renderer.DeleteTexture(bank.LowValidity);
-            bank.LowValidity = 0;
         }
-        window.Banks = null;
-        window.OwnedBytes = 0;
-        if (ReferenceEquals(window, monoTaaWindow))
-        {
-            taaWorkspaceOwnedBytes -= Math.Min(taaWorkspaceOwnedBytes, taaSampleAllocationBytes);
-            taaSampleAllocationBytes = 0;
-        }
+        taaSampleBanks = null;
+        taaWorkspaceOwnedBytes -= Math.Min(taaWorkspaceOwnedBytes, taaSampleAllocationBytes);
+        taaSampleAllocationBytes = 0;
         // This path had live owned banks; post-device adapter detachment has
         // none and returns above without an image query or reserve setter.
         PublishCachedTaaWorkspaceReserve(renderer);

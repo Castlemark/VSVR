@@ -478,10 +478,12 @@ invalidate it. The minimap and full map share elevation publication and pruning,
 and each projected sample keeps its texture, bounds and grid phase together
 without sharing visibility or layout policy.
 Built-in TAA uses separate eye histories and carries them forward only after
-a complete world pair is submitted. In stereo, the low history-cache pass
-publishes a per-pixel validity flag for the ages it checks, so the high pass
-can validate the rest without resampling those ages. Desktop keeps its original
-cache layout and validation path. Vendor temporal upscaling, frame
+a complete world pair is submitted. In stereo, one resolve per eye writes
+color, glow and linear depth into that eye's ping-pong targets. Color uses
+nine filtered Catmull-Rom taps and glow uses one bilinear tap. Both share the
+motion/depth guide and bound history to the current raster footprint. The
+eight jitter phases do not require eight stored samples. Only desktop uses
+the finite-window sample banks and separate cache passes. Vendor temporal upscaling, frame
 generation and vendor latency pacing stay inactive in stereo, retaining saved
 desktop settings. Multiview, direct XR composition and late pose sampling remain planned. See
 [stereo rendering](rendering.md#stereo-rendering) and the

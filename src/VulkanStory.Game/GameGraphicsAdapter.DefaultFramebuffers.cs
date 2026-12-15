@@ -220,7 +220,7 @@ internal sealed partial class GameGraphicsAdapter
         // The official rebuild allocates the new set before disposing the old one.
         // Release and complete its GPU users first: repeated settings changes must
         // not retain several full-resolution/shadow sets while allocating another.
-        bool hadSampleBanks = taaSampleBanks != null || stereoTaaWindows.Any(window => window.Banks != null);
+        bool hadSampleBanks = taaSampleBanks != null;
         ReleaseTaaSampleTargets();
         if (!alternate && platform!.FrameBuffers is { Count: > 0 } previous &&
             previous.Any(target => target != null && !target.Disposed))
