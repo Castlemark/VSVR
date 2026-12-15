@@ -82,8 +82,16 @@ internal sealed partial class GameGraphicsAdapter
         RequireFramebufferHost().DisableTaa(reason);
         if (xrWorkspaceCount != 0)
         {
+            var renderer = RequireLifecycleDevice();
+            // The other extent may already own motion and history when this eye fails.
+            for (int slot = 0; slot < xrWorkspaceCount; slot++)
+            {
+                var workspace = frameWorkspaces[slot];
+                UpdateCommonFrameWorkspaceReserve(renderer, workspace.Width, workspace.Height,
+                    replacingTargets: false, slot: slot);
+            }
             ReleaseTaaSampleTargets();
-            PublishCachedTaaWorkspaceReserve(RequireLifecycleDevice());
+            PublishCachedTaaWorkspaceReserve(renderer);
         }
     }
     private void FramebufferError(string format, string reason) =>

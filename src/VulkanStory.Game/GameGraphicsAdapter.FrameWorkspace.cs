@@ -7,13 +7,102 @@ namespace VulkanStory.Game;
 
 internal sealed partial class GameGraphicsAdapter
 {
-    private sealed class FrameWorkspace
+    internal sealed class FrameWorkspace
     {
         internal int Width, Height;
         internal bool Ssao;
-        internal ulong BaseBytes, OitBytes, OwnedBytes;
+        internal ulong OwnedBytes;
+        private ulong baseBytes, oitBytes, temporalBytes;
+        private int historyEyes;
+        private bool desktop;
         internal ulong? GtaoBytes;
         internal List<FrameBufferRef>? Targets;
+
+        internal ulong Reserve(bool oit) => Outstanding(checked(baseBytes + (oit ? oitBytes : 0) + temporalBytes), OwnedBytes);
+
+        internal void Plan(int width, int height, bool ssao, int stereoEyes, bool taa,
+            Func<int, int, Format, int, ulong> estimate)
+        {
+            int eyes = taa ? stereoEyes : 0;
+            if (width == Width && height == Height && ssao == Ssao && eyes == historyEyes &&
+                desktop == (stereoEyes == 0)) return;
+            var requirements = new Dictionary<(int Width, int Height, Format Format, int Layers), ulong>();
+            ulong Image(int w, int h, Format format, int layers = 1)
+            {
+                var key = (Math.Max(1, w), Math.Max(1, h), format, layers);
+                if (!requirements.TryGetValue(key, out ulong bytes))
+                    requirements.Add(key, bytes = estimate(key.Item1, key.Item2, format, layers));
+                return bytes;
+            }
+
+            ulong unorm = Image(width, height, Format.R8G8B8A8Unorm);
+            ulong half = Image(width, height, Format.R16G16B16A16Sfloat);
+            ulong primary = checked(2 * unorm + Image(width, height, Format.D32Sfloat) + (ssao ? 2 * half : 0));
+            ulong transparent = checked(half + unorm + Image(width, height, Format.R16Sfloat));
+            ulong liquidDepth = Image(width / 4, height / 4, Format.D32Sfloat);
+            ulong ssaoTargets = ssao ? checked(3 * Image(width / 2, height / 2, Format.R8G8B8A8Unorm)) : 0;
+            ulong motion = stereoEyes == 0 ? checked(3 * half + Image(width, height, Format.D32Sfloat)) : 0;
+            baseBytes = checked(primary + transparent + liquidDepth + ssaoTargets + motion);
+            oitBytes = checked(unorm + Image(width, height, Format.R16G16B16A16Sfloat, 3));
+            // Primary motion, quad motion/depth and sharpen are per raster set.
+            // Only the two ping-pong history targets belong to each eye.
+            temporalBytes = eyes == 0 ? 0 : checked(3 * half + Image(width, height, Format.D32Sfloat) +
+                2UL * (ulong)eyes * (half + unorm + Image(width, height, Format.R32Sfloat)));
+            historyEyes = eyes;
+            desktop = stereoEyes == 0;
+            Width = width;
+            Height = height;
+            Ssao = ssao;
+            GtaoBytes = null;
+        }
+
+        internal void CreditTargets(IReadOnlyList<FrameBufferRef>? targets, FrameBufferRef?[] rightHistory,
+            int desktopMotion, Func<int, ulong> allocation, int reveal = 0, int accumulation = 0)
+        {
+            var textures = new HashSet<int>();
+            ulong owned = 0;
+            if (Live(PrimaryIndex) is { } primary)
+            {
+                int limit = desktop ? 4 : (Ssao ? 4 : 2) + (historyEyes > 0 ? 1 : 0);
+                for (int attachment = 0; attachment < Math.Min(limit, primary.ColorTextureIds.Length); attachment++)
+                    if (attachment != desktopMotion) Credit(primary.ColorTextureIds[attachment]);
+                Credit(primary.DepthTextureId);
+            }
+            if (Live((int)EnumFrameBuffer.Transparent) is { } transparent)
+                foreach (int texture in transparent.ColorTextureIds.Take(3)) Credit(texture);
+            if (Live((int)EnumFrameBuffer.LiquidDepth) is { } liquid) Credit(liquid.DepthTextureId);
+            foreach (int index in new[] { NativeSsaoTargetIndex, NativeSsaoBlurVerticalIndex, NativeSsaoBlurHorizontalIndex })
+                if (Live(index) is { ColorTextureIds.Length: > 0 } target) Credit(target.ColorTextureIds[0]);
+            if (desktop && Live(SdkMotionIndex) is { ColorTextureIds.Length: > 0 } sdkMotion) Credit(sdkMotion.ColorTextureIds[0]);
+            if ((desktop || historyEyes > 0) && Live(QuadMotionIndex) is { ColorTextureIds.Length: > 0 } quadMotion)
+            { Credit(quadMotion.ColorTextureIds[0]); Credit(quadMotion.DepthTextureId); }
+            if (historyEyes > 0)
+            {
+                CreditColors(Live(TaaHistoryIndexA));
+                CreditColors(Live(TaaHistoryIndexB));
+                CreditColors(Live(TaaSharpenIndex));
+                if (historyEyes == 2)
+                    foreach (var target in rightHistory) CreditColors(target);
+            }
+            Credit(reveal);
+            Credit(accumulation);
+            OwnedBytes = owned;
+
+            FrameBufferRef? Live(int index) => targets != null && index >= 0 && index < targets.Count &&
+                targets[index] is { Disposed: false } target ? target : null;
+
+            void CreditColors(FrameBufferRef? target)
+            {
+                if (target is { Disposed: false })
+                    foreach (int texture in target.ColorTextureIds) Credit(texture);
+            }
+
+            void Credit(int texture)
+            {
+                if (texture > 0 && textures.Add(texture))
+                    owned = checked(owned + allocation(texture));
+            }
+        }
     }
 
     private readonly FrameWorkspace[] frameWorkspaces = [new(), new()];
@@ -35,39 +124,10 @@ internal sealed partial class GameGraphicsAdapter
         bool replacingTargets, int slot = 0)
     {
         FrameWorkspace workspace = frameWorkspaces[slot];
-        bool ssao = RequireFramebufferHost().Settings().SsaoQuality > 0;
-        if (width != workspace.Width || height != workspace.Height || ssao != workspace.Ssao)
-        {
-            var requirements = new Dictionary<(int Width, int Height, Format Format, int Layers), ulong>();
-            ulong Image(int w, int h, Format format, int layers = 1)
-            {
-                var key = (Math.Max(1, w), Math.Max(1, h), format, layers);
-                if (!requirements.TryGetValue(key, out ulong bytes))
-                    requirements.Add(key, bytes = renderer.EstimateTextureImageAllocationBytes(
-                        key.Item1, key.Item2, format, layers));
-                return bytes;
-            }
-
-            ulong unorm = Image(width, height, Format.R8G8B8A8Unorm);
-            ulong half = Image(width, height, Format.R16G16B16A16Sfloat);
-            // Primary: native colour/glow/depth, plus its optional G-buffer.
-            // Motion belongs exclusively to the existing TAA workspace claim.
-            ulong primary = checked(2 * unorm + Image(width, height, Format.D32Sfloat) + (ssao ? 2 * half : 0));
-            // Transparent still owns its original accumulation allocation after
-            // OIT replaces attachment zero. Its private bin images are separate.
-            ulong transparent = checked(half + unorm + Image(width, height, Format.R16Sfloat));
-            ulong liquidDepth = Image(width / 4, height / 4, Format.D32Sfloat);
-            ulong ssaoTargets = ssao ? checked(3 * Image(width / 2, height / 2, Format.R8G8B8A8Unorm)) : 0;
-            // Desktop can also need the SDK motion resolve and quad-motion
-            // color/depth targets. The XR raster path has no motion producers.
-            ulong motion = xrWorkspaceCount == 0 ? checked(3 * half + Image(width, height, Format.D32Sfloat)) : 0;
-            workspace.BaseBytes = checked(primary + transparent + liquidDepth + ssaoTargets + motion);
-            workspace.OitBytes = checked(unorm + Image(width, height, Format.R16G16B16A16Sfloat, 3));
-            workspace.Width = width;
-            workspace.Height = height;
-            workspace.Ssao = ssao;
-            workspace.GtaoBytes = null;
-        }
+        var settings = RequireFramebufferHost().Settings();
+        int stereoEyes = xrWorkspaceCount switch { 1 => 2, 2 => 1, _ => 0 };
+        workspace.Plan(width, height, settings.SsaoQuality > 0, stereoEyes,
+            settings.TaaRequested && !taaDisabled, renderer.EstimateTextureImageAllocationBytes);
         if (replacingTargets)
         {
             workspace.OwnedBytes = 0;
@@ -81,7 +141,7 @@ internal sealed partial class GameGraphicsAdapter
     private ulong CommonFrameWorkspaceReserveBytes(int slot)
     {
         FrameWorkspace workspace = frameWorkspaces[slot];
-        return Outstanding(checked(workspace.BaseBytes + (oitDisabled ? 0 : workspace.OitBytes)), workspace.OwnedBytes);
+        return workspace.Reserve(!oitDisabled);
     }
 
     private ulong StereoFrameWorkspaceReserveBytes(VulkanDevice renderer)
@@ -103,43 +163,12 @@ internal sealed partial class GameGraphicsAdapter
     private void CreditCommonFrameWorkspace(VulkanDevice renderer, int slot)
     {
         FrameWorkspace workspace = frameWorkspaces[slot];
-        var textures = new HashSet<int>();
-        ulong owned = 0;
-        FrameBufferRef? transparent = null;
-        if ((xrWorkspaceCount == 0 ? allocatedFramebuffers : workspace.Targets) is { } targets)
-        {
-            if (Live(PrimaryIndex) is { } primary)
-            {
-                for (int attachment = 0; attachment < Math.Min(4, primary.ColorTextureIds.Length); attachment++)
-                    if (xrWorkspaceCount != 0 || attachment != FrameState.MotionAttachment) Credit(primary.ColorTextureIds[attachment]);
-                Credit(primary.DepthTextureId);
-            }
-            transparent = Live((int)EnumFrameBuffer.Transparent);
-            if (transparent != null)
-                foreach (int texture in transparent.ColorTextureIds.Take(3)) Credit(texture);
-            if (Live((int)EnumFrameBuffer.LiquidDepth) is { } liquid) Credit(liquid.DepthTextureId);
-            foreach (int index in new[] { NativeSsaoTargetIndex, NativeSsaoBlurVerticalIndex, NativeSsaoBlurHorizontalIndex })
-                if (Live(index) is { ColorTextureIds.Length: > 0 } target) Credit(target.ColorTextureIds[0]);
-            if (Live(SdkMotionIndex) is { ColorTextureIds.Length: > 0 } sdkMotion) Credit(sdkMotion.ColorTextureIds[0]);
-            if (Live(QuadMotionIndex) is { ColorTextureIds.Length: > 0 } quadMotion)
-            { Credit(quadMotion.ColorTextureIds[0]); Credit(quadMotion.DepthTextureId); }
-
-            FrameBufferRef? Live(int index) => index >= 0 && index < targets.Count &&
-                targets[index] is { Disposed: false } target ? target : null;
-        }
+        var targets = xrWorkspaceCount == 0 ? allocatedFramebuffers : workspace.Targets;
         ref OitTargets oit = ref oitTargets[slot];
-        if (transparent != null && ReferenceEquals(oit.Transparent, transparent))
-        {
-            Credit(oit.Reveal);
-            Credit(oit.Accumulation);
-        }
-        workspace.OwnedBytes = owned;
-
-        void Credit(int texture)
-        {
-            if (texture > 0 && textures.Add(texture))
-                owned = checked(owned + renderer.TextureAllocationBytes(texture));
-        }
+        bool liveOit = targets?.ElementAtOrDefault((int)EnumFrameBuffer.Transparent) is { Disposed: false } transparent &&
+            ReferenceEquals(oit.Transparent, transparent);
+        workspace.CreditTargets(targets, sharedRasterRightHistory, xrWorkspaceCount == 0 ? FrameState.MotionAttachment : -1,
+            renderer.TextureAllocationBytes, liveOit ? oit.Reveal : 0, liveOit ? oit.Accumulation : 0);
     }
 
     // OIT creates/retires its private images after public target publication.

@@ -302,7 +302,10 @@ keeps purpose/type pool policy, staging behavior, provider headroom and heap
 budget checks. Common frame targets, desktop TAA sample banks and possible GTAO
 workspace reserve capacity before competing geometry allocations grow. For XR,
 reserve each distinct raster target set before allocating either; equal eye
-extents share one set and are counted once. Sum the outstanding estimates after
+extents share one set and are counted once. With XR TAA, reserve primary motion,
+quad motion with depth and sharpen once per raster set, but two history targets
+per eye. Drop temporal estimates and credits together on stereo fallback that
+disables TAA allocations. Sum the outstanding estimates after
 crediting live allocations against their own set, not against the other eye's
 estimate. Framebuffer rebuilds retire the old sets before replacing their
 size-dependent targets.
