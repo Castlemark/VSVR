@@ -1116,7 +1116,7 @@ public sealed unsafe partial class VulkanDevice : IDisposable, ILatencyStageList
 
     private Graph.ComputeImageInfo? ComputeImageInfoOf(int textureId) =>
         _textures.Get(textureId) is { } texture
-            ? new Graph.ComputeImageInfo(texture.Width, texture.Height, texture.MipLevels, texture.Cube ? 6u : texture.Layers)
+            ? new Graph.ComputeImageInfo(texture.Width, texture.Height, texture.MipLevels, texture.Cube ? 6u : TextureShape.Of(texture).Layers)
             : null;
 
     /// <summary><see cref="ComputeImageInfoOf" /> as one cached delegate, so a compute pass allocates none per use.</summary>
@@ -1243,7 +1243,8 @@ public sealed unsafe partial class VulkanDevice : IDisposable, ILatencyStageList
             bool storage = Graph.ComputePassPlanner.IsStorage(binding.Access);
             writes[i] = new ComputeImageWrite(binding.Binding,
                 storage ? DescriptorType.StorageImage : DescriptorType.CombinedImageSampler,
-                texture.ViewOfMips(binding.BaseMip, binding.MipCount),
+                texture.SamplingLayer is uint layer ? texture.ViewOfLayer(layer, binding.BaseMip)
+                    : texture.ViewOfMips(binding.BaseMip, binding.MipCount),
                 storage ? default : _textures.Samplers.Get(binding.Linear ? ComputeLinear : ComputeNearest),
                 storage ? ImageLayout.General : ImageLayout.ShaderReadOnlyOptimal);
         }

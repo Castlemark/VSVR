@@ -37,15 +37,20 @@ internal sealed partial class GameGraphicsAdapter
                 Cull = CullModeFlags.None, Topology = PrimitiveTopology.TriangleList,
             });
         if (pipeline == null) { RenderMesh(mesh); return; }
+        if (ConsumeBackground(handle, pipeline.ProgramId)) return;
+        var request = StatedViewportPass("Sky/" + CurrentTargetId, CurrentTargetId, slots, [sky, glow], PassFlags.AllowSplit);
+        ReadOnlySpan<NativeTexture> textures = [new(nativeSky.Samplers[0], sky), new(nativeSky.Samplers[1], glow)];
         try
         {
-            if (renderer.BeginNativePass(StatedViewportPass("Sky/" + CurrentTargetId, CurrentTargetId, slots,
-                    [sky, glow], PassFlags.AllowSplit)))
+            if (renderer.BeginNativePass(request))
             {
                 if (modelView is { Length: >= 16 }) renderer.WriteNative(pipeline, nativeSky.Uniforms[0], modelView.AsSpan(0, 16));
-                if (renderer.DrawNativeMesh(pipeline, handle,
-                    [new NativeTexture(nativeSky.Samplers[0], sky), new NativeTexture(nativeSky.Samplers[1], glow)]))
+                if (renderer.DrawNativeMesh(pipeline, handle, textures))
+                {
                     RuntimeStats.drawCallsCount++;
+                    renderer.EndNativePass();
+                    PairBackground(request, pipeline, handle, textures, request.Reads, true, true);
+                }
             }
         }
         finally { renderer.EndNativePass(); }

@@ -114,6 +114,7 @@ internal sealed unsafe class VulkanTexture : IDisposable
     // A logical 2D texture backed by a multiview attachment. Only sampling
     // changes shape; barriers and retirement still belong to the entire image.
     internal uint? SamplingLayer { get; set; }
+    internal bool StereoPrimary { get; set; }
     public SampleCountFlags Samples { get; init; } = SampleCountFlags.Count1Bit;
     internal int GlSamples { get; set; }
     internal bool IsGlRenderbuffer { get; set; }

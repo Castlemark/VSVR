@@ -50,6 +50,7 @@ internal sealed partial class GameGraphicsAdapter
         NativePipeline? pipeline = NativeMeshPipelineFor(pass, program, formats, layout,
             celestialPipelineRequest, reuseDescription: true);
         if (pipeline == null) { RenderMesh(mesh); return; }
+        if (ConsumeBackground(handle, pipeline.ProgramId)) return;
         string[] names = pass.SamplerNames;
         if (names.Length == 0 && !worldSamplerNames.TryGetValue(program.ProgramId, out names!))
             worldSamplerNames.Add(program.ProgramId, names = renderer.SamplerNamesOf(program.ProgramId));
@@ -70,7 +71,12 @@ internal sealed partial class GameGraphicsAdapter
             var request = StatedViewportPass(NativeTargetPassName(name, target), target, slots,
                 Array.Empty<int>(), PassFlags.AllowSplit, celestialPassRequest);
             if (renderer.BeginNativePass(request, reads[..readCount]) &&
-                renderer.DrawNativeMesh(pipeline, handle, textures)) RuntimeStats.drawCallsCount++;
+                renderer.DrawNativeMesh(pipeline, handle, textures))
+            {
+                RuntimeStats.drawCallsCount++;
+                renderer.EndNativePass();
+                PairBackground(request, pipeline, handle, textures, reads[..readCount], false, !blending);
+            }
         }
         finally { renderer.EndNativePass(); }
     }

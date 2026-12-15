@@ -506,8 +506,19 @@ stock pool sequence and target match, a single clear initializes both layers
 before drawing. The right eye selects its layer instead of clearing again,
 retaining the framebuffer transitions, viewport and atlas updates. Foreign
 patches on the traversal detected at pair start select ordered terrain replay.
-Each eye samples its own view without an intermediate depth resolve. Other shared pools
-resolve at their original draw position, applying the scene blend once.
+Each eye samples its own view without an intermediate depth resolve.
+
+Equal-size eyes share a two-layer primary framebuffer. Color, glow, optional
+G-buffer, motion and depth expose one layer to ordinary eye passes. Transparent
+rendering follows the same depth layer. A full primary clear can initialize
+both layers. Stock sky and celestial callbacks still run in each eye; their
+right draws use the right camera during left submission. This gives blended
+terrain a background in both eyes. Compatible opaque terrain then draws directly
+into both layers in pool order with the original attachment blend state.
+The right traversal checks background identity, pool order and draw state.
+A late disagreement withholds the pair and disables direct pairing until
+framebuffer recreation. Outside this prefix, compatible replacement draws
+can still resolve at their original position; blended draws replay in order.
 Missing liquid inputs select pool replay. Transparent OIT color
 draws stay in each eye's original order: overlapping fragments require that
 eye's completed scene depth, unavailable for the right eye during left rendering.

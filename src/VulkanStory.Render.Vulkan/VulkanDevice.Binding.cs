@@ -26,7 +26,7 @@ public sealed unsafe partial class VulkanDevice
         VulkanTexture source = _textures.Get(textureId) ?? throw new ArgumentException("Source texture is missing.", nameof(textureId));
         if (x < 0 || y < 0 || width <= 0 || height <= 0 ||
             (long)x + width > source.Width || (long)y + height > source.Height ||
-            source.Layers != 1 || source.Cube || source.Volume || source.Aspect != ImageAspectFlags.ColorBit)
+            TextureShape.Of(source).Layers != 1 || source.Cube || source.Volume || source.Aspect != ImageAspectFlags.ColorBit)
             throw new ArgumentOutOfRangeException(nameof(width), "Copy rectangle must lie inside a two-dimensional color texture.");
         int copyId = _textures.Create((uint)width, (uint)height, source.Format);
         try
@@ -41,7 +41,7 @@ public sealed unsafe partial class VulkanDevice
             _barriers.Flush(commands);
             var region = new ImageCopy
             {
-                SrcSubresource = new ImageSubresourceLayers(ImageAspectFlags.ColorBit, 0, 0, 1),
+                SrcSubresource = new ImageSubresourceLayers(ImageAspectFlags.ColorBit, 0, source.SamplingLayer ?? 0, 1),
                 SrcOffset = new Offset3D(x, y, 0),
                 DstSubresource = new ImageSubresourceLayers(ImageAspectFlags.ColorBit, 0, 0, 1),
                 Extent = new Extent3D((uint)width, (uint)height, 1),

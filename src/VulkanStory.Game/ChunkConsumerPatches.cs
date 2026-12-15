@@ -85,6 +85,11 @@ internal static class ChunkConsumerPatches
         Pool, AccessTools.Method(typeof(MeshDataPool), nameof(MeshDataPool.FrustumCull)),
         AccessTools.Method(typeof(ModelDataPoolLocation), nameof(ModelDataPoolLocation.IsVisible)),
         Target("OnRenderBefore"), Target("RenderOpaque"), Target("RenderAfterOIT"),
+        AccessTools.Method(typeof(SystemRenderSunMoon), "OnRenderFrame3D", [typeof(float)]),
+        AccessTools.Method(typeof(ClientMain).Assembly.GetType("Vintagestory.Client.NoObf.SystemRenderSkyColor", true)!,
+            "OnRenderFrame3D", [typeof(float)]),
+        AccessTools.Method(typeof(ClientMain).Assembly.GetType("Vintagestory.Client.NoObf.SystemRenderNightSky", true)!,
+            "OnRenderFrame3D", [typeof(float)]),
         AccessTools.Method(typeof(ClientPlatformWindows), "ClearFrameBuffer", [typeof(EnumFrameBuffer)])
     ];
 

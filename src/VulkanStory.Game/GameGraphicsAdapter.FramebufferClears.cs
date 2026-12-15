@@ -142,27 +142,12 @@ internal sealed partial class GameGraphicsAdapter
             }
             case EnumFrameBuffer.Primary:
             {
-                int motion = FrameState.MotionAttachment;
-                int primaryHandle = 0;
-                if (motion >= 0)
+                if (BeginPrimaryClear(target)) return;
+                try
                 {
-                    if (motion >= 32) throw new ArgumentOutOfRangeException(nameof(GameGraphicsFrameState.MotionAttachment));
-                    primaryHandle = LiveFramebufferHandle(FramebufferAt(EnumFrameBuffer.Primary));
+                    ClearPrimary(target);
                 }
-                ClearTargetColor(target, 0, 0f, 0f, 0f, 1f);
-                ClearTargetColor(target, 1, 0f, 0f, 0f, 1f);
-                if (FrameState.Ssao)
-                {
-                    ClearTargetColor(target, 2, 0f, 0f, 0f, 1f);
-                    ClearTargetColor(target, 3, 0f, 0f, 0f, 1f);
-                }
-                if (motion >= 0)
-                {
-                    Stated.SetDrawBuffers(primaryHandle, motion == 31 ? uint.MaxValue : (1u << (motion + 1)) - 1);
-                    try { ClearTargetColor(target, motion, 0f, 0f, 0f, 0f); }
-                    finally { Stated.SetDrawBuffers(primaryHandle, (1u << motion) - 1); }
-                }
-                ClearTargetDepth(target, 1f);
+                finally { EndPrimaryClear(); }
                 break;
             }
             case EnumFrameBuffer.LiquidDepth:
@@ -180,5 +165,20 @@ internal sealed partial class GameGraphicsAdapter
                 ClearTargetColor(target, 2, 0f, 0f, 0f, 0f);
                 break;
         }
+    }
+
+    private void ClearPrimary(int target)
+    {
+        int motion = FrameState.MotionAttachment;
+        if (motion >= 32) throw new ArgumentOutOfRangeException(nameof(GameGraphicsFrameState.MotionAttachment));
+        int primaryHandle = motion >= 0 ? LiveFramebufferHandle(FramebufferAt(EnumFrameBuffer.Primary)) : 0;
+        for (int i = 0; i < (FrameState.Ssao ? 4 : 2); i++) ClearTargetColor(target, i, 0f, 0f, 0f, 1f);
+        if (motion >= 0)
+        {
+            Stated.SetDrawBuffers(primaryHandle, motion == 31 ? uint.MaxValue : (1u << (motion + 1)) - 1);
+            try { ClearTargetColor(target, motion, 0f, 0f, 0f, 0f); }
+            finally { Stated.SetDrawBuffers(primaryHandle, (1u << motion) - 1); }
+        }
+        ClearTargetDepth(target, 1f);
     }
 }

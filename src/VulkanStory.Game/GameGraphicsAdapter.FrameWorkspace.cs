@@ -13,7 +13,7 @@ internal sealed partial class GameGraphicsAdapter
         internal bool Ssao;
         internal ulong OwnedBytes;
         private ulong baseBytes, oitBytes, temporalBytes;
-        private int historyEyes;
+        private int historyEyes, primaryLayers;
         private bool desktop;
         internal ulong? GtaoBytes;
         internal List<FrameBufferRef>? Targets;
@@ -24,8 +24,9 @@ internal sealed partial class GameGraphicsAdapter
             Func<int, int, Format, int, ulong> estimate)
         {
             int eyes = taa ? stereoEyes : 0;
+            int layers = stereoEyes == 2 ? 2 : 1;
             if (width == Width && height == Height && ssao == Ssao && eyes == historyEyes &&
-                desktop == (stereoEyes == 0)) return;
+                desktop == (stereoEyes == 0) && primaryLayers == layers) return;
             var requirements = new Dictionary<(int Width, int Height, Format Format, int Layers), ulong>();
             ulong Image(int w, int h, Format format, int layers = 1)
             {
@@ -37,7 +38,9 @@ internal sealed partial class GameGraphicsAdapter
 
             ulong unorm = Image(width, height, Format.R8G8B8A8Unorm);
             ulong half = Image(width, height, Format.R16G16B16A16Sfloat);
-            ulong primary = checked(2 * unorm + Image(width, height, Format.D32Sfloat) + (ssao ? 2 * half : 0));
+            ulong sceneHalf = Image(width, height, Format.R16G16B16A16Sfloat, layers);
+            ulong primary = checked(2 * Image(width, height, Format.R8G8B8A8Unorm, layers) +
+                Image(width, height, Format.D32Sfloat, layers) + (ssao ? 2 * sceneHalf : 0));
             ulong transparent = checked(half + unorm + Image(width, height, Format.R16Sfloat));
             ulong liquidDepth = Image(width / 4, height / 4, Format.D32Sfloat, stereoEyes == 0 ? 1 : 2);
             ulong ssaoTargets = ssao ? checked(3 * Image(width / 2, height / 2, Format.R8G8B8A8Unorm)) : 0;
@@ -46,9 +49,10 @@ internal sealed partial class GameGraphicsAdapter
             oitBytes = checked(unorm + Image(width, height, Format.R16G16B16A16Sfloat, 3));
             // Primary motion, quad motion/depth and sharpen are per raster set.
             // Only the two ping-pong history targets belong to each eye.
-            temporalBytes = eyes == 0 ? 0 : checked(3 * half + Image(width, height, Format.D32Sfloat) +
+            temporalBytes = eyes == 0 ? 0 : checked(sceneHalf + 2 * half + Image(width, height, Format.D32Sfloat) +
                 2UL * (ulong)eyes * (half + unorm + Image(width, height, Format.R32Sfloat)));
             historyEyes = eyes;
+            primaryLayers = layers;
             desktop = stereoEyes == 0;
             Width = width;
             Height = height;

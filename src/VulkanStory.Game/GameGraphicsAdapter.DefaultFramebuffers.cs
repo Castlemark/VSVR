@@ -184,6 +184,8 @@ internal sealed partial class GameGraphicsAdapter
 
     internal void SelectStereoTargets(int eye)
     {
+        if (xrWorkspaceCount == 1 && leftStereoFramebuffers is { Count: > 0 } shared)
+            RequireDevice().SelectPrimaryEye(shared[0].FboId, shared[(int)EnumFrameBuffer.Transparent].FboId, eye);
         bool right = eye == 1 && rightStereoFramebuffers != null;
         if (right == rightStereoTargetsActive) return;
         rightStereoTargetsActive = right;
@@ -273,24 +275,19 @@ internal sealed partial class GameGraphicsAdapter
         primary.Width = width;
         primary.Height = height;
         primary.FboId = renderer.CreateFramebuffer(width, height);
-        primary.DepthTextureId = renderer.CreateTexture2D(width, height,
-            EnumTextureInternalFormat.DepthComponent32, EnumTexturePixelFormat.DepthComponent, IntPtr.Zero, false);
+        int SceneImage(EnumTextureInternalFormat format) => renderer.CreatePrimaryAttachment(width, height, format, sharedStereo);
+        primary.DepthTextureId = SceneImage(EnumTextureInternalFormat.DepthComponent32);
         SetupTextureSampler(primary.DepthTextureId, 9728, 33071);
         renderer.AttachTexture(primary.FboId, EnumFramebufferAttachment.DepthAttachment, primary.DepthTextureId, 0);
 
         int primaryAttachments = (setupSsao ? 4 : 2);
         primary.ColorTextureIds = new int[primaryAttachments];
-        primary.ColorTextureIds[0] = renderer.CreateTexture2D(width, height,
-            upscaling ? EnumTextureInternalFormat.Rgba16f : EnumTextureInternalFormat.Rgba8,
-            EnumTexturePixelFormat.Rgba, IntPtr.Zero, false);
-        primary.ColorTextureIds[1] = renderer.CreateTexture2D(width, height,
-            EnumTextureInternalFormat.Rgba8, EnumTexturePixelFormat.Rgba, IntPtr.Zero, false);
+        primary.ColorTextureIds[0] = SceneImage(upscaling ? EnumTextureInternalFormat.Rgba16f : EnumTextureInternalFormat.Rgba8);
+        primary.ColorTextureIds[1] = SceneImage(EnumTextureInternalFormat.Rgba8);
         if (setupSsao)
         {
-            primary.ColorTextureIds[2] = renderer.CreateTexture2D(width, height,
-                EnumTextureInternalFormat.Rgba16f, EnumTexturePixelFormat.Rgba, IntPtr.Zero, false);
-            primary.ColorTextureIds[3] = renderer.CreateTexture2D(width, height,
-                EnumTextureInternalFormat.Rgba16f, EnumTexturePixelFormat.Rgba, IntPtr.Zero, false);
+            primary.ColorTextureIds[2] = SceneImage(EnumTextureInternalFormat.Rgba16f);
+            primary.ColorTextureIds[3] = SceneImage(EnumTextureInternalFormat.Rgba16f);
         }
         // Match the GL Primary filters, including linear G-buffer sampling and
         // the white border used when SSAO projects a sample off screen.
@@ -309,8 +306,7 @@ internal sealed partial class GameGraphicsAdapter
             // pass's output set until a writer opts in (P3+).
             try
             {
-                int motionTextureId = renderer.CreateTexture2D(width, height,
-                    EnumTextureInternalFormat.Rgba16f, EnumTexturePixelFormat.Rgba, IntPtr.Zero, false);
+                int motionTextureId = SceneImage(EnumTextureInternalFormat.Rgba16f);
                 int[] extendedColorIds = new int[primary.ColorTextureIds.Length + 1];
                 Array.Copy(primary.ColorTextureIds, extendedColorIds, primary.ColorTextureIds.Length);
                 motionAttachmentIndex = primary.ColorTextureIds.Length;

@@ -26,7 +26,8 @@ public sealed unsafe partial class VulkanDevice
     {
         VulkanTexture? image = _textures.Get(name);
         if (image is null) return;
-        if (depthOnly && image.SamplingLayer.HasValue)
+        if (image.StereoPrimary) PrimaryPasses++;
+        if (depthOnly && image.SamplingLayer.HasValue && !image.StereoPrimary)
         {
             if (TerrainEyeIndex == 0) liquidClear = 0;
             if (TerrainEyeIndex == 1) rightLiquidClear = 0;
@@ -68,11 +69,12 @@ public sealed unsafe partial class VulkanDevice
                     _textures.Require(_barriers, command, image, ResourceUsage.TransferDst);
                     _barriers.Flush(command);
                     var range = new ImageSubresourceRange(depthOnly ? ImageAspectFlags.DepthBit : ImageAspectFlags.ColorBit, level, 1, layer, 1);
+                    if (image.StereoPrimary && layer == 0 && ClearBothPrimaryLayers) range.LayerCount = 2;
                     if (depthOnly)
                     {
                         // Initialize both views even for empty pools. The second
                         // stock clear still clears layer zero for possible replay.
-                        if (image.SamplingLayer == 0 && layer == 0 && depth == 1 && _frameActive)
+                        if (!image.StereoPrimary && image.SamplingLayer == 0 && layer == 0 && depth == 1 && _frameActive)
                         {
                             if (TerrainEyeIndex == 0 && liquidSource == 0)
                             {

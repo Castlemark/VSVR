@@ -440,6 +440,7 @@ public sealed unsafe partial class VulkanDevice
 
         CommandBuffer commandBuffer = Commands;
         _targets.SetColorInterpretation(commandBuffer, target, pass.LinearColorAttachments);
+        if (id == primarySource) PrimaryPasses++;
         MarkNativePassSection(pass.Name);
         _targets.DeclareNativePass(commandBuffer, pass, id, reads, retainedReads);
         if (!ReferenceEquals(_targets.Bound, target)) _targets.Bind(commandBuffer, id);
