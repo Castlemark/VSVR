@@ -492,7 +492,7 @@ internal readonly record struct TextureShape(Format Format, uint Layers, bool Cu
 {
     [MethodImpl(MethodImplOptions.NoInlining)]
     public static TextureShape Of(VulkanTexture texture) =>
-        new(texture.Format, texture.Layers, texture.Cube, texture.Volume);
+        new(texture.Format, texture.SamplingLayer.HasValue ? 1u : texture.Layers, texture.Cube, texture.Volume);
 }
 
 /// <summary>

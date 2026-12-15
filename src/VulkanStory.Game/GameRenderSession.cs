@@ -233,7 +233,7 @@ internal sealed partial class GameRenderSession : IDisposable
             openXrMirrorTexture = 0;
             openXrMirrorExtent = null;
             frontEndSubmittedThisFrame = false;
-            worldPairCopiedThisFrame = false;
+            worldPairComposedThisFrame = false;
             stereoWorldRenderedThisFrame = false;
             stereoRenderedEyes = 0;
             GameFrameBindings.Dispatch(platform, delta);
@@ -246,7 +246,7 @@ internal sealed partial class GameRenderSession : IDisposable
             CaptureScenarioReadbacks();
             // Diagnostics above read the composed frame; a hold replaces only what is presented.
             bool hold = ApplyCompositionHold();
-            if (hold && worldPairCopiedThisFrame && frontEndPanelRetained)
+            if (hold && worldPairComposedThisFrame && frontEndPanelRetained)
             {
                 Device.OpenXr!.DiscardProjection();
                 PresentRetainedFrontEnd();
@@ -258,7 +258,7 @@ internal sealed partial class GameRenderSession : IDisposable
             ObserveCompositionReadiness(pipelineSkipsAtStart);
             bool injectedFirstWorldDrop = DropFirstStereoWorldSubmission(hold);
             Device.Present(preserveMirrorAspect: letterboxOpenXrDesktopMirror, mirrorTexture: openXrMirrorTexture);
-            bool worldSubmitted = worldPairCopiedThisFrame && Device.OpenXr?.WorldSubmittedThisFrame == true;
+            bool worldSubmitted = worldPairComposedThisFrame && Device.OpenXr?.WorldSubmittedThisFrame == true;
             if (worldSubmitted) frontEndPanelRetained = false;
             CaptureFirstStereoWorldSubmission(injectedFirstWorldDrop, worldSubmitted);
             if (services.RendererSettings.StereoRendering) FinishStereoTemporalPair(worldSubmitted);

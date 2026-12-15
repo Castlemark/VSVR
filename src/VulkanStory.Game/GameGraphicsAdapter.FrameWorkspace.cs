@@ -39,7 +39,7 @@ internal sealed partial class GameGraphicsAdapter
             ulong half = Image(width, height, Format.R16G16B16A16Sfloat);
             ulong primary = checked(2 * unorm + Image(width, height, Format.D32Sfloat) + (ssao ? 2 * half : 0));
             ulong transparent = checked(half + unorm + Image(width, height, Format.R16Sfloat));
-            ulong liquidDepth = Image(width / 4, height / 4, Format.D32Sfloat);
+            ulong liquidDepth = Image(width / 4, height / 4, Format.D32Sfloat, stereoEyes == 0 ? 1 : 2);
             ulong ssaoTargets = ssao ? checked(3 * Image(width / 2, height / 2, Format.R8G8B8A8Unorm)) : 0;
             ulong motion = stereoEyes == 0 ? checked(3 * half + Image(width, height, Format.D32Sfloat)) : 0;
             baseBytes = checked(primary + transparent + liquidDepth + ssaoTargets + motion);

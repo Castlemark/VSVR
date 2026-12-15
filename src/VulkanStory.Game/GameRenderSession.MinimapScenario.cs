@@ -300,7 +300,7 @@ internal sealed partial class GameRenderSession
             FinishDialogWorkspaceScenario(null);
             return;
         }
-        if (!worldPairCopiedThisFrame) return;
+        if (!worldPairComposedThisFrame) return;
         // The stock button gesture takes several frames. Observe the first
         // composed stereo pair after the Settings composer replaces Pause.
         if (minimapStep == MinimapStep.Settings && workspacePause!.SingleComposer.DialogName == "escapemenu")

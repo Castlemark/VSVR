@@ -34,7 +34,7 @@ internal sealed partial class GameRenderSession
     private VrMenuPanels? menuPanels;
     internal VrMenuPanels MenuPanels => menuPanels ??= new(Device, Graphics, Input.Input, platform.Logger, VrMenuPanelCatalog.Stock);
     internal void CloseVrDialog(GuiDialog dialog) => menuPanels?.CloseDialog(dialog);
-    private bool worldPairCopiedThisFrame;
+    private bool worldPairComposedThisFrame;
     private readonly double[] centreCamera = new double[16], centreOrigin = new double[16], centreProjection = new double[16];
     private double centreEyeX, centreEyeY, centreEyeZ;
     private bool referenceReady;
@@ -91,9 +91,9 @@ internal sealed partial class GameRenderSession
             var hudFixture = ConfigureHudFixture();
             ConfigurePassiveChatDepth();
             BeginStereoTemporalPair(xr, client, delta);
-            worldPairCopiedThisFrame = RenderOpenXrWorld(manager, screen, delta, render, hudFixture);
-            if (!worldPairCopiedThisFrame) xr.DiscardProjection();
-            if (!worldPairCopiedThisFrame && frontEndPanelRetained && xr.ShouldRender)
+            worldPairComposedThisFrame = RenderOpenXrWorld(manager, screen, delta, render, hudFixture);
+            if (!worldPairComposedThisFrame) xr.DiscardProjection();
+            if (!worldPairComposedThisFrame && frontEndPanelRetained && xr.ShouldRender)
             {
                 PresentRetainedFrontEnd();
             }
@@ -219,6 +219,7 @@ internal sealed partial class GameRenderSession
             for (int eye = 0; eye < 2; eye++)
             {
                 OpenXrEye = eye;
+                using var eyeComposition = Device.ScopeOpenXrEye(eye, XrRuntime.Projection.World);
                 Device.TerrainEyeIndex = eye;
                 eyeCameraApplied = eyeSceneBlitted = eyeSceneComposed = false;
                 Graphics.Stated.UiImageFramebuffer = 0;
@@ -314,8 +315,8 @@ internal sealed partial class GameRenderSession
                         return false;
                     }
                     CaptureStereoTemporalEye(eye, motionValid);
+                    eyeComposition.Complete();
                 }
-                if (Device.ComposingOpenXrEye) Device.EndOpenXrEye();
                 stereoRenderedEyes++;
             }
         }
@@ -326,7 +327,6 @@ internal sealed partial class GameRenderSession
         }
         finally
         {
-            if (Device.ComposingOpenXrEye) Device.EndOpenXrEye();
             Graphics.EndOpaquePair();
             observer?.FinishFrame();
             MenuPanels.FinishWorldCaptureFrame();
@@ -435,6 +435,7 @@ internal sealed partial class GameRenderSession
                 (double)platform.WindowSize.Width / platform.WindowSize.Height, camera.ZNear, camera.ZFar);
             (centreEyeX, centreEyeY, centreEyeZ) = (camera.CameraEyePos.X, camera.CameraEyePos.Y, camera.CameraEyePos.Z);
             UpdateEyeRotation(xr.LocalToAnchorRotation, left.Orientation, right.Orientation);
+            rightRaster = null;
         }
 
         OpenXrEyeView eye = OpenXrEye == 0 ? left : right;
@@ -528,6 +529,10 @@ internal sealed partial class GameRenderSession
         rightWorldPerspective = new double[16];
     private (long Tested, long Culled) earlyRightCull;
     private readonly float[] RightWorldView = new float[16], RightWorldProjection = new float[16];
+    private readonly record struct RightRaster(double Near, double Far, double X, double Y, double Z,
+        int Width, int Height, Vector2 Jitter);
+    private RightRaster? rightRaster;
+    private (double X, double Y, double Z) rightPosition;
     internal VulkanDevice.WorldEyeInputs RightWorld { get; private set; }
     internal int StockTerrainPass(MeshDataPoolManager pool)
     {
@@ -550,12 +555,18 @@ internal sealed partial class GameRenderSession
     {
         var client = eyeClient!;
         var camera = client.MainCamera;
+        var origin = client.EntityPlayer.CameraPos;
+        var phase = Temporal.State.JitterSequencePx;
+        Vector2 jitter = stereoPairTaa && Temporal.State.JitterActive ? new(phase.X, phase.Y) : default;
+        var raster = platform.FrameBuffers[0];
+        var key = new RightRaster(camera.ZNear, camera.ZFar, origin.X, origin.Y, origin.Z,
+            raster.Width, raster.Height, jitter);
+        if (rightRaster == key) return rightPosition;
         var xr = Device.OpenXr!;
         var right = xr.Eye(1);
         var offset = Vector3.Transform((right.Position - xr.Eye(0).Position) * .5f, eyeToGameRotation);
         var orientation = Quaternion.Normalize(Quaternion.Concatenate(right.Orientation, eyeToGameRotation));
         double x = centreEyeX + offset.X, y = centreEyeY + offset.Y, z = centreEyeZ + offset.Z;
-        var origin = client.EntityPlayer.CameraPos;
         FillView(rightWorldCamera, orientation, x, y, z);
         FillView(rightWorldOrigin, orientation, x - origin.X, y - origin.Y, z - origin.Z);
         FillEyeProjection(rightWorldPerspective, camera.ZNear, camera.ZFar, 1);
@@ -566,15 +577,13 @@ internal sealed partial class GameRenderSession
         }
         // Predict the right raster without advancing its history or borrowing
         // the left eye's applied offset. Shared draws require equal raster grids.
-        var phase = Temporal.State.JitterSequencePx;
-        Vector2 jitter = stereoPairTaa && Temporal.State.JitterActive ? new(phase.X, phase.Y) : default;
-        var raster = platform.FrameBuffers[0];
         RightWorldProjection[8] -= (float)(2.0 * jitter.X / raster.Width);
         RightWorldProjection[9] -= (float)(2.0 * jitter.Y / raster.Height);
         var previous = Temporal.RightBeforeAdvance;
         RightWorld = new(RightWorldView, RightWorldProjection, previous.CameraMatrixOrigin,
             previous.GetProjection(EnumTemporalView.World), jitter);
-        return (x, y, z);
+        rightRaster = key;
+        return rightPosition = (x, y, z);
     }
 
     internal bool PrepareRightEntityView()

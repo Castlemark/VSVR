@@ -1272,8 +1272,6 @@ internal sealed unsafe partial class VulkanContext : IDisposable, IVulkanProvide
             contributor.ContributeDeviceRequirements(vendorRequirements);
 
         void* optionalFeatures = null;
-        if (shadingRate.AttachmentFragmentShadingRate) optionalFeatures = &shadingRate;
-        if (options.OpenXr != null) { multiview.PNext = optionalFeatures; optionalFeatures = &multiview; }
         if (wantDeviceFault) { faultFeatures.PNext = optionalFeatures; optionalFeatures = &faultFeatures; }
         if (colorWriteTier == ColorWriteTier.DynamicEnable)
         { colorWriteFeatures.PNext = optionalFeatures; optionalFeatures = &colorWriteFeatures; }
@@ -1296,6 +1294,19 @@ internal sealed unsafe partial class VulkanContext : IDisposable, IVulkanProvide
         void* deviceFeatureChain = &features2;
         foreach (IDeviceRequirementContributor contributor in options.RequirementContributors)
             contributor.FinalizeDeviceFeatures(vendorRequirements, &deviceFeatureChain);
+
+        // XeSS snapshots only known node types. Prepend renderer-only XR features
+        // after negotiation, retaining the provider's possibly replaced chain head.
+        if (shadingRate.AttachmentFragmentShadingRate)
+        {
+            shadingRate.PNext = deviceFeatureChain;
+            deviceFeatureChain = &shadingRate;
+        }
+        if (options.OpenXr != null)
+        {
+            multiview.PNext = deviceFeatureChain;
+            deviceFeatureChain = &multiview;
+        }
 
         nint extensionsPtr = deviceExtensions.Count > 0
             ? SilkMarshal.StringArrayToPtr(deviceExtensions)

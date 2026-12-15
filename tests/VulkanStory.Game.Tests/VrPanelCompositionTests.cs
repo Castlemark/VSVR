@@ -560,23 +560,20 @@ public sealed class VrPanelCompositionTests
     }
 
     [Theory]
-    [InlineData("main menu", 0, true, false)]
-    [InlineData("retained loading", 1, true, false)]
-    [InlineData("escapemenu", 1, false, true)]
-    public void RejectedEyeDiscardsBothEyesAndRetriesNextFrame(string panel, int failedEye, bool frontEnd, bool failOnCopy)
+    [InlineData("main menu", 0, true)]
+    [InlineData("retained loading", 1, true)]
+    [InlineData("escapemenu", 1, false)]
+    public void RejectedEyeDiscardsBothEyesAndRetriesNextFrame(string panel, int failedEye, bool frontEnd)
     {
         using var xr = new TestRuntime();
         List<string> errors = [];
         bool reject = true;
         var composer = new VrPanelComposer(errors.Add, (eye, _, _) =>
         {
-            if (reject && !failOnCopy && eye == failedEye) throw new XrCompositionException("forced draw refusal");
-        }, eye =>
-        {
-            if (reject && failOnCopy && eye == failedEye) throw new XrCompositionException("forced copy refusal");
-            xr.MarkCopied(eye);
+            if (reject && eye == failedEye) throw new XrCompositionException("forced draw refusal");
         });
         Vector4? background = frontEnd ? Vector4.One : null;
+        var projection = frontEnd ? XrRuntime.Projection.Menu : XrRuntime.Projection.World;
 
         for (int repeat = 0; repeat < 2; repeat++)
         {
@@ -584,12 +581,10 @@ public sealed class VrPanelCompositionTests
             if (failedEye == 1)
             {
                 Assert.True(composer.TryEye(xr, panel, 0, default, background));
-                Assert.Equal(1, xr.CopiedEyes);
+                xr.CompleteEye(0, projection);
             }
             Assert.False(composer.TryEye(xr, panel, failedEye, default, background));
-            Assert.Equal(0, xr.CopiedEyes);
             Assert.False(xr.ShouldRender);
-            Assert.False(xr.MenuPanelInProjection);
             Assert.False(composer.TryEye(xr, "retained loading", 0, default, Vector4.One));
             xr.EndFrame(null, 0);
             Assert.False(xr.Submitted);
@@ -598,16 +593,34 @@ public sealed class VrPanelCompositionTests
         string error = Assert.Single(errors);
         Assert.Contains(panel, error);
         Assert.Contains(failedEye == 0 ? "left eye" : "right eye", error);
-        Assert.Contains(failOnCopy ? "forced copy refusal" : "forced draw refusal", error);
+        Assert.Contains("forced draw refusal", error);
         Assert.Contains("Stereo frame discarded; retrying next frame", error);
 
         reject = false;
         xr.BeginFrame();
         Assert.True(composer.TryEye(xr, panel, 0, default, background));
+        xr.CompleteEye(0, projection);
         Assert.True(composer.TryEye(xr, panel, 1, default, background));
-        Assert.Equal(frontEnd, xr.MenuPanelInProjection);
+        Assert.Equal(XrRuntime.Projection.None, xr.ReadyProjection);
+        xr.CompleteEye(1, projection);
+        Assert.Equal(projection, xr.ReadyProjection);
         xr.EndFrame(null, 0);
         Assert.True(xr.Submitted);
+    }
+
+    [Fact]
+    public void RetainedMenuRequiresTwoNewEyesAfterPartialWorld()
+    {
+        using var xr = new TestRuntime();
+        xr.BeginFrame();
+        xr.CompleteEye(0, XrRuntime.Projection.World);
+        xr.CompleteEye(1, XrRuntime.Projection.Menu);
+        Assert.Equal(XrRuntime.Projection.None, xr.ReadyProjection);
+        xr.DiscardProjection();
+        xr.CompleteEye(0, XrRuntime.Projection.Menu);
+        Assert.Equal(XrRuntime.Projection.None, xr.ReadyProjection);
+        xr.CompleteEye(1, XrRuntime.Projection.Menu);
+        Assert.Equal(XrRuntime.Projection.Menu, xr.ReadyProjection);
     }
 
     [Fact]
@@ -615,29 +628,25 @@ public sealed class VrPanelCompositionTests
     {
         using var xr = new TestRuntime();
         var composer = new VrPanelComposer(_ => throw new Exception("Unexpected menu diagnostic"),
-            (_, _, _) => throw new InvalidOperationException("renderer invariant"), _ => { });
+            (_, _, _) => throw new InvalidOperationException("renderer invariant"));
         xr.BeginFrame();
         Assert.Throws<InvalidOperationException>(() => composer.TryEye(xr, "main menu", 0, default));
     }
 
     private sealed class TestRuntime : XrRuntime
     {
-        internal int CopiedEyes { get; private set; }
         internal bool Submitted { get; private set; }
         internal override void BeginFrame()
         {
             ShouldRender = true;
-            CopiedEyes = 0;
-            ClearComposedMenu();
+            DiscardProjection();
         }
         internal override void EndFrame(FrameTimeline? submittedTimeline, ulong submittedValue)
         {
-            Submitted = ShouldRender && CopiedEyes == 3;
+            Submitted = ReadyProjection != Projection.None;
             ShouldRender = false;
         }
         internal override (int Width, int Height) EyeExtent(int eye) => (2064, 2208);
-        internal override void MarkCopied(int eye) => CopiedEyes |= 1 << eye;
-        internal override void DiscardProjection() => CopiedEyes = 0;
         internal override void SuppressFrame(string? reason) => ShouldRender = false;
         internal override (Vector3 Position, Quaternion Heading) MenuAnchor => default;
         internal override OpenXrEyeView Eye(int eye) => default;

@@ -21,7 +21,7 @@ internal sealed partial class GameRenderSession
     private bool StereoTemporalRecoveryProbe => stereoTemporalFault is "taa-decline" or "motion-incomplete";
     private int StereoTemporalProbeLimit => stereoTemporalFault == "taa-decline" ? 11 : 8;
     private bool ProbeCutsStereoHistory => !StereoTemporalRecoveryProbe && stereoTemporalProbePair == 3;
-    private bool ProbeDropsStereoCopy => !StereoTemporalRecoveryProbe && stereoTemporalProbePair == 5;
+    private bool ProbeDropsRightEye => !StereoTemporalRecoveryProbe && stereoTemporalProbePair == 5;
     private bool ProbeDeniesStereoTaaPreparation => StereoTemporalProbeActive && stereoTemporalFault == "upscaler-unavailable-spatial";
 
     private bool ProbeDeclinesStereoTaaResolve()
@@ -52,9 +52,9 @@ internal sealed partial class GameRenderSession
     private bool DropFirstStereoWorldSubmission(bool hold)
     {
         if (stereoTemporalFault != "first-world" || droppedFirstStereoWorldSubmission || hold ||
-            !worldPairCopiedThisFrame || !frontEndPanelRetained || Device.OpenXr is not SimulatedXrRuntime simulated)
+            !worldPairComposedThisFrame || !frontEndPanelRetained || Device.OpenXr is not SimulatedXrRuntime simulated)
             return false;
-        // The world copies were recorded; reject the projection at the submission
+        // The world pair was composed; reject the projection at the submission
         // seam, not in the composition path that can still draw the loading panel.
         simulated.DiscardProjection();
         droppedFirstStereoWorldSubmission = true;
@@ -82,10 +82,9 @@ internal sealed partial class GameRenderSession
         injectedUpscalerFailure = false;
         injectedStereoEyeFault = null;
         var simulated = (SimulatedXrRuntime)xr;
-        // Small tracked turns between samples, then let the ordinary runtime copy
-        // contract observe a missing right eye after both raster passes completed.
+        // Small tracked turns between samples, then withhold the right eye at submission.
         simulated.SetHeadYaw(stereoTemporalProbePair * .012f);
-        simulated.DropRightCopyThisFrame = ProbeDropsStereoCopy;
+        simulated.DropRightEyeThisFrame = ProbeDropsRightEye;
         if (ProbeCutsStereoHistory)
             Temporal.RequestHistoryReset(EnumTemporalResetReason.Teleport);
     }
@@ -127,7 +126,7 @@ internal sealed partial class GameRenderSession
                 stereoUpscalerRequested = services.RendererSettings.StereoUpscalerRequested, injectedUpscalerFailure,
                 renderedEyes = stereoRenderedEyes,
                 presentation = Presentation,
-                injectedCut = ProbeCutsStereoHistory, injectedDrop = ProbeDropsStereoCopy, injectedStereoEyeFault,
+                injectedCut = ProbeCutsStereoHistory, injectedDrop = ProbeDropsRightEye, injectedStereoEyeFault,
                 eyes = stereoTemporalEyes
             }));
         stereoTemporalProbePair++;

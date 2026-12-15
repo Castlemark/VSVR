@@ -1,4 +1,6 @@
 using VulkanStory.Render.Vulkan;
+using System.Diagnostics;
+using VulkanStory.Render.Vulkan.Vr;
 // Retained entity/hand native draw implementation; baseline 386e0d05386d0b228b439d09aeca851428f7bbf3.
 using System;
 using System.Collections.Generic;
@@ -173,13 +175,61 @@ internal sealed partial class GameGraphicsAdapter
 
     private readonly record struct PendingEntity(object Entity, VAO Mesh, long Revision, int Program,
         int Texture, bool Motion, VulkanDevice.EntityView View);
-    private readonly List<PendingEntity> pendingEntities = new();
+    private readonly PendingBodies pendingEntities = new();
+    private readonly NativePassDescription stereoEntityPass = new()
+    {
+        Name = "Entities/MultiviewBody", ColorSlots = uint.MaxValue, Flags = PassFlags.AllowSplit
+    };
+
+    // Index by producer, preserving submission order for repeated submeshes.
+    // Indices stay stable until EndOpaquePair, even for unmatched left draws.
+    private sealed class PendingBodies
+    {
+        private readonly Dictionary<object, (int First, int Last)> producers = new(ReferenceEqualityComparer.Instance);
+        private readonly List<(PendingEntity Draw, int Next)> draws = new();
+        internal int Count => draws.Count;
+
+        internal void Add(PendingEntity draw)
+        {
+            int index = draws.Count;
+            if (producers.TryGetValue(draw.Entity, out var chain))
+            {
+                draws[chain.Last] = (draws[chain.Last].Draw, index);
+                producers[draw.Entity] = (chain.First, index);
+            }
+            else producers.Add(draw.Entity, (index, index));
+            draws.Add((draw, -1));
+        }
+
+        internal bool Take(object entity, VAO mesh, out PendingEntity entry)
+        {
+            entry = default;
+            if (!producers.TryGetValue(entity, out var chain)) return false;
+            for (int i = chain.First; i >= 0; i = draws[i].Next)
+            {
+                var (draw, next) = draws[i];
+                if (!ReferenceEquals(draw.Mesh, mesh)) continue;
+                entry = draw;
+                draws[i] = (default, next);
+                if (i == chain.First) producers[entity] = (next, chain.Last);
+                return true;
+            }
+            return false;
+        }
+
+        internal void Clear()
+        {
+            producers.Clear();
+            draws.Clear();
+        }
+    }
     private readonly List<VulkanDevice.EntityView> entityViews = new();
     private readonly HashSet<string> entityReports = new();
     private int reportedSharedEntities;
 
     private bool EntityReplay(string reason)
     {
+        if (XrRuntime.ProfileTimedRun) PairWork.EntityReplays++;
         if (entityReports.Add(reason)) platform!.Logger.Notification("VulkanStory: OpenXR entity replay: {0}", reason);
         return false;
     }
@@ -198,44 +248,44 @@ internal sealed partial class GameGraphicsAdapter
         {
             // Only consume at this eye's own visible draw, never by global
             // ordinal. Left-only and removed bodies expire at the pair boundary.
-            for (int i = 0; i < pendingEntities.Count; i++)
-            {
-                var entry = pendingEntities[i];
-                if (!ReferenceEquals(entry.Entity, entity) || !ReferenceEquals(entry.Mesh, mesh)) continue;
-                pendingEntities.RemoveAt(i);
-                if (entry.Revision != revision || entry.Program != program.ProgramId || entry.Texture != texture ||
-                    entry.Motion != motion || !renderer.MatchesEntityView(entry.View, program.ProgramId, target.FboId, motion))
-                    return EntityReplay("geometry, material, pose, view or temporal history changed");
-                if (!renderer.TryCompositeEntity(entry.View, target.FboId, 1, stock.Description.Blend))
-                    return EntityReplay("right target changed");
-                if (entityReports.Add("shared"))
-                    platform.Logger.Notification("VulkanStory: OpenXR entityanimated multiview viewMask=3: one mesh draw consumed by both eyes");
-                return true;
-            }
-            return EntityReplay("right-only or no compatible left draw");
+            if (!pendingEntities.Take(entity, mesh, out var entry))
+                return EntityReplay("right-only or no compatible left draw");
+            if (entry.Revision != revision || entry.Program != program.ProgramId || entry.Texture != texture ||
+                entry.Motion != motion || !renderer.MatchesEntityView(entry.View, program.ProgramId, target.FboId, motion))
+                return EntityReplay("geometry, material, pose, view or temporal history changed");
+            if (!renderer.TryCompositeEntity(entry.View, target.FboId, 1, stock.Description.Blend))
+                return EntityReplay("right target changed");
+            if (XrRuntime.ProfileTimedRun) PairWork.MatchedEntities++;
+            if (entityReports.Add("shared"))
+                platform.Logger.Notification("VulkanStory: OpenXR entityanimated multiview viewMask=3: one mesh draw consumed by both eyes");
+            return true;
         }
+        long start = XrRuntime.ProfileTimedRun ? Stopwatch.GetTimestamp() : 0;
         if (!session.PrepareRightEntityView()) return EntityReplay("world camera unavailable");
         if (pendingEntities.Count == entityViews.Count) entityViews.Add(new());
         var view = entityViews[pendingEntities.Count];
         string? reason = renderer.PrepareEntityView(view, stock, target.FboId, mesh.VaoId, motion,
             session.RightWorld, out var stereo, out int framebuffer);
+        if (XrRuntime.ProfileTimedRun) PairWork.EntityTicks += Stopwatch.GetTimestamp() - start;
         if (reason != null) return EntityReplay(reason);
         ResolveNativeEntityTextures(stereo!, program.ProgramId, sampler, texture);
-        var pass = NativeEntityPassFor(framebuffer);
+        var pass = stereoEntityPass;
+        pass.FramebufferId = framebuffer;
         pass.Reads = nativeEntityReads;
-        pass.Scissor = view.Region;
+        pass.Scissor = view.Regions.RasterScissor;
         try
         {
+            using var timing = XrRuntime.ProfileTimedRun ? renderer.BeginGpuSection("xr_mv_entity") : default;
             if (!renderer.BeginNativePass(pass) ||
                 !renderer.DrawNativeMesh(stereo!, mesh.VaoId, nativeEntityTextures, requirePipeline: true))
                 throw new InvalidOperationException("Multiview entity: " + renderer.NativeDrawRefusal);
         }
         finally
         {
-            pass.Scissor = null;
             renderer.EndNativePass();
         }
         RuntimeStats.drawCallsCount++;
+        if (XrRuntime.ProfileTimedRun) PairWork.EntityDraws++;
         if (!renderer.TryCompositeEntity(view, target.FboId, 0, stock.Description.Blend))
             return EntityReplay("left target changed");
         pendingEntities.Add(new(entity, mesh, revision, program.ProgramId, texture, motion, view));

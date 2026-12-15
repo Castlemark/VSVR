@@ -200,18 +200,15 @@ internal sealed partial class VrMenuPanels
             for (int eye = 0; eye < 2; eye++)
             {
                 preparingEye = eye;
-                Device.BeginOpenXrEye(eye);
-                try
+                using var composition = Device.ScopeOpenXrEye(eye, XrRuntime.Projection.Menu);
+                if (!composer.TryEye(Xr, panel, eye, visuals, retained ? new Vector4(0, 0, 0, 1) : MenuSkyBlue))
                 {
-                    if (!composer.TryEye(Xr, panel, eye, visuals, retained ? new Vector4(0, 0, 0, 1) : MenuSkyBlue))
-                    {
-                        EndPointer(enteringGameplay: retained);
-                        return false;
-                    }
-                    if (!retained) RecordControlDepthEye(eye, visuals);
-                    observeEye?.Invoke(eye);
+                    EndPointer(enteringGameplay: retained);
+                    return false;
                 }
-                finally { Device.EndOpenXrEye(); }
+                if (!retained) RecordControlDepthEye(eye, visuals);
+                observeEye?.Invoke(eye);
+                composition.Complete();
             }
             return true;
         }

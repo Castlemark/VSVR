@@ -15,7 +15,7 @@ internal sealed partial class GameRenderSession
     /// </remarks>
     private (int Width, int Height, byte[] Pixels) ReadCapturedFrame()
     {
-        if (worldPairCopiedThisFrame && !Device.ComposingOpenXrEye)
+        if (worldPairComposedThisFrame && !Device.ComposingOpenXrEye)
         {
             int eye = Device.SimulatedEyeFramebuffer(1);
             if (eye != 0) return ReadCaptureTarget(eye);

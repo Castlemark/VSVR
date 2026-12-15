@@ -196,8 +196,10 @@ For an eye-local `Opaque` or `AfterOIT` pass writing exactly `PrimaryColor` and
 position at location 0), an offset relative to `EntityPlayer.CameraPos` and a
 linear RGB color. Supply geometry visible to either eye without left-eye culling.
 The host draws it double-sided with replacement color, depth test and depth
-write, using each eye's jittered view-projection. Each layer resolves in slot
-order against that eye's scene depth. Keep the provider pure and implement the
+write, using each eye's jittered view-projection. Adjacent compatible meshes
+share one depth-tested batch per slot. After an intervening draw callback,
+later meshes replay in order so they cannot occlude earlier contributions
+across the callback. Keep the provider pure and implement the
 equivalent `Draw` for desktop and replay. The log identifies the pass and
 reason for isolated or full replay. A failed stereo callback or unmatched eye
 withholds the pair.

@@ -99,7 +99,7 @@ internal sealed unsafe class ReadbackManager : IDisposable
         var region = new BufferImageCopy
         {
             BufferOffset = offset,
-            ImageSubresource = new ImageSubresourceLayers(aspect, mipLevel, 0, 1),
+            ImageSubresource = new ImageSubresourceLayers(aspect, mipLevel, texture.SamplingLayer ?? 0, 1),
             ImageOffset = new Offset3D(x, y, 0),
             ImageExtent = new Extent3D(width, height, 1),
         };

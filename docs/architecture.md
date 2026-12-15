@@ -495,15 +495,17 @@ the finite-window sample banks and separate cache passes. Vendor temporal upscal
 generation and vendor latency pacing stay inactive in stereo, retaining saved
 desktop settings. VR requires basic Vulkan Multiview. For compatible equal-size
 eyes, stock depth-writing terrain pools (including cutouts, topsoil, liquid
-depth and liquid motion) draw into two layers with separate visibility. Each
-eye composites its layer at the original pool boundary, applying the scene
-blend once. The right liquid depth is also resolved privately for shared
-color draws. Missing liquid inputs select pool replay. Transparent OIT color
+depth and liquid motion) draw into two layers with separate visibility.
+Liquid depth accumulates directly in a two-layer depth image. Each eye
+samples its own view without an intermediate depth resolve. Other shared pools
+resolve at their original draw position, applying the scene blend once.
+Missing liquid inputs select pool replay. Transparent OIT color
 draws stay in each eye's original order: overlapping fragments require that
 eye's completed scene depth, unavailable for the right eye during left rendering.
 Stock opaque animated bodies draw into one reusable two-layer target. Each
-draw reserves the union of its projected joint bounds in both eyes until
-the pair ends. An unbounded draw needs the whole target. Each eye resolves
+draw reserves its projected joint bounds independently in each eye until
+the pair ends. Only the raster scissor uses their union. An unbounded draw
+needs the whole target. Each eye resolves
 only its reserved rectangle at the visible submesh call, depth-tested against
 that eye's scene. The right call must match the predicted inputs, entity,
 mesh revision and material. Overlapping reservations, right-only bodies,

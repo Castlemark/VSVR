@@ -509,7 +509,7 @@ internal sealed partial class GameGraphicsAdapter
             }
         }
 
-        list[5] = CreateDepthTarget(width / 4, height / 4);
+        list[5] = CreateDepthTarget(width / 4, height / 4, stereoLiquid: xr);
 
         // Both shadow slots always hold a FrameBufferRef, exactly as the GL path
         // does: vanilla constructs the objects unconditionally and only allocates
@@ -620,7 +620,7 @@ internal sealed partial class GameGraphicsAdapter
         return RegisterFramebuffer(target);
     }
 
-    private FrameBufferRef CreateDepthTarget(int width, int height, bool useD16 = false)
+    private FrameBufferRef CreateDepthTarget(int width, int height, bool useD16 = false, bool stereoLiquid = false)
     {
         var renderer = RequireDevice();
         FrameBufferRef target = new FrameBufferRef();
@@ -628,7 +628,7 @@ internal sealed partial class GameGraphicsAdapter
         target.Height = height;
         target.FboId = renderer.CreateFramebuffer(width, height);
         target.ColorTextureIds = new int[0];
-        target.DepthTextureId = useD16
+        target.DepthTextureId = stereoLiquid ? renderer.CreateStereoLiquidDepth(width, height) : useD16
             ? renderer.CreateTexture2DRaw(width, height, 0x81A5, IntPtr.Zero, 2)
             : renderer.CreateTexture2D(width, height, EnumTextureInternalFormat.DepthComponent32,
                 EnumTexturePixelFormat.DepthComponent, IntPtr.Zero, false);

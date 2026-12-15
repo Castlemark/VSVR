@@ -92,13 +92,7 @@ layout(set = OPTIMUM_SET_STORAGE, binding = OPTIMUM_BINDING_PROGRAM_RECORD, scal
     vec2 taaJitterPx;
 
     vec2 frameSize;
-#ifdef XR_OPAQUE
-    mat4 rightView;
-    mat4 rightProjection;
-    mat4 rightPrevView;
-    mat4 rightPrevProjection;
-    vec2 rightJitterPx;
-#endif
+#include "stereo-views.glsl"
 };
 
 #if defined(OPTIMUM_VERTEX)
@@ -154,17 +148,7 @@ layout(std430, set = OPTIMUM_SET_STORAGE, binding = OPTIMUM_BINDING_FACE_DATA) r
 
 void main(void)
 {
-#ifdef XR_OPAQUE
-    if ((gl_InstanceIndex & (1 << gl_ViewIndex)) == 0) {
-        gl_Position = vec4(2, 2, 2, 1);
-        return;
-    }
-    mat4 eyeView = gl_ViewIndex == 0 ? modelViewMatrix : rightView;
-    mat4 eyeProjection = gl_ViewIndex == 0 ? projectionMatrix : rightProjection;
-#else
-    mat4 eyeView = modelViewMatrix;
-    mat4 eyeProjection = projectionMatrix;
-#endif
+#include "terrain-eye.glsl"
  #if USESSBO > 0
 	FaceData vdata = faces[gl_VertexIndex / 4];
 	int vIndex = gl_VertexIndex & 0x03;
@@ -243,10 +227,7 @@ void main(void)
 		vec4 taaPrevPos = vec4(truePos.xyz + cameraPosDelta, 1.0);
 		taaPrevPos = applyVertexWarpingState(taaPrev, renderFlags, taaPrevPos);
 		taaPrevPos = applyGlobalWarpingState(taaPrev, taaPrevPos);
-		taaPrevClip = prevProjectionMatrix * (prevModelViewMatrix * taaPrevPos);
-#ifdef XR_OPAQUE
-        if (gl_ViewIndex == 1) taaPrevClip = rightPrevProjection * (rightPrevView * taaPrevPos);
-#endif
+		taaPrevClip = PREVIOUS_CLIP(prevModelViewMatrix, taaPrevPos);
 
 		// The z-fighting w-offset shifts where the fragment lands on screen, so
 		// leaving it off the previous position would report that shift as motion.

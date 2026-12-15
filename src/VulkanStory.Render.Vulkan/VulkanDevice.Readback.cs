@@ -327,7 +327,7 @@ public sealed unsafe partial class VulkanDevice
 
             var region = new BufferImageCopy
             {
-                ImageSubresource = new ImageSubresourceLayers(aspect, mipLevel, 0, 1),
+                ImageSubresource = new ImageSubresourceLayers(aspect, mipLevel, texture.SamplingLayer ?? 0, 1),
                 ImageOffset = new Offset3D(x, y, 0),
                 ImageExtent = new Extent3D(width, height, 1),
             };
@@ -353,7 +353,7 @@ public sealed unsafe partial class VulkanDevice
     {
         ResolveGlTextureLevel(ref textureId, ref level);
         VulkanTexture texture = _textures.Get(textureId) ?? throw new ArgumentException("No live texture.");
-        if (texture.Cube || texture.Volume || texture.Layers != 1 || level < 0 || level >= texture.MipLevels)
+        if (texture.Cube || texture.Volume || TextureShape.Of(texture).Layers != 1 || level < 0 || level >= texture.MipLevels)
             throw new ArgumentOutOfRangeException(nameof(level));
         if (x < 0 || y < 0 || width <= 0 || height <= 0 || (long)x + width > Math.Max(1u, texture.Width >> level) ||
             (long)y + height > Math.Max(1u, texture.Height >> level)) throw new ArgumentOutOfRangeException(nameof(width));
@@ -382,7 +382,7 @@ public sealed unsafe partial class VulkanDevice
     {
         if (!_frameActive) return null;
         VulkanTexture? texture = _textures.Get(textureId);
-        if (texture == null || texture.Cube || texture.Layers > 1) return null;
+        if (texture == null || texture.Cube || TextureShape.Of(texture).Layers > 1) return null;
         if (!TextureReadbackFormats.HasParityDecoder(texture.Format)) return null;
         if (texture.BorrowedImage && (texture.Usage & ImageUsageFlags.TransferSrcBit) == 0) return null;
 
@@ -416,7 +416,7 @@ public sealed unsafe partial class VulkanDevice
     {
         if (!_frameActive) return null;
         VulkanTexture? texture = _textures.Get(textureId);
-        if (texture == null || texture.Cube || texture.Layers > 1 ||
+        if (texture == null || texture.Cube || TextureShape.Of(texture).Layers > 1 ||
             !TextureReadbackFormats.HasParityDecoder(texture.Format)) return null;
         if (x < 0 || y < 0 || width <= 0 || height <= 0 ||
             (long)x + width > texture.Width || (long)y + height > texture.Height)

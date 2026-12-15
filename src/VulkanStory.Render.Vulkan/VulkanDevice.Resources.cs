@@ -63,7 +63,7 @@ public sealed unsafe partial class VulkanDevice
     {
         width = height = levels = glInternalFormat = 0;
         VulkanTexture? texture = _textures.Get(id);
-        if (texture == null || texture.Cube || texture.Volume || texture.Layers != 1) return false;
+        if (texture == null || texture.Cube || texture.Volume || TextureShape.Of(texture).Layers != 1) return false;
         width = checked((int)texture.Width);
         height = checked((int)texture.Height);
         levels = checked((int)texture.MipLevels);

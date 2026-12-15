@@ -172,7 +172,7 @@ internal sealed partial class GameRenderSession
     {
         if (crosshairStep == CrosshairStep.Leave)
         {
-            if (!worldPairCopiedThisFrame || workspacePause == null || !MenuPanels.IsWorldDialog(workspacePause)) return;
+            if (!worldPairComposedThisFrame || workspacePause == null || !MenuPanels.IsWorldDialog(workspacePause)) return;
             ClickHudPriorityPauseButton("OnLeaveWorld");
             crosshairStep = CrosshairStep.FrontEnd;
             return;
@@ -187,7 +187,7 @@ internal sealed partial class GameRenderSession
             FinishDialogWorkspaceScenario(null);
             return;
         }
-        if (!worldPairCopiedThisFrame) return;
+        if (!worldPairComposedThisFrame) return;
         crosshairFrames++;
         if (crosshairEyes.Any(image => image == null)) return;
         if (crosshairStep == CrosshairStep.Settings && workspacePause!.SingleComposer.DialogName == "escapemenu") return;

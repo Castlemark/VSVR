@@ -112,7 +112,7 @@ internal sealed partial class GameRenderSession
             FinishDialogWorkspaceScenario(null);
             return;
         }
-        if (!worldPairCopiedThisFrame) return;
+        if (!worldPairComposedThisFrame) return;
         if (hudPriorityStep == HudPriorityStep.Leave)
         {
             if (workspacePause == null || !MenuPanels.IsWorldDialog(workspacePause)) return;

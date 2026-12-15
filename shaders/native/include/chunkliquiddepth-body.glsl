@@ -47,7 +47,7 @@ layout(set = OPTIMUM_SET_STORAGE, binding = OPTIMUM_BINDING_PROGRAM_RECORD, scal
     float prevWaterWaveIntensity;
     int prevPerceptionEffectId;
     float prevPerceptionEffectIntensity;
-#include "terrain-views.glsl"
+#include "stereo-views.glsl"
 };
 
 #if defined(OPTIMUM_VERTEX)

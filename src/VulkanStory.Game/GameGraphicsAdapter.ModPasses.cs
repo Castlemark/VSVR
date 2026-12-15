@@ -233,7 +233,9 @@ internal sealed partial class GameGraphicsAdapter
         var viewport = Stated.Viewport;
         try
         {
-            foreach (var registration in passes) RunModPass(registration);
+            var batch = new SolidBatch();
+            foreach (var registration in passes) RunModPass(registration, ref batch);
+            FlushLeftSolids(ref batch);
         }
         finally
         {
@@ -244,9 +246,41 @@ internal sealed partial class GameGraphicsAdapter
         }
     }
 
-    private long modLayerBudget;
+    // Adjacent, read-free opaque replacements share depth. Never combine across
+    // a callback: a later group in the same slot replays at its original position.
+    private struct SolidBatch()
+    {
+        internal int Layer = -1;
+        internal int Target;
+        internal bool Closed;
+        internal bool Resolved;
+    }
 
-    private void RunModPass(VulkanStoryPassRegistration registration)
+    private readonly float[] modLeftClip = new float[16], modRightClip = new float[16];
+    private readonly NativePassDescription solidResolve = new()
+    {
+        Name = "Multiview/ModSolids", ColorSlots = 1, Flags = PassFlags.AllowSplit
+    };
+    private readonly AttachmentBlend[] solidBlend = [AttachmentBlend.Default];
+
+    private bool ResolveSolids(int layer, int target, int eye)
+    {
+        solidResolve.FramebufferId = target;
+        return RequireDevice().TryCompositeOpaqueLayer(layer, solidResolve, eye, solidBlend);
+    }
+
+    private void FlushLeftSolids(ref SolidBatch batch)
+    {
+        if (batch.Layer < 0 || batch.Closed) return;
+        batch.Closed = true;
+        if (!ResolveSolids(batch.Layer, batch.Target, 0))
+        {
+            stereoModsFailed = true;
+            platform!.Logger.Error("VulkanStory: mod solid target changed during stereo slot; withholding frame");
+        }
+    }
+
+    private void RunModPass(VulkanStoryPassRegistration registration, ref SolidBatch batch)
     {
         VulkanStoryPassDecl decl = registration.Decl;
         ModPassPlan plan = PlanFor(registration);
@@ -275,42 +309,55 @@ internal sealed partial class GameGraphicsAdapter
                 if (!completedMods.Add(decl)) return;
                 if (!pendingMods.Remove(decl, out layer))
                     throw new InvalidOperationException("No matching left-eye mod pass");
+                if (layer >= 0)
+                {
+                    if (!batch.Closed)
+                    {
+                        batch.Closed = true;
+                        batch.Resolved = ResolveSolids(layer, targetId, 1);
+                    }
+                    if (batch.Resolved)
+                    {
+                        ReportMod(registration, "Multiview viewMask=3", "opaque slot resolved for both eyes");
+                        ModPassesRun++;
+                        return;
+                    }
+                    ReportMod(registration, "isolated pass replay", "target changed");
+                }
             }
             else if (eye == 0)
             {
                 if (!pendingMods.TryAdd(decl, -1)) return;
+                if (decl.StereoMesh == null) FlushLeftSolids(ref batch);
                 decl.Prepare?.Invoke();
                 if (opaqueSession != null)
                 {
-                    string? reason = TryStereoModMesh(decl, plan);
-                    if (reason == null) pendingMods[decl] = layer = terrainLayers++;
-                    else ReportMod(registration, "isolated pass replay", reason);
+                    string? reason = batch.Closed || (batch.Layer >= 0 && batch.Target != targetId)
+                        ? "ordered slot interruption" : TryStereoModMesh(decl, plan, batch.Layer);
+                    if (reason == null)
+                    {
+                        PairWork.SolidDraws++;
+                        if (batch.Layer < 0)
+                        {
+                            batch.Layer = terrainLayers++;
+                            batch.Target = targetId;
+                        }
+                        pendingMods[decl] = batch.Layer;
+                        ModPassesRun++;
+                        return;
+                    }
+                    FlushLeftSolids(ref batch);
+                    ReportMod(registration, "isolated pass replay", reason);
                 }
             }
-            if (layer >= 0 && RequireDevice().TryCompositeOpaqueLayer(layer, new NativePassDescription
-            {
-                Name = plan.Declaration.Name, FramebufferId = targetId,
-                ColorSlots = 1, Flags = PassFlags.AllowSplit
-            }, eye, [AttachmentBlend.Default]))
-            {
-                if (eye == 1) ReportMod(registration, "Multiview viewMask=3", "one opaque mesh draw, both eyes resolved");
-            }
+            if (decl.MotionWriter != null) motion = BeginModMotionWriter(decl.MotionWriter);
+            if (eye < 0) decl.Draw(decl);
             else
             {
-                if (layer >= 0)
-                {
-                    if (eye == 0) pendingMods[decl] = -1;
-                    ReportMod(registration, "isolated pass replay", "target changed");
-                }
-                if (decl.MotionWriter != null) motion = BeginModMotionWriter(decl.MotionWriter);
-                if (eye < 0) decl.Draw(decl);
-                else
-                {
-                    var callback = decl.Clone();
-                    callback.Prepare = null;
-                    callback.Eye = eye;
-                    decl.Draw(callback);
-                }
+                var callback = decl.Clone();
+                callback.Prepare = null;
+                callback.Eye = eye;
+                decl.Draw(callback);
             }
             ModPassesRun++;
         }
@@ -334,7 +381,7 @@ internal sealed partial class GameGraphicsAdapter
         }
     }
 
-    private string? TryStereoModMesh(VulkanStoryPassDecl decl, ModPassPlan plan)
+    private string? TryStereoModMesh(VulkanStoryPassDecl decl, ModPassPlan plan, int layer)
     {
         if (decl.StereoMesh == null) return "single-eye draw callback";
         var session = opaqueSession!;
@@ -344,10 +391,10 @@ internal sealed partial class GameGraphicsAdapter
         var target = plan.Target!;
         var frame = session.Temporal.State;
         var projection = frame.CopyRasterProjection(EnumTemporalView.World, target.Width, target.Height);
-        var left = Mat4f.Mul(new float[16], projection, frame.CameraMatrixOrigin);
-        var right = Mat4f.Mul(new float[16], session.RightWorld.Projection, session.RightWorld.View);
-        return RequireDevice().DrawStereoSolid(MeshHandle(vao), target.FboId, terrainLayers,
-            plan.Declaration.Name, ref modLayerBudget, left, right, solid.Offset, solid.Color);
+        Mat4f.Mul(modLeftClip, projection, frame.CameraMatrixOrigin);
+        Mat4f.Mul(modRightClip, session.RightWorld.Projection, session.RightWorld.View);
+        return RequireDevice().DrawStereoSolid(MeshHandle(vao), target.FboId, layer < 0 ? terrainLayers : layer,
+            plan.Declaration.Name, layer >= 0, modLeftClip, modRightClip, solid.Offset, solid.Color);
     }
 
     private ModPassPlan PlanFor(VulkanStoryPassRegistration registration)

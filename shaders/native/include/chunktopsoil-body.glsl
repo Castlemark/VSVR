@@ -89,7 +89,7 @@ layout(set = OPTIMUM_SET_STORAGE, binding = OPTIMUM_BINDING_PROGRAM_RECORD, scal
     vec2 taaJitterPx;
 
     vec2 frameSize;
-#include "terrain-views.glsl"
+#include "stereo-views.glsl"
 };
 
 #if defined(OPTIMUM_VERTEX)
@@ -177,10 +177,7 @@ void main(void)
 		WarpState taaPrev = previousWarpState();
 		vec4 taaPrevPos = vec4(truePos.xyz + cameraPosDelta, 1.0);
 		taaPrevPos = applyGlobalWarpingState(taaPrev, taaPrevPos);
-		taaPrevClip = prevProjectionMatrix * (prevModelViewMatrix * taaPrevPos);
-#ifdef XR_TERRAIN
-		if (gl_ViewIndex == 1) taaPrevClip = rightPrevProjection * (rightPrevView * taaPrevPos);
-#endif
+		taaPrevClip = PREVIOUS_CLIP(prevModelViewMatrix, taaPrevPos);
 	}
 #endif
 

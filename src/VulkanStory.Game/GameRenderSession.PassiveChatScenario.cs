@@ -139,7 +139,7 @@ internal sealed partial class GameRenderSession
             FinishDialogWorkspaceScenario(null);
             return;
         }
-        if (!worldPairCopiedThisFrame) return;
+        if (!worldPairComposedThisFrame) return;
         if (chatStep == ChatStep.Leave)
         {
             ClickHudPriorityPauseButton("OnLeaveWorld");

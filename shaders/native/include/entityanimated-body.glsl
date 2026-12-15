@@ -107,13 +107,7 @@ layout(set = OPTIMUM_SET_STORAGE, binding = OPTIMUM_BINDING_PROGRAM_RECORD, scal
     float depthOffset;
 
     vec2 frameSize;
-#ifdef XR_ENTITY
-    mat4 rightView;
-    mat4 rightProjection;
-    mat4 rightPrevView;
-    mat4 rightPrevProjection;
-    vec2 rightJitterPx;
-#endif
+#include "stereo-views.glsl"
 };
 
 #if defined(OPTIMUM_VERTEX)
@@ -172,13 +166,8 @@ layout(location = 13) out vec4 gnormal;
 
 void main(void)
 {
-#ifdef XR_ENTITY
-	mat4 eyeView = gl_ViewIndex == 0 ? viewMatrix : rightView;
-	mat4 eyeProjection = gl_ViewIndex == 0 ? projectionMatrix : rightProjection;
-#else
-	mat4 eyeView = viewMatrix;
-	mat4 eyeProjection = projectionMatrix;
-#endif
+	mat4 eyeView = EYE_VALUE(viewMatrix, rightView);
+	mat4 eyeProjection = EYE_VALUE(projectionMatrix, rightProjection);
 	damageEffect = damageEffectIn;
 	mat4 animModelMat = modelMatrix * ElementTransforms.values[jointId];
 	worldPos = animModelMat * vec4(vertexPositionIn, 1.0);
@@ -220,10 +209,7 @@ void main(void)
 			// a frame ago differed by the camera's own movement only (accuracy rule 4).
 			taaPrevWorld = vec4(worldPos.xyz + cameraPosDelta, 1.0);
 		}
-		taaPrevClip = prevProjectionMatrix * (prevViewMatrix * taaPrevWorld);
-#ifdef XR_ENTITY
-		if (gl_ViewIndex == 1) taaPrevClip = rightPrevProjection * (rightPrevView * taaPrevWorld);
-#endif
+		taaPrevClip = PREVIOUS_CLIP(prevViewMatrix, taaPrevWorld);
 	}
 #else
 	// Entityanimated_Oit: no AnimationPrev buffer, and its fragment stage never reads the varying.

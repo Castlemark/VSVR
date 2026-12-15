@@ -18,7 +18,6 @@ internal sealed class SimulatedXrRuntime : XrRuntime
         new(new Vector3(0.032f, 0, 0), Quaternion.Identity, -0.785f, 0.907f, 0.8f, -0.85f) ];
     private readonly VulkanImage?[] images = new VulkanImage?[2];
     private readonly (int Width, int Height)[] eyeExtents;
-    private readonly bool[] copied = new bool[2];
     private long? previousBegin;
     private bool frameOpen, disposed;
     private uint gazeFrame;
@@ -27,7 +26,7 @@ internal sealed class SimulatedXrRuntime : XrRuntime
     internal Vector3? SimulatedGazeDirection { private get; set; }
     internal Vector3? SimulatedGazeOrigin { get; set; }
     internal float? SimulatedFrameInterval { private get; set; }
-    internal bool DropRightCopyThisFrame { private get; set; }
+    internal bool DropRightEyeThisFrame { private get; set; }
     internal override Vector3? EyeGazeDirection => SimulatedGazeDirection;
     internal override Vector3? EyeGazeOrigin => SimulatedGazeDirection != null ? SimulatedGazeOrigin : null;
 
@@ -113,11 +112,11 @@ internal sealed class SimulatedXrRuntime : XrRuntime
         FrameTimeSeconds += FrameElapsedSeconds ?? 0;
         previousBegin = now;
         frameOpen = true;
-        DropRightCopyThisFrame = false;
+        DropRightEyeThisFrame = false;
         WorldSubmittedThisFrame = false;
         gazeFrame++;
         ShouldRender = true;
-        Array.Clear(copied);
+        DiscardProjection();
         FrameStatus = "Simulated eye images ready.";
     }
 
@@ -133,8 +132,6 @@ internal sealed class SimulatedXrRuntime : XrRuntime
     }
     internal override V.Image Image(int eye) => images[eye]?.Handle ??
         throw new InvalidOperationException("The simulated XR eye image is not attached.");
-    internal override void MarkCopied(int eye) => copied[eye] = eye != 1 || !DropRightCopyThisFrame;
-    internal override void DiscardProjection() => Array.Clear(copied);
     internal override void SuppressFrame(string? reason)
     {
         ShouldRender = false;
@@ -144,18 +141,18 @@ internal sealed class SimulatedXrRuntime : XrRuntime
     internal override void EndFrame(FrameTimeline? submittedTimeline = null, ulong submittedValue = 0)
     {
         if (!frameOpen) return;
-        bool stereo = ShouldRender && copied[0] && copied[1];
-        bool composedMenu = stereo && MenuPanelInProjection;
-        WorldSubmittedThisFrame = stereo && !composedMenu;
+        if (DropRightEyeThisFrame) DiscardProjection();
+        var ready = ReadyProjection;
+        WorldSubmittedThisFrame = ready == Projection.World;
         if (ShouldRender)
-            FrameStatus = composedMenu
-                ? "Simulated composed stereo menu copied."
-                : stereo
-                ? "Simulated stereo scene copied."
-                : "Simulated frame ended without complete eye copies.";
+            FrameStatus = ready switch
+            {
+                Projection.Menu => "Simulated stereo front end submitted.",
+                Projection.World => "Simulated stereo scene submitted.",
+                _ => "Simulated frame ended without a complete stereo pair."
+            };
         frameOpen = ShouldRender = false;
-        ClearComposedMenu();
-        Array.Clear(copied);
+        DiscardProjection();
     }
 
     public override void Dispose()

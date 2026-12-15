@@ -21,6 +21,7 @@ internal sealed partial class GameRenderSession
     private long previousProfileSubmission;
     private long profileWaitTicks, profileDispatchTicks;
     private long profileTerrainWallTicks;
+    private GameGraphicsAdapter.StereoWork stereoWork;
     private int profileWaitCount, profileDispatchCount;
     private readonly XrCallTiming[]? profileXrCalls = XrRuntime.ProfileTimedRun ? new XrCallTiming[(int)XrProfileCall.Count] : null;
     private int profileSingleRefreshGaps, profileDoubleRefreshGaps, profileLongGaps;
@@ -122,6 +123,17 @@ internal sealed partial class GameRenderSession
             }
         }
         if (!submitted) return;
+        ref var work = ref Graphics.PairWork;
+        stereoWork.CullTicks += work.CullTicks;
+        stereoWork.EntityTicks += work.EntityTicks;
+        stereoWork.DepthBatches += work.DepthBatches;
+        stereoWork.TerrainBatches += work.TerrainBatches;
+        stereoWork.ResolvedLayers += work.ResolvedLayers;
+        stereoWork.TerrainReplays += work.TerrainReplays;
+        stereoWork.EntityDraws += work.EntityDraws;
+        stereoWork.MatchedEntities += work.MatchedEntities;
+        stereoWork.EntityReplays += work.EntityReplays;
+        stereoWork.SolidDraws += work.SolidDraws;
         profileTerrainWallTicks += Device.StereoOcclusionCollectWallTicks;
         for (int eye = 0; eye < profileTerrain.Length; eye++)
         {
@@ -149,6 +161,12 @@ internal sealed partial class GameRenderSession
 
     private void ReportOpenXrProfile(long start)
     {
+        platform.Logger.Notification("VulkanStory XR Multiview totals: liquid batches={0}, terrain batches={1}, terrain layer resolves={2}, replay pools={3}, terrain collection={4:F3} ms",
+            stereoWork.DepthBatches, stereoWork.TerrainBatches, stereoWork.ResolvedLayers, stereoWork.TerrainReplays,
+            Stopwatch.GetElapsedTime(0, stereoWork.CullTicks).TotalMilliseconds);
+        platform.Logger.Notification("VulkanStory XR Multiview totals: entity draws={0}, consumed by both={1}, replay calls={2}, left preparation={3:F3} ms, mod solids={4}",
+            stereoWork.EntityDraws, stereoWork.MatchedEntities, stereoWork.EntityReplays,
+            Stopwatch.GetElapsedTime(0, stereoWork.EntityTicks).TotalMilliseconds, stereoWork.SolidDraws);
         long windowStart = start + openXrWarmupSeconds * Stopwatch.Frequency;
         long windowEnd = windowStart + OpenXrMeasurementSeconds * Stopwatch.Frequency;
         platform.Logger.Notification("[DEBUG-a4f2] XR profile: clock ticks [{0}, {1}); gaps at 90 Hz (<16.67 ms / <27.78 ms / longer): {2} / {3} / {4}.",

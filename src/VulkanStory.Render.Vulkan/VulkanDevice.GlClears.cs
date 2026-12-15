@@ -26,6 +26,11 @@ public sealed unsafe partial class VulkanDevice
     {
         VulkanTexture? image = _textures.Get(name);
         if (image is null) return;
+        if (depthOnly && image.SamplingLayer.HasValue)
+        {
+            if (TerrainEyeIndex == 0) liquidClear = 0;
+            if (TerrainEyeIndex == 1) rightLiquidClear = 0;
+        }
         uint imageWidth = Math.Max(1u, image.Width >> (int)level), imageHeight = Math.Max(1u, image.Height >> (int)level);
         long left = 0, bottom = 0, right = Math.Min(framebuffer.Width, imageWidth), top = Math.Min(framebuffer.Height, imageHeight);
         if (scissor is { } clip)
@@ -65,6 +70,17 @@ public sealed unsafe partial class VulkanDevice
                     var range = new ImageSubresourceRange(depthOnly ? ImageAspectFlags.DepthBit : ImageAspectFlags.ColorBit, level, 1, layer, 1);
                     if (depthOnly)
                     {
+                        // Initialize both views even for empty pools. The second
+                        // stock clear still clears layer zero for possible replay.
+                        if (image.SamplingLayer == 0 && layer == 0 && depth == 1 && _frameActive)
+                        {
+                            if (TerrainEyeIndex == 0 && liquidSource == 0)
+                            {
+                                liquidClear = image.Id;
+                                range.LayerCount = 2;
+                            }
+                            else if (TerrainEyeIndex == 1) rightLiquidClear = image.Id;
+                        }
                         var value = new ClearDepthStencilValue(depth, 0);
                         _context.Api.CmdClearDepthStencilImage(command, image.Image, ImageLayout.TransferDstOptimal, &value, 1, &range);
                     }

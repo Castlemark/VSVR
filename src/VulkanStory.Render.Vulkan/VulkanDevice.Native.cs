@@ -785,12 +785,15 @@ public sealed unsafe partial class VulkanDevice
                 if (sampled.UseTextureMipRange)
                 {
                     if (!texture.TrySamplingView(sampling, sampled.LinearColor, out sampledView, out sampling)) texture = null;
+                    else if (sampled.RightEye && texture.SamplingLayer.HasValue)
+                        sampledView = texture.ViewOfLayer(1);
                 }
                 else
                 {
                     // Framebuffer transfers address physical attachment levels,
                     // independently of the public texture's sampling range.
-                    sampledView = texture.ViewOfMips(0, texture.MipLevels, sampled.LinearColor, sampledShape: true);
+                    sampledView = texture.SamplingLayer is uint layer ? texture.ViewOfLayer(layer)
+                        : texture.ViewOfMips(0, texture.MipLevels, sampled.LinearColor, sampledShape: true);
                     sampling = sampling with { BaseLevel = 0, MaxLevel = (int)texture.MipLevels - 1 };
                 }
             }

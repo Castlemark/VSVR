@@ -111,6 +111,9 @@ internal sealed unsafe class VulkanTexture : IDisposable
     public uint Depth { get; init; } = 1;
     public uint MipLevels { get; init; }
     public uint Layers { get; init; }
+    // A logical 2D texture backed by a multiview attachment. Only sampling
+    // changes shape; barriers and retirement still belong to the entire image.
+    internal uint? SamplingLayer { get; set; }
     public SampleCountFlags Samples { get; init; } = SampleCountFlags.Count1Bit;
     internal int GlSamples { get; set; }
     internal bool IsGlRenderbuffer { get; set; }
@@ -286,7 +289,8 @@ internal sealed unsafe class VulkanTexture : IDisposable
         int last = EffectiveMaxLevel;
         if (sampling.Mipmapped && !MipRangeComplete) return false;
         last = Math.Max(first, last);
-        view = ViewOfMips((uint)first, (uint)(last - first + 1), linearColor, sampledShape: true);
+        view = SamplingLayer is uint layer ? ViewOfLayer(layer, (uint)first, linearColor)
+            : ViewOfMips((uint)first, (uint)(last - first + 1), linearColor, sampledShape: true);
         effective = sampling with { BaseLevel = 0, MaxLevel = last - first };
         return true;
     }

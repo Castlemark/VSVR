@@ -531,9 +531,9 @@ internal sealed partial class GameRenderSession
                 FinishDialogWorkspaceScenario(null);
                 return;
             }
-            if (!worldPairCopiedThisFrame || !diagnosticWorldReady) return;
+            if (!worldPairComposedThisFrame || !diagnosticWorldReady) return;
             Require(Device.OpenXr is SimulatedXrRuntime xr && xr.EyeExtent(0) == (3504, 3504) &&
-                xr.EyeExtent(1) == (3504, 3504), "Expected two simulated 3504x3504 eye copies.");
+                xr.EyeExtent(1) == (3504, 3504), "Expected two simulated 3504x3504 eye images.");
             object? detail = null;
             workspaceStageFrames++;
             if (WorkspaceControlDepthScenario) detail = ObserveWorkspaceControlDepth();

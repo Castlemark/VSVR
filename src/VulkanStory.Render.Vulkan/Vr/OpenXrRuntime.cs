@@ -46,7 +46,6 @@ internal sealed unsafe partial class OpenXrRuntime : XrRuntime
     private readonly uint[] acquired = new uint[2];
     private readonly bool[] imageHeld = new bool[2];
     private readonly bool[] imageReady = new bool[2];
-    private readonly bool[] copied = new bool[2];
     private bool frameOpen, terminal, lossPending;
     private long displayTime;
     private long previousDisplayTime;
@@ -502,7 +501,7 @@ internal sealed unsafe partial class OpenXrRuntime : XrRuntime
         Check(result, "xrBeginFrame");
         frameOpen = true;
         displayTime = frame.PredictedDisplayTime;
-        Array.Clear(copied);
+        DiscardProjection();
         // Even when wait/begin reports pending loss, finish the begun frame empty.
         if (lossPending) return;
         long elapsed = previousDisplayTime != 0 && displayTime > previousDisplayTime
@@ -667,8 +666,6 @@ internal sealed unsafe partial class OpenXrRuntime : XrRuntime
 
     internal override V.Image Image(int eye) => imageReady[eye] ? new(images[eye][acquired[eye]].Image) :
         throw new InvalidOperationException("OpenXR eye image has not completed its acquire/wait sequence.");
-    internal override void MarkCopied(int eye) => copied[eye] = true;
-    internal override void DiscardProjection() => Array.Clear(copied);
     internal override void SuppressFrame(string? reason)
     {
         if (terminal || lossPending) return;
@@ -732,9 +729,9 @@ internal sealed unsafe partial class OpenXrRuntime : XrRuntime
         }
         var projection = new CompositionLayerProjection { Type = StructureType.CompositionLayerProjection,
             Space = space, ViewCount = 2, Views = projectionViews };
-        bool submitProjection = !lossPending && ShouldRender && copied[0] && copied[1];
-        bool submitComposedMenu = submitProjection && MenuPanelInProjection;
-        bool submitWorld = submitProjection && !submitComposedMenu;
+        var ready = lossPending ? Projection.None : ReadyProjection;
+        bool submitProjection = ready != Projection.None;
+        bool submitWorld = ready == Projection.World;
         var layer = (CompositionLayerBaseHeader*)&projection;
         var end = new FrameEndInfo { Type = StructureType.FrameEndInfo, DisplayTime = displayTime,
             EnvironmentBlendMode = EnvironmentBlendMode.Opaque,
@@ -751,13 +748,13 @@ internal sealed unsafe partial class OpenXrRuntime : XrRuntime
         if (ProfileTimedRun) RecordCallTiming(XrProfileCall.xrEndFrame, endStart);
         if (!Lost(ended)) Check(ended, "xrEndFrame");
         if (lossPending && !terminal) StopForLoss("session loss pending");
-        if (!terminal && submitWorld)
+        if (!terminal && submitWorld && ended == Result.Success)
         {
             panelAnchored = false;
             FrameStatus = "Stereo scene submitted.";
-            WorldSubmittedThisFrame = ended == Result.Success;
+            WorldSubmittedThisFrame = true;
         }
-        else if (!terminal && submitComposedMenu && ended == Result.Success)
+        else if (!terminal && ready == Projection.Menu && ended == Result.Success)
             FrameStatus = "Stereo front end submitted.";
         ClearFrame();
         if (ProfileEndFrameDetail && WorldSubmittedThisFrame)
@@ -831,8 +828,8 @@ internal sealed unsafe partial class OpenXrRuntime : XrRuntime
     private void ClearFrame()
     {
         frameOpen = false; ShouldRender = false;
-        ClearComposedMenu();
-        Array.Clear(imageHeld); Array.Clear(imageReady); Array.Clear(copied);
+        DiscardProjection();
+        Array.Clear(imageHeld); Array.Clear(imageReady);
     }
 
     private void DestroySwapchains()

@@ -116,8 +116,18 @@ internal abstract unsafe class XrRuntime : IDisposable
     }
 
     internal abstract V.Image Image(int eye);
-    internal abstract void MarkCopied(int eye);
-    internal abstract void DiscardProjection();
+    internal enum Projection { None, World, Menu }
+    private Projection leftEye, rightEye;
+    internal Projection ReadyProjection => ShouldRender && leftEye == rightEye ? leftEye : Projection.None;
+
+    internal void CompleteEye(int eye, Projection projection)
+    {
+        if (eye == 0) leftEye = projection;
+        else if (eye == 1) rightEye = projection;
+        else throw new ArgumentOutOfRangeException(nameof(eye));
+    }
+
+    internal void DiscardProjection() => leftEye = rightEye = Projection.None;
     internal readonly record struct MenuPointerSample(XrGripPose? Aim, float? Trigger, bool? Bumper = null, float? Scroll = null);
     internal virtual MenuPointerSample SampleMenuPointer() => default;
     internal virtual (XrMenuControllerModel? Left, XrMenuControllerModel? Right) SampleMenuControllers() => default;
@@ -126,10 +136,6 @@ internal abstract unsafe class XrRuntime : IDisposable
     internal const float MenuMarkerAngularRadiusTangent = .007f;
     internal abstract (Vector3 Position, Quaternion Heading) MenuAnchor { get; }
     internal virtual OpenXrEyeView MenuEye(int eye) => Eye(eye);
-    internal bool MenuPanelInProjection { get; private protected set; }
-    internal void MarkComposedMenu() => MenuPanelInProjection = true;
-
-    protected void ClearComposedMenu() => MenuPanelInProjection = false;
 
     internal readonly record struct XrGripPose(Vector3 Position, Quaternion Orientation);
     internal readonly record struct XrMenuControllerModel(byte[] Glb, XrGripPose Pose, string[] NodeNames,

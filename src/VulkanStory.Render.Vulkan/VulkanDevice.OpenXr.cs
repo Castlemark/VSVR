@@ -83,6 +83,32 @@ public sealed unsafe partial class VulkanDevice
 
     internal void BeginOpenXrFrame() => OpenXr?.BeginFrame();
 
+    // Gameplay binds lazily at scene presentation; menus bind before their first draw.
+    internal readonly ref struct EyeComposition(VulkanDevice device, int eye, XrRuntime.Projection projection)
+    {
+        internal void Complete()
+        {
+            if (device.OpenXr is not { ShouldRender: true } xr || eye != device.directEye ||
+                device._defaultFramebuffer != device.openXrEyes[eye].Framebuffer || device._defaultRedirect != 0)
+                throw new XrCompositionException("The eye target changed during composition");
+
+            device.EndOpenXrEye();
+            xr.CompleteEye(eye, projection);
+        }
+
+        public void Dispose()
+        {
+            if (device.directEye == eye) device.EndOpenXrEye();
+        }
+    }
+
+    internal EyeComposition ScopeOpenXrEye(int eye, XrRuntime.Projection projection)
+    {
+        if (ComposingOpenXrEye) throw new XrCompositionException("Already composing an OpenXR eye");
+        if (projection == XrRuntime.Projection.Menu) BeginOpenXrEye(eye);
+        return new(this, eye, projection);
+    }
+
     internal void BeginOpenXrEye(int eye)
     {
         RequireFrameLifetime();
@@ -119,7 +145,7 @@ public sealed unsafe partial class VulkanDevice
         directEye = eye;
     }
 
-    internal void EndOpenXrEye()
+    private void EndOpenXrEye()
     {
         try
         {
@@ -179,11 +205,4 @@ public sealed unsafe partial class VulkanDevice
                 (_defaultFramebuffer, _defaultColor, _defaultDepth));
     }
 
-    internal void FinishOpenXrEye(int eye)
-    {
-        if (OpenXr is not { ShouldRender: true } xr || eye != directEye ||
-            _defaultFramebuffer != openXrEyes[eye].Framebuffer || _defaultRedirect != 0)
-            throw new XrCompositionException("The eye target changed during composition");
-        xr.MarkCopied(eye);
-    }
 }
