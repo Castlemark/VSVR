@@ -4,7 +4,9 @@
 
 **Blocked by:** 02
 
-**Status:** ready-for-agent
+**Status:** claimed
+
+Worktree: C:\Users\Marc\Git\vs-sr04
 
 - [ ] Demonstrate independent DLSS contexts and Eye Temporal State across frames, or document the blocker and keep DLSS disabled.
 - [ ] If supported, compare DLSS against native in disposable world save on a real OpenXR headset. Confirm active DLSS and reduced Internal Eye Sizes, not fallback.

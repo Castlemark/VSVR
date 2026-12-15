@@ -4,7 +4,9 @@
 
 **Blocked by:** 02
 
-**Status:** ready-for-agent
+**Status:** claimed
+
+Worktree: C:\Users\Marc\Git\vs-sr07
 
 - [ ] Demonstrate independent XeSS contexts and Eye Temporal State across frames and per-eye sizing for supported quality choices, or document the blocker and keep XeSS disabled.
 - [ ] If supported, compare against native in disposable world save on a real OpenXR headset. Confirm active XeSS and reduced Internal Eye Sizes, not fallback.
