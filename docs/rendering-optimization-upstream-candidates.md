@@ -35,6 +35,6 @@ Local god-ray timing logs under `artifacts\vr-v1-candidate` show lower medians i
 
 ## How to qualify the PRs
 
-1. Port the small format/stencil changes and render-target cache first. Compare desktop baseline and candidate captures using the same isolated foggy-village save in the silent, hidden headless harness. For pass reuse, also compare `plan_hits`, `plan_misses`, and `native_passes`; investigate changed counts rather than assuming they indicate a win.
+1. Port the small format/stencil changes and render-target cache first. Compare desktop baseline and candidate captures using the same isolated disposable world save in the silent, hidden headless harness. For pass reuse, also compare `plan_hits`, `plan_misses`, and `native_passes`; investigate changed counts rather than assuming they indicate a win.
 2. Measure each standalone slice in repeated baseline/candidate and candidate/baseline runs with the same scene and settings. Report allocation rate, GC pause time, and CPU/GPU frame time. An allocation reduction is useful evidence on its own; don't describe it as an FPS gain.
 3. If an upstream reviewer wants the deeper changes, split request-object reuse from frame-graph reuse so ownership and invalidation can be evaluated independently. Keep the CPU occlusion, SSAO, and readback changes separate from those PRs.

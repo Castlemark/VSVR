@@ -177,7 +177,7 @@ for `dialog-workspace.ps1`. Do not use that launcher for current validation.
 | Parameter | Default | Meaning |
 | --- | --- | --- |
 | `-OutputDirectory` | required | Run directory; it must not exist yet |
-| `-World` | `foggy village story` | Save name under `<SourceDataDirectory>\Saves` |
+| `-World` | `disposable world save` | Save name under `<SourceDataDirectory>\Saves` |
 | `-First` / `-Count` / `-Stride` | 180 / 3 / 30 | Capture schedule in world frames; `-Frames '180,240'` gives an explicit list instead |
 | `-FixedDt` | 0.0166667 | Simulation step in seconds; `0` uses wall time |
 | `-Upscaler` | `off` | `dlss`, `fsr3`, `fsr4`, `xess` |
@@ -311,7 +311,7 @@ $env:VULKANSTORY_HEADLESS_FRAMES = Join-Path (Get-Location).Path 'artifacts\runs
 $env:VULKANSTORY_STEREO_TEMPORAL_CAPTURE = '1'
 ```
 
-In **foggy village story**, look toward nearby geometry and a moving object.
+In **disposable world save**, look toward nearby geometry and a moving object.
 Capture with the existing TAA setting enabled, and repeat with a fresh output
 directory and `VULKANSTORY_HEADLESS_STEREO_RIGHT_SIZE=1536x1472`. Repeat with TAA
 off and without simulated stereo for the spatial and desktop controls. Do not

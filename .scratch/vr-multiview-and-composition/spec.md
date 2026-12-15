@@ -41,7 +41,7 @@ Use Multiview to draw compatible geometry once for both eyes. Preserve each eye'
 - Use existing simulated stereo captures for asymmetric visibility, unequal eye sizes, moving entities, temporal independence and UI alignment. Exercise isolated mod replay and unsafe full replay. Verify content, ordering, once-only updates and reported reasons.
 - Inspect representative GPU frames for one draw across both views for compatible stock terrain and entities. Verify final writes target the acquired images without a separate flip or copy in menus, gameplay and replay.
 - Verify unsupported formats give a clear startup error and an incomplete pair produces no stereo projection. Confirm on a real headset that orientation, SDR color, depth, transparency, motion and gaze alignment match baseline. Simulation cannot establish headset parity.
-- Use existing timed OpenXR profiling in **foggy village story**. Match viewpoint, movement, eye sizes, quality, runtime and profiling settings. Report baseline and candidate CPU render times, GPU timings and submission FPS. Require demonstrated work reduction and visual parity, not a fixed FPS gain.
+- Use existing timed OpenXR profiling in **disposable world save**. Match viewpoint, movement, eye sizes, quality, runtime and profiling settings. Report baseline and candidate CPU render times, GPU timings and submission FPS. Require demonstrated work reduction and visual parity, not a fixed FPS gain.
 
 ## Out of Scope
 

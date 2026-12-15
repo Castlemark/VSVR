@@ -42,7 +42,7 @@ Give each eye its own **Eye Temporal State** and enable built-in TAA on that fou
 
 - Use the existing normal-client simulated stereo harness at the rendered stereo-pair boundary. Inspect both eye outputs and the pair outcome rather than internal object identities or a left-eye-only mirror. Prefer existing stereo capture and scenario facilities; if they cannot observe both eyes or exercise an incomplete pair, add only the narrow observation or fault trigger needed at that boundary.
 - Exercise equal and unequal eye sizes, asymmetric projections, moving views and objects, a discontinuity, an incomplete pair, and an unavailable or one-eye-failing upscaler. Check same-eye continuity during ordinary motion, paired resets and aligned jitter phase, uniform fallback, and unchanged desktop settings and mono output.
-- Verify provider eligibility on a real OpenXR headset separately. Simulation, desktop mirror output, and PC submission counts do not prove headset delivery. Use the full Windows package workflow and approved scripted build swap, the normal Vintage Story install and profile, and `foggy village story` for representative world checks. Do not launch or change game settings without the required approval.
+- Verify provider eligibility on a real OpenXR headset separately. Simulation, desktop mirror output, and PC submission counts do not prove headset delivery. Use the full Windows package workflow and approved scripted build swap, the normal Vintage Story install and profile, and `disposable world save` for representative world checks. Do not launch or change game settings without the required approval.
 
 ## Out of Scope
 

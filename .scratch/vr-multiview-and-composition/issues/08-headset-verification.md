@@ -10,7 +10,7 @@
 - [x] GPU captures show one draw across both views for eligible stock terrain and entities, and no finished-image flip or copy in menus, gameplay or replay.
 - [x] Confirm clear initialization failure for unsupported output and no projection for an incomplete pair.
 - [x] Confirm real headset parity for orientation, SDR color, depth, transparency, motion, gaze and UI alignment. Simulation alone cannot establish parity.
-- [x] Compare timed OpenXR baseline and candidate runs using the approved pinned disposable world in place of **foggy village story**. Report render-thread time, GPU timings and submission FPS. Require work reduction and visual parity, not a fixed FPS gain.
+- [x] Compare timed OpenXR baseline and candidate runs using the approved pinned **disposable world save**. Report render-thread time, GPU timings and submission FPS. Require work reduction and visual parity, not a fixed FPS gain.
 - [x] Follow the full build and scripted deployment rules. Use only the normal installation and existing profile with explicit permission for deployment, game runs and save or settings changes. Report blocked checks rather than claiming a pass.
 
 ## Comments
@@ -21,7 +21,7 @@ Check actual sharing at the Recommended Eye Size, including a stock non-blended 
 
 Headset test of d0129f8 crashed with `Stereo terrain target changed mid-pair` after shared liquid depth and opaque pass 1. A changed attachment mask reproduced the exception against the deployed renderer; the actual differing attachment was not logged. Reject incompatible layers before issuing writes and replay the affected draw.
 
-Verification at `0c680de` (normal installation, user-approved pinned disposable world instead of foggy village story):
+Verification at `0c680de` (normal installation, user-approved pinned disposable world save):
 
 - `artifacts\verify08-gpu`: GFXReconstruct frame 490, command 398183, single indexed indirect body draw under view mask 3. Buffer 98504 offset 44020 contains 660 indices, one instance and eye mask 3. The preceding terrain commands in that recording had 393 both-eye, 45 left-only and 45 right-only ranges. Early frame 30, gameplay and `artifacts\verify08-unequalTaa` replay frame 490 render into eye images 49 and 52 without transfer writes to them. Early frame is not confirmed to be the interactive menu.
 - `artifacts\verify08-equalTaa` and `artifacts\verify08-unequalTaa`: simulated fallback to TAA at 1440x1600 with matching or 1536x1472 right eye. Per-pair receipts show separate history buffers, asymmetric projections, matched jitter and valid motion on reusable pairs. Attempts 2, 4 and 7 read their own prior outputs. Attempt 5 withheld the incomplete pair; attempts 3 and 6 reset at phase zero. The generic headless receipt failed its staged-mod check despite the installed mod loading. These are individual observations, not a passing end-to-end harness result.

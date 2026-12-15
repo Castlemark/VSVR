@@ -38,7 +38,7 @@ Use the player's desktop upscaler and quality choice when the provider has passe
 ## Testing Decisions
 
 - **Automated:** Extend the existing headless stereo temporal capture and fault scenarios at the stereo submission boundary. Check observable eye images, dimensions, selected mode, history continuity, submission decisions and fallback diagnostics rather than private calls. Cover unequal eye sizes, distinct motion, quality changes, resets, provider unavailability and a right-eye failure after left-eye success. Verify native recovery and unchanged settings. Simulated failures cannot qualify a provider.
-- **Real headset:** For each candidate that supports independent contexts, compare actual reconstruction against native rendering in **foggy village story** on a real OpenXR headset. Confirm reduced internal dimensions and the active provider so fallback cannot count as success. Turn the head, move past nearby objects and open menus. Require correct eye order, stable depth, sharp interface elements and no cross-eye imagery or distracting trails.
+- **Real headset:** For each candidate that supports independent contexts, compare actual reconstruction against native rendering in **disposable world save** on a real OpenXR headset. Confirm reduced internal dimensions and the active provider so fallback cannot count as success. Turn the head, move past nearby objects and open menus. Require correct eye order, stable depth, sharp interface elements and no cross-eye imagery or distracting trails.
 - Record provider, quality, headset/runtime, GPU, observed results and comparable native versus reconstructed frame times. A speed gain is not required.
 
 ## Out of Scope

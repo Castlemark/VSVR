@@ -1,4 +1,4 @@
-# Use only with an isolated copy of the foggy village story save.
+# Use only with an isolated copy of the disposable world save.
 # Command frame defaults to 30; allow these server commands to settle before captures at tick 600.
 # Time commands: stock CmdTime; weather commands: the official VSEssentials WeatherCommands.cs.
 # https://github.com/anegostudios/vsessentialsmod/blob/master/Systems/Weather/WeatherCommands.cs
