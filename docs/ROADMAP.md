@@ -106,10 +106,6 @@ Allow ray selection of hotbar slots without also triggering a world action, and 
 
 Explore vignette and seated play beyond the V1 single-player route.
 
-### VR per-eye temporal state
-
-Give each eye its own TAA history, motion vectors and jitter before enabling temporal providers in VR. Use per-eye upscaling and frame-generation contexts where supported; otherwise leave those providers disabled.
-
 ### VR multiplayer pose streaming
 
 Provide a server companion mod that streams head and hand poses so other players see VR players' tracked movement, with fallback to normal animation for players without it.
