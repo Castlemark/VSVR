@@ -15,6 +15,12 @@ _Avoid_: Advertised resolution, headset resolution
 **Eye Temporal State**:
 An eye's image history, motion vectors relative to its own previous view, and applied jitter. Each eye has its own state even when both eyes use the same jitter phase.
 
+**Multiview**:
+A single draw for both eyes, with each eye retaining its own viewpoint, visibility and Eye Temporal State. Replaying the same draw list once per eye is not Multiview.
+
+**Direct Composition**:
+The final combination of scene and interface elements in the eye image submitted to the headset, without a separate flip or copy of the finished image.
+
 **Medium Quality Profile**:
 The agreed stock world-graphics settings for evaluating V1: Medium where available and enabled for on/off world effects.
 _Avoid_: Medium preset
