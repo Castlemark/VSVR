@@ -24,7 +24,7 @@ internal sealed partial class GameRenderSession
         var xr = Device.OpenXr!;
         // Different eye extents can change the stock cascade's aspect or use
         // different framebuffer sets. Keep the ordinary replay in either case.
-        if (!ReferenceEquals(client, eyeClient) || xr.EyeExtent(0) != xr.EyeExtent(1))
+        if (Graphics.ModsRequireFullReplay || !ReferenceEquals(client, eyeClient) || xr.EyeExtent(0) != xr.EyeExtent(1))
         {
             client.TriggerRenderStage(stage, delta);
             return;

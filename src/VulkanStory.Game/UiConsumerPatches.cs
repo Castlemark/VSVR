@@ -97,7 +97,8 @@ internal static class UiConsumerPatches
             graphics.LoadFramebuffer(EnumFrameBuffer.Default);
             return;
         }
-        graphics.CaptureSceneNoHud();
+        // The provider snapshot samples the desktop raster. Acquired eyes are attachments only.
+        if (!runtime.Session.Device.ComposingOpenXrEye) graphics.CaptureSceneNoHud();
         graphics.OpenUiScope();
     }
     private static void AfterScreen()

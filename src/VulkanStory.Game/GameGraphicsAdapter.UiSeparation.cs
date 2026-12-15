@@ -309,9 +309,11 @@ internal sealed partial class GameGraphicsAdapter
         var pipeline = NativePipelineFor(nativeUiCompose, uiComposeProgram, NativeDefaultTarget, blend);
         try
         {
-            if (pipeline != null && BeginNativeBlitPass("UiCompose/Default", NativeDefaultTarget,
-                width, height, [color]))
+            bool drawn = pipeline != null && BeginNativeBlitPass("UiCompose/Default", NativeDefaultTarget,
+                width, height, [color]) &&
                 renderer.DrawNativeFullscreen(pipeline, [new NativeTexture(nativeUiCompose.Samplers[0], color)], requirePipeline: true);
+            if (!drawn && renderer.ComposingOpenXrEye)
+                throw new XrCompositionException("Could not compose the stock UI");
         }
         finally { renderer.EndNativePass(); }
     }

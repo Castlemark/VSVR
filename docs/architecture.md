@@ -464,18 +464,18 @@ OpenXR replays the world path per eye except for shared draws. Eligible shadow c
 are shared by default; remaining shadow draws are replayed. Shared
 world updates, animation and particle ticks advance once per logical frame;
 view-dependent visibility and drawing use each eye's pose and projection. The
-second replay uses zero delta time for render callbacks. Each completed world
-eye is copied into the runtime's image. The front-end Menu Panel and Menu
-Pointer instead draw directly into a borrowed UNORM view of each acquired,
-ready sRGB eye image. Mutable-format swapchains preserve blending in encoded
-RGB while OpenXR still receives sRGB. The projection corrects Y.
+second replay uses zero delta time for render callbacks. World presentation,
+overlays and front-end panels draw directly into a borrowed UNORM view of
+each acquired, ready sRGB eye image. Mutable-format swapchains preserve blending
+in encoded RGB while OpenXR still receives sRGB. Only the acquired target
+reverses viewport Y, scissor and winding.
 A running real OpenXR session skips
 primary desktop presentation, even on frames without a submitted layer.
 Gameplay HUD artwork capture owns one retained target per stock artwork slot
 and shares framebuffer state restoration with Dialog Workspace capture.
 Headset visibility does not decide whether stock-layout desktop mirror
 artwork is captured. One world-eye composer orders the minimap, hotbar and
-meters, passive chat, gameplay aim, and Dialog Workspace before eye copy,
+meters, passive chat, gameplay aim, and Dialog Workspace before submission,
 without merging their depth scopes. The workspace owns the layout revision
 used to reject stale pointer samples; ordinary slide animation does not
 invalidate it. The minimap and full map share elevation publication and pruning,
@@ -494,11 +494,20 @@ eight jitter phases do not require eight stored samples. Only desktop uses
 the finite-window sample banks and separate cache passes. Vendor temporal upscaling, frame
 generation and vendor latency pacing stay inactive in stereo, retaining saved
 desktop settings. VR requires basic Vulkan Multiview. For compatible equal-size
-eyes, one stock opaque terrain pool draws into two layers with separate visibility
-and liquid depth. A private right-eye liquid prepass leaves the ordinary per-eye
-passes in place. Each eye composites its layer at the original pool boundary,
-applying the scene blend once. Missing liquid inputs select pool replay.
-Direct world composition and late pose sampling remain planned. See
+eyes, stock depth-writing terrain pools (including cutouts, topsoil, liquid
+depth and liquid motion) draw into two layers with separate visibility. Each
+eye composites its layer at the original pool boundary, applying the scene
+blend once. The right liquid depth is also resolved privately for shared
+color draws. Missing liquid inputs select pool replay. Transparent OIT color
+draws stay in each eye's original order: overlapping fragments require that
+eye's completed scene depth, unavailable for the right eye during left rendering.
+Stock opaque animated bodies can share a retained mesh draw and pose with
+eye-indexed current and previous transforms. Each eye consumes its own layer
+at the visible submesh call, depth-tested against that eye's scene. The right
+call must match the predicted inputs, entity, mesh revision and material.
+Unmatched layers expire with the pair. Right-only bodies, changed inputs,
+fades and draws beyond the 512 MiB entity layer budget use ordered replay.
+Late pose sampling remains planned. See
 [stereo rendering](rendering.md#stereo-rendering) and the
 [simulated stereo harness](headless-harness.md#simulated-stereo).
 

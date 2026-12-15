@@ -189,7 +189,8 @@ public sealed unsafe partial class VulkanDevice
         // so a native pipeline request can state the variant it expects.
         if (resources.IsNative) _programVariants[programId] = nativeDetail;
         _programNames[programId] = program.PassName ?? "";
-        if (OpenXr != null && resources.IsNative && passName == "chunkopaque")
+        if (OpenXr != null && resources.IsNative &&
+            passName is "chunkopaque" or "chunktopsoil" or "chunkliquiddepth" or "chunkliquidmotion" or "entityanimated")
             stereoOpaqueSources[programId] = program;
         // Pipelines an earlier launch used with this exact program start compiling now.
         int prewarming = _pipelines.PrewarmFor(resources);

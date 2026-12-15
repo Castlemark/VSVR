@@ -4,7 +4,7 @@
 
 **Blocked by:** 03
 
-**Status:** ready-for-agent
+**Status:** claimed
 
 - [ ] A compatible mod pass draws both views with eye-indexed inputs and correct stereo placement.
 - [ ] An isolated single-eye pass runs once per eye in the correct order while adjacent eligible terrain draws remain shared.

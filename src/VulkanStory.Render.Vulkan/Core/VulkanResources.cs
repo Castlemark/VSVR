@@ -166,7 +166,7 @@ internal sealed unsafe class VulkanImage : IDisposable
 
     public VulkanImage(
         VulkanContext context, uint width, uint height, Format format,
-        ImageUsageFlags usage, ImageAspectFlags aspect, ImageCreateFlags flags = 0)
+        ImageUsageFlags usage, ImageAspectFlags aspect, ImageCreateFlags flags = 0, uint layers = 1)
     {
         _context = context;
         Width = width;
@@ -181,7 +181,7 @@ internal sealed unsafe class VulkanImage : IDisposable
             Format = format,
             Extent = new Extent3D(width, height, 1),
             MipLevels = 1,
-            ArrayLayers = 1,
+            ArrayLayers = layers,
             Samples = SampleCountFlags.Count1Bit,
             Tiling = ImageTiling.Optimal,
             Usage = usage,
@@ -206,9 +206,9 @@ internal sealed unsafe class VulkanImage : IDisposable
             {
                 SType = StructureType.ImageViewCreateInfo,
                 Image = image,
-                ViewType = ImageViewType.Type2D,
+                ViewType = layers == 1 ? ImageViewType.Type2D : ImageViewType.Type2DArray,
                 Format = format,
-                SubresourceRange = new ImageSubresourceRange(aspect, 0, 1, 0, 1),
+                SubresourceRange = new ImageSubresourceRange(aspect, 0, 1, 0, layers),
             };
             VulkanResult.Check(api.CreateImageView(context.Device, &viewInfo, null, out ImageView view),
                 "vkCreateImageView");

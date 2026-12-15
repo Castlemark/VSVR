@@ -73,7 +73,7 @@ internal static class PostProcessingConsumerPatches
     {
         if (runtime?.Routing.RoutingEnabled != true) return true;
         if (!runtime.TrySession(__instance, out var session)) throw new InvalidOperationException("Active final blit lost its session.");
-        if (session.Graphics.BlitPrimaryToDefault()) session.MarkOpenXrWorldBlitted();
+        session.PresentWorldScene();
         return false;
     }
 }

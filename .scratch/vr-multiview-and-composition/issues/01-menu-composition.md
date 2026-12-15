@@ -4,7 +4,9 @@
 
 **Blocked by:** None (can start immediately)
 
-**Status:** claimed
+**Status:** resolved
+
+Implementation reviewed and compiled. Runtime acceptance deferred to 08 by agreement.
 
 - [ ] A GPU capture shows the final menu draw targeting each eye's acquired, ready swapchain image through a non-owning view, without a finished-image flip or copy.
 - [ ] Both eyes show upright text, aligned pointers and baseline SDR brightness with exactly one sRGB encoding.

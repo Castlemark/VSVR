@@ -1,6 +1,11 @@
 using System.Globalization;
 using Vintagestory.API.Client;
+using Vintagestory.API.MathTools;
+using Vintagestory.Client;
+using Vintagestory.Client.NoObf;
 using VulkanStory.Game.ModRendering;
+using VulkanStory.Render.Vulkan;
+using VulkanStory.Render.Vulkan.Core;
 using VulkanStory.Render.Vulkan.Graph;
 
 namespace VulkanStory.Game;
@@ -26,6 +31,63 @@ internal sealed partial class GameGraphicsAdapter
     internal long ModPassesRun { get; private set; }
     internal long ModPassesSkipped { get; private set; }
     internal string? CurrentModPass { get; private set; }
+    private VulkanStoryPassRegistration[][] stereoMods = [];
+    private long stereoModsVersion = -1;
+    private bool stereoModsActive, stereoModsFailed;
+    internal bool ModsRequireFullReplay { get; private set; }
+    private readonly Dictionary<VulkanStoryPassDecl, int> pendingMods = new();
+    private readonly HashSet<VulkanStoryPassDecl> completedMods = new();
+    private readonly HashSet<(string Mod, string Name, string Scope, string Cause)> modReports = new();
+
+    private void ReportMod(VulkanStoryPassRegistration pass, string scope, string cause)
+    {
+        if (modReports.Add((pass.ModId, pass.Decl.Name, scope, cause)))
+            platform!.Logger.Notification("VulkanStory: OpenXR mod {0}/{1} ({2}) {3}: {4}",
+                pass.ModId, pass.Decl.Name, pass.Decl.Slot, scope, cause);
+    }
+
+    private string? BeginStereoMods(string? replay)
+    {
+        stereoMods = VulkanStoryModPasses.StereoSnapshot(ref stereoModsVersion, stereoMods);
+        stereoModsActive = true;
+        stereoModsFailed = false;
+        foreach (var slot in stereoMods)
+        foreach (var pass in slot)
+        {
+            string? cause = pass.Decl.StereoScope switch
+            {
+                VulkanStoryStereoScope.EyeLocal => null,
+                VulkanStoryStereoScope.Ordered => "cross-pass ordering",
+                VulkanStoryStereoScope.SharedEffects => "shared side effects",
+                _ => "undeclared ordering and side effects"
+            };
+            if (cause == null) continue;
+            ModsRequireFullReplay = true;
+            ReportMod(pass, "full stereo replay", cause);
+            replay ??= $"mod {pass.ModId}/{pass.Decl.Name}: {cause}";
+        }
+        if (replay != null)
+            foreach (var slot in stereoMods)
+            foreach (var pass in slot)
+                if (pass.Decl.StereoScope == VulkanStoryStereoScope.EyeLocal)
+                    ReportMod(pass, "full stereo replay", replay);
+        return replay;
+    }
+
+    internal bool StereoModsIncomplete(int eye) => stereoModsFailed || (eye == 1 && pendingMods.Count != 0);
+
+    private void EndStereoMods()
+    {
+        stereoModsActive = false;
+        ModsRequireFullReplay = false;
+        pendingMods.Clear();
+        completedMods.Clear();
+        if (stereoModsVersion != VulkanStoryModPasses.Version)
+        {
+            stereoMods = [];
+            stereoModsVersion = -1;
+        }
+    }
 
     private sealed class ModPassPlan
     {
@@ -51,6 +113,11 @@ internal sealed partial class GameGraphicsAdapter
 
     internal void ClearModPassPlans()
     {
+        if (!stereoModsActive)
+        {
+            stereoMods = [];
+            stereoModsVersion = -1;
+        }
         modPassPlans.Clear();
         modPassFailuresLogged.Clear();
         modPassPlansFor = null;
@@ -157,7 +224,9 @@ internal sealed partial class GameGraphicsAdapter
             modPassFailuresLogged.Clear();
             modPassRegistryVersion = VulkanStoryModPasses.Version;
         }
-        VulkanStoryPassRegistration[] passes = VulkanStoryModPasses.ForSlot((EnumVulkanStoryPass)(int)stage);
+        VulkanStoryPassRegistration[] passes = stereoModsActive
+            ? (uint)stage < (uint)stereoMods.Length ? stereoMods[(int)stage] : []
+            : VulkanStoryModPasses.ForSlot((EnumVulkanStoryPass)(int)stage);
         if (passes.Length == 0) return;
         FrameBufferRef? saved = currentFramebuffer;
         PassDeclaration? outer = StatedPass;
@@ -197,12 +266,50 @@ internal sealed partial class GameGraphicsAdapter
             Stated.SetDrawBuffers(targetId, plan.Declaration.ColorSlots);
             CurrentModPass = plan.Declaration.Name;
             StatedPass = plan.Declaration;
-            if (decl.MotionWriter != null) motion = BeginModMotionWriter(decl.MotionWriter);
-            decl.Draw(decl);
+            int eye = stereoModsActive ? RequireDevice().TerrainEyeIndex : -1;
+            int layer = -1;
+            if (eye == 1)
+            {
+                if (!completedMods.Add(decl)) return;
+                if (!pendingMods.Remove(decl, out layer))
+                    throw new InvalidOperationException("No matching left-eye mod pass");
+            }
+            else
+            {
+                if (eye == 0 && !pendingMods.TryAdd(decl, -1)) return;
+                decl.Prepare?.Invoke();
+                if (eye == 0 && opaqueSession != null)
+                {
+                    string? reason = TryStereoModMesh(decl, plan);
+                    if (reason == null) pendingMods[decl] = layer = terrainLayers++;
+                    else ReportMod(registration, "isolated pass replay", reason);
+                }
+            }
+            if (layer >= 0)
+            {
+                RequireDevice().CompositeOpaqueLayer(layer, new NativePassDescription
+                {
+                    Name = plan.Declaration.Name, FramebufferId = targetId,
+                    ColorSlots = 1, Flags = PassFlags.AllowSplit
+                }, eye, [AttachmentBlend.Default]);
+                if (eye == 1) ReportMod(registration, "Multiview viewMask=3", "one opaque mesh draw, both eyes resolved");
+            }
+            else
+            {
+                if (decl.MotionWriter != null) motion = BeginModMotionWriter(decl.MotionWriter);
+                if (eye < 0) decl.Draw(decl);
+                else
+                {
+                    var callback = decl.Clone();
+                    callback.Eye = eye;
+                    decl.Draw(callback);
+                }
+            }
             ModPassesRun++;
         }
         catch (Exception error)
         {
+            if (stereoModsActive) stereoModsFailed = true;
             if (modPassFailuresLogged.Add(decl))
                 platform!.Logger.Error("VulkanStory mod pass '{0}' of {1} threw: {2}", decl.Name, registration.ModId, error);
         }
@@ -218,6 +325,22 @@ internal sealed partial class GameGraphicsAdapter
                 Stated.Viewport = savedViewport;
             }
         }
+    }
+
+    private string? TryStereoModMesh(VulkanStoryPassDecl decl, ModPassPlan plan)
+    {
+        if (decl.StereoMesh == null) return "single-eye draw callback";
+        var session = opaqueSession!;
+        if (!session.PrepareRightEntityView()) return "world camera unavailable";
+        var solid = decl.StereoMesh();
+        if (solid.Mesh is not VAO vao || vao.Disposed || vao.VaoId == 0) return "no retained mesh";
+        var target = plan.Target!;
+        var frame = session.Temporal.State;
+        var projection = frame.CopyRasterProjection(EnumTemporalView.World, target.Width, target.Height);
+        var left = Mat4f.Mul(new float[16], projection, frame.CameraMatrixOrigin);
+        var right = Mat4f.Mul(new float[16], session.RightTerrainProjection, session.RightTerrainView);
+        return RequireDevice().DrawStereoSolid(MeshHandle(vao), target.FboId, terrainLayers,
+            plan.Declaration.Name, ref entityLayerBudget, left, right, solid.Offset, solid.Color);
     }
 
     private ModPassPlan PlanFor(VulkanStoryPassRegistration registration)

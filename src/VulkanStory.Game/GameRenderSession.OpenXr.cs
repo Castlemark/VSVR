@@ -241,9 +241,14 @@ internal sealed partial class GameRenderSession
                         Performance.PerformanceCounters.OcclusionCulled - culled + adjustment * earlyRightCull.Culled);
                 }
                 else render(manager, eye == 0 ? delta : 0);
+                if (Graphics.StereoModsIncomplete(eye))
+                {
+                    Device.OpenXr!.SuppressFrame("Failed or unmatched mod pass; withholding incomplete stereo pair.");
+                    return false;
+                }
                 if (eye == 1 && Graphics.OpaqueLayerPending)
                 {
-                    Device.OpenXr!.SuppressFrame("Right opaque pool missing; withholding incomplete stereo pair.");
+                    Device.OpenXr!.SuppressFrame("Right terrain pool missing; withholding incomplete stereo pair.");
                     return false;
                 }
                 Device.SetXrFoveationEye(-1);
@@ -276,10 +281,7 @@ internal sealed partial class GameRenderSession
                 if (composition?.Holding != true)
                 {
                     if (eye == 0 && !MenuPanels.TryPrepareMapElevation(mapHeightCapture)) return false;
-                    var (hotbarMirror, meterMirror) = MenuPanels.GameplayHudMirror;
-                    if (eye == 0 && drawDesktopMirror && !MenuPanels.HasWorldPanel &&
-                        (hotbarMirror != 0 || meterMirror != 0 || MenuPanels.GameplayMinimapMirror != 0 ||
-                            MenuPanels.PassiveChatMirror != 0 || gameplayAimInfoMirror != 0 || observer?.ForceDesktopMirror == true))
+                    if (eye == 0 && drawDesktopMirror && !MenuPanels.HasWorldPanel)
                         dialogMirror = DrawWorldDialogMirror([]);
                     if (eye == 0 && MenuPanels.HasWorldPanel)
                     {
@@ -313,11 +315,18 @@ internal sealed partial class GameRenderSession
                     }
                     CaptureStereoTemporalEye(eye, motionValid);
                 }
+                if (Device.ComposingOpenXrEye) Device.EndOpenXrEye();
                 stereoRenderedEyes++;
             }
         }
+        catch (XrCompositionException error)
+        {
+            Device.OpenXr!.SuppressFrame($"OpenXR world composition failed for eye {OpenXrEye}: {error.Message}");
+            return false;
+        }
         finally
         {
+            if (Device.ComposingOpenXrEye) Device.EndOpenXrEye();
             Graphics.EndOpaquePair();
             observer?.FinishFrame();
             MenuPanels.FinishWorldCaptureFrame();
@@ -369,8 +378,8 @@ internal sealed partial class GameRenderSession
         try
         {
             int mirror = Device.DefaultColorTextureId;
-            TextureBlitRectangle bounds = new(0, 0, width, height);
-            Device.BlitTextureRectangle(source, 0, 0, mirror, 0, 0, bounds, bounds,
+            // The simulated desktop mirror retains GL row order, unlike the acquired eye.
+            Device.BlitTextureRectangle(source, 0, 0, mirror, 0, 0, new(0, height, width, 0), new(0, 0, width, height),
                 width, height, width, height, null, linear: false);
             var (hotbar, meters) = MenuPanels.GameplayHudMirror;
             if (hotbar != 0) Graphics.ComposeUiImage(hotbar, width, height);
@@ -399,9 +408,15 @@ internal sealed partial class GameRenderSession
             stereoWorldRenderedThisFrame = eyeSceneComposed = true;
     }
 
-    internal void MarkOpenXrWorldBlitted()
+    internal void PresentWorldScene()
     {
-        if (OpenXrEye < 0 || !eyeSceneComposed) return;
+        bool direct = OpenXrEye >= 0 && eyeSceneComposed && composition?.Holding != true;
+        if (direct && !Device.ComposingOpenXrEye)
+        {
+            Device.SetXrFoveationEye(-1);
+            Device.BeginOpenXrEye(OpenXrEye);
+        }
+        if (!Graphics.BlitPrimaryToDefault() || OpenXrEye < 0 || !eyeSceneComposed) return;
         eyeSceneBlitted = true;
         worldEyeObserver?.BeforeStockUi();
     }
@@ -513,9 +528,14 @@ internal sealed partial class GameRenderSession
         rightTerrainPerspective = new double[16];
     private (long Tested, long Culled) earlyRightCull;
     internal readonly float[] RightTerrainView = new float[16], RightTerrainProjection = new float[16];
-    internal bool IsStockOpaquePool(MeshDataPoolManager pool) =>
-        eyeCameraApplied && eyeClient != null && TerrainChunks(eyeClient) is { } chunks &&
-        chunks.poolsByRenderPass[0] is { } opaque && Array.IndexOf(opaque, pool) >= 0;
+    internal Vector2 RightRasterJitter { get; private set; }
+    internal int StockTerrainPass(MeshDataPoolManager pool)
+    {
+        if (!eyeCameraApplied || eyeClient == null || TerrainChunks(eyeClient) is not { } chunks) return -1;
+        for (int pass = 0; pass < chunks.poolsByRenderPass.Length; pass++)
+            if (chunks.poolsByRenderPass[pass] is { } pools && Array.IndexOf(pools, pool) >= 0) return pass;
+        return -1;
+    }
 
     internal bool StockLiquidPool(MeshDataPoolManager pool, int index, out bool last)
     {
@@ -526,10 +546,7 @@ internal sealed partial class GameRenderSession
         return true;
     }
 
-    // Cull without entering the right render loop or advancing history. Only
-    // liquid depth draws immediately; opaque ranges are collected for Multiview.
-    internal void CollectRightTerrain(MeshDataPoolManager pool, Vec3d position, string uniform, EnumFrustumCullMode mode,
-        bool liquidDepth = false)
+    private (double X, double Y, double Z) PrepareRightWorldView()
     {
         var client = eyeClient!;
         var camera = client.MainCamera;
@@ -547,8 +564,29 @@ internal sealed partial class GameRenderSession
             RightTerrainView[i] = (float)rightTerrainOrigin[i];
             RightTerrainProjection[i] = (float)rightTerrainPerspective[i];
         }
-        if (Temporal.State.JitterActive)
-            Temporal.State.ApplyJitterCopy(rightTerrainPerspective).CopyTo(RightTerrainProjection, 0);
+        // Predict the right raster without advancing its history or borrowing
+        // the left eye's applied offset. Shared draws require equal raster grids.
+        var phase = Temporal.State.JitterSequencePx;
+        RightRasterJitter = stereoPairTaa && Temporal.State.JitterActive ? new(phase.X, phase.Y) : default;
+        var raster = platform.FrameBuffers[0];
+        RightTerrainProjection[8] -= (float)(2.0 * RightRasterJitter.X / raster.Width);
+        RightTerrainProjection[9] -= (float)(2.0 * RightRasterJitter.Y / raster.Height);
+        return (x, y, z);
+    }
+
+    internal bool PrepareRightEntityView()
+    {
+        if (!eyeCameraApplied || eyeClient == null || OpenXrEye != 0) return false;
+        PrepareRightWorldView();
+        return true;
+    }
+
+    // Collect ranges without entering the right render loop or advancing history.
+    internal void CollectRightTerrain(MeshDataPoolManager pool, Vec3d position, string uniform, EnumFrustumCullMode mode)
+    {
+        var client = eyeClient!;
+        var camera = client.MainCamera;
+        var (x, y, z) = PrepareRightWorldView();
         var frustum = EyeFrustum(client);
         var eye = camera.CameraEyePos;
         var saved = (eye.X, eye.Y, eye.Z);
@@ -557,11 +595,6 @@ internal sealed partial class GameRenderSession
             eye.Set(x, y, z);
             Device.TerrainEyeIndex = 1;
             frustum.CalcFrustumEquations(client.EntityPlayer.Pos.AsBlockPos, rightTerrainPerspective, rightTerrainCamera);
-            if (liquidDepth)
-            {
-                ShaderPrograms.Chunkliquiddepth.ModelViewMatrix = RightTerrainView;
-                ShaderPrograms.Chunkliquiddepth.ProjectionMatrix = RightTerrainProjection;
-            }
             long tested = Performance.PerformanceCounters.OcclusionTests;
             long culled = Performance.PerformanceCounters.OcclusionCulled;
             pool.Render(position, uniform, mode);
@@ -574,11 +607,6 @@ internal sealed partial class GameRenderSession
             eye.Set(saved.X, saved.Y, saved.Z);
             frustum.CalcFrustumEquations(client.EntityPlayer.Pos.AsBlockPos,
                 OpenXrConsumerPatches.Perspective(client), camera.CameraMatrix);
-            if (liquidDepth)
-            {
-                ShaderPrograms.Chunkliquiddepth.ModelViewMatrix = client.CurrentModelViewMatrix;
-                ShaderPrograms.Chunkliquiddepth.ProjectionMatrix = client.CurrentProjectionMatrix;
-            }
         }
     }
 

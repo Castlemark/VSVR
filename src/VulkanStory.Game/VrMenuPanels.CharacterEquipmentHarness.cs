@@ -23,7 +23,7 @@ internal sealed partial class VrMenuPanels
         var rects = probe.Slots.Select((slot, i) => ProjectRect(slot, panels[indices[i]])).ToArray();
         int x = rects.Min(r => r.X), y = rects.Min(r => r.Y);
         var copyRect = new EquipmentRect(x, y, rects.Max(r => r.Right) - x, rects.Max(r => r.Top) - y);
-        int snapshot = Device.CopyTextureRegion(Device.DefaultColorTextureId, x, y, copyRect.Width, copyRect.Height);
+        int snapshot = Device.CopyTextureRegion(Device.DefaultColorTextureId, x, height - copyRect.Top, copyRect.Width, copyRect.Height);
         try
         {
             Device.SelectOpenXrCompositionScratch(eye);
@@ -65,7 +65,7 @@ internal sealed partial class VrMenuPanels
         void Draw(ReadOnlySpan<VulkanDevice.MenuSurface> surfaces)
         {
             Device.BlitTextureRectangle(snapshot, 0, 0, Device.DefaultColorTextureId, 0, 0,
-                new(0, 0, copyRect.Width, copyRect.Height), new(x, y, copyRect.Right, copyRect.Top),
+                new(0, copyRect.Height, copyRect.Width, 0), new(x, y, copyRect.Right, copyRect.Top),
                 copyRect.Width, copyRect.Height, width, height, null, linear: false);
             Device.ClearNativeDepth(PassDeclaration.DefaultFramebuffer, 1f);
             Device.DrawMenuProjection(eye, surfaces, null, anchor, drawShadows: true);

@@ -948,6 +948,15 @@ public sealed unsafe partial class VulkanDevice
             ColorWrite = colorWrite,
             BlendStateId = dynamicBlend ? pipeline.DynamicBlendId : 0,
         };
+        // Only the acquired image is top-first. Keep intermediate effects, gaze
+        // coordinates, UI captures and diagnostic projections in GL raster space.
+        if (directEye >= 0 && target.Id == openXrEyes[directEye].Framebuffer)
+        {
+            values.Viewport.Y = target.Height - values.Viewport.Y;
+            values.Viewport.Height = -values.Viewport.Height;
+            values.Scissor.Offset.Y = (int)(target.Height - values.Scissor.Extent.Height) - values.Scissor.Offset.Y;
+            values.FrontFace = values.FrontFace == FrontFace.Clockwise ? FrontFace.CounterClockwise : FrontFace.Clockwise;
+        }
 
         FrameSlot slot = _frames.Current;
         ulong serial = slot.CommandBuffer.Handle == commandBuffer.Handle ? slot.RecordingSerial : 0;

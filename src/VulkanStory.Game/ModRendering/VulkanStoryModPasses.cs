@@ -104,6 +104,18 @@ namespace VulkanStory.Game.ModRendering
     /// <remarks>The adapter logs callback failures and restores pass state before continuing declared-pass processing.</remarks>
     public delegate void VulkanStoryPassDraw(VulkanStoryPassDecl pass);
 
+    public enum VulkanStoryStereoScope
+    {
+        Unspecified,
+        EyeLocal,
+        Ordered,
+        SharedEffects
+    }
+
+    /// <summary>Opaque XYZ triangle mesh, offset relative to EntityPlayer.CameraPos, linear RGB.</summary>
+    public readonly record struct VulkanStoryOpaqueMesh(MeshRef Mesh, System.Numerics.Vector3 Offset,
+        System.Numerics.Vector3 Color);
+
     /// <summary>
     /// A mod renderer's declaration that it writes motion for its draws, so its geometry does not
     /// ghost under TAA. The writer rules are those of <c>docs/vulkan.md</c> 3.2:
@@ -161,6 +173,15 @@ namespace VulkanStory.Game.ModRendering
         /// <summary>Render-thread callback executed inside the declared attachment scope; state restoration still runs if the callback throws.</summary>
         public VulkanStoryPassDraw Draw;
 
+        /// <summary>Only EyeLocal permits isolation. Draw must perform rendering only.</summary>
+        public VulkanStoryStereoScope StereoScope;
+        /// <summary>Shared update at this slot, once before either draw (also on desktop).</summary>
+        public Action Prepare;
+        /// <summary>Optional pure replacement for both eye draws. Draw remains the fallback.</summary>
+        public System.Func<VulkanStoryOpaqueMesh> StereoMesh;
+        /// <summary>Active Draw eye (0 or 1), or -1 outside stereo.</summary>
+        public int Eye { get; internal set; } = -1;
+
         /// <summary>Non-null: the platform opens this motion window around <see cref="Draw" />.</summary>
         public VulkanStoryMotionWriterDecl MotionWriter;
 
@@ -171,6 +192,9 @@ namespace VulkanStory.Game.ModRendering
             Reads = Reads == null ? Array.Empty<EnumVulkanStoryAttachment>() : (EnumVulkanStoryAttachment[])Reads.Clone(),
             Writes = Writes == null ? Array.Empty<EnumVulkanStoryAttachment>() : (EnumVulkanStoryAttachment[])Writes.Clone(),
             Draw = Draw,
+            StereoScope = StereoScope,
+            Prepare = Prepare,
+            StereoMesh = StereoMesh,
             MotionWriter = MotionWriter?.Clone(),
         };
     }
@@ -299,6 +323,19 @@ namespace VulkanStory.Game.ModRendering
 
             EnumVulkanStoryAttachment[] writes = decl.Writes ?? Array.Empty<EnumVulkanStoryAttachment>();
             EnumVulkanStoryAttachment[] reads = decl.Reads ?? Array.Empty<EnumVulkanStoryAttachment>();
+            if (!Enum.IsDefined(typeof(VulkanStoryStereoScope), decl.StereoScope))
+            {
+                reason = "unknown stereo scope";
+                return false;
+            }
+            if (decl.StereoMesh != null && (decl.StereoScope != VulkanStoryStereoScope.EyeLocal ||
+                !IsMotionWindowSlot(decl.Slot) || reads.Length != 0 || decl.MotionWriter != null ||
+                writes.Length != 2 || Array.IndexOf(writes, EnumVulkanStoryAttachment.PrimaryColor) < 0 ||
+                Array.IndexOf(writes, EnumVulkanStoryAttachment.PrimaryDepth) < 0))
+            {
+                reason = "StereoMesh requires eye-local Opaque or AfterOIT, only PrimaryColor and PrimaryDepth writes, no reads or motion writer";
+                return false;
+            }
             if (writes.Length == 0 && decl.MotionWriter == null)
             {
                 reason = "pass '" + decl.Name + "' writes nothing";
@@ -652,6 +689,21 @@ namespace VulkanStory.Game.ModRendering
         {
             dirty = true;
             version++;
+        }
+
+        internal static VulkanStoryPassRegistration[][] StereoSnapshot(ref long previous,
+            VulkanStoryPassRegistration[][] cached)
+        {
+            lock (Gate)
+            {
+                if (previous == version) return cached;
+                if (dirty) Rebuild();
+                var snapshot = new VulkanStoryPassRegistration[Slots.Length][];
+                for (int i = 0; i < Slots.Length; i++)
+                    snapshot[i] = Array.ConvertAll(Slots[i], r => new VulkanStoryPassRegistration(r.ModId, r.Decl.Clone()));
+                previous = version;
+                return snapshot;
+            }
         }
 
         private static void Rebuild()

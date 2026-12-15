@@ -29,18 +29,22 @@ internal sealed partial class GameGraphicsAdapter
     private AttachmentBlend[] chunkBlendCopy = [];
     private bool chunkBlendCopyEnabled;
     private GameRenderSession? opaqueSession;
-    private MeshDataPoolManager? pendingOpaque;
+    private readonly Queue<(MeshDataPoolManager Pool, string Scope, int Program, int Layer)> pendingTerrain = new();
+    private int terrainLayers;
     private int captureOpaqueProgram;
     private int rightLiquidTarget, liquidPools;
-    private bool rightLiquidReady, drawingRightLiquid, rightLiquidFailed;
-    private string? opaqueStatus;
-    internal bool OpaqueLayerPending => pendingOpaque != null;
+    private bool rightLiquidReady, liquidReplay;
+    private readonly HashSet<string> terrainReports = new();
+    private readonly HashSet<(string Scope, int Pass)> sharedPasses = new();
+    internal bool OpaqueLayerPending => pendingTerrain.Count != 0;
 
     internal void BeginOpaquePair(GameRenderSession session, string? replay)
     {
+        replay = BeginStereoMods(replay);
         opaqueSession = replay == null ? session : null;
-        rightLiquidReady = false;
-        rightLiquidTarget = liquidPools = 0;
+        entityLayerBudget = 512L << 20;
+        rightLiquidReady = liquidReplay = false;
+        rightLiquidTarget = liquidPools = terrainLayers = 0;
         if (replay != null)
         {
             RequireDevice().ReleaseOpaqueViews();
@@ -50,14 +54,16 @@ internal sealed partial class GameGraphicsAdapter
 
     internal void EndOpaquePair()
     {
+        EndStereoMods();
         opaqueSession = null;
-        pendingOpaque = null;
+        pendingTerrain.Clear();
+        pendingEntities.Clear();
+        RequireDevice().TrimTerrainLayers(terrainLayers);
     }
 
     private void ReportOpaque(string status)
     {
-        if (opaqueStatus == status) return;
-        opaqueStatus = status;
+        if (!terrainReports.Add(status)) return;
         platform!.Logger.Notification("VulkanStory: OpenXR terrain {0}", status);
     }
 
@@ -65,68 +71,55 @@ internal sealed partial class GameGraphicsAdapter
     {
         if (opaqueSession is not { } session) return false;
         var renderer = RequireDevice();
-        if (chunkScopeName == "chunk-OnRenderBefore" && renderer.TerrainEyeIndex == 0)
-        {
-            // Equal-size eyes reuse the raster framebuffer. Populate a private
-            // right depth now, leaving both ordinary liquid passes in place.
-            var liquid = ShaderPrograms.Chunkliquiddepth;
-            if (!ReferenceEquals(ShaderProgramBase.CurrentShaderProgram, liquid) ||
-                !ReferenceEquals(currentFramebuffer, platform!.FrameBuffers[(int)EnumFrameBuffer.LiquidDepth]) ||
-                !session.StockLiquidPool(pool, liquidPools, out bool last) ||
-                (liquidPools == 0 && !renderer.BeginRightLiquidDepth(liquid.ProgramId, chunkTarget, out rightLiquidTarget)))
-            {
-                opaqueSession = null;
-                ReportOpaque("opaque pool replay: incompatible liquid prepass");
-                return false;
-            }
-            int left = chunkTarget;
-            rightLiquidFailed = false;
-            try
-            {
-                chunkTarget = rightLiquidTarget;
-                drawingRightLiquid = true;
-                session.CollectRightTerrain(pool, position, uniform, mode, liquidDepth: true);
-            }
-            finally
-            {
-                drawingRightLiquid = false;
-                chunkTarget = left;
-                if (chunkPassOpen) { chunkPassOpen = false; renderer.EndNativePass(); }
-            }
-            liquidPools++;
-            rightLiquidReady = last && !rightLiquidFailed;
-            if (rightLiquidFailed)
-            {
-                opaqueSession = null;
-                ReportOpaque("opaque pool replay: right liquid draw refused");
-            }
-            return false;
-        }
-        if (chunkScopeName != "chunk-RenderOpaque") return false;
+        var program = ShaderProgramBase.CurrentShaderProgram;
         if (renderer.TerrainEyeIndex == 1)
         {
-            if (!ReferenceEquals(pool, pendingOpaque)) return false;
-            CompositeOpaque(1);
-            pendingOpaque = null;
+            if (!pendingTerrain.TryPeek(out var next) || next.Scope != chunkScopeName ||
+                !ReferenceEquals(next.Pool, pool)) return false;
+            if (program?.ProgramId != next.Program) throw new InvalidOperationException("Stereo terrain program changed mid-pair");
+            pendingTerrain.Dequeue();
+            if (next.Layer >= 0) CompositeOpaque(next.Layer, 1);
             return true;
         }
-        // One stock opaque atlas per pair; other pools retain their ordinary order.
-        if (pendingOpaque != null || !session.IsStockOpaquePool(pool)) return false;
-        if (!rightLiquidReady || renderer.RightLiquidDepth == 0)
+        // Neither the right opaque/entity depth nor its prior OIT contributions
+        // exist here. A nearest-fragment layer would lose overlapping surfaces.
+        if (chunkScopeName == "chunk-RenderOIT")
         {
-            ReportOpaque("opaque pool replay: missing right liquid depth");
+            ReportOpaque($"OIT {program?.PassName} pass replay: per-eye scene depth and overlapping blend contributions");
             return false;
         }
-        var program = ShaderProgramBase.CurrentShaderProgram;
-        if (mode != EnumFrustumCullMode.CullNormal || program == null ||
-            !ReferenceEquals(program, ShaderPrograms.Chunkopaque) || !chunkDepthTest || !chunkDepthWrite ||
-            currentFramebuffer == null || !ReferenceEquals(currentFramebuffer, platform!.FrameBuffers[0]) ||
-            !StockOpaqueBlend() ||
-            !renderer.PrepareOpaqueViews(program.ProgramId, chunkTarget, chunkSlots, out int stereo, out int target))
+        bool depth = chunkScopeName == "chunk-OnRenderBefore";
+        bool motion = chunkScopeName == "chunk-liquid-motion";
+        if (!depth && !motion && chunkScopeName is not ("chunk-RenderOpaque" or "chunk-RenderAfterOIT")) return false;
+        int pass = session.StockTerrainPass(pool);
+        bool last = false;
+        if (depth && (liquidReplay || program == null || !ReferenceEquals(program, ShaderPrograms.Chunkliquiddepth) ||
+            !session.StockLiquidPool(pool, liquidPools, out last) ||
+            (liquidPools == 0 && !renderer.BeginRightLiquidDepth(program.ProgramId, chunkTarget, out rightLiquidTarget))))
         {
-            ReportOpaque("opaque pool replay: incompatible program, state or framebuffer");
+            liquidReplay = true;
+            rightLiquidReady = false;
+            ReportOpaque("liquid depth pass replay: incompatible stock prepass");
             return false;
         }
+        if (!depth && !motion && (!rightLiquidReady || renderer.RightLiquidDepth == 0))
+        {
+            ReportOpaque("terrain color replay: missing right liquid depth");
+            return false;
+        }
+        bool stock = depth || (motion ? ReferenceEquals(program, liquidMotionShader) :
+            ReferenceEquals(program, ShaderPrograms.Chunkopaque) || ReferenceEquals(program, ShaderPrograms.Chunktopsoil));
+        if (pass < 0 || mode != EnumFrustumCullMode.CullNormal || program == null || !stock ||
+            !chunkDepthTest || !chunkDepthWrite || currentFramebuffer == null ||
+            !ReferenceEquals(currentFramebuffer, platform!.FrameBuffers[depth ? (int)EnumFrameBuffer.LiquidDepth : 0]) ||
+            (!depth && !StockOpaqueBlend()) ||
+            !renderer.PrepareOpaqueViews(program.ProgramId, chunkTarget, chunkSlots, out int stereo))
+        {
+            if (depth) { liquidReplay = true; rightLiquidReady = false; }
+            ReportOpaque($"{chunkScopeName} pass {pass} replay: incompatible program, culling, depth, blend or framebuffer");
+            return false;
+        }
+        if (depth) { liquidPools++; rightLiquidReady = last; }
         captureOpaqueProgram = program.ProgramId;
         try
         {
@@ -134,19 +127,25 @@ internal sealed partial class GameGraphicsAdapter
             session.CollectRightTerrain(pool, position, uniform, mode);
         }
         finally { captureOpaqueProgram = 0; }
-        if (renderer.OpaqueBatchCount == 0) return true;
+        if (renderer.OpaqueBatchCount == 0)
+        {
+            pendingTerrain.Enqueue((pool, chunkScopeName, program.ProgramId, -1));
+            return true;
+        }
+        int layer = terrainLayers++;
         int scene = chunkTarget;
         var previous = session.Temporal.RightBeforeAdvance;
         try
         {
-            chunkTarget = target;
+            chunkTarget = renderer.AcquireTerrainLayer(layer, scene, chunkSlots);
             for (int i = 0; i < renderer.OpaqueBatchCount; i++)
             {
                 var batch = renderer.OpaqueBatchAt(i);
                 if (!TryOpenChunkPipeline(batch.Mesh, out var pipeline, out int textures, stereo))
                     throw new InvalidOperationException("Could not open multiview opaque terrain pipeline");
                 renderer.BindOpaqueViews(pipeline!, program.ProgramId, batch, session.RightTerrainView,
-                    session.RightTerrainProjection, previous.CameraMatrixOrigin, previous.GetProjection(EnumTemporalView.World));
+                    session.RightTerrainProjection, previous.CameraMatrixOrigin, previous.GetProjection(EnumTemporalView.World),
+                    session.RightRasterJitter);
                 if (!renderer.DrawNativeMeshMulti(pipeline!, batch.Mesh, batch.Starts, batch.Sizes, batch.Count,
                     chunkTextures.AsSpan(0, textures), batch.Masks.AsSpan(0, batch.Count)))
                     throw new InvalidOperationException("Multiview opaque draw: " + renderer.NativeDrawRefusal);
@@ -158,11 +157,17 @@ internal sealed partial class GameGraphicsAdapter
             chunkTarget = scene;
             if (chunkPassOpen) { chunkPassOpen = false; renderer.EndNativePass(); }
         }
-        CompositeOpaque(0);
-        pendingOpaque = pool;
-        if (opaqueStatus != "multiview")
+        CompositeOpaque(layer, 0);
+        if (depth)
         {
-            opaqueStatus = "multiview";
+            // The ordinary liquid framebuffer is reused by the second eye.
+            // Keep its depth available to both views during the first eye's color passes.
+            try { chunkTarget = rightLiquidTarget; CompositeOpaque(layer, 1); }
+            finally { chunkTarget = scene; }
+        }
+        pendingTerrain.Enqueue((pool, chunkScopeName, program.ProgramId, layer));
+        if (sharedPasses.Add((chunkScopeName, pass)))
+        {
             int both = 0, left = 0, right = 0;
             for (int i = 0; i < renderer.OpaqueBatchCount; i++)
             {
@@ -174,8 +179,8 @@ internal sealed partial class GameGraphicsAdapter
                     else right++;
                 }
             }
-            platform!.Logger.Notification("VulkanStory: OpenXR opaque multiview viewMask=3 indirect calls={0}; ranges both={1}, left-only={2}, right-only={3}; remaining pools replay",
-                renderer.OpaqueBatchCount, both, left, right);
+            platform!.Logger.Notification("VulkanStory: OpenXR {0} {1} pass {2} multiview viewMask=3 indirect calls={3}; ranges both={4}, left-only={5}, right-only={6}",
+                chunkScopeName, program.PassName, pass, renderer.OpaqueBatchCount, both, left, right);
         }
         return true;
     }
@@ -198,11 +203,11 @@ internal sealed partial class GameGraphicsAdapter
         return true;
     }
 
-    private void CompositeOpaque(int eye)
+    private void CompositeOpaque(int layer, int eye)
     {
         var renderer = RequireDevice();
         var pass = StatedViewportPass("opaque-layer", chunkTarget, chunkSlots, [], PassFlags.AllowSplit);
-        renderer.CompositeOpaqueLayer(pass, eye, ChunkBlend(renderer.NativeTargetFormats(chunkTarget, chunkSlots)!.ColorFormats.Length));
+        renderer.CompositeOpaqueLayer(layer, pass, eye, ChunkBlend(Math.Max(1, renderer.NativeTargetFormats(chunkTarget, chunkSlots)!.ColorFormats.Length)));
     }
 
     /// <summary>Captures target/write-mask and fixed draw state for a named terrain pool; native pass opening is deferred to its first draw.</summary>
@@ -247,15 +252,9 @@ internal sealed partial class GameGraphicsAdapter
             return true;
         }
         if (!TryOpenChunkPipeline(handle, out var pipeline, out int textureCount))
-        {
-            if (!drawingRightLiquid) return RefuseOpenChunkDraw();
-            // Never fall through to a generic draw into the current (left) target.
-            rightLiquidFailed = true;
-            return true;
-        }
+            return RefuseOpenChunkDraw();
         if (renderer.DrawNativeMeshMulti(pipeline!, handle, starts, sizes, groups, chunkTextures.AsSpan(0, textureCount)))
             RuntimeStats.drawCallsCount++;
-        else if (drawingRightLiquid) rightLiquidFailed = true;
         else RejectSceneDraw("chunk native multi-draw rejected");
         return true;
     }
@@ -270,7 +269,8 @@ internal sealed partial class GameGraphicsAdapter
         if (layout < 0 || formats == null) return false;
         if (!worldSamplerNames.TryGetValue(program.ProgramId, out var names))
             worldSamplerNames.Add(program.ProgramId, names = renderer.SamplerNamesOf(program.ProgramId));
-        textureCount = names.Length + (stereo == 0 ? 0 : 1);
+        bool sampleLiquid = stereo != 0 && program.PassName is "chunkopaque" or "chunktopsoil";
+        textureCount = names.Length + (sampleLiquid ? 1 : 0);
         if (chunkTextures.Length < textureCount) { chunkTextures = new NativeTexture[textureCount]; chunkReads = new int[textureCount]; }
         bool sampledDepth = false;
         int depth = renderer.NativeFramebufferDepthTexture(chunkTarget);
@@ -297,7 +297,7 @@ internal sealed partial class GameGraphicsAdapter
         else
         {
             chunkPipelineRequest.ProgramId = stereo;
-            chunkPipelineRequest.PassName = "chunkopaque-stereo";
+            chunkPipelineRequest.PassName = program.PassName + "-stereo";
             chunkPipelineRequest.Targets = formats;
             chunkPipelineRequest.VertexLayoutId = layout;
             pipeline = renderer.RequestNativePipeline(chunkPipelineRequest, out _, true);
@@ -305,7 +305,7 @@ internal sealed partial class GameGraphicsAdapter
         if (pipeline == null) return false;
         for (int index = 0; index < names.Length; index++)
             chunkTextures[index] = chunkTextures[index] with { Sampler = pipeline.Sampler(names[index]) };
-        if (stereo != 0)
+        if (sampleLiquid)
         {
             chunkReads[names.Length] = renderer.RightLiquidDepth;
             chunkTextures[names.Length] = new(pipeline.Sampler("rightLiquidDepth"), renderer.RightLiquidDepth);

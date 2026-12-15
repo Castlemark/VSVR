@@ -7,6 +7,7 @@ internal sealed unsafe partial class VulkanContext
 {
     private const string ShadingRateExtension = "VK_KHR_fragment_shading_rate";
     internal Extent2D XrShadingRateTile { get; private set; }
+    internal bool XrLayeredRates { get; private set; }
 
     private bool QueryXrShadingRate()
     {
@@ -30,7 +31,7 @@ internal sealed unsafe partial class VulkanContext
 
         if (Api.GetPhysicalDeviceImageFormatProperties(PhysicalDevice, Format.R8Uint, ImageType.Type2D,
                 ImageTiling.Optimal, ImageUsageFlags.TransferDstBit | ImageUsageFlags.FragmentShadingRateAttachmentBitKhr,
-                0, out _) != Result.Success) return false;
+                0, out var imageProperties) != Result.Success) return false;
 
         var address = (nint)Api.GetInstanceProcAddr(Instance, "vkGetPhysicalDeviceFragmentShadingRatesKHR").Handle;
         if (address == 0) return false;
@@ -53,6 +54,7 @@ internal sealed unsafe partial class VulkanContext
         }
         const int required = (1 << 0) | (1 << 1) | (1 << 4) | (1 << 5) | (1 << 6) | (1 << 9) | (1 << 10);
         if ((supported & required) != required) return false;
+        XrLayeredRates = properties.LayeredShadingRateAttachments && imageProperties.MaxArrayLayers >= 2;
         XrShadingRateTile = new Extent2D(16, 16);
         return true;
     }

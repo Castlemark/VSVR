@@ -111,8 +111,9 @@ before launch to force per-eye shadows. Outside reused shadow stages, render
 callbacks still run for the second eye with zero delta time; arbitrary mod side
 effects need an explicit view-aware contract.
 
-Each stereo eye is copied after the stock HUD and in-world dialogs have been
-drawn and composited. The main menu, world selection, and loading screens render
+Scene presentation and overlays draw directly into each acquired eye, including
+during per-eye replay. A reversed viewport keeps the result upright without a
+finished-image copy. The main menu, world selection, and loading screens render
 once into an offscreen texture at the game window's drawable resolution.
 The headset projects that image and aspect ratio into both eye views.
 The OpenXR panel starts upright at eye height, 2 m in front of the player, and
@@ -120,7 +121,7 @@ stays fixed in the room as the player turns. The panel is 2.5 m wide along
 the arc.
 The VR main menu draws the unlit curved panel and left-controller pointer against a solid light sky blue.
 It does not initialize a world or open a save for scenery. The shared panel composer
-draws the menu and tracked pointer over each eye's view, then copies the finished eye.
+draws the menu and tracked pointer directly into each acquired eye image.
 A recoverable failure discards both eyes, cancels any held VR menu gesture, and logs
 the panel, operation and renderer reason before retrying on the next frame.
 There is no substitute XR layer.
@@ -161,8 +162,7 @@ heading and ignores head-center translation. Valid OpenXR LOCAL-space rotations
 are applied from the first frame whose predicted display time reaches the
 change time, even across a gap in tracking. The correction affects the game
 camera and eye separation; the compositor receives the
-original runtime poses. Multiview, direct XR
-composition and late pose sampling remain planned. Stereo supports native TAA
+original runtime poses. Late pose sampling remains planned. Stereo supports native TAA
 and FXAA. Temporal upscaling, frame generation and vendor latency pacing remain inactive.
 
 Native TAA reconstructs the world before stock UI, HUD and Dialog Workspace
@@ -171,7 +171,14 @@ the offset in its own render pixels. Camera and object motion use each eye's
 own previous unjittered view and matching model history. Equal-size eyes share
 raster targets, not their resolved histories or finite sample windows.
 
-History can carry forward only after Vulkan submits both finished eye copies
+Multiview shades each eye using its own gaze map where layered shading rates
+are available. Otherwise one map preserves the finer rate on each axis for
+both eyes. Without tracking, each eye uses its fixed center. A lost sample
+keeps shared draws and that eye's effects at full rate. Layer insertion runs
+at full rate so coverage, depth, G-buffer and motion reach the matching
+eye's post-effects without spreading across edges.
+
+History can carry forward only after Vulkan submits both finished eye images
 and the XR runtime accepts the world projection at end-frame. This confirms
 submission, not delivery to the headset. A missing eye, suppressed frame or
 failed resolve invalidates the pair. A world, session, mode, camera cut or

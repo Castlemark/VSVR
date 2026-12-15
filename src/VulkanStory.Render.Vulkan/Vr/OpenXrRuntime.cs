@@ -332,16 +332,14 @@ internal sealed unsafe partial class OpenXrRuntime : XrRuntime
             context!.Api.GetPhysicalDeviceFormatProperties(context.PhysicalDevice, candidate, out V.FormatProperties output);
             const V.FormatFeatureFlags direct = V.FormatFeatureFlags.ColorAttachmentBit | V.FormatFeatureFlags.TransferDstBit;
             if ((output.OptimalTilingFeatures & direct) != direct) continue;
-            // Menu blending and the world transfer texture both use the encoded UNORM format.
+            // Blend encoded SDR through the mutable view. Transfer destination is used for clears.
             V.Format transfer = candidate == V.Format.B8G8R8A8Srgb ? V.Format.B8G8R8A8Unorm : V.Format.R8G8B8A8Unorm;
             context!.Api.GetPhysicalDeviceFormatProperties(context.PhysicalDevice, transfer, out V.FormatProperties formatProperties);
-            const V.FormatFeatureFlags required = V.FormatFeatureFlags.BlitDstBit | V.FormatFeatureFlags.TransferSrcBit |
-                V.FormatFeatureFlags.TransferDstBit | V.FormatFeatureFlags.SampledImageBit |
-                V.FormatFeatureFlags.ColorAttachmentBit | V.FormatFeatureFlags.ColorAttachmentBlendBit;
+            const V.FormatFeatureFlags required = direct | V.FormatFeatureFlags.ColorAttachmentBlendBit;
             if ((formatProperties.OptimalTilingFeatures & required) == required) { ColorFormat = candidate; break; }
         }
         if (ColorFormat == V.Format.Undefined)
-            throw new NotSupportedException("OpenXR requires RGBA8 or BGRA8 sRGB SDR eyes with matching blendable UNORM views and world transfer support.");
+            throw new NotSupportedException("OpenXR requires RGBA8 or BGRA8 sRGB SDR eyes with matching blendable UNORM views and clear support.");
         try
         {
             for (int eye = 0; eye < 2; eye++) CreateSwapchain(eye, EyeExtent(eye));

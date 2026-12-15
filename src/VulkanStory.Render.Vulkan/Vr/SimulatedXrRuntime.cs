@@ -85,7 +85,7 @@ internal sealed class SimulatedXrRuntime : XrRuntime
         ObjectDisposedException.ThrowIf(disposed, this);
         if (images[0] != null) throw new InvalidOperationException("The simulated XR runtime is already attached.");
         const V.ImageUsageFlags usage = V.ImageUsageFlags.TransferDstBit | V.ImageUsageFlags.TransferSrcBit |
-            V.ImageUsageFlags.ColorAttachmentBit;
+            V.ImageUsageFlags.ColorAttachmentBit | V.ImageUsageFlags.SampledBit;
         try
         {
             for (int eye = 0; eye < images.Length; eye++)

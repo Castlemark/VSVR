@@ -113,6 +113,7 @@ internal sealed partial class GameGraphicsAdapter
     {
         if (!NativeEntitiesEnabled || device == null || mesh == null)
         {
+            if (opaqueSession != null) EntityReplay("native entities disabled or missing mesh");
             RenderMesh(mesh!);
             return;
         }
@@ -125,6 +126,7 @@ internal sealed partial class GameGraphicsAdapter
         if (program == null || target == null || vao == null || vao.VaoId == 0 || vao.Disposed ||
             !IsNativeEntityProgram(program))
         {
+            if (opaqueSession != null && HasRigidEntityMotionScope) EntityReplay("non-stock program, sampler or mesh");
             RenderMesh(mesh);
             return;
         }
@@ -132,6 +134,7 @@ internal sealed partial class GameGraphicsAdapter
         int layoutId = renderer.NativeMeshLayoutId(vao.VaoId);
         if (layoutId < 0)
         {
+            if (opaqueSession != null) EntityReplay("unsupported mesh layout");
             RenderMesh(mesh);
             return;
         }
@@ -139,9 +142,13 @@ internal sealed partial class GameGraphicsAdapter
         NativePipeline? pipeline = NativeEntityPipelineFor(program, target, layoutId);
         if (pipeline == null)
         {
+            if (opaqueSession != null) EntityReplay("native pipeline unavailable");
             RenderMesh(mesh);
             return;
         }
+
+        if (opaqueSession is { } session && program.PassName == EntityAnimatedPass &&
+            TrySharedEntity(session, renderer, program, target, vao, pipeline, samplerName, textureId)) return;
 
         // Every sampler the program declares, resolved from what the client declared for it, with
         // this draw's own texture for the sampler the seam names.
@@ -162,6 +169,74 @@ internal sealed partial class GameGraphicsAdapter
         finally { renderer.EndNativePass(keepScope: true); }
         if (drawn) RuntimeStats.drawCallsCount++;
         else RejectSceneDraw(passOpened ? "entity native mesh draw rejected" : "entity native pass declined");
+    }
+
+    private readonly record struct PendingEntity(object Entity, VAO Mesh, long Revision, int Program,
+        int Texture, bool Motion, VulkanDevice.EntityView View);
+    private readonly List<PendingEntity> pendingEntities = new();
+    private readonly List<VulkanDevice.EntityView> entityViews = new();
+    private readonly HashSet<string> entityReports = new();
+    private long entityLayerBudget;
+
+    private bool EntityReplay(string reason)
+    {
+        if (entityReports.Add(reason)) platform!.Logger.Notification("VulkanStory: OpenXR entity replay: {0}", reason);
+        return false;
+    }
+
+    private bool TrySharedEntity(GameRenderSession session, VulkanDevice renderer, ShaderProgramBase program,
+        FrameBufferRef target, VAO mesh, NativePipeline stock, string sampler, int texture)
+    {
+        long revision = MeshGeometryRevision(mesh);
+        if (rigidEntityScope.Identity is not { } entity || revision < 0 ||
+            !ReferenceEquals(program, ShaderPrograms.Entityanimated) || sampler != "entityTex" ||
+            !ReferenceEquals(target, platform!.FrameBuffers[0]))
+            return EntityReplay("outside stock opaque body dispatch");
+
+        bool motion = FrameState.MotionWriteActive;
+        if (renderer.TerrainEyeIndex == 1)
+        {
+            // Only consume at this eye's own visible draw, never by global
+            // ordinal. Left-only and removed bodies expire at the pair boundary.
+            for (int i = 0; i < pendingEntities.Count; i++)
+            {
+                var entry = pendingEntities[i];
+                if (!ReferenceEquals(entry.Entity, entity) || !ReferenceEquals(entry.Mesh, mesh)) continue;
+                pendingEntities.RemoveAt(i);
+                if (entry.Revision != revision || entry.Program != program.ProgramId || entry.Texture != texture ||
+                    entry.Motion != motion || !renderer.MatchesEntityView(entry.View, program.ProgramId, target.FboId, motion))
+                    return EntityReplay("geometry, material, pose, view or temporal history changed");
+                renderer.CompositeOpaqueLayer(entry.View.Layer, NativeEntityPassFor(target.FboId), 1, stock.Description.Blend);
+                if (entityReports.Add("shared"))
+                    platform.Logger.Notification("VulkanStory: OpenXR entityanimated multiview viewMask=3: one mesh draw consumed by both eyes");
+                return true;
+            }
+            return EntityReplay("right-only or no compatible left draw");
+        }
+        if (!session.PrepareRightEntityView()) return EntityReplay("world camera unavailable");
+        if (pendingEntities.Count == entityViews.Count) entityViews.Add(new());
+        var view = entityViews[pendingEntities.Count];
+        var previous = session.Temporal.RightBeforeAdvance;
+        string? reason = renderer.PrepareEntityView(view, stock, target.FboId, terrainLayers, motion,
+            session.RightTerrainView, session.RightTerrainProjection, previous.CameraMatrixOrigin,
+            previous.GetProjection(EnumTemporalView.World), session.RightRasterJitter,
+            ref entityLayerBudget, out var stereo, out int framebuffer);
+        if (reason != null) return EntityReplay(reason);
+        terrainLayers++;
+        ResolveNativeEntityTextures(stereo!, program.ProgramId, sampler, texture);
+        var pass = NativeEntityPassFor(framebuffer);
+        pass.Reads = nativeEntityReads;
+        try
+        {
+            if (!renderer.BeginNativePass(pass) ||
+                !renderer.DrawNativeMesh(stereo!, mesh.VaoId, nativeEntityTextures, requirePipeline: true))
+                throw new InvalidOperationException("Multiview entity: " + renderer.NativeDrawRefusal);
+        }
+        finally { renderer.EndNativePass(); }
+        RuntimeStats.drawCallsCount++;
+        renderer.CompositeOpaqueLayer(view.Layer, NativeEntityPassFor(target.FboId), 0, stock.Description.Blend);
+        pendingEntities.Add(new(entity, mesh, revision, program.ProgramId, texture, motion, view));
+        return true;
     }
 
     /// <summary>

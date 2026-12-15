@@ -1,6 +1,8 @@
 using System.Text.RegularExpressions;
 using HarmonyLib;
+using Vintagestory.API.Client;
 using Vintagestory.API.Common;
+using Vintagestory.API.MathTools;
 using Vintagestory.Client;
 using Vintagestory.Client.NoObf;
 using VulkanStory.Contracts;
@@ -94,7 +96,16 @@ internal sealed partial class GameGraphicsAdapter
             try
             {
                 for (int index = 0; index < chunks.textureIds.Length; index++)
-                    chunks.poolsByRenderPass[4][index].Render(game.EntityPlayer.CameraPos, "origin");
+                {
+                    var pool = chunks.poolsByRenderPass[4][index];
+                    if (opaqueSession != null && chunkPassOpen)
+                    {
+                        chunkPassOpen = false;
+                        RequireDevice().EndNativePass();
+                    }
+                    if (!TrySharedOpaquePool(pool, game.EntityPlayer.CameraPos, "origin", EnumFrustumCullMode.CullNormal))
+                        pool.Render(game.EntityPlayer.CameraPos, "origin");
+                }
             }
             finally { EndChunkPool(); }
             ScreenManager.FrameProfiler.Mark("rend3D-ret-lqmv");

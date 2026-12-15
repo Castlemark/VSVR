@@ -15,6 +15,11 @@ internal sealed partial class GameRenderSession
     /// </remarks>
     private (int Width, int Height, byte[] Pixels) ReadCapturedFrame()
     {
+        if (worldPairCopiedThisFrame && !Device.ComposingOpenXrEye)
+        {
+            int eye = Device.SimulatedEyeFramebuffer(1);
+            if (eye != 0) return ReadCaptureTarget(eye);
+        }
         bool selectMenu = openXrMirrorTexture != 0 &&
             !letterboxOpenXrDesktopMirror && !OpenXrScreenReplay;
         if (selectMenu) Device.SelectOpenXrMenuFramebuffer(Device.OpenXrMenuExtent);
@@ -29,17 +34,22 @@ internal sealed partial class GameRenderSession
         }
     }
 
-    private (int Width, int Height, byte[] Pixels) ReadCaptureTarget()
+    private (int Width, int Height, byte[] Pixels) ReadCaptureTarget(int simulatedEye = 0)
     {
         Graphics.LoadFramebuffer(EnumFrameBuffer.Default);
-        int color = Device.NativeFramebufferColorTexture(Graphics.CurrentTargetId, 0);
+        int color = Device.NativeFramebufferColorTexture(simulatedEye != 0 ? simulatedEye : Graphics.CurrentTargetId, 0);
         if (!Device.TryGetTexture2DDescription(color, out int width, out int height, out _, out _))
             throw new InvalidOperationException("Capture framebuffer has no native 2D color image.");
         // Stereo captures contain the last rendered eye at its native size.
         var size = (Width: width, Height: height);
         byte[] pixels = new byte[checked(size.Width * size.Height * 4)];
         GCHandle pin = GCHandle.Alloc(pixels, GCHandleType.Pinned);
-        try { Graphics.ReadCapturePixels(0, 0, size.Width, size.Height, pin.AddrOfPinnedObject()); }
+        try
+        {
+            if (simulatedEye != 0)
+                Device.ReadFramebufferBgra8(simulatedEye, 0, 0, width, height, pin.AddrOfPinnedObject());
+            else Graphics.ReadCapturePixels(0, 0, size.Width, size.Height, pin.AddrOfPinnedObject());
+        }
         finally { pin.Free(); }
         return (size.Width, size.Height, pixels);
     }

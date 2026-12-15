@@ -25,6 +25,9 @@
 vec2 optimumMotionVector(vec4 prevClip, vec2 renderSize, vec2 jitterPx)
 {
 	vec2 prevPixel = (prevClip.xy / prevClip.w * 0.5 + 0.5) * renderSize;
+#if defined(XR_OPAQUE) || defined(XR_TERRAIN) || defined(XR_ENTITY)
+	if (gl_ViewIndex == 1) jitterPx = rightJitterPx;
+#endif
 	vec2 currentPixel = gl_FragCoord.xy - jitterPx;
 	return prevPixel - currentPixel;
 }

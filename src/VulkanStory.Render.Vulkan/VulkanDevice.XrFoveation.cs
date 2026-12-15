@@ -11,6 +11,8 @@ public sealed unsafe partial class VulkanDevice
     private Dictionary<(uint Width, uint Height), EyeRateMaps>? _xrRates;
     private HashSet<(int Eye, string Role, string Pass)>? _xrRateReported;
     private Vector2 _xrRasterGaze;
+    private Vector2? _xrRightRasterGaze;
+    private bool _resolvingEyeLayer;
     private ulong _xrEyeSequence;
     private int _xrRateEye = -1, _xrMissingGazeReported;
     private bool _xrFoveationModeReported;
@@ -23,7 +25,7 @@ public sealed unsafe partial class VulkanDevice
         var extent = (target.Width, target.Height);
         if (!_xrRates.TryGetValue(extent, out var maps))
         {
-            maps = new EyeRateMaps(2 * _frames.FramesInFlight);
+            maps = new EyeRateMaps(3 * _frames.FramesInFlight);
             _xrRates.Add(extent, maps);
         }
         ++maps.Targets;
@@ -63,8 +65,15 @@ public sealed unsafe partial class VulkanDevice
             }
             return;
         }
-        // The final OpenXR blit flips the pre-composition raster vertically.
+        // Direct composition samples the scene upside down relative to XR UVs.
         _xrRasterGaze = new Vector2(gaze.X, 1f - gaze.Y);
+        _xrRightRasterGaze = null;
+        if (eye == 0)
+        {
+            if (!tracked) _xrRightRasterGaze = new Vector2(.5f);
+            else if (xr.TryGetEyeGaze(1, out var right))
+                _xrRightRasterGaze = new Vector2(right.X, 1f - right.Y);
+        }
         ++_xrEyeSequence;
         _xrRateEye = eye;
     }
@@ -93,17 +102,21 @@ public sealed unsafe partial class VulkanDevice
 
     private ImageView ResolveXrShadingRate(CommandBuffer command, VulkanFramebuffer target)
     {
-        if (_xrRateEye < 0 || OpenXr is not { ShouldRender: true } ||
+        if (_resolvingEyeLayer || _xrRateEye < 0 || OpenXr is not { ShouldRender: true } ||
             target.XrEyeSpace is not { } eyeSpace ||
             eyeSpace.Width != target.Width || eyeSpace.Height != target.Height) return default;
+        bool paired = target.ViewMask != 0;
+        // Never broadcast the left gaze into a view whose sample was lost.
+        if (paired && !_xrRightRasterGaze.HasValue) return default;
         var maps = _xrRates![(eyeSpace.Width, eyeSpace.Height)];
-        int index = 2 * _frames.Current.Index + _xrRateEye;
+        int index = 3 * _frames.Current.Index + (paired ? 2 : _xrRateEye);
         var rate = maps.Slots[index] ??= new EyeRateMap(_context,
-            (int)target.Width, (int)target.Height, _context.XrShadingRateTile);
+            (int)target.Width, (int)target.Height, _context.XrShadingRateTile,
+            paired && _context.XrLayeredRates ? 2u : 1u);
         // The frame ring retires this slot before its mapped buffers can be reused.
         if (rate.EyeSequence != _xrEyeSequence)
         {
-            if (rate.Fill(_xrRasterGaze)) rate.Upload(command);
+            if (rate.Fill(_xrRasterGaze, paired ? _xrRightRasterGaze : null)) rate.Upload(command);
             rate.EyeSequence = _xrEyeSequence;
         }
         if (OpenXr is SimulatedXrRuntime)
@@ -134,35 +147,55 @@ public sealed unsafe partial class VulkanDevice
         private readonly VulkanBuffer _upload;
         internal readonly VulkanImage Image;
         private readonly int _width, _height, _tileWidth, _tileHeight;
+        private readonly uint _layers;
         private Vector2 _centre = new(-1f);
+        private Vector2? _rightCentre;
 
-        internal EyeRateMap(VulkanContext context, int width, int height, Extent2D tile)
+        internal EyeRateMap(VulkanContext context, int width, int height, Extent2D tile, uint layers)
         {
             _context = context;
+            _layers = layers;
             _width = width; _height = height;
             _tileWidth = (int)tile.Width; _tileHeight = (int)tile.Height;
             uint columns = (uint)((width + _tileWidth - 1) / _tileWidth);
             uint rows = (uint)((height + _tileHeight - 1) / _tileHeight);
-            _upload = new VulkanBuffer(context, (ulong)columns * rows, BufferUsageFlags.TransferSrcBit,
+            _upload = new VulkanBuffer(context, (ulong)columns * rows * layers, BufferUsageFlags.TransferSrcBit,
                 MemoryPropertyFlags.HostVisibleBit | MemoryPropertyFlags.HostCoherentBit);
             try
             {
                 Image = new VulkanImage(context, columns, rows, Format.R8Uint,
                     ImageUsageFlags.TransferDstBit | ImageUsageFlags.FragmentShadingRateAttachmentBitKhr,
-                    ImageAspectFlags.ColorBit);
+                    ImageAspectFlags.ColorBit, layers: layers);
             }
             catch { _upload.Dispose(); throw; }
         }
 
-        internal bool Fill(Vector2 gaze)
+        private Vector2 Centre(Vector2 gaze) => new(
+            QuantizeXrGaze(gaze.X, _width, _tileWidth),
+            QuantizeXrGaze(gaze.Y, _height, _tileHeight));
+
+        internal bool Fill(Vector2 gaze, Vector2? right)
         {
             // Half-tile quantization lets a slot reuse its last map for steady
             // gaze. The nearest point of each tile sets its radial tier.
-            float gx = QuantizeXrGaze(gaze.X, _width, _tileWidth);
-            float gy = QuantizeXrGaze(gaze.Y, _height, _tileHeight);
-            Vector2 centre = new(gx, gy);
-            if (centre == _centre) return false;
+            Vector2 centre = Centre(gaze);
+            Vector2? other = right.HasValue ? Centre(right.Value) : null;
+            if (centre == _centre && other == _rightCentre) return false;
             _centre = centre;
+            _rightCentre = other;
+            byte* output = (byte*)_upload.Mapped;
+            FillLayer(centre, output, false);
+            if (other.HasValue)
+            {
+                if (_layers == 2) output += Image.Width * Image.Height;
+                FillLayer(other.Value, output, _layers == 1);
+            }
+            return true;
+        }
+
+        private void FillLayer(Vector2 centre, byte* output, bool merge)
+        {
+            float gx = centre.X, gy = centre.Y;
             float scale = 1f / Math.Min(_width, _height);
             int columns = (int)Image.Width, rows = (int)Image.Height;
             Span<float> dx = columns <= 1024 ? stackalloc float[columns] : new float[columns];
@@ -174,7 +207,6 @@ public sealed unsafe partial class VulkanDevice
                 dx[x] = d;
                 dxSquared[x] = d * d;
             }
-            byte* output = (byte*)_upload.Mapped;
             for (int y = 0; y < rows; y++)
             {
                 int top = y * _tileHeight;
@@ -185,14 +217,17 @@ public sealed unsafe partial class VulkanDevice
                     float radial = dxSquared[x] + dySquared;
                     // Coarsen along the direction around the ring first, keeping
                     // the radial gradient at higher resolution.
-                    *output++ = radial <= .15f * .15f ? (byte)0
+                    byte rate = radial <= .15f * .15f ? (byte)0
                         : radial <= .23f * .23f ? (dx[x] >= dy ? (byte)1 : (byte)4)
                         : radial <= .32f * .32f ? (byte)5
                         : radial <= XrOuterRingRadius * XrOuterRingRadius ? (dx[x] >= dy ? (byte)6 : (byte)9)
                         : (byte)10;
+                    // Without layered attachments use the finer rate on each
+                    // axis, protecting both eyes even for opposing gradients.
+                    if (merge) rate = (byte)(Math.Min(*output & 12, rate & 12) | Math.Min(*output & 3, rate & 3));
+                    *output++ = rate;
                 }
             }
-            return true;
         }
 
         private static float DistanceToTile(float position, int low, int high) =>
@@ -222,7 +257,7 @@ public sealed unsafe partial class VulkanDevice
                 SrcQueueFamilyIndex = Vk.QueueFamilyIgnored,
                 DstQueueFamilyIndex = Vk.QueueFamilyIgnored,
                 Image = Image.Handle,
-                SubresourceRange = new ImageSubresourceRange(ImageAspectFlags.ColorBit, 0, 1, 0, 1),
+                SubresourceRange = new ImageSubresourceRange(ImageAspectFlags.ColorBit, 0, 1, 0, _layers),
             };
             var dependency = new DependencyInfo
             {
@@ -231,7 +266,7 @@ public sealed unsafe partial class VulkanDevice
             _context.Api.CmdPipelineBarrier2(command, &dependency);
             var copy = new BufferImageCopy
             {
-                ImageSubresource = new ImageSubresourceLayers(ImageAspectFlags.ColorBit, 0, 0, 1),
+                ImageSubresource = new ImageSubresourceLayers(ImageAspectFlags.ColorBit, 0, 0, _layers),
                 ImageExtent = new Extent3D(Image.Width, Image.Height, 1),
             };
             _context.Api.CmdCopyBufferToImage(command, _upload.Handle, Image.Handle, ImageLayout.TransferDstOptimal, 1, &copy);

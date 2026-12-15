@@ -166,10 +166,37 @@ vanilla Vintage Story.
 | `Writes` | Attachments written by the callback, on one target |
 | `Draw` | Render-thread callback |
 | `MotionWriter` | Optional motion declaration around the callback |
+| `Prepare` | Optional once-per-pass shared update, before drawing |
+| `StereoScope` | Whether this pass can be isolated during stereo rendering |
+| `Eye` | Read-only in `Draw`: left 0, right 1, otherwise -1 |
+| `StereoMesh` | Optional opaque geometry provider replacing both stereo callbacks |
 
 Registration validates and copies the declaration, including attachment arrays.
 Editing your original object later does not update a registered pass. Register it
 again when the intended declaration changes.
+
+### Stereo world passes
+
+The host snapshots all slots before the first eye. Registration changes take
+effect next pair; keep resources alive through both eyes. `Unspecified` (the
+default), `Ordered` and `SharedEffects` select full stereo replay before drawing.
+Use `EyeLocal` only if drawing depends on the current eye and its ordered
+attachments, not on interactions with the other eye or shared renderer state.
+This runs `Draw` in place once per eye without disabling adjacent Multiview draws.
+Move updates and shared side effects into `Prepare` for **all** scopes. The host
+cannot extract side effects hidden inside arbitrary draw callbacks.
+
+For an eye-local `Opaque` or `AfterOIT` pass writing exactly `PrimaryColor` and
+`PrimaryDepth`, with no reads or motion writer, `StereoMesh` can return a
+`VulkanStoryOpaqueMesh` instead. Supply one uploaded XYZ triangle mesh (float
+position at location 0), an offset relative to `EntityPlayer.CameraPos` and a
+linear RGB color. Supply geometry visible to either eye without left-eye culling.
+The host draws it double-sided with replacement color, depth test and depth
+write, using each eye's jittered view-projection. Each layer resolves in slot
+order against that eye's scene depth. Keep the provider pure and implement the
+equivalent `Draw` for desktop and replay. The log identifies the pass and
+reason for isolated or full replay. A failed stereo callback or unmatched eye
+withholds the pair.
 
 ## Stages
 

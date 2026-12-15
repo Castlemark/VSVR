@@ -387,19 +387,7 @@ public sealed unsafe partial class VulkanDevice
         if (texture.BorrowedImage && (texture.Usage & ImageUsageFlags.TransferSrcBit) == 0) return null;
 
         byte[] data = ReadBackLevel0(texture);
-        if (texture.BorrowedImage)
-        {
-            // Simulated eye storage is top-first. Existing GL parity observers
-            // consume bottom-first RGBA rows; only reorder their CPU snapshot.
-            int stride = checked((int)texture.Width * 4);
-            byte[] row = new byte[stride];
-            for (int top = 0, bottom = data.Length - stride; top < bottom; top += stride, bottom -= stride)
-            {
-                Array.Copy(data, top, row, 0, stride);
-                Array.Copy(data, bottom, data, top, stride);
-                Array.Copy(row, 0, data, bottom, stride);
-            }
-        }
+        if (texture.BorrowedImage) RestoreGlRows(data, (int)texture.Width);
         int glInternalFormat = texture.GlInternalFormat != 0
             ? texture.GlInternalFormat
             : TextureDump.GlInternalFormatOf(texture.Format);
@@ -408,6 +396,19 @@ public sealed unsafe partial class VulkanDevice
         RenderTrace.Write("parity dump: texture " + textureId + " " + texture.Width + "x" + texture.Height +
             " " + texture.Format + " -> " + (readback != null ? "ok" : "undecodable"));
         return readback;
+    }
+
+    // Simulated eye storage is top-first. GL observers consume bottom-first rows.
+    private static void RestoreGlRows(byte[] data, int width)
+    {
+        int stride = checked(width * 4);
+        byte[] row = new byte[stride];
+        for (int top = 0, bottom = data.Length - stride; top < bottom; top += stride, bottom -= stride)
+        {
+            Array.Copy(data, top, row, 0, stride);
+            Array.Copy(data, bottom, data, top, stride);
+            Array.Copy(row, 0, data, bottom, stride);
+        }
     }
 
     /// <summary>Debug parity readback of a bounded level-zero region in the same retained row order as a whole texture.</summary>
@@ -420,12 +421,18 @@ public sealed unsafe partial class VulkanDevice
         if (x < 0 || y < 0 || width <= 0 || height <= 0 ||
             (long)x + width > texture.Width || (long)y + height > texture.Height)
             throw new ArgumentOutOfRangeException(nameof(width), "Parity region exceeds its image.");
+        if (texture.BorrowedImage)
+        {
+            if ((texture.Usage & ImageUsageFlags.TransferSrcBit) == 0) return null;
+            y = (int)texture.Height - y - height;
+        }
         ulong bytes = checked((ulong)width * (ulong)height * (ulong)BytesPerPixel(texture.Format));
         byte[] data = new byte[checked((int)bytes)];
         ImageAspectFlags aspect = (texture.Aspect & ImageAspectFlags.DepthBit) != 0
             ? ImageAspectFlags.DepthBit : ImageAspectFlags.ColorBit;
         fixed (byte* destination = data)
             ReadBack(texture, x, y, (uint)width, (uint)height, aspect, bytes, (IntPtr)destination);
+        if (texture.BorrowedImage) RestoreGlRows(data, width);
         int format = texture.GlInternalFormat != 0 ? texture.GlInternalFormat : TextureDump.GlInternalFormatOf(texture.Format);
         return TextureDump.ToParityReadback(texture.Format, format, width, height, data);
     }
@@ -443,7 +450,7 @@ public sealed unsafe partial class VulkanDevice
     /// </summary>
     internal Format DefaultColorFormat => DefaultColorTexture()?.Format ?? Format.R8G8B8A8Unorm;
 
-    /// <summary>Screenshot/recording boundary: full native texels decoded to BGRA8, without a row flip.</summary>
+    /// <summary>Screenshot/recording boundary: full native texels decoded to BGRA8 in GL row order.</summary>
     internal void ReadFramebufferBgra8(int framebufferId, int x, int y, int width, int height, IntPtr destination)
     {
         if (destination == IntPtr.Zero || width <= 0 || height <= 0) return;
@@ -455,10 +462,17 @@ public sealed unsafe partial class VulkanDevice
             throw new InvalidOperationException("Capture has no color attachment zero.");
         if (x < 0 || y < 0 || (long)x + width > texture.Width || (long)y + height > texture.Height)
             throw new ArgumentOutOfRangeException(nameof(width), "Capture rectangle exceeds its native image.");
+        if (texture.BorrowedImage)
+        {
+            if ((texture.Usage & ImageUsageFlags.TransferSrcBit) == 0)
+                throw new InvalidOperationException("The acquired headset image cannot be read back.");
+            y = (int)texture.Height - y - height;
+        }
         var raw = new byte[checked(width * height * BytesPerPixel(texture.Format))];
         fixed (byte* pointer = raw)
             ReadBack(texture, x, y, (uint)width, (uint)height, ImageAspectFlags.ColorBit,
                 (ulong)raw.Length, (IntPtr)pointer);
+        if (texture.BorrowedImage) RestoreGlRows(raw, width);
         var decoded = TextureDump.ToParityReadback(texture.Format, texture.GlInternalFormat, width, height, raw) ??
             throw new NotSupportedException("Unsupported framebuffer capture format: " + texture.Format);
         byte[] bgra = FramebufferCapture.Bgra8(decoded);

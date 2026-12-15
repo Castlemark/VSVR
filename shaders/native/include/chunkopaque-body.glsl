@@ -97,6 +97,7 @@ layout(set = OPTIMUM_SET_STORAGE, binding = OPTIMUM_BINDING_PROGRAM_RECORD, scal
     mat4 rightProjection;
     mat4 rightPrevView;
     mat4 rightPrevProjection;
+    vec2 rightJitterPx;
 #endif
 };
 
