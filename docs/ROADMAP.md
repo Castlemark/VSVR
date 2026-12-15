@@ -107,10 +107,6 @@ Allow ray selection of hotbar slots without also triggering a world action, and 
 
 Explore vignette and seated play beyond the V1 single-player route.
 
-### VR temporal upscaling
-
-Build on Eye Temporal State to render each eye at a lower internal resolution and reconstruct it to the OpenXR eye size. Evaluate DLSS Super Resolution, FSR 3.1, FSR 4, and XeSS separately. Enable a provider only if it supports independent per-eye contexts and delivers correct stereo output on a real OpenXR headset. Frame generation is separate and stays off in VR.
-
 ### VR multiplayer pose streaming
 
 Provide a server companion mod that streams head and hand poses so other players see VR players' tracked movement, with fallback to normal animation for players without it.
