@@ -5,6 +5,7 @@ using Vintagestory.API.Client;
 using Vintagestory.API.Common;
 using Vintagestory.Client;
 using Vintagestory.Client.NoObf;
+using Vintagestory.GameContent;
 
 namespace VulkanStory.Game;
 
@@ -18,6 +19,8 @@ internal static class OpenXrConsumerPatches
     private static readonly MethodInfo WorldRender = AccessTools.Method(typeof(ClientMain), nameof(ClientMain.MainRenderLoop), [typeof(float)]);
     private static readonly MethodInfo Stage = AccessTools.Method(typeof(ClientMain), nameof(ClientMain.TriggerRenderStage), [typeof(EnumRenderStage), typeof(float)]);
     private static readonly MethodInfo EntityBefore = AccessTools.Method(typeof(SystemRenderEntities), "OnBeforeRender", [typeof(float)]);
+    private static readonly MethodInfo PlayerBefore = AccessTools.DeclaredMethod(typeof(EntityPlayerShapeRenderer),
+        nameof(EntityPlayerShapeRenderer.BeforeRender), [typeof(float)]);
     private static readonly MethodInfo AnimateEntity = AccessTools.Method(typeof(IAnimationManager), nameof(IAnimationManager.OnClientFrame), [typeof(float)]);
     private static readonly MethodInfo PoolFrame = AccessTools.Method(typeof(MeshDataPoolMasterManager), nameof(MeshDataPoolMasterManager.OnFrame),
         [typeof(float), typeof(float[]), typeof(float[])]);
@@ -66,6 +69,9 @@ internal static class OpenXrConsumerPatches
             if (GameRenderSession.SharedOpenXrShadowsEnabled)
                 CheckShadowStages(PatchProcessor.GetOriginalInstructions(WorldRender));
             CheckEntityBefore(PatchProcessor.GetOriginalInstructions(EntityBefore));
+            if (PlayerBefore?.ReturnType != typeof(void) ||
+                AccessTools.Field(typeof(EntityShapeRenderer), "player")?.FieldType != typeof(IClientPlayer))
+                throw new InvalidOperationException("Official player render-mode bindings changed.");
             GameplayCrosshairHook.Validate();
             GameplayAimPromptHook.Validate();
             foreach (var method in LogicalFrameUpdates.Append(PoolFrame))
@@ -80,6 +86,7 @@ internal static class OpenXrConsumerPatches
                 prefix: new HarmonyMethod(typeof(OpenXrConsumerPatches), nameof(GameLoop)) { priority = Priority.First });
             harmony.Patch(WorldRender, transpiler: new HarmonyMethod(typeof(OpenXrConsumerPatches), nameof(WorldTranspiler)) { priority = Priority.First });
             harmony.Patch(EntityBefore, transpiler: new HarmonyMethod(typeof(OpenXrConsumerPatches), nameof(EntityBeforeTranspiler)) { priority = Priority.First });
+            harmony.Patch(PlayerBefore, prefix: new HarmonyMethod(typeof(OpenXrConsumerPatches), nameof(BindLocalPlayer)));
             GameplayCrosshairHook.Install(harmony);
             GameplayAimPromptHook.Install(harmony);
             harmony.Patch(PoolFrame, prefix: new HarmonyMethod(typeof(OpenXrConsumerPatches), nameof(PoolView)) { priority = Priority.First });
@@ -93,6 +100,15 @@ internal static class OpenXrConsumerPatches
             harmony.Patch(AccessTools.Method(typeof(ClientMain), nameof(ClientMain.Set3DProjection), [typeof(float), typeof(float)]),
                 prefix: new HarmonyMethod(typeof(OpenXrConsumerPatches), nameof(Projection)) { priority = Priority.First });
         }, () => OpenXrFramePolicy.Unbind(owner));
+    }
+
+    // Stock selects the camera mode before its base callback binds the player, and
+    // that callback waits for a mesh. Don't render the full body around the startup camera.
+    private static void BindLocalPlayer(EntityPlayerShapeRenderer __instance, ref IClientPlayer? ___player)
+    {
+        if (___player == null && OpenXrFramePolicy.TryEyeSession(out var session) &&
+            session.WorldGuiClient?.Player is { } local && ReferenceEquals(__instance.entity, local.Entity))
+            ___player = local;
     }
 
     private static bool LogicalFrameUpdate() => OpenXrFramePolicy.AdvanceLogicalFrame();
