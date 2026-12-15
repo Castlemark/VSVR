@@ -1,7 +1,7 @@
 {
   "format": "workbench-dashboard",
   "version": 2,
-  "revision": 226,
+  "revision": 252,
   "items": [
     {
       "id": "project-5e0353d34fd2c58755ee1e4a4f8b4ba2",
@@ -64,8 +64,8 @@
       "id": "88f78959-d7f4-4c92-8c48-093d3cec8a83",
       "workflow": "freestyle",
       "title": "Freestyle",
-      "updatedAt": "2026-12-04T17:17:36.522Z",
-      "sessionId": "b9a6ec57-9fc5-47be-a4b7-563ad41ca988"
+      "updatedAt": "2026-12-15T15:41:44.676Z",
+      "sessionId": "2319eefa-a629-4514-9ef1-b26cb65094c9"
     },
     {
       "id": "11bf7dd2-63a0-4c88-a16d-0249e7790604",
@@ -455,13 +455,60 @@
       "id": "dbbe31fb-0070-451c-9667-9366096279fc",
       "workflow": "feature",
       "title": "VR multiview and composition",
-      "updatedAt": "2026-12-15T11:18:39.345Z",
+      "updatedAt": "2026-12-15T21:21:04.174Z",
       "context": "\n- Replace per-eye draw replay with multiview once renderer-owned geometry and eye-indexed terrain, entity, post-effect and mod-pass inputs are in place.\n- Write final composition directly to non-owning OpenXR swapchain image views, removing the intermediate flip and copy while preserving color and image orientation.\n- Add linear and HDR OpenXR output with explicit color-space conversion.\n\n",
-      "currentStepId": "shape",
-      "history": [],
+      "currentStepId": null,
+      "history": [
+        {
+          "stepId": "shape",
+          "nextStepId": "spec",
+          "confirmedAt": "2026-12-15T16:00:13.082Z",
+          "notes": "# VR multiview and composition — agreed shape\n\n## Scope\n- Include renderer-owned geometry and eye-indexed terrain, entity, post-effect and mod-pass inputs necessary for Multiview.\n- Eligible draws execute once for both eyes. Preserve independent viewpoints, visibility, occlusion and Eye Temporal State.\n- Require basic Vulkan Multiview; the existing Vulkan 1.3 minimum already guarantees base support.\n- Replay incompatible passes individually where safe. Use full stereo replay when incompatible eye layouts, ordering or side effects prevent isolation. Report fallback reasons.\n- Direct Composition applies independently of Multiview to every headset scene, including menus and HUD. Render into non-owning OpenXR swapchain image views, preserving color and orientation. Remove the separate flip/copy path entirely. Report initialization failure if no suitable directly renderable format exists.\n- Keep sRGB SDR only. This supersedes the original linear/HDR requirement: both are deferred.\n\n## Exclusions\nNo legacy GPU mode, permanent copy fallback, standalone linear output, HDR, new color preferences or general renderer rewrite.\n\n## Acceptance\nProve compatible stock terrain/entity draws execute once for both eyes and the final copy is absent. Verify headset visual parity, including asymmetric visibility, temporal independence, UI and orientation. Compare matched CPU/GPU timings in foggy village story; no fixed FPS gain required. Follow AGENTS.md deployment and game-validation restrictions.\n\n## References\n- GLOSSARY.md — Multiview and Direct Composition\n- src/VulkanStory.Game/GameRenderSession.OpenXr.cs — existing replay\n- src/VulkanStory.Render.Vulkan/Vr/OpenXrRuntime.cs — separate eye swapchains, existing color attachment usage and sRGB selection\n- src/VulkanStory.Render.Vulkan/VulkanDevice.OpenXr.cs — current output\n- docs/rendering.md and docs/architecture.md\n\nNo unresolved product decisions. Detailed architecture remains for subsequent steps. No tracker created or implementation performed.\n\nLocal glossary commit on multiview: 68b3c75660d15bbe1deb0a2ba6e50ef42ff94713. Dashboard excluded."
+        },
+        {
+          "stepId": "spec",
+          "nextStepId": "tickets",
+          "confirmedAt": "2026-12-15T16:01:35.751Z",
+          "notes": "# VR multiview and composition — approved spec\n\nSpec: .scratch/vr-multiview-and-composition/spec.md\nStatus: ready-for-agent\nBranch: multiview\nCommit: 2dcaf8e2bc27448087f7fa03232c515ee18124a6\n\nThe user approved the full spec and testing boundary. Only the spec was committed; dashboard changes excluded.\n\nUse the spec as the authoritative scope and GLOSSARY.md for terminology.\n\nKey constraints:\n- Renderer-owned geometry and eye-indexed inputs are included prerequisites.\n- Multiview is required. Permit reported pass-level replay or full replay when safe isolation is impossible.\n- Direct Composition is mandatory across all headset scenes regardless of replay. No finished-image flip/copy fallback.\n- sRGB SDR only; this supersedes the original linear/HDR request.\n- Preserve independent eye visibility, occlusion and temporal state.\n\nAcceptance: stereo-frame behavior, GPU draw/copy evidence, real headset parity and matched foggy village story CPU/GPU profiling. No fixed FPS gain required.\n\nNo outstanding product questions. No implementation, tickets, deployment or runtime validation performed in this step."
+        },
+        {
+          "stepId": "tickets",
+          "nextStepId": "implement-spec",
+          "confirmedAt": "2026-12-15T16:05:15.847Z",
+          "notes": "# VR multiview and composition — approved tickets\n\nBranch: multiview\nCommit: f1de0cc8bd12f3123e2fd80c9b13c8dbae8f7913\n\nApproved spec: spec.md\nApproved tickets: issues/01 through issues/08, all ready-for-agent.\n\nDependency graph:\n- 01 → 02: Direct Composition.\n- 03 → 04, 05, 06, 07: Multiview terrain, entities, effects and mods.\n- 02, 04, 05, 06, 07 → 08: integrated verification.\n\nStart with 01 and 03 independently. Respect the explicit blockers.\n\nThe approved spec remains authoritative. Preserve independent eye state, require Multiview, allow reported compatibility replay, eliminate the final flip/copy, and retain sRGB SDR only. Linear/HDR remains deferred.\n\nTicket 08 covers GPU evidence, headset parity and matched foggy village story performance comparisons. Follow repository deployment and game authorization rules.\n\nOnly the eight tickets were committed. Dashboard excluded. No outstanding planning decisions or implementation work performed."
+        },
+        {
+          "stepId": "implement-spec",
+          "nextStepId": "review",
+          "confirmedAt": "2026-12-15T20:56:20.929Z"
+        },
+        {
+          "stepId": "review",
+          "nextStepId": "fix",
+          "confirmedAt": "2026-12-15T20:58:05.333Z",
+          "notes": "# Implementation review\n\nBase: f1de0cc8bd12f3123e2fd80c9b13c8dbae8f7913\nReviewed HEAD: 5fa9636c8d6f6f582d77e4e2f77b2c82254ee8ba\nBranch: multiview\nDecision pending: recommend fix and re-review.\n\n## Required work\n\n1. Correct persistent replay recovery when directly paired terrain remains unconsumed after the right eye. See GameRenderSession.OpenXr.cs:250–253, GameGraphicsAdapter.Chunks.cs:59, GameGraphicsAdapter.StereoPrimary.cs:105–109 and docs/architecture.md:527–528. Verify current pair suppression and subsequent ordered replay.\n2. Establish ticket 05 moving-entity occluder-crossing evidence, including independent visibility, shared pose and stereo placement.\n3. Establish ticket 07 compatible StereoMesh Multiview execution and correct eye-indexed placement. Existing replay callback evidence is insufficient for this path.\n\n## Context\n\nAuthoritative scope: spec.md and issues/01–09. SDR-only supersedes HDR/linear output. The approved pinned disposable world replaces foggy village story. Existing physical parity and benchmark comparison are accepted. Legacy hidden callback side effects remain a documented compatibility limitation, not a confirmed new regression.\n\nPreserve Direct Composition, independent Eye Temporal State, ordering safeguards and genuine one-eye visibility. Observe normal-install, deployment and authorization rules.\n\nRe-review against the original base, beginning with changes since 5fa9636. Confirm each finding independently.\n\nRead-only review; no changes or commit. Dashboard untouched."
+        },
+        {
+          "stepId": "fix",
+          "nextStepId": "review",
+          "confirmedAt": "2026-12-15T21:18:04.244Z",
+          "notes": "# Review fixes completed\n\nBranch: multiview\nCommit: 8cb57bde51fdd67031d57784fc70aa278eda7388\nOriginal review base: f1de0cc8bd12f3123e2fd80c9b13c8dbae8f7913\nPrevious review HEAD: 5fa9636c8d6f6f582d77e4e2f77b2c82254ee8ba\n\n## Findings addressed\n\n- Missing direct right-eye terrain pools were discarded during cleanup without persisting replay recovery. FinishRightTerrain now rejects outstanding direct pools before cleanup. The missing-terrain regression reproduced six suppressed frames before the fix and one afterward, followed by five successful submissions.\n- Ticket 05: controlled stock trader crossing demonstrated asymmetric visibility, matching visible pose and expected stereo disparity.\n- Ticket 07: compatible StereoMesh produced one submitted indexed GPU draw with viewMask=3 and correct per-eye placement.\n\nEvidence and limitations: issues/08-headset-verification.md, Review follow-up. Regression instructions: docs/headless-harness.md. Local retained captures: artifacts/review-final.\n\nFaint residual shading appeared on the synthetic color/depth-only occluder. Cause unconfirmed. No new physical headset validation; previous approved parity remains applicable. Generic staged-mod receipt limitation remains.\n\nFull Windows package built, deployed and hash-verified. Production fix installed; temporary fixtures removed. Dashboard excluded. No push.\n\nRe-review against the original base, focusing first on changes since the previous review HEAD. Preserve agreed SDR-only scope and approved pinned-world substitution."
+        },
+        {
+          "stepId": "review",
+          "nextStepId": null,
+          "confirmedAt": "2026-12-15T21:20:35.422Z",
+          "notes": "# Re-review complete\n\nBranch: multiview\nOriginal base: f1de0cc8bd12f3123e2fd80c9b13c8dbae8f7913\nPrevious review: 5fa9636c8d6f6f582d77e4e2f77b2c82254ee8ba\nReviewed HEAD: 8cb57bde51fdd67031d57784fc70aa278eda7388\n\nNo blocking findings. All three prior findings resolved. No material regressions identified.\n\nVerified persistent terrain replay recovery and accepted the moving-entity and StereoMesh evidence documented in issues/08-headset-verification.md. Retained evidence: artifacts/review-final.\n\nPrior approved physical parity, pinned-world substitution and SDR-only scope remain applicable. Linear/HDR deferred. Synthetic occluder shading remains unexplained but is not a confirmed defect.\n\nRecommended for acceptance. Read-only review; no changes or new commit. Dashboard untouched."
+        }
+      ],
       "status": "ready",
       "messageId": null,
-      "error": null
+      "error": null,
+      "targetBranch": "main",
+      "workflowBranch": "multiview",
+      "sessionId": "a8e5f4c1-3e51-4e35-893b-eaa37cec78ec",
+      "trackerFolder": ".scratch/vr-multiview-and-composition",
+      "completionSummary": ".scratch/vr-multiview-and-composition/issues/workflow-completion-summary.md"
     },
     {
       "id": "c266f94b-9ab5-49a5-9bfd-7ca53f203ce8",
