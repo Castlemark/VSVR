@@ -150,7 +150,7 @@ internal sealed partial class GameGraphicsAdapter : IDisposable
         if (routingEnabled()) throw new InvalidOperationException("Disable graphics routing before detachment.");
         // Session releases the sample targets before disposing its device; the
         // repeated call also withdraws the adapter's temporal publication.
-        ReleaseTaaSampleBanks();
+        ReleaseTaaSampleTargets();
         DetachCaptureService();
         Adapters.Remove(platform);
         RemoveModPassHooks();

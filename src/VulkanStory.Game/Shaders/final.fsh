@@ -9,6 +9,7 @@ uniform sampler2D ssaoScene;
 uniform int optimumSsaoInScene;
 uniform int optimumAoDebug;
 uniform int godRaysInScene;
+uniform int optimumSkipFxaa;
 
 uniform float gammaLevel;
 uniform float brightnessLevel;
@@ -88,7 +89,8 @@ vec4 ColorGrade(vec4 color) {
 void main(void)
 {
 	#if FXAA == 1
-		vec4 color = fxaaTexturePixel(primaryScene, texCoord, invFrameSize);
+		vec4 color = optimumSkipFxaa == 0 ? fxaaTexturePixel(primaryScene, texCoord, invFrameSize)
+			: texture(primaryScene, texCoord);
 	#else
 		vec4 color = texture(primaryScene, texCoord);
 	#endif

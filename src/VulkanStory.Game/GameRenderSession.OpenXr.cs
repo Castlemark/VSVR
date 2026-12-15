@@ -30,6 +30,7 @@ internal sealed partial class GameRenderSession
     private (int Width, int Height) openXrMenuLayoutExtent;
     private bool frontEndPanelRetained;
     private bool frontEndSubmittedThisFrame;
+    private bool stereoWorldRenderedThisFrame;
     private VrMenuPanels? menuPanels;
     internal VrMenuPanels MenuPanels => menuPanels ??= new(Device, Graphics, Input.Input, platform.Logger, VrMenuPanelCatalog.Stock);
     internal void CloseVrDialog(GuiDialog dialog) => menuPanels?.CloseDialog(dialog);
@@ -89,10 +90,11 @@ internal sealed partial class GameRenderSession
             }
             var hudFixture = ConfigureHudFixture();
             ConfigurePassiveChatDepth();
+            BeginStereoTemporalPair(xr, client, delta);
             worldPairCopiedThisFrame = RenderOpenXrWorld(manager, screen, delta, render, hudFixture);
+            if (!worldPairCopiedThisFrame) xr.DiscardProjection();
             if (!worldPairCopiedThisFrame && frontEndPanelRetained && xr.ShouldRender)
             {
-                xr.DiscardProjection();
                 PresentRetainedFrontEnd();
             }
             return true;
@@ -217,6 +219,8 @@ internal sealed partial class GameRenderSession
                 Graphics.Stated.UiImageFramebuffer = 0;
                 Device.RedirectDefaultFramebuffer(0);
                 SelectEyeRasterTargets(eye);
+                Temporal.SelectStereoEye(eye, stereoPairTaa, stereoPhase, stereoPairDelta);
+                Graphics.SelectStereoTaaEye(eye);
                 if (eye == 0 && !Window.RelativeMouseMode) ClearOpenXrScreen();
                 Device.SetXrFoveationEye(eye);
                 Graphics.SceneNoHudCaptured = Graphics.UpscaledThisFrame = Graphics.UpscaledCompositeReady = false;
@@ -233,6 +237,15 @@ internal sealed partial class GameRenderSession
                 else render(manager, eye == 0 ? delta : 0);
                 Device.SetXrFoveationEye(-1);
                 Graphics.ComposeUiTarget();
+                if (stereoPairTaa && !Graphics.TaaResolvedThisFrame)
+                {
+                    // This eye already rasterized with jitter. Do not mix it with
+                    // a reconstructed eye or replay/advance the world again.
+                    if (eyeSceneComposed) stereoTaaDeclinedPair = currentStereoPair;
+                    return false;
+                }
+                if (stereoPairTaa && stereoHistoryReusable && !Graphics.TaaReadHistoryThisFrame)
+                    return false; // A cut discovered after Begin: restart both at phase zero.
                 if (!ReferenceEquals(screen, ActiveScreen(manager)))
                 {
                     if (!frontEndPanelRetained) Device.OpenXr!.SuppressFrame();
@@ -293,7 +306,9 @@ internal sealed partial class GameRenderSession
                             openXrMirrorTexture = dialogMirror;
                         return false;
                     }
+                    CaptureStereoTemporalEye(eye);
                 }
+                stereoRenderedEyes++;
             }
         }
         finally
@@ -303,6 +318,8 @@ internal sealed partial class GameRenderSession
             Performance.TerrainOcclusionCull.SetStereoBounds(previousBounds);
             sharedBounds?.Clear();
             OpenXrEye = -1;
+            Temporal.SelectStereoEye(-1);
+            Graphics.SelectStereoTaaEye(-1);
             Device.TerrainEyeIndex = -1;
             Device.SetXrFoveationEye(-1);
             Graphics.Stated.UiImageFramebuffer = 0;
@@ -374,7 +391,8 @@ internal sealed partial class GameRenderSession
 
     internal void MarkOpenXrWorldComposed()
     {
-        if (OpenXrEye >= 0 && eyeCameraApplied) eyeSceneComposed = true;
+        if (OpenXrEye >= 0 && eyeCameraApplied)
+            stereoWorldRenderedThisFrame = eyeSceneComposed = true;
     }
 
     internal void MarkOpenXrWorldBlitted()

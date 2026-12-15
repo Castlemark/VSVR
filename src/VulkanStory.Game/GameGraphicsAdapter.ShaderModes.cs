@@ -33,7 +33,8 @@ internal sealed partial class GameGraphicsAdapter
             : "shader motion location " + compiledMotionLocation + " matches target";
     private CompiledSceneModes RequestedSceneModes() => new(AoSettings.EffectiveTemporalPipeline && ShaderOverrides.CanPrepareSceneFeatures,
         (AoSettings.Settings.AmbientOcclusion == "gtao" ||
-            (AoSettings.Settings.AmbientOcclusion == "auto" && AoSettings.EffectiveTemporalPipeline)) && ClientSettings.SSAOQuality > 0 && ShaderOverrides.CanPrepareSceneFeatures,
+            (AoSettings.Settings.AmbientOcclusion == "auto" && !AoSettings.StereoRendering && AoSettings.EffectiveTemporalPipeline)) &&
+            ClientSettings.SSAOQuality > 0 && ShaderOverrides.CanPrepareSceneFeatures,
         ClientSettings.SSAOQuality > 0 ? 4 : 2);
 
     private static string Define(string? prefix, string name, int value)
@@ -61,7 +62,7 @@ internal sealed partial class GameGraphicsAdapter
         }
         if (program.FragmentShader != null)
             program.FragmentShader.PrefixCode = Define(program.FragmentShader.PrefixCode, "FXAA",
-                ClientSettings.FXAA && AoSettings.EffectiveRasterScale >= 1f && !mode.Motion ? 1 : 0);
+                ClientSettings.FXAA && AoSettings.EffectiveRasterScale >= 1f && (!mode.Motion || AoSettings.StereoRendering) ? 1 : 0);
     }
     internal void BeginSceneShaderLoad()
     {

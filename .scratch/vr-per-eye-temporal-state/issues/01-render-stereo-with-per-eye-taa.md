@@ -4,7 +4,7 @@
 
 **Blocked by:** None (can start immediately)
 
-**Status:** ready-for-agent
+**Status:** claimed
 
 - [ ] With TAA active, each eye reconstructs from only its own previous image and uses camera and object motion in its own unjittered render-pixel coordinates (`previousPixel - currentPixel`). Both eyes use the same phase per stereo frame but apply and record jitter in their own render pixels.
 - [ ] Define the history-reuse boundary for a complete usable pair. When a pair is incomplete, neither eye's update is reused; both histories and the shared jitter phase restart on the next usable pair.

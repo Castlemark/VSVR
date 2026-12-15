@@ -125,7 +125,7 @@ internal static class UiConsumerPatches
         graphics.ReloadSkyMotionProgram();
         graphics.ReloadLiquidMotionProgram();
         graphics.ReleaseQuadMotionProgram();
-        runtime!.Session.Temporal.State.RequestReset(EnumTemporalResetReason.ShaderReload);
+        runtime!.Session.Temporal.RequestHistoryReset(EnumTemporalResetReason.ShaderReload);
     }
     private static Exception? ScreenFailure(Exception? __exception)
     {

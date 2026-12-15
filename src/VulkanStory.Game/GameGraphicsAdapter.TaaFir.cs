@@ -21,7 +21,19 @@ internal sealed partial class GameGraphicsAdapter
         internal int CountTexture;
     }
 
-    private TaaSampleBank[]? taaSampleBanks;
+    private sealed class TaaWindow
+    {
+        internal TaaSampleBank[]? Banks;
+        internal bool Valid;
+        internal int Parity;
+        internal ulong OwnedBytes;
+    }
+
+    private readonly TaaWindow monoTaaWindow = new();
+    private readonly TaaWindow[] stereoTaaWindows = [new(), new()];
+    private int stereoTaaEye = -1;
+    private TaaWindow ActiveTaaWindow => stereoTaaEye < 0 ? monoTaaWindow : stereoTaaWindows[stereoTaaEye];
+    private TaaSampleBank[]? taaSampleBanks { get => ActiveTaaWindow.Banks; set => ActiveTaaWindow.Banks = value; }
     private int taaWorkspaceWidth, taaWorkspaceHeight;
     private ulong taaWorkspaceExpectedBytes, taaWorkspaceOwnedBytes, taaSampleAllocationBytes;
     private ulong aoWorkspaceExpectedBytes, aoWorkspaceOwnedBytes;
@@ -156,7 +168,8 @@ internal sealed partial class GameGraphicsAdapter
             return true;
 
         long bytes = checked((long)width * height * 176);
-        UpdateTaaWorkspaceReserve(Math.Max(width, taaWorkspaceWidth), Math.Max(height, taaWorkspaceHeight));
+        if (stereoTaaEye < 0)
+            UpdateTaaWorkspaceReserve(Math.Max(width, taaWorkspaceWidth), Math.Max(height, taaWorkspaceHeight));
         bool replacing = taaSampleBanks != null;
         ReleaseTaaSampleBanks();
         // A dimension change must not retain the previous 176 bytes/pixel while
@@ -168,7 +181,17 @@ internal sealed partial class GameGraphicsAdapter
         {
             foreach (TaaSampleBank bank in taaSampleBanks)
                 AllocateTaaSampleBank(bank, width, height);
-            UpdateTaaWorkspaceReserve(taaWorkspaceWidth, taaWorkspaceHeight);
+            if (stereoTaaEye < 0) UpdateTaaWorkspaceReserve(taaWorkspaceWidth, taaWorkspaceHeight);
+            else
+            {
+                foreach (var bank in taaSampleBanks)
+                {
+                    foreach (int texture in bank.SceneSamples) ActiveTaaWindow.OwnedBytes += renderer.TextureAllocationBytes(texture);
+                    foreach (int texture in bank.GlowSamples) ActiveTaaWindow.OwnedBytes += renderer.TextureAllocationBytes(texture);
+                    ActiveTaaWindow.OwnedBytes += renderer.TextureAllocationBytes(bank.CountTexture);
+                }
+                PublishCachedTaaWorkspaceReserve(renderer);
+            }
             return true;
         }
         catch (Exception error)
@@ -234,12 +257,18 @@ internal sealed partial class GameGraphicsAdapter
     }
 
     /// <summary>Retires the auxiliary native-TAA images while the session device is still alive.</summary>
-    internal void ReleaseTaaSampleTargets() => ReleaseTaaSampleBanks();
-
-    private void ReleaseTaaSampleBanks()
+    internal void ReleaseTaaSampleTargets()
     {
-        InvalidateTaaSampleWindow();
-        if (taaSampleBanks is not { } banks) return;
+        ReleaseTaaSampleBanks(monoTaaWindow);
+        foreach (var eye in stereoTaaWindows) ReleaseTaaSampleBanks(eye);
+    }
+
+    private void ReleaseTaaSampleBanks() => ReleaseTaaSampleBanks(ActiveTaaWindow);
+
+    private void ReleaseTaaSampleBanks(TaaWindow window)
+    {
+        window.Valid = false;
+        if (window.Banks is not { } banks) return;
         var renderer = RequireLifecycleDevice();
         renderer.EndNativePass();
         renderer.EndStagePass();
@@ -257,9 +286,13 @@ internal sealed partial class GameGraphicsAdapter
             if (bank.CountTexture > 0) renderer.DeleteTexture(bank.CountTexture);
             bank.CountTexture = 0;
         }
-        taaSampleBanks = null;
-        taaWorkspaceOwnedBytes -= Math.Min(taaWorkspaceOwnedBytes, taaSampleAllocationBytes);
-        taaSampleAllocationBytes = 0;
+        window.Banks = null;
+        window.OwnedBytes = 0;
+        if (ReferenceEquals(window, monoTaaWindow))
+        {
+            taaWorkspaceOwnedBytes -= Math.Min(taaWorkspaceOwnedBytes, taaSampleAllocationBytes);
+            taaSampleAllocationBytes = 0;
+        }
         // This path had live owned banks; post-device adapter detachment has
         // none and returns above without an image query or reserve setter.
         PublishCachedTaaWorkspaceReserve(renderer);

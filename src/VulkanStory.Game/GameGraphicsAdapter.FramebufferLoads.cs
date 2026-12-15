@@ -134,6 +134,7 @@ internal sealed partial class GameGraphicsAdapter
         if (buffers is null) return;
         if (ReferenceEquals(buffers, leftStereoFramebuffers) || ReferenceEquals(buffers, rightStereoFramebuffers))
         {
+            ReleaseSharedRasterRightHistory();
             var other = ReferenceEquals(buffers, leftStereoFramebuffers) ? rightStereoFramebuffers : leftStereoFramebuffers;
             leftStereoFramebuffers = rightStereoFramebuffers = null;
             DisposeFramebuffers(other);

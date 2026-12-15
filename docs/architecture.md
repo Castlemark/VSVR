@@ -477,7 +477,8 @@ used to reject stale pointer samples; ordinary slide animation does not
 invalidate it. The minimap and full map share elevation publication and pruning,
 and each projected sample keeps its texture, bounds and grid phase together
 without sharing visibility or layout policy.
-Temporal reconstruction, frame
+Built-in TAA uses separate eye histories and carries them forward only after
+a complete world pair is submitted. Vendor temporal upscaling, frame
 generation and vendor latency pacing stay inactive in stereo, retaining saved
 desktop settings. Multiview, direct XR composition and late pose sampling remain planned. See
 [stereo rendering](rendering.md#stereo-rendering) and the

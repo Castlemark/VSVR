@@ -27,6 +27,7 @@ internal sealed class SimulatedXrRuntime : XrRuntime
     internal Vector3? SimulatedGazeDirection { private get; set; }
     internal Vector3? SimulatedGazeOrigin { get; set; }
     internal float? SimulatedFrameInterval { private get; set; }
+    internal bool DropRightCopyThisFrame { private get; set; }
     internal override Vector3? EyeGazeDirection => SimulatedGazeDirection;
     internal override Vector3? EyeGazeOrigin => SimulatedGazeDirection != null ? SimulatedGazeOrigin : null;
 
@@ -63,6 +64,7 @@ internal sealed class SimulatedXrRuntime : XrRuntime
         eyeExtents = [left, right];
         ColorFormat = V.Format.B8G8R8A8Srgb;
         Running = true;
+        SessionGeneration = 1;
         RuntimeName = "simulated";
         Status = "simulated: waiting for the Vulkan device.";
         FrameStatus = "Waiting for the first simulated frame.";
@@ -110,6 +112,8 @@ internal sealed class SimulatedXrRuntime : XrRuntime
         FrameTimeSeconds += FrameElapsedSeconds ?? 0;
         previousBegin = now;
         frameOpen = true;
+        DropRightCopyThisFrame = false;
+        WorldSubmittedThisFrame = false;
         gazeFrame++;
         ShouldRender = true;
         Array.Clear(copied);
@@ -128,7 +132,7 @@ internal sealed class SimulatedXrRuntime : XrRuntime
     }
     internal override V.Image Image(int eye) => images[eye]?.Handle ??
         throw new InvalidOperationException("The simulated XR eye image is not attached.");
-    internal override void MarkCopied(int eye) => copied[eye] = true;
+    internal override void MarkCopied(int eye) => copied[eye] = eye != 1 || !DropRightCopyThisFrame;
     internal override void DiscardProjection() => Array.Clear(copied);
     internal override void SuppressFrame(string? reason)
     {
@@ -141,6 +145,7 @@ internal sealed class SimulatedXrRuntime : XrRuntime
         if (!frameOpen) return;
         bool stereo = ShouldRender && copied[0] && copied[1];
         bool composedMenu = stereo && MenuPanelInProjection;
+        WorldSubmittedThisFrame = stereo && !composedMenu;
         if (ShouldRender)
             FrameStatus = composedMenu
                 ? "Simulated composed stereo menu copied."

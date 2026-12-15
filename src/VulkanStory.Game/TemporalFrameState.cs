@@ -251,6 +251,7 @@ namespace VulkanStory.Game
 
         /// <summary>Selected raster-sequence phase count for the latest advance, retained after the jitter window closes.</summary>
         internal int JitterPhaseCount { get; private set; }
+        internal int JitterPhase { get; private set; }
 
         /// <summary>
         /// Opens and closes the jitter window. Setting it also updates
@@ -324,12 +325,14 @@ namespace VulkanStory.Game
 
         internal void AdvanceForFrame(ulong frameId, float deltaTimeMs, int width, int height,
             float renderScale, float near, float far, float fov, DefaultShaderUniforms uniforms,
-            bool openJitterWindow, bool applyJitterMagnitude, int? jitterPhaseCountOverride = null)
+            bool openJitterWindow, bool applyJitterMagnitude, int? jitterPhaseCountOverride = null,
+            int? jitterPhaseOverride = null)
         {
             if (frameId == 0 || frameId <= renderFrameId)
                 throw new InvalidOperationException("Temporal history must advance once for a new rendered frame.");
             JitterMagnitudeEnabled = applyJitterMagnitude;
-            AdvanceCore(deltaTimeMs, width, height, renderScale, near, far, fov, uniforms, jitterPhaseCountOverride);
+            AdvanceCore(deltaTimeMs, width, height, renderScale, near, far, fov, uniforms,
+                jitterPhaseCountOverride, jitterPhaseOverride);
             JitterActive = openJitterWindow;
             renderFrameId = frameId;
         }
@@ -403,7 +406,7 @@ namespace VulkanStory.Game
 
         private void AdvanceCore(float deltaTimeMs, int renderWidth, int renderHeight,
             float renderScale, float zNear, float zFar, float fov, DefaultShaderUniforms uniforms,
-            int? jitterPhaseCountOverride)
+            int? jitterPhaseCountOverride, int? jitterPhaseOverride = null)
         {
             if (jitterPhaseCountOverride.HasValue && jitterPhaseCountOverride.Value <= 0)
                 throw new ArgumentOutOfRangeException(nameof(jitterPhaseCountOverride));
@@ -475,7 +478,7 @@ namespace VulkanStory.Game
 
             // --- jitter ----------------------------------------------------------
             JitterPhaseCount = phaseCount;
-            int phase = (int)(FrameIndex % phaseCount);
+            int phase = JitterPhase = jitterPhaseOverride ?? (int)(FrameIndex % phaseCount);
             double jx = TemporalMath.Halton(phase + 1, 2) - 0.5;
             double jy = TemporalMath.Halton(phase + 1, 3) - 0.5;
             // Halton(2,3) never lands on (0.5, 0.5), but a zero offset would make a

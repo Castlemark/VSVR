@@ -233,6 +233,7 @@ internal sealed partial class GameRenderSession : IDisposable
             openXrMirrorExtent = null;
             frontEndSubmittedThisFrame = false;
             worldPairCopiedThisFrame = false;
+            stereoWorldRenderedThisFrame = false;
             GameFrameBindings.Dispatch(platform, delta);
             long dispatchTicks = Stopwatch.GetTimestamp() - dispatchStarted;
             RecordFrameWork(dispatchTicks);
@@ -243,21 +244,22 @@ internal sealed partial class GameRenderSession : IDisposable
             CaptureScenarioReadbacks();
             // Diagnostics above read the composed frame; a hold replaces only what is presented.
             bool hold = ApplyCompositionHold();
-            if (worldPairCopiedThisFrame && frontEndPanelRetained)
+            if (hold && worldPairCopiedThisFrame && frontEndPanelRetained)
             {
-                if (hold)
-                {
-                    Device.OpenXr!.DiscardProjection();
-                    PresentRetainedFrontEnd();
-                }
-                else frontEndPanelRetained = false;
+                Device.OpenXr!.DiscardProjection();
+                PresentRetainedFrontEnd();
             }
             if (hold && !frontEndSubmittedThisFrame && Device.OpenXr is { ShouldRender: true } xr)
                 xr.SuppressFrame();
             if (!services.RendererSettings.StereoRendering)
                 frameGeneration!.Generate(Graphics, platform.FrameBuffers, Temporal.Snapshot(), hold);
             ObserveCompositionReadiness(pipelineSkipsAtStart);
+            bool injectedFirstWorldDrop = DropFirstStereoWorldSubmission(hold);
             Device.Present(preserveMirrorAspect: letterboxOpenXrDesktopMirror, mirrorTexture: openXrMirrorTexture);
+            bool worldSubmitted = worldPairCopiedThisFrame && Device.OpenXr?.WorldSubmittedThisFrame == true;
+            if (worldSubmitted) frontEndPanelRetained = false;
+            CaptureFirstStereoWorldSubmission(injectedFirstWorldDrop, worldSubmitted);
+            if (services.RendererSettings.StereoRendering) FinishStereoTemporalPair(worldSubmitted);
             if (timedOpenXrValidation) AdvanceTimedOpenXrValidation(dispatchTicks);
             SampleFps();
             PublishPresentation();
@@ -362,7 +364,13 @@ internal sealed partial class GameRenderSession : IDisposable
         // AO completes before this seam. Reconstruction precedes bloom,
         // god rays and luma; UI never enters either reconstruction input.
         Graphics.RenderSceneGodRays();
-        if (RenderUpscaler()) CaptureSrInputs();
+        if (services.RendererSettings.StereoRendering)
+        {
+            if (Temporal.StereoEyeTaa &&
+                (ProbeDeclinesStereoTaa || !Graphics.RenderTaaResolve(Temporal, StereoTemporalProbeActive)))
+                stereoTaaDeclinedPair = currentStereoPair;
+        }
+        else if (RenderUpscaler()) CaptureSrInputs();
         else
         {
             CaptureNativeTaaInputs();
@@ -455,6 +463,8 @@ internal sealed partial class GameRenderSession : IDisposable
         services.RendererSettings.Apply(next);
         RefreshMapHeightCapture(next);
         upscalers!.ApplySettings();
+        if (services.RendererSettings.StereoRendering && previous.Taa != next.Taa)
+            RequestProviderTargetRebuild();
         Temporal.RequestReset();
         ApplyTerrainLodBias(services.RendererSettings.EffectiveTaa ?
             services.RendererSettings.Settings.TaaMipBias : 0f);
@@ -464,7 +474,7 @@ internal sealed partial class GameRenderSession : IDisposable
         RequireActive();
         if (width <= 0 || height <= 0) return;
         Device.Resize(width, height);
-        Temporal.State.RequestReset(EnumTemporalResetReason.Resize);
+        Temporal.RequestHistoryReset(EnumTemporalResetReason.Resize);
         platform.RebuildFrameBuffers();
     }
     private void StopAndDrain()

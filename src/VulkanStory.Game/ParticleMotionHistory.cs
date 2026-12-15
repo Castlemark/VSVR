@@ -42,12 +42,17 @@ internal static class ParticleMotionHistory
         internal float[] Current = [];
         internal object?[] Tokens = [];
         internal int[] Flags = [];
+        internal int UploadedCount;
+        internal readonly ConditionalWeakTable<TemporalFrameState, RenderHistory> Views = new();
+        internal int ValidCount;
+    }
+
+    private sealed class RenderHistory
+    {
         internal readonly Dictionary<object, Sample> Samples = new();
         internal readonly List<object> Expired = new();
         internal long Frame = -1;
         internal float[] Payload = [];
-        internal int ValidCount;
-        internal int UploadedCount;
     }
     private static readonly ConditionalWeakTable<ParticleGeneric, Spawn> Spawns = new();
     private static readonly ConditionalWeakTable<float[], BufferTokens> Buffers = new();
@@ -126,11 +131,12 @@ internal static class ParticleMotionHistory
     /// </remarks>
     internal static ReadOnlySpan<float> Prepare(MeshRef mesh, int quantity, TemporalFrameState frame)
     {
-        var history = Meshes.GetValue(mesh, _ => new MeshHistory());
+        var upload = Meshes.GetValue(mesh, _ => new MeshHistory());
+        var history = upload.Views.GetValue(frame, _ => new RenderHistory());
         int floats = checked(quantity * 11);
         if (history.Payload.Length < floats) Array.Resize(ref history.Payload, Math.Max(floats, history.Payload.Length * 2));
-        history.ValidCount = 0;
-        if (quantity > history.UploadedCount)
+        upload.ValidCount = 0;
+        if (quantity > upload.UploadedCount)
         {
             Array.Clear(history.Payload);
             return history.Payload.AsSpan(0, floats);
@@ -145,7 +151,7 @@ internal static class ParticleMotionHistory
         }
         for (int i = 0; i < quantity; i++)
         {
-            object? token = history.Tokens[i];
+            object? token = upload.Tokens[i];
             Sample? sample = null;
             if (token != null && !history.Samples.TryGetValue(token, out sample))
                 history.Samples[token] = sample = new Sample();
@@ -157,11 +163,11 @@ internal static class ParticleMotionHistory
                 sample.Frame = frame.FrameIndex;
             }
             bool valid = !frame.Reset && sample is { PreviousFrame: >= 0 } && sample.PreviousFrame == frame.FrameIndex - 1 &&
-                sample.PreviousFlags == history.Flags[i];
-            if (sample != null) sample.Flags = history.Flags[i];
-            if (valid) history.ValidCount++;
-            if (sample != null) Array.Copy(history.Current, i * 10, sample.State, 0, 10);
-            float[] selected = valid ? sample!.Previous : sample?.State ?? history.Current;
+                sample.PreviousFlags == upload.Flags[i];
+            if (sample != null) sample.Flags = upload.Flags[i];
+            if (valid) upload.ValidCount++;
+            if (sample != null) Array.Copy(upload.Current, i * 10, sample.State, 0, 10);
+            float[] selected = valid ? sample!.Previous : sample?.State ?? upload.Current;
             int sourceOffset = sample == null ? i * 10 : 0;
             Array.Copy(selected, sourceOffset, history.Payload, i * 11, 10);
             history.Payload[i * 11 + 10] = valid ? 1f : 0f;

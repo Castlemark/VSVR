@@ -63,6 +63,7 @@ internal abstract unsafe class XrRuntime : IDisposable
     internal bool Running { get; private protected set; }
     internal bool ShouldRender { get; private protected set; }
     internal bool WorldSubmittedThisFrame { get; private protected set; }
+    internal uint SessionGeneration { get; private protected set; }
     internal abstract (int Width, int Height) EyeExtent(int eye);
     internal V.Format ColorFormat { get; private protected set; }
     internal V.Format TransferFormat => ColorFormat == V.Format.B8G8R8A8Srgb ? V.Format.B8G8R8A8Unorm : V.Format.R8G8B8A8Unorm;

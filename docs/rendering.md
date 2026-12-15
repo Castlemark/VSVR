@@ -162,8 +162,24 @@ are applied from the first frame whose predicted display time reaches the
 change time, even across a gap in tracking. The correction affects the game
 camera and eye separation; the compositor receives the
 original runtime poses. Multiview, direct XR
-composition and late pose sampling remain planned. Stereo supports FXAA; TAA,
-temporal upscaling, frame generation and vendor latency pacing remain inactive.
+composition and late pose sampling remain planned. Stereo supports native TAA
+and FXAA. Temporal upscaling, frame generation and vendor latency pacing remain inactive.
+
+Native TAA reconstructs the world before stock UI, HUD and Dialog Workspace
+composition. Both eyes use one eight-sample jitter phase sequence; each applies
+the offset in its own render pixels. Camera and object motion use each eye's
+own previous unjittered view and matching model history. Equal-size eyes share
+raster targets, not their resolved histories or finite sample windows.
+
+History can carry forward only after Vulkan submits both finished eye copies
+and the XR runtime accepts the world projection at end-frame. This confirms
+submission, not delivery to the headset. A missing eye, suppressed frame or
+failed resolve invalidates the pair. A world, session, mode, camera cut or
+incompatible projection/extent change restarts both at phase zero; ordinary
+tracking motion does not. If a jittered eye cannot resolve, that pair is
+discarded and the next pair renders without temporal reconstruction before
+retrying TAA. If TAA isn't requested or can't be prepared for both eyes, both
+use non-temporal rendering.
 
 ### VR V1 Medium Quality Profile
 

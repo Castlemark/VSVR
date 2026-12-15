@@ -105,7 +105,7 @@ scale from 10 to 40 cm (default 10 cm). Existing settings below 10 cm clamp to
 96×96 where the panel layout allows it. It is off by default and does not
 change the height texture resolution.
 
-FXAA remains available in VR. TAA, temporal upscaling, frame generation and
+FXAA and built-in TAA are available in VR. Temporal upscaling, frame generation and
 vendor latency pacing are inactive in VR; their saved desktop requests are
 retained. The OpenXR runtime owns headset frame pacing; no primary desktop
 swapchain image is acquired while the real session runs.

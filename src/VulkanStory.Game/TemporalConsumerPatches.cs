@@ -126,7 +126,7 @@ internal static class TemporalConsumerPatches
         // Keep the replay a view even when the harness fixes the logical delta.
         if (runtime?.Routing.RoutingEnabled == true && runtime.Session.OpenXrEye == 1) __1 = 0;
         if (__0 == EnumRenderStage.Before && TryOwner(__instance, out var owner) && owner.InScene)
-            owner.Begin(__1, runtime!.Session.OpenXrEye);
+            owner.Begin(__1);
         if (TryOwner(__instance, out var stageOwner))
         {
             stageOwner.NoteSceneStage(__0);

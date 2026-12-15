@@ -41,7 +41,7 @@ internal sealed partial class GameGraphicsAdapter
 
     // Vendor upscalers consume the motion attachment but do not allocate TAA history targets.
     // Both routes still need AO in scene color before their temporal reconstruction.
-    private bool NativeAoTemporalActive => AoSettings.EffectiveTemporalPipeline &&
+    private bool NativeAoTemporalActive => !AoSettings.StereoRendering && AoSettings.EffectiveTemporalPipeline &&
         (TaaTargetsReady || (FrameState.MotionAttachment >= 0 &&
             (AoSettings.UpscalerReplacesTaa || AoSettings.Settings.FrameGeneration != "off")));
 
@@ -193,7 +193,7 @@ internal sealed partial class GameGraphicsAdapter
                 ssaa == 1f ? target.Height : primary.Height);
             WriteNativeFloats(pipeline, nativeSsao.Uniforms[1], projectMatrix);
             WriteNativeFloats(pipeline, nativeSsao.Uniforms[2], GameFramebufferBindings.SsaoKernel(platform!));
-            if (AoSettings.EffectiveTemporalPipeline)
+            if (!AoSettings.StereoRendering && AoSettings.EffectiveTemporalPipeline)
             {
                 device.WriteNative(pipeline, nativeSsao.Uniforms[3],
                     (float)(AoTemporal.State.FrameIndex & 1023L));
@@ -496,7 +496,7 @@ internal sealed partial class GameGraphicsAdapter
         // Vendor upscalers receive AO in scene color, not as a denoising input.
         // Use spatially stable AO there; the game's own TAA can accumulate
         // XeGTAO's rotating noise instead.
-        bool temporal = AoSettings.EffectiveTaa && TaaTargetsReady;
+        bool temporal = !AoSettings.StereoRendering && AoSettings.EffectiveTaa && TaaTargetsReady;
         GtaoSettings settings = AmbientOcclusionSettings(temporal, AoSettings.UpscalerReplacesTaa);
         if (!ambientOcclusionToneRefusalLogged && settings.EffectiveTone(0, out string? refusal) != settings.Tone)
         {

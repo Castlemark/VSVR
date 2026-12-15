@@ -42,8 +42,8 @@ internal sealed partial class GameGraphicsAdapter
                 Color(EnumFrameBuffer.Primary, 1);
                 for (int slot = 0; slot < 2; slot++)
                 {
-                    Add(ColourOf(TaaHistoryIndexA, slot));
-                    Add(ColourOf(TaaHistoryIndexB, slot));
+                    Add(TaaHistoryTarget(platform!.FrameBuffers, 0)?.ColorTextureIds[slot] ?? 0);
+                    Add(TaaHistoryTarget(platform!.FrameBuffers, 1)?.ColorTextureIds[slot] ?? 0);
                 }
                 break;
             case (int)EnumFrameBuffer.BlurHorizontalMedRes:

@@ -38,7 +38,8 @@ internal sealed partial class GameRenderSession
         return new GameFrameSettings(
             Bloom: ClientSettings.Bloom && post,
             GodRays: ClientSettings.GodRayQuality > 0 && post,
-            Fxaa: ClientSettings.FXAA && post && !services.RendererSettings.EffectiveTemporalPipeline &&
+            Fxaa: ClientSettings.FXAA && post &&
+                (services.RendererSettings.StereoRendering || !services.RendererSettings.EffectiveTemporalPipeline) &&
                 services.RendererSettings.EffectiveRasterScale >= 1f,
             Ssao: ClientSettings.SSAOQuality > 0 && post,
             ShadowQuality: ClientSettings.ShadowMapQuality,

@@ -24,12 +24,14 @@ internal sealed partial class GameGraphicsAdapter
     private const int GlR32f = 0x822E;
     private List<FrameBufferRef>? allocatedFramebuffers;
     private List<FrameBufferRef>? leftStereoFramebuffers, rightStereoFramebuffers;
+    private readonly FrameBufferRef?[] sharedRasterRightHistory = new FrameBufferRef?[2];
     private bool rightStereoTargetsActive;
+    private int leftStereoMotion = -1, rightStereoMotion = -1;
     private bool taaDisabled;
     private int sceneNoHudIndex = -1, uiTargetIndex = -1;
     internal bool TaaTargetsReady { get; private set; }
     /// <summary>Whether the previous native TAA history is eligible for this target set; rebuild/reset invalidates it.</summary>
-    internal bool TaaHistoryValid { get; set; }
+    internal bool TaaHistoryValid { get => ActiveTaaWindow.Valid; set => ActiveTaaWindow.Valid = value; }
     /// <summary>Whether the current real frame copied its completed scene before UI composition.</summary>
     internal bool SceneNoHudCaptured { get; set; }
     internal int SceneNoHudFramebufferIndex => sceneNoHudIndex;
@@ -42,7 +44,7 @@ internal sealed partial class GameGraphicsAdapter
         bool hadSamples = taaSampleBanks != null;
         taaWorkspaceOwnedBytes = 0;
         if (xrWorkspaceCount == 0) frameWorkspaces[0].OwnedBytes = 0;
-        ReleaseTaaSampleBanks();
+        ReleaseTaaSampleTargets();
         if (!hadSamples && routingEnabled()) PublishCachedTaaWorkspaceReserve(RequireLifecycleDevice());
         ClearModPassPlans();
         allocatedFramebuffers = null;
@@ -73,11 +75,16 @@ internal sealed partial class GameGraphicsAdapter
     }
     private void DisableTaa(string reason)
     {
-        ReleaseTaaSampleBanks();
+        if (xrWorkspaceCount == 0) ReleaseTaaSampleTargets();
         taaDisabled = true;
         TaaTargetsReady = false;
         TaaHistoryValid = false;
         RequireFramebufferHost().DisableTaa(reason);
+        if (xrWorkspaceCount != 0)
+        {
+            ReleaseTaaSampleTargets();
+            PublishCachedTaaWorkspaceReserve(RequireLifecycleDevice());
+        }
     }
     private void FramebufferError(string format, string reason) =>
         RequireFramebufferHost().Error(string.Format(CultureInfo.InvariantCulture, format, reason));
@@ -137,7 +144,13 @@ internal sealed partial class GameGraphicsAdapter
             }
             // Both distinct sets are outstanding before either allocation starts.
             ReserveStereoFrameWorkspace(renderer, left, right);
-            if (left == right) return BuildEyeFramebuffers(0, left, alternate: false);
+            if (left == right)
+            {
+                var targets = BuildEyeFramebuffers(0, left, alternate: false);
+                leftStereoFramebuffers = targets;
+                rightStereoMotion = leftStereoMotion;
+                return targets;
+            }
             rightStereoFramebuffers = BuildEyeFramebuffers(1, right, alternate: true);
             leftStereoFramebuffers = BuildEyeFramebuffers(0, left, alternate: false);
             if (rightStereoTargetsActive)
@@ -177,6 +190,9 @@ internal sealed partial class GameGraphicsAdapter
     private void PublishStereoTargets(List<FrameBufferRef> targets)
     {
         allocatedFramebuffers = targets;
+        bool right = ReferenceEquals(targets, rightStereoFramebuffers);
+        PublishMotionAttachment(right ? rightStereoMotion : leftStereoMotion);
+        AdoptTaaTargets(targets, !taaDisabled);
         sceneNoHudIndex = targets[SceneNoHudIndex] == null ? -1 : SceneNoHudIndex;
         uiTargetIndex = targets[UiTargetIndex] == null ? -1 : UiTargetIndex;
     }
@@ -204,8 +220,8 @@ internal sealed partial class GameGraphicsAdapter
         // The official rebuild allocates the new set before disposing the old one.
         // Release and complete its GPU users first: repeated settings changes must
         // not retain several full-resolution/shadow sets while allocating another.
-        bool hadSampleBanks = taaSampleBanks != null;
-        ReleaseTaaSampleBanks();
+        bool hadSampleBanks = taaSampleBanks != null || stereoTaaWindows.Any(window => window.Banks != null);
+        ReleaseTaaSampleTargets();
         if (!alternate && platform!.FrameBuffers is { Count: > 0 } previous &&
             previous.Any(target => target != null && !target.Disposed))
         {
@@ -240,6 +256,7 @@ internal sealed partial class GameGraphicsAdapter
         }
 
         bool taaRequested = settings.TaaRequested && !taaDisabled && !upscaling;
+        bool sharedStereo = xr && xrWorkspaceCount == 1;
         bool temporalRequested = taaRequested || upscaling || settings.FrameGenerationRequested;
         int motionAttachmentIndex = -1;
 
@@ -308,6 +325,11 @@ internal sealed partial class GameGraphicsAdapter
         StateDrawBuffers(primary.FboId, (1 << primaryAttachments) - 1);
         list[0] = RegisterFramebuffer(primary);
         PublishMotionAttachment(motionAttachmentIndex);
+        if (xr)
+        {
+            if (alternate) rightStereoMotion = motionAttachmentIndex;
+            else leftStereoMotion = motionAttachmentIndex;
+        }
         // SDKs consume a complete camera/object guide, without rewriting the
         // scene attachment that retains its writer-depth and reactive metadata.
         if (motionAttachmentIndex >= 0 && (upscaling || settings.FrameGenerationRequested))
@@ -426,6 +448,11 @@ internal sealed partial class GameGraphicsAdapter
             {
                 list[TaaHistoryIndexA] = CreateHistoryTarget(width, height);
                 list[TaaHistoryIndexB] = CreateHistoryTarget(width, height);
+                if (sharedStereo)
+                {
+                    sharedRasterRightHistory[0] = CreateHistoryTarget(width, height);
+                    sharedRasterRightHistory[1] = CreateHistoryTarget(width, height);
+                }
             }
             catch (Exception error)
             {
@@ -434,6 +461,7 @@ internal sealed partial class GameGraphicsAdapter
                 DisposeFramebuffer(list[TaaHistoryIndexB], disposeTextures: true);
                 list[TaaHistoryIndexA] = null!;
                 list[TaaHistoryIndexB] = null!;
+                if (sharedStereo) ReleaseSharedRasterRightHistory();
             }
             // Optimum TAA (P5): the sharpen target. Its own try - a sharpen
             // target that cannot be allocated costs the sharpening, not TAA,
@@ -547,6 +575,15 @@ internal sealed partial class GameGraphicsAdapter
             if (list[slot] is { FboId: > 0 } target) renderer.MarkXrEyeSpaceTarget(target.FboId, role);
         }
         return list;
+    }
+
+    private void ReleaseSharedRasterRightHistory()
+    {
+        for (int i = 0; i < sharedRasterRightHistory.Length; i++)
+        {
+            DisposeFramebuffer(sharedRasterRightHistory[i], disposeTextures: true);
+            sharedRasterRightHistory[i] = null;
+        }
     }
 
     private void SetupTextureSampler(int textureId, int filter, int wrap)

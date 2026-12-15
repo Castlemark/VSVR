@@ -24,14 +24,19 @@ internal sealed partial class GameGraphicsAdapter
             "depthTex", "motionTex", "historyDepth", "historyCount", "newCount"]);
     private readonly NativeFullscreenPass nativeTaaSharpen = new("taa-sharpen",
         ["inputTexelSize", "sharpness"], ["inputScene"]);
-    private int taaCacheProgram, taaResolveProgram, taaSharpenProgram, taaParity;
+    private int taaCacheProgram, taaResolveProgram, taaSharpenProgram;
+    private int taaParity { get => ActiveTaaWindow.Parity; set => ActiveTaaWindow.Parity = value; }
     private bool taaCacheFailed, taaResolveFailed, taaSharpenFailed;
     internal string TaaReadiness { get; private set; } = "not resolved";
     private int taaResolvedColor, taaResolvedGlow;
     private readonly Dictionary<(int Program, string Name), int> ownedUniforms = new();
     internal object? TaaResolveCapture { get; private set; }
+    internal bool TaaReadHistoryThisFrame { get; private set; }
+    private FrameBufferRef? TaaHistoryTarget(IReadOnlyList<FrameBufferRef>? buffers, int bank) =>
+        stereoTaaEye == 1 && xrWorkspaceCount == 1 ? sharedRasterRightHistory[bank] :
+            NativePostTarget(buffers, bank == 0 ? TaaHistoryIndexA : TaaHistoryIndexB);
     internal int NextTaaReadIndex => (taaParity & 1) == 0 ? TaaHistoryIndexB : TaaHistoryIndexA;
-    internal int ResolvedTaaWriteIndex => (taaParity & 1) == 0 ? TaaHistoryIndexB : TaaHistoryIndexA;
+    internal int ResolvedTaaWriteIndex => NextTaaReadIndex;
     internal FrameBufferRef[] TaaSampleReadTargets => taaSampleBanks is { } banks
         ? [banks[(taaParity ^ 1) & 1].Low, banks[(taaParity ^ 1) & 1].High] : [];
     // Like the public history index, this expression addresses the written bank after publication flips parity.
@@ -84,10 +89,11 @@ internal sealed partial class GameGraphicsAdapter
     /// <summary>Resolves scene color into the current history target when temporal inputs and target readiness permit, then records the resolved output.</summary>
     /// <param name="temporal">Matching camera/history owner for this real frame.</param>
     /// <returns>True when this frame resolved to native TAA history; false when readiness or pass setup decline.</returns>
-    internal bool RenderTaaResolve(GameTemporalOwner temporal)
+    internal bool RenderTaaResolve(GameTemporalOwner temporal, bool captureStereo = false)
     {
         RequireDevice();
         TaaResolvedThisFrame = false;
+        TaaReadHistoryThisFrame = false;
         TaaResolveCapture = null;
         var settings = postSettings ?? throw new InvalidOperationException("Post settings are not attached.");
         var snapshot = temporal.Snapshot();
@@ -100,8 +106,8 @@ internal sealed partial class GameGraphicsAdapter
         { TaaReadiness = refusal; TaaHistoryValid = false; return false; }
         var buffers = platform!.FrameBuffers;
         FrameBufferRef? primary = NativePostTarget(buffers, PrimaryIndex);
-        FrameBufferRef? write = NativePostTarget(buffers, (taaParity & 1) == 0 ? TaaHistoryIndexA : TaaHistoryIndexB);
-        FrameBufferRef? read = NativePostTarget(buffers, (taaParity & 1) == 0 ? TaaHistoryIndexB : TaaHistoryIndexA);
+        FrameBufferRef? write = TaaHistoryTarget(buffers, taaParity & 1);
+        FrameBufferRef? read = TaaHistoryTarget(buffers, (taaParity ^ 1) & 1);
         int motion = FrameState.MotionAttachment;
         if (primary?.ColorTextureIds is not { Length: >= 2 } || motion < 0 || primary.ColorTextureIds.Length <= motion ||
             primary.DepthTextureId <= 0 || write?.ColorTextureIds is not { Length: >= 3 } || read?.ColorTextureIds is not { Length: >= 3 })
@@ -119,7 +125,7 @@ internal sealed partial class GameGraphicsAdapter
         bool reset = frame.Reset || !TaaHistoryValid || !matchingWindow ||
             !frame.WasViewCaptured(EnumTemporalView.World) || inverse == null;
         inverse ??= Mat4f.Identity(new float[16]);
-        if (Environment.GetEnvironmentVariable("VULKANSTORY_NATIVE_TAA_INPUTS") == "1")
+        if (captureStereo || Environment.GetEnvironmentVariable("VULKANSTORY_NATIVE_TAA_INPUTS") == "1")
             TaaResolveCapture = new
             {
                 frameId = frame.RenderedFrameId, width = write.Width, height = write.Height,
@@ -132,6 +138,7 @@ internal sealed partial class GameGraphicsAdapter
                 previousProjection = (float[])frame.GetPrevProjection(EnumTemporalView.World).Clone(),
                 cameraDelta = new[] { frame.CameraPosDelta.X, frame.CameraPosDelta.Y, frame.CameraPosDelta.Z },
                 resetHistory = reset, windowSize = 8, jitterPhaseCount = frame.JitterPhaseCount,
+                jitterPhase = frame.JitterPhase,
                 readFbo = read.FboId, writeFbo = write.FboId,
                 readTextures = (int[])read.ColorTextureIds.Clone(), writeTextures = (int[])write.ColorTextureIds.Clone(),
                 oldSamples = new { lowFbo = oldBank.Low.FboId, highFbo = oldBank.High.FboId,
@@ -144,6 +151,7 @@ internal sealed partial class GameGraphicsAdapter
         if (!drawn) { TaaReadiness = "TAA sample transport or resolve draw declined"; InvalidateTaaSampleWindow(); return false; }
         taaResolvedColor = write.ColorTextureIds[0]; taaResolvedGlow = write.ColorTextureIds[1];
         TaaHistoryValid = matchingWindow; taaParity ^= 1; TaaResolvedThisFrame = true;
+        TaaReadHistoryThisFrame = !reset;
         TaaReadiness = "ready";
         return true;
     }

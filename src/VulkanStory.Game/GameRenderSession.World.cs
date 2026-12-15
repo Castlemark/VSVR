@@ -39,7 +39,7 @@ internal sealed partial class GameRenderSession
         diagnosticCaptureAttempted = false;
         diagnosticCapture = null;
         diagnosticCaptureFrame = 0;
-        Temporal.State.RequestReset(EnumTemporalResetReason.WorldLoad);
+        Temporal.RequestHistoryReset(EnumTemporalResetReason.WorldLoad);
         Temporal.PublishMotionCoverage(false);
         // Usually already armed by the client's first scene; a no-op for the armed client.
         if (composition!.Arm(client)) Graphics.PrepareTemporalPipelines(platform.FrameBuffers, worldLoaded: true);
@@ -67,6 +67,7 @@ internal sealed partial class GameRenderSession
         Device.ResetTerrainOcclusion();
         composition!.Disarm(client);
         frameGeneration!.Reset();
+        if (stereoTaaDeclinedPair?.Client == client) stereoTaaDeclinedPair = null;
         Graphics.ReleaseTaaSampleTargets();
         Graphics.TaaHistoryValid = false;
         Graphics.SceneNoHudCaptured = false;
@@ -90,16 +91,24 @@ internal sealed partial class GameRenderSession
         // A new client's first scene arms the gate in the very frame it rendered hidden.
         if (Temporal.CurrentClient is { } client && readiness.Arm(client))
             Graphics.PrepareTemporalPipelines(platform.FrameBuffers, worldLoaded: true);
-        // XR uses its retained front-end panel, not the desktop held-frame texture.
+        // Real XR uses its retained front-end panel, not the desktop held-frame texture.
         if (Device.SuppressOpenXrDesktopMirror) return readiness.Holding;
-        if (Temporal.State.RenderedFrameId != Device.LatencyFrameId)
+        // The stereo eye owner has already been deselected. Even a partial pair
+        // can leave a world image in the default target or explicit mirror.
+        bool worldRendered = stereoWorldRenderedThisFrame ||
+            Temporal.State.RenderedFrameId == Device.LatencyFrameId;
+        if (!worldRendered)
         {
             // Use the same source as desktop Present: during the XR front end the active
             // default image can contain an eye, while the mirror is the stock UI raster.
             if (readiness.Holding || Temporal.CurrentClient == null) Device.CaptureHeldFrame(openXrMirrorTexture);
             return readiness.Holding;
         }
-        if (readiness.Holding) Device.OverwriteDefaultWithHeld();
+        if (readiness.Holding)
+        {
+            Device.OverwriteDefaultWithHeld();
+            openXrMirrorTexture = 0;
+        }
         return readiness.Holding;
     }
     /// <summary>Samples this frame's composition readiness while the gate holds and releases the held image once it opens.</summary>
@@ -114,14 +123,14 @@ internal sealed partial class GameRenderSession
         GameTemporalFrame frame = owner.Snapshot();
         // Without offscreen targets, a motion attachment or compiled motion producers no temporal
         // stage can become valid, so none is awaited (the providers report their own refusal).
-        bool temporalPipeline = state.EffectiveTemporalPipeline && owner.EntityMotion.Enabled &&
+        bool temporalPipeline = !state.StereoRendering && state.EffectiveTemporalPipeline && owner.EntityMotion.Enabled &&
             GameFramebufferBindings.OffscreenEnabled(platform) && Graphics.FrameState.MotionAttachment >= 0;
         CompositionReconstruction reconstruction = !temporalPipeline ? CompositionReconstruction.None :
             state.UpscalerReplacesTaa ? CompositionReconstruction.Upscaler :
             state.EffectiveTaa ? CompositionReconstruction.Taa : CompositionReconstruction.None;
         float scale = state.ActiveRenderScale > 0f ? state.ActiveRenderScale : state.EffectiveRasterScale;
         var sample = new CompositionSample(
-            WorldRendered: owner.State.RenderedFrameId == Device.LatencyFrameId,
+            WorldRendered: state.StereoRendering ? stereoRenderedEyes == 2 : owner.State.RenderedFrameId == Device.LatencyFrameId,
             PipelineSkips: Device.PipelineDrawsSkipped - pipelineSkipsAtStart,
             PendingPipelines: Device.PendingDemandPipelines,
             TemporalRequired: temporalPipeline,

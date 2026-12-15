@@ -8,11 +8,32 @@ namespace VulkanStory.Game;
 internal sealed class GameTemporalOwner(ClientPlatformWindows platform, VulkanDevice device,
     RendererSettingsState settings)
 {
-    internal TemporalFrameState State { get; } = new();
-    private EntityMotionHistory? entityMotion;
-    private StandardMotionHistory? standardMotion;
-    private InstanceMotionHistory? instanceMotion;
-    internal EntityMotionHistory EntityMotion => entityMotion ??= new EntityMotionHistory(State, ReadWarp);
+    private sealed class ViewHistory
+    {
+        internal readonly TemporalFrameState State = new();
+        internal EntityMotionHistory? Entity;
+        internal StandardMotionHistory? Standard;
+        internal InstanceMotionHistory? Instance;
+
+        internal void ClearMotion()
+        {
+            Entity?.Clear();
+            Standard?.Clear();
+            Instance = null;
+        }
+    }
+
+    private readonly ViewHistory mono = new();
+    private readonly ViewHistory[] eyes = [new(), new()];
+    private int stereoEye = -1, stereoPhase;
+    private float stereoDelta;
+    private bool stereoTaa, motionShaderEnabled;
+    private ViewHistory Active => stereoEye < 0 ? mono : eyes[stereoEye];
+    internal TemporalFrameState State => Active.State;
+    internal uint StereoResetRevision { get; private set; }
+    internal bool StereoEyeTaa => stereoEye >= 0 && stereoTaa;
+    internal EntityMotionHistory EntityMotion => Active.Entity ??=
+        new EntityMotionHistory(State, ReadWarp) { Enabled = motionShaderEnabled };
     private (float Wind, float Water) ReadWarp(int program)
     {
         float wind = 1f, water = 0f;
@@ -22,13 +43,39 @@ internal sealed class GameTemporalOwner(ClientPlatformWindows platform, VulkanDe
             !device.TryReadClientFloatUniform(program, "waterWaveCounter", out water)) water = float.NaN;
         return (wind, water);
     }
-    internal StandardMotionHistory StandardMotion => standardMotion ??= new StandardMotionHistory(State, EntityMotion, reason => RejectMotionDraw(reason));
-    internal InstanceMotionHistory InstanceMotion => instanceMotion ??= new InstanceMotionHistory(State, EntityMotion);
+    internal StandardMotionHistory StandardMotion => Active.Standard ??= new StandardMotionHistory(State, EntityMotion, reason => RejectMotionDraw(reason));
+    internal InstanceMotionHistory InstanceMotion => Active.Instance ??= new InstanceMotionHistory(State, EntityMotion);
+
+    internal void SelectStereoEye(int eye, bool taa = false, int phase = 0, float delta = 0)
+    {
+        stereoEye = eye;
+        stereoTaa = taa;
+        stereoPhase = phase;
+        stereoDelta = delta;
+    }
+
+    internal void ResetStereoHistory(EnumTemporalResetReason reason)
+    {
+        foreach (var eye in eyes)
+        {
+            eye.State.RequestReset(reason);
+            eye.ClearMotion();
+        }
+    }
+
+    internal void RequestHistoryReset(EnumTemporalResetReason reason)
+    {
+        mono.State.RequestReset(reason);
+        StereoResetRevision++;
+    }
     internal void SetMotionShaderMode(bool enabled)
     {
-        if (EntityMotion.Enabled == enabled) return;
-        EntityMotion.Enabled = enabled;
-        State.RequestReset(EnumTemporalResetReason.ShaderReload);
+        if (motionShaderEnabled == enabled) return;
+        motionShaderEnabled = enabled;
+        if (mono.Entity != null) mono.Entity.Enabled = enabled;
+        foreach (var eye in eyes)
+            if (eye.Entity != null) eye.Entity.Enabled = enabled;
+        RequestHistoryReset(EnumTemporalResetReason.ShaderReload);
     }
     private ClientMain? client;
     internal ClientMain? CurrentClient => client;
@@ -44,10 +91,12 @@ internal sealed class GameTemporalOwner(ClientPlatformWindows platform, VulkanDe
         !opaqueEntered ? "opaque stage not reached" :
         !afterOitEntered ? "AfterOIT stage not reached" :
         !State.JitterActive ? "motion-write window closed" :
-        !State.WasViewCaptured(EnumTemporalView.World) ? "world projection not captured" :
+        !HasWorldProjection ? "world projection not captured" :
         State.RenderedFrameId != device.LatencyFrameId ? "temporal frame identity mismatch" : null;
+    private bool HasWorldProjection => stereoEye >= 0 ? State.IsViewCaptured(EnumTemporalView.World) :
+        State.WasViewCaptured(EnumTemporalView.World);
     internal bool HasCurrentSceneSample => inScene && opaqueEntered && afterOitEntered &&
-        State.JitterActive && State.WasViewCaptured(EnumTemporalView.World) &&
+        State.JitterActive && HasWorldProjection &&
         State.RenderedFrameId == device.LatencyFrameId;
 
     /// <summary>Begins scene ownership for a matching original client and requests history reset when client identity changes.</summary>
@@ -59,10 +108,11 @@ internal sealed class GameTemporalOwner(ClientPlatformWindows platform, VulkanDe
         if (!ReferenceEquals(value.Platform, platform)) throw new InvalidOperationException("Temporal client has another platform.");
         if (!ReferenceEquals(client, value))
         {
-            entityMotion?.Clear();
-            standardMotion?.Clear();
+            mono.Entity?.Clear();
+            mono.Standard?.Clear();
+            foreach (var eye in eyes) eye.ClearMotion();
             client = value;
-            State.RequestReset(EnumTemporalResetReason.WorldLoad);
+            mono.State.RequestReset(EnumTemporalResetReason.WorldLoad);
         }
         inScene = true;
         motionValid = false;
@@ -72,19 +122,22 @@ internal sealed class GameTemporalOwner(ClientPlatformWindows platform, VulkanDe
     }
     /// <summary>Advances camera/warp history and temporal frame identity once at the scene Before stage.</summary>
     /// <param name="dt">Original render delta in seconds, converted to milliseconds for provider timing.</param>
-    /// <param name="openXrEye">Session view index; the right eye reuses the left eye's logical frame.</param>
     /// <remarks>Requires scene entry and a current client; captures FOV/dimension changes as reset reasons.</remarks>
-    internal void Begin(float dt, int openXrEye = -1)
+    internal void Begin(float dt)
     {
         if (!inScene || client == null) throw new InvalidOperationException("Temporal advance is outside the world render loop.");
-        // Stereo replays the Before stage to prepare the current view. History,
-        // warp, jitter and frame identity belong to the presented frame instead.
-        // CaptureWorld/RecordProjection still capture the current eye below.
-        if (openXrEye == 1) return;
         var targets = platform.FrameBuffers;
         FrameBufferRef? primary = targets is { Count: > 0 } ? targets[0] : null;
+        if (stereoEye >= 0)
+        {
+            State.AdvanceForFrame(device.LatencyFrameId, stereoDelta * 1000f,
+                primary?.Width ?? client.Width, primary?.Height ?? client.Height, 1f,
+                client.MainCamera.ZNear, client.MainCamera.ZFar, client.MainCamera.Fov, client.shUniforms,
+                stereoTaa, stereoTaa, jitterPhaseCountOverride: 8, jitterPhaseOverride: stereoPhase);
+            return;
+        }
         bool temporal = !settings.StereoRendering && (settings.EffectiveTaa || settings.UpscalerReplacesTaa || settings.Settings.FrameGeneration != "off");
-        bool jitter = settings.EffectiveTaa || settings.UpscalerReplacesTaa;
+        bool jitter = !settings.StereoRendering && (settings.EffectiveTaa || settings.UpscalerReplacesTaa);
         if (previousFov != 0 && previousFov != client.MainCamera.Fov)
             State.RequestReset(EnumTemporalResetReason.FovChange);
         previousFov = client.MainCamera.Fov;
@@ -95,7 +148,7 @@ internal sealed class GameTemporalOwner(ClientPlatformWindows platform, VulkanDe
         float scale = settings.ActiveRenderScale > 0 ? settings.ActiveRenderScale : settings.EffectiveRasterScale;
         // Native TAA averages one input-grid jitter cycle; spatial scaling does
         // not make that cycle a provider temporal-upscaling sequence.
-        bool nativeTaa = settings.EffectiveTaa && !settings.UpscalerReplacesTaa;
+        bool nativeTaa = !settings.StereoRendering && settings.EffectiveTaa && !settings.UpscalerReplacesTaa;
         if (nativeTaaJitterPolicy.HasValue && nativeTaaJitterPolicy.Value != nativeTaa)
             State.RequestReset(EnumTemporalResetReason.Toggle);
         nativeTaaJitterPolicy = nativeTaa;
@@ -119,7 +172,7 @@ internal sealed class GameTemporalOwner(ClientPlatformWindows platform, VulkanDe
     /// <param name="projection">Unjittered original projection matrix.</param>
     internal void RecordProjection(ClientMain value, float fov, double[] projection)
     {
-        if (!ReferenceEquals(client, value)) return;
+        if (!ReferenceEquals(client, value) || (stereoEye >= 0 && !inScene)) return;
         State.RecordProjection(fov != value.MainCamera.Fov ? EnumTemporalView.Hand : EnumTemporalView.World, projection);
     }
     internal void CloseJitter() => State.JitterActive = false;
@@ -129,15 +182,16 @@ internal sealed class GameTemporalOwner(ClientPlatformWindows platform, VulkanDe
     {
         if (!ReferenceEquals(client, value)) return;
         client = null;
-        entityMotion?.Clear();
-        standardMotion?.Clear();
+        mono.Entity?.Clear();
+        mono.Standard?.Clear();
+        foreach (var eye in eyes) eye.ClearMotion();
         inScene = motionValid = false;
         MotionReadiness = "world detached";
         previousFov = 0;
         dimension = null;
         nativeTaaJitterPolicy = null;
         State.JitterActive = false;
-        State.RequestReset(EnumTemporalResetReason.WorldLoad);
+        RequestHistoryReset(EnumTemporalResetReason.WorldLoad);
     }
     /// <summary>Closes the scene bracket and invalidates motion/history after an original scene failure.</summary>
     /// <param name="failure">Original exception, or null after a successful scene.</param>
@@ -190,7 +244,7 @@ internal sealed class GameTemporalOwner(ClientPlatformWindows platform, VulkanDe
     /// <summary>Requests a toggle reset and withdraws current motion eligibility before a settings/provider transition.</summary>
     internal void RequestReset()
     {
-        State.RequestReset(EnumTemporalResetReason.Toggle);
+        RequestHistoryReset(EnumTemporalResetReason.Toggle);
         motionValid = false;
         MotionReadiness = "temporal reset requested";
         if (inScene) motionFailed = true;

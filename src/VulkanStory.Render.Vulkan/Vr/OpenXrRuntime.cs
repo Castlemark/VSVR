@@ -413,6 +413,7 @@ internal sealed unsafe partial class OpenXrRuntime : XrRuntime
                 Check(result, "xrBeginSession");
                 if (lossPending) { StopForLoss("session loss pending"); return; }
                 Running = true;
+                SessionGeneration++;
                 previousDisplayTime = 0;
             }
             else if (state == SessionState.Stopping && Running)

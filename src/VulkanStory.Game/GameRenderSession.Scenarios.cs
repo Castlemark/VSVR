@@ -377,7 +377,7 @@ internal sealed partial class GameRenderSession
                         for (int attempt = 0; attempt < 2 && client.api.Render.CameraType != mode; attempt++)
                             client.MainCamera.CycleMode();
                         if (client.api.Render.CameraType != mode) throw new InvalidOperationException("Camera mode switch failed.");
-                        Temporal.State.RequestReset(EnumTemporalResetReason.Toggle);
+                        Temporal.RequestHistoryReset(EnumTemporalResetReason.Toggle);
                     }
                     // Official PlayerCamera reads mouseYaw in the Before stage.
                     // Move that real camera input before it builds this frame's matrices.

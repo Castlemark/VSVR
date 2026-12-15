@@ -296,6 +296,55 @@ include both eye passes. Stereo uses raster rendering with desktop temporal
 providers, frame generation and vendor latency pacing inactive. The game's `MaxFps`/`FrameSleep` frame
 cap is not applied while XR is running; the hidden harness's 33ms throttle remains.
 
+#### Per-eye TAA capture
+
+For an approved run of the normal installed client and existing profile, set
+these variables in the launching environment; do not use the legacy isolated
+capture script or pass an alternate `--dataPath`.
+
+```powershell
+$env:VULKANSTORY_HEADLESS = '1'
+$env:VULKANSTORY_HEADLESS_VISIBLE = '1'
+$env:VULKANSTORY_HEADLESS_STEREO = '1'
+$env:VULKANSTORY_HEADLESS_STEREO_SIZE = '1440x1600'
+$env:VULKANSTORY_HEADLESS_FRAMES = Join-Path (Get-Location).Path 'artifacts\runs\stereo-taa-equal'
+$env:VULKANSTORY_STEREO_TEMPORAL_CAPTURE = '1'
+```
+
+In **foggy village story**, look toward nearby geometry and a moving object.
+Capture with the existing TAA setting enabled, and repeat with a fresh output
+directory and `VULKANSTORY_HEADLESS_STEREO_RIGHT_SIZE=1536x1472`. Repeat with TAA
+off and without simulated stereo for the spatial and desktop controls. Do not
+change the saved setting without approval.
+
+The probe writes up to eight numbered attempts. Each has a pair outcome JSON
+and PNGs of the finished eyes that reached composition. It supplies small
+simulated head turns, requests a camera-cut reset on attempt 3, and drops the
+right-eye copy acknowledgement on attempt 5. Attempts 1 and 2 also export each
+resolved eye's motion and depth inputs. Check both images and their native
+extents, different asymmetric projections, same phase and pixel jitter, and
+the previous unjittered view-projection matching that eye's earlier capture.
+Use motion/depth around the moving object and nearby geometry to distinguish
+object motion from camera-only reprojection. Both eyes should report a reset at
+phase zero on attempts 3 and 6; attempt 5 must not submit or make history
+reusable. In the TAA-off control neither eye should resolve or make history
+reusable. These files describe renderer/simulated submission, not headset delivery.
+
+Two optional faults use the same simulated-client seam. Set
+`VULKANSTORY_STEREO_TEMPORAL_FAULT` to one value per run and use a fresh output directory:
+
+- `taa-decline` (TAA enabled): decline the right-eye resolve on attempts 1–3 if
+  selected. Attempt 1 must not submit; attempts 2 and 3 must submit spatial pairs
+  without reusable history. The probe moves the cut from attempt 3 to attempt 4;
+  that pair should resolve both eyes at phase zero.
+- `first-world`: with `VULKANSTORY_HEADLESS_COMPOSITION_HOLD=1`, watch the visible
+  mirror during loading. It should keep the loading image while the gate is
+  held, even if a world eye has already rendered. The probe drops the first
+  copied world pair after the hold. In `stereo-temporal-first-world.jsonl`, the
+  failed submission must retain the loading panel; the first confirmed world
+  submission must retire it. The regular captures still observe composed output
+  rather than the held presentation image.
+
 #### God-ray residual coverage probe
 
 The throwaway `-GodRayCoverageFrame <n>` probe is off by default and requires
