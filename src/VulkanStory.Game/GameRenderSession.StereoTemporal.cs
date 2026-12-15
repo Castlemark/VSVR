@@ -35,17 +35,40 @@ internal sealed partial class GameRenderSession
     private bool stereoPairTaa, stereoHistoryReusable, stereoPairTaaDeclined;
     private bool stereoPairMotionValid, stereoSubmittedMotionValid;
     private bool? stereoSubmittedTaa;
+    private readonly record struct StereoSelection(string Provider, string Quality, string Selected, string? Unavailable)
+    {
+        internal string? DeclineReason => Provider == "off" ? null : Unavailable == null
+            ? "not verified for VR" : $"not verified for VR; {Unavailable}";
+    }
+    private StereoSelection stereoSelection;
+
+    private void SelectStereoUpscaler(RendererSettingsState settings)
+    {
+        var desktop = settings.Settings;
+        // Device availability is diagnostic only. No provider has passed stereo
+        // validation; retain the renderer's native gate without planning a desktop context.
+        string? unavailable = ProbeStereoProviderUnavailable ? "simulated provider unavailable" :
+            desktop.Upscaler == "off" ? null : upscalers!.Unavailable(desktop.Upscaler);
+        var next = new StereoSelection(desktop.Upscaler, desktop.UpscalerQuality, settings.EffectiveUpscaler, unavailable);
+        if (next == stereoSelection) return;
+        stereoSelection = next;
+        if (next.DeclineReason is { } reason)
+            platform.Logger.Notification("VulkanStory: stereo upscaler {0} / {1} declined: {2}; rendering both eyes natively.",
+                next.Provider, next.Quality, reason);
+    }
 
     private void BeginStereoTemporalPair(XrRuntime xr, ClientMain client, float delta)
     {
         BeginStereoTemporalCapture(xr);
+        var settings = services.RendererSettings;
+        SelectStereoUpscaler(settings);
         stereoPairMotionValid = true;
         stereoPairTaaDeclined = false;
         var camera = client.MainCamera;
         currentStereoPair = new(xr, xr.SessionGeneration, client, client.EntityPlayer?.Pos.Dimension ?? 0,
             camera.ZNear, camera.ZFar, camera.Fov, EyeProjection.Read(xr, 0), EyeProjection.Read(xr, 1),
             Temporal.StereoResetRevision);
-        bool taaRequested = services.RendererSettings.EffectiveTaa &&
+        bool taaRequested = stereoSelection.Selected == "off" && settings.EffectiveTaa &&
             platform.DoPostProcessingEffects && GameFramebufferBindings.OffscreenEnabled(platform);
         if (!taaRequested || stereoTaaRetryPair?.Compatible(currentStereoPair) != true)
             ClearStereoTaaBackoff();

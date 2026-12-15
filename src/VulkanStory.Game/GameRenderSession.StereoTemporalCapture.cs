@@ -14,10 +14,13 @@ internal sealed partial class GameRenderSession
     private readonly object?[] stereoTemporalEyes = new object?[2];
     private int stereoTemporalProbePair;
     private string? injectedStereoEyeFault;
+    private string? desktopGenerationBefore;
     private bool stereoTemporalCaptureThisPair, injectedUpscalerFailure;
     private bool droppedFirstStereoWorldSubmission, observedFirstStereoWorldSubmission;
 
     private bool StereoTemporalProbeActive => stereoTemporalCaptureThisPair;
+    private bool ProbeStereoProviderUnavailable => SimulatedStereoUpscalerRequest &&
+        stereoTemporalFault is "upscaler-unavailable" or "upscaler-unavailable-spatial";
     private bool StereoTemporalRecoveryProbe => stereoTemporalFault is "taa-decline" or "motion-incomplete" or "missing-terrain";
     internal bool ProbeMissingTerrain()
     {
@@ -83,6 +86,7 @@ internal sealed partial class GameRenderSession
         stereoTemporalCaptureThisPair = StereoTemporalCaptureEnabled && diagnosticWorldReady &&
             composition?.Holding != true && stereoTemporalProbePair < StereoTemporalProbeLimit && xr is SimulatedXrRuntime;
         if (!stereoTemporalCaptureThisPair) return;
+        desktopGenerationBefore = services.RendererSettings.Settings.FrameGeneration;
         if (stereoTemporalProbePair == 0) Directory.CreateDirectory(HeadlessHarnessOptions.FrameDirectory!);
         Array.Clear(stereoTemporalEyes);
         injectedUpscalerFailure = false;
@@ -114,6 +118,9 @@ internal sealed partial class GameRenderSession
         stereoTemporalEyes[eye] = new
         {
             image.Width, image.Height,
+            internalWidth = PrimaryTarget?.Width,
+            internalHeight = PrimaryTarget?.Height,
+            upscaled = Graphics.UpscaledThisFrame,
             motionValid,
             taa,
             resolve = taa ? Graphics.TaaResolveCapture : null
@@ -128,7 +135,17 @@ internal sealed partial class GameRenderSession
             JsonSerializer.Serialize(new
             {
                 submitted, reusable, selectedTaa = stereoPairTaa, requestedTaa = services.RendererSettings.Settings.Taa,
-                requestedUpscaler = services.RendererSettings.Settings.Upscaler,
+                requestedUpscaler = stereoSelection.Provider,
+                requestedQuality = stereoSelection.Quality,
+                selectedUpscaler = stereoSelection.Selected,
+                declineReason = stereoSelection.DeclineReason,
+                desktopUpscalerAfter = services.RendererSettings.Settings.Upscaler,
+                desktopQualityAfter = services.RendererSettings.Settings.UpscalerQuality,
+                requestedFrameGeneration = desktopGenerationBefore,
+                desktopFrameGenerationAfter = services.RendererSettings.Settings.FrameGeneration,
+                stereoFrameGeneration = frameGeneration!.RequestedProvider,
+                effectiveFrameGeneration = frameGeneration.EffectiveProvider,
+                hostGeneratedPresents = Interlocked.Read(ref hostGeneratedPresents),
                 stereoUpscalerRequested = services.RendererSettings.StereoUpscalerRequested, injectedUpscalerFailure,
                 renderedEyes = stereoRenderedEyes,
                 presentation = Presentation,
