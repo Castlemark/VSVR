@@ -467,9 +467,7 @@ public sealed unsafe partial class VulkanDevice
     /// <summary>Creates and uploads a mesh through the neutral mesh-data contract.</summary>
     public int CreateMesh(VulkanStory.Contracts.MeshUploadData data, bool staticDraw)
     {
-        int id = _meshUploads.CreateMesh(data, staticDraw);
-        if (OpenXrEnabled && _meshes.Get(id) is { } mesh) mesh.JointBounds = CaptureJointBounds(mesh, data);
-        return id;
+        return _meshUploads.CreateMesh(data, staticDraw);
     }
     /// <summary>Copies raw vertex/index bytes synchronously into a mesh with explicitly located attributes.</summary>
     public int CreateRawMesh(VulkanStory.Contracts.RawMeshDefinition data) =>

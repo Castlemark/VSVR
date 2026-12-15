@@ -270,7 +270,6 @@ public sealed unsafe partial class VulkanDevice
 
     internal void ReleaseOpaqueViews()
     {
-        ReleaseTerrainLayer(entityTarget);
         ReleaseLiquidViews();
         TrimTerrainLayers(0);
     }

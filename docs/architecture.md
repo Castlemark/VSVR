@@ -522,14 +522,16 @@ can still resolve at their original position; blended draws replay in order.
 Missing liquid inputs select pool replay. Transparent OIT color
 draws stay in each eye's original order: overlapping fragments require that
 eye's completed scene depth, unavailable for the right eye during left rendering.
-Stock opaque animated bodies draw into one reusable two-layer target. Each
-draw reserves its projected joint bounds independently in each eye until
-the pair ends. Only the raster scissor uses their union. An unbounded draw
-needs the whole target. Each eye resolves
-only its reserved rectangle at the visible submesh call, depth-tested against
-that eye's scene. The right call must match the predicted inputs, entity,
-mesh revision and material. Overlapping reservations, right-only bodies,
-changed inputs and fades use ordered replay.
+Stock animated bodies draw directly into layered Primary with scene blending
+and independent depth. When occlusion is enabled, both terrain depth snapshots
+precede the bodies. A body starts left-only. Its ordered right callback can
+enable the second view before submission if mesh revision, textures, material,
+pose, camera and history match. Overlapping bodies need no screen rectangles.
+Earlier stock standard and animated meshes (including first-person hands)
+can reserve disabled right-layer draws before the first body. Only matching
+right callbacks supply their private uniform records and enable them.
+A partial submission seals these commands. A mismatch or an intervening
+right scene draw leaves subsequent bodies on ordered per-eye rendering.
 Late pose sampling remains planned. See
 [stereo rendering](rendering.md#stereo-rendering) and the
 [simulated stereo harness](headless-harness.md#simulated-stereo).

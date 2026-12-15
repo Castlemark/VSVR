@@ -10,6 +10,14 @@ public sealed unsafe partial class VulkanDevice
     internal long PrimaryPasses { get; private set; }
     internal bool ClearBothPrimaryLayers { get; set; }
 
+    internal bool CaptureRightTerrain(int id, OcclusionCamera camera)
+    {
+        if (_textures.Get(id) is not { StereoPrimary: true, SamplingLayer: 0 } depth) return false;
+        depth.SamplingLayer = 1;
+        try { return StereoOcclusion(1).Capture(id, camera); }
+        finally { depth.SamplingLayer = 0; }
+    }
+
     internal int CreatePrimaryAttachment(int width, int height, TextureInternalFormat format, bool stereo)
     {
         int id = _textures.Create((uint)width, (uint)height, GlEnums.TextureFormatFrom(format), layers: stereo ? 2u : 1u);

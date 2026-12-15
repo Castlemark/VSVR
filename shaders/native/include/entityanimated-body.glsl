@@ -166,6 +166,12 @@ layout(location = 13) out vec4 gnormal;
 
 void main(void)
 {
+#ifdef XR_ENTITY
+    if ((gl_InstanceIndex & (1 << gl_ViewIndex)) == 0) {
+        gl_Position = vec4(2, 2, 2, 1);
+        return;
+    }
+#endif
 	mat4 eyeView = EYE_VALUE(viewMatrix, rightView);
 	mat4 eyeProjection = EYE_VALUE(projectionMatrix, rightProjection);
 	damageEffect = damageEffectIn;

@@ -42,7 +42,6 @@ internal sealed partial class GameRenderSession
     internal Quaternion GameplayHudBodyBasis => Quaternion.Inverse(
         Quaternion.Concatenate(Device.OpenXr!.LocalToAnchorRotation, referenceRotation));
     private Quaternion eyeToGameRotation;
-    private Performance.TerrainOcclusionCull.StereoBounds? openXrTerrainBounds;
     private static readonly AccessTools.FieldRef<ScreenManager, GuiScreen> ActiveScreen = AccessTools.FieldRefAccess<ScreenManager, GuiScreen>("CurrentScreen");
     private static readonly AccessTools.FieldRef<GuiScreenRunningGame, ClientMain?> RunningClient =
         AccessTools.FieldRefAccess<GuiScreenRunningGame, ClientMain?>("runningGame");
@@ -207,11 +206,10 @@ internal sealed partial class GameRenderSession
             farOpenXrShadow = default;
             nearOpenXrShadow = default;
         }
-        var sharedBounds = openXrTerrainBounds ??= new();
-        var previousBounds = Performance.TerrainOcclusionCull.SetStereoBounds(sharedBounds);
         try
         {
             earlyRightCull = default;
+            capturedRightTerrain = false;
             Graphics.BeginOpaquePair(this, Device.OpenXr!.EyeExtent(0) != Device.OpenXr.EyeExtent(1)
                 ? "unequal Recommended Eye Sizes" : !SharedOpenXrShadowsEnabled
                 ? "independent shadow cascades" : !Device.SupportsIndirectViewMasks
@@ -330,8 +328,6 @@ internal sealed partial class GameRenderSession
             Graphics.EndOpaquePair();
             observer?.FinishFrame();
             MenuPanels.FinishWorldCaptureFrame();
-            Performance.TerrainOcclusionCull.SetStereoBounds(previousBounds);
-            sharedBounds?.Clear();
             OpenXrEye = -1;
             Temporal.SelectStereoEye(-1);
             Graphics.SelectStereoTaaEye(-1);

@@ -88,6 +88,7 @@ internal sealed partial class GameGraphicsAdapter
         opaqueSession = null;
         pendingTerrain.Clear();
         pendingEntities.Clear();
+        RequireDevice().ReserveEntityPrefix = false;
         RequireDevice().TrimTerrainLayers(terrainLayers);
     }
 
@@ -157,7 +158,11 @@ internal sealed partial class GameGraphicsAdapter
                     !ReferenceEquals(currentFramebuffer, platform!.FrameBuffers[0]) ||
                     !chunkDepthWrite || !chunkDepthTest || mode != EnumFrustumCullMode.CullNormal)
                     RejectPrimaryPair("terrain dispatch");
-                else ReportOpaque("direct stereo primary: both eyes consumed stock terrain");
+                else
+                {
+                    if (pairedPools.Count == 0 && !primaryInvalid) renderer.StartRightPrefix();
+                    ReportOpaque("direct stereo primary: both eyes consumed stock terrain");
+                }
                 return true;
             }
             if (next.Scope == "chunk-OnRenderBefore")
@@ -246,6 +251,7 @@ internal sealed partial class GameGraphicsAdapter
         {
             destination = renderer.StereoPrimaryTarget;
             pairedTerrain = true;
+            renderer.ReserveEntityPrefix = session.CanPairEntityDepth;
             pairedPools.Enqueue((chunkSlots, chunkCull, ChunkBlend(renderer.NativeTargetFormats(scene, chunkSlots)!.ColorFormats.Length)));
         }
         else if (!depth)

@@ -6,6 +6,9 @@ namespace VulkanStory.Game;
 internal sealed partial class GameRenderSession
 {
     private string? occlusionCaptureRefusal;
+    private bool capturedRightTerrain;
+    internal bool CanPairEntityDepth => capturedRightTerrain ||
+        Performance.PerformancePatchSet.Current is not ({ TerrainOcclusionCull: true } or { EntityOcclusionCull: true });
 
     // RenderStereo sets TerrainEyeIndex from OpenXrEye before rendering each eye.
     // Resolve at the cull, not session creation, using the same owner as Capture.
@@ -28,6 +31,7 @@ internal sealed partial class GameRenderSession
     /// </summary>
     internal void CaptureOcclusionDepth()
     {
+        if (OpenXrEye == 1 && capturedRightTerrain) return;
         if (stopping || device == null || (device.OpenXr != null && OpenXrEye < 0) ||
             Temporal.CurrentClient is not ClientMain client || client.EntityPlayer?.CameraPos is not { } camera) return;
         if (platform.FrameBuffers is not { Count: > 0 } buffers || buffers[0] is not { Disposed: false, DepthTextureId: > 0 } primary) return;
@@ -41,6 +45,16 @@ internal sealed partial class GameRenderSession
             // Rebase to this physical eye. Head movement then participates in the
             // same displacement margin as ordinary camera movement.
             view[12] = view[13] = view[14] = 0;
+            // Both terrain layers are complete now. Capture before any shared
+            // bodies can contribute depth to the right eye's terrain hierarchy.
+            if (OpenXrEye == 0 && Graphics.PairedTerrainComplete && PrepareRightEntityView())
+            {
+                var right = (float[])RightWorld.View.Clone();
+                right[12] = right[13] = right[14] = 0;
+                capturedRightTerrain = device.CaptureRightTerrain(primary.DepthTextureId, new OcclusionCamera(
+                    right, (float[])RightWorld.Projection.Clone(), rightPosition.X, rightPosition.Y, rightPosition.Z));
+                device.ReserveEntityPrefix = capturedRightTerrain;
+            }
         }
         if (device.OcclusionDepth.Capture(primary.DepthTextureId, new OcclusionCamera(view, projection, x, y, z)))
         {

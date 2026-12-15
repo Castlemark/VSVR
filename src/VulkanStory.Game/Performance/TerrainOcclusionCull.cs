@@ -29,7 +29,9 @@ internal static class TerrainOcclusionCull
     private static Func<(double X, double Y, double Z)?>? camera;
     private static Action? capture, reset;
     [ThreadStatic] private static CullSnapshot? cullSnapshot;
-    [ThreadStatic] private static StereoBounds? stereoBounds;
+    [ThreadStatic] private static CullSnapshot? previousSnapshot;
+    [ThreadStatic] private static (double X, double Y, double Z)? leftPosition;
+    [ThreadStatic] private static (long Tested, long Culled) leftCounts;
     private readonly record struct CullSnapshot(IOcclusionTest? Test, OcclusionCamera? Camera);
     [ThreadStatic] private static FrustumCulling? pairedRight;
     [ThreadStatic] private static CullSnapshot rightSnapshot;
@@ -38,46 +40,23 @@ internal static class TerrainOcclusionCull
 
     internal static void BeginPair(FrustumCulling right, IOcclusionTest? test, (double X, double Y, double Z) position)
     {
-        BeforeCullPool(EnumFrustumCullMode.CullNormal, out _);
+        leftPosition = camera?.Invoke();
+        BeforeCullPool(EnumFrustumCullMode.CullNormal, out previousSnapshot);
         pairedRight = right;
         rightSnapshot = new(test, test?.Source);
         rightPosition = position;
-        rightCounts = default;
+        leftCounts = rightCounts = default;
     }
 
     internal static (long Tested, long Culled) EndPair()
     {
         pairedRight = null;
         rightSnapshot = default;
-        cullSnapshot = null;
+        cullSnapshot = previousSnapshot;
+        previousSnapshot = null;
+        Interlocked.Add(ref PerformanceCounters.OcclusionTests, leftCounts.Tested + rightCounts.Tested);
+        Interlocked.Add(ref PerformanceCounters.OcclusionCulled, leftCounts.Culled + rightCounts.Culled);
         return rightCounts;
-    }
-
-    internal sealed class StereoBounds
-    {
-        private readonly Dictionary<ModelDataPoolLocation, PreparedBounds> parts = new(ReferenceEqualityComparer.Instance);
-        private readonly record struct PreparedBounds(double X, double Y, double Z, double HalfX, double HalfY, double HalfZ);
-
-        internal (double X, double Y, double Z) Prepare(ModelDataPoolLocation part, in Sphere sphere)
-        {
-            if (!parts.TryGetValue(part, out var bounds) ||
-                bounds.X != sphere.radius || bounds.Y != sphere.radiusY || bounds.Z != sphere.radiusZ)
-            {
-                var half = BaseHalfSize(sphere);
-                bounds = new(sphere.radius, sphere.radiusY, sphere.radiusZ, half.X, half.Y, half.Z);
-                parts[part] = bounds;
-            }
-            return (bounds.HalfX, bounds.HalfY, bounds.HalfZ);
-        }
-
-        internal void Clear() => parts.Clear();
-    }
-
-    internal static StereoBounds? SetStereoBounds(StereoBounds? bounds)
-    {
-        var previous = stereoBounds;
-        stereoBounds = bounds;
-        return previous;
     }
 
     /// <summary>The active eye's completed occlusion test, or the desktop test in mono; null without a session.</summary>
@@ -153,18 +132,17 @@ internal static class TerrainOcclusionCull
         var test = active is { } snapshot ? snapshot.Test : Source;
         var captured = active is { } current ? current.Camera : test?.Source;
         if (test == null || captured == null) return;
-        if ((right ? rightPosition : camera?.Invoke()) is not { } now) return;
+        if ((right ? rightPosition : pairedRight != null ? leftPosition : camera?.Invoke()) is not { } now) return;
         if (right) rightCounts.Tested++;
-        Interlocked.Increment(ref PerformanceCounters.OcclusionTests);
+        else if (pairedRight != null) leftCounts.Tested++;
+        else Interlocked.Increment(ref PerformanceCounters.OcclusionTests);
         Sphere sphere = __instance.FrustumCullSphere;
-        var half = stereoBounds is { } bounds && cullSnapshot != null
-            ? bounds.Prepare(__instance, sphere)
-            : BaseHalfSize(sphere);
-        if (IsOccluded(sphere, half, captured, now, test))
+        if (IsOccluded(sphere, BaseHalfSize(sphere), captured, now, test))
         {
             __result = false;
             if (right) rightCounts.Culled++;
-            Interlocked.Increment(ref PerformanceCounters.OcclusionCulled);
+            else if (pairedRight != null) leftCounts.Culled++;
+            else Interlocked.Increment(ref PerformanceCounters.OcclusionCulled);
         }
     }
 

@@ -12,6 +12,7 @@ internal sealed partial class GameGraphicsAdapter
     private readonly Queue<(int Mesh, int Program)> background = new();
     private long primarySerial;
     private bool primaryReady, pairedTerrain, rightPrimary, primaryInvalid, primaryReplay;
+    internal bool PairedTerrainComplete => pairedTerrain && !primaryInvalid && RequireDevice().PrimaryPasses == primarySerial;
     private readonly Queue<(uint Slots, CullModeFlags Cull, AttachmentBlend[] Blend)> pairedPools = new();
 
     private void ResetPrimaryPair()
@@ -34,6 +35,7 @@ internal sealed partial class GameGraphicsAdapter
                 return false;
             }
             rightPrimary = true;
+            renderer.ReserveEntityPrefix = false;
             primarySerial = renderer.PrimaryPasses;
             return true;
         }

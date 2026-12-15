@@ -455,6 +455,8 @@ internal static class StatedDraw
         pass.ViewportWidth = (int)viewport.Extent.Width;
         pass.ViewportHeight = (int)viewport.Extent.Height;
         pass.Scissor = stated.ScissorEnabled ? stated.Scissor : null;
+        if (meshId > 0 && starts == null && instances == 1 &&
+            device.TryRightPrefix(pass, pipeline, meshId, textures, passReads)) return true;
 
         try
         {

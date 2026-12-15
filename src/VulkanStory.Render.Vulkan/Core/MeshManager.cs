@@ -35,7 +35,6 @@ internal sealed class VulkanMesh : IDisposable
     public bool Persistent { get; set; }
     public bool Ssbo { get; set; }
     internal ulong GeometryRevision { get; set; }
-    internal VulkanDevice.JointBox[]? JointBounds;
     internal float[] ParticleHistoryShadow = [];
     internal int ParticleHistoryCount;
 
@@ -617,7 +616,6 @@ internal sealed unsafe class MeshManager : IDisposable
                 changed[i] = new VertexBinding(bindings[i].Binding, bindings[i].Stride, instanced);
                 mesh.Layout = new VertexLayoutDescription(changed, mesh.Layout.Attributes);
                 mesh.LayoutId = _layouts.Intern(mesh.Layout); mesh.GeometryRevision++;
-                mesh.JointBounds = null;
                 return;
             }
     }
@@ -778,7 +776,6 @@ internal sealed unsafe class MeshManager : IDisposable
         if (buffer == null || buffer.Mapped == IntPtr.Zero) return IntPtr.Zero;
         // A borrowed pointer can be written again without another API notification.
         mesh.GeometryRevision++;
-        mesh.JointBounds = null;
         return WritableBuffer(mesh, slot, buffer).Mapped;
     }
 
@@ -821,7 +818,6 @@ internal sealed unsafe class MeshManager : IDisposable
         }
 
         mesh!.GeometryRevision++;
-        mesh.JointBounds = null;
         if (buffer!.Mapped == IntPtr.Zero || (buffer.FrameUse != 0 && _uploads != null))
         {
             // Recorded/submitted readers need an ordered GPU range update, even
