@@ -5,9 +5,9 @@ namespace VulkanStory.Game;
 
 internal sealed partial class GameRenderSession
 {
-    private static readonly bool captureStereoTemporal = HeadlessHarnessOptions.FrameDirectory != null &&
+    internal static readonly bool StereoTemporalCaptureEnabled = HeadlessHarnessOptions.FrameDirectory != null &&
         Environment.GetEnvironmentVariable("VULKANSTORY_STEREO_TEMPORAL_CAPTURE") == "1";
-    private static readonly string? stereoTemporalFault = captureStereoTemporal
+    private static readonly string? stereoTemporalFault = StereoTemporalCaptureEnabled
         ? Environment.GetEnvironmentVariable("VULKANSTORY_STEREO_TEMPORAL_FAULT") : null;
     private readonly object?[] stereoTemporalEyes = new object?[2];
     private int stereoTemporalProbePair;
@@ -44,7 +44,7 @@ internal sealed partial class GameRenderSession
 
     private void BeginStereoTemporalCapture(XrRuntime xr)
     {
-        stereoTemporalCaptureThisPair = captureStereoTemporal && diagnosticWorldReady &&
+        stereoTemporalCaptureThisPair = StereoTemporalCaptureEnabled && diagnosticWorldReady &&
             composition?.Holding != true && stereoTemporalProbePair < 8 && xr is SimulatedXrRuntime;
         if (!stereoTemporalCaptureThisPair) return;
         if (stereoTemporalProbePair == 0) Directory.CreateDirectory(HeadlessHarnessOptions.FrameDirectory!);

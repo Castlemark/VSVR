@@ -13,11 +13,11 @@ public sealed unsafe partial class VulkanDevice
 
     internal int BuildGodRayMask(int scene, int glow)
     {
-        if (!SupportsGodRayMask(TextureOf(scene)) || TextureOf(glow) is not { } source ||
+        if (!SupportsGodRayMask(TextureOf(scene), sceneColor: true) || TextureOf(glow) is not { } source ||
             !SupportsGodRayMask(source) ||
             source.State.AddressU is not (SamplerAddressMode.ClampToEdge or SamplerAddressMode.Repeat) ||
             source.State.AddressV is not (SamplerAddressMode.ClampToEdge or SamplerAddressMode.Repeat))
-            throw new InvalidOperationException("Stereo god-ray mask requires single-level RGBA8 scene and glow textures with compatible samplers.");
+            throw new InvalidOperationException("Stereo god-ray mask requires single-level RGBA8 or RGBA16F scene color and RGBA8 glow with compatible samplers.");
         int width = ((int)source.Width + 31) / 32, height = ((int)source.Height + 31) / 32;
         if (width != godRayMaskWidth || height != godRayMaskHeight)
         {
@@ -68,8 +68,9 @@ public sealed unsafe partial class VulkanDevice
         return godRayIntegral;
     }
 
-    private static bool SupportsGodRayMask(VulkanTexture? texture) =>
-        texture is { Format: Format.R8G8B8A8Unorm, Width: <= 8192, Height: <= 8192, MipLevels: 1 } &&
+    private static bool SupportsGodRayMask(VulkanTexture? texture, bool sceneColor = false) =>
+        texture is { Width: <= 8192, Height: <= 8192, MipLevels: 1 } &&
+        (texture.Format == Format.R8G8B8A8Unorm || sceneColor && texture.Format == Format.R16G16B16A16Sfloat) &&
         texture.State is { BaseLevel: 0, CompareEnable: false, MaxAnisotropy: <= 1 } state &&
         state.MinFilter == state.MagFilter;
 

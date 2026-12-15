@@ -78,7 +78,9 @@ internal static class PlatformStartupRoutingPatches
             if (HeadlessHarnessOptions.Enabled)
             {
                 HeadlessGameBindings.Validate();
-                if (!DialogWorkspaceHarness.Enabled && !VrControlDepthScenario.Enabled)
+                if (!DialogWorkspaceHarness.Enabled && !VrControlDepthScenario.Enabled &&
+                    (!GameRenderSession.StereoTemporalCaptureEnabled ||
+                        Environment.GetEnvironmentVariable("VULKANSTORY_HEADLESS_MOD_DIRECTORY") != null))
                     collectHeadlessMods = HeadlessModDiscovery.Validate();
                 crashReporter = typeof(Vintagestory.ClientNative.CrashReporter).GetConstructor([typeof(EnumAppSide)]) ??
                     throw new MissingMethodException("Original crash reporter constructor is missing.");
