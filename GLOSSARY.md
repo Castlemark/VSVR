@@ -12,6 +12,9 @@ _Avoid_: Headset FPS, submission rate
 The render dimensions recommended by the active XR runtime for an individual eye, as distinct from physical panel size or streamed video size.
 _Avoid_: Advertised resolution, headset resolution
 
+**Eye Temporal State**:
+An eye's image history, motion vectors relative to its own previous view, and applied jitter. Each eye has its own state even when both eyes use the same jitter phase.
+
 **Medium Quality Profile**:
 The agreed stock world-graphics settings for evaluating V1: Medium where available and enabled for on/off world effects.
 _Avoid_: Medium preset
