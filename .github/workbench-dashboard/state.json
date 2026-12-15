@@ -1,7 +1,7 @@
 {
   "format": "workbench-dashboard",
   "version": 2,
-  "revision": 200,
+  "revision": 201,
   "items": [
     {
       "id": "project-5e0353d34fd2c58755ee1e4a4f8b4ba2",
@@ -397,6 +397,18 @@
       "title": "VR per-eye temporal state",
       "updatedAt": "2026-12-15T11:18:14.519Z",
       "context": "\nGive each eye its own TAA history, motion vectors and jitter before enabling temporal providers in VR. Use per-eye upscaling and frame-generation contexts where supported; otherwise leave those providers disabled.\n\n",
+      "currentStepId": "shape",
+      "history": [],
+      "status": "ready",
+      "messageId": null,
+      "error": null
+    },
+    {
+      "id": "dbbe31fb-0070-451c-9667-9366096279fc",
+      "workflow": "feature",
+      "title": "VR multiview and composition",
+      "updatedAt": "2026-12-15T11:18:39.345Z",
+      "context": "\n- Replace per-eye draw replay with multiview once renderer-owned geometry and eye-indexed terrain, entity, post-effect and mod-pass inputs are in place.\n- Write final composition directly to non-owning OpenXR swapchain image views, removing the intermediate flip and copy while preserving color and image orientation.\n- Add linear and HDR OpenXR output with explicit color-space conversion.\n\n",
       "currentStepId": "shape",
       "history": [],
       "status": "ready",

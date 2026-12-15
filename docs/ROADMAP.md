@@ -110,12 +110,6 @@ Explore vignette and seated play beyond the V1 single-player route.
 
 Provide a server companion mod that streams head and hand poses so other players see VR players' tracked movement, with fallback to normal animation for players without it.
 
-### VR multiview and composition
-
-- Replace per-eye draw replay with multiview once renderer-owned geometry and eye-indexed terrain, entity, post-effect and mod-pass inputs are in place.
-- Write final composition directly to non-owning OpenXR swapchain image views, removing the intermediate flip and copy while preserving color and image orientation.
-- Add linear and HDR OpenXR output with explicit color-space conversion.
-
 ### VR frame timing
 
 - Align client interpolation with OpenXR's predicted display time without changing the authoritative server or physics tick clock.
