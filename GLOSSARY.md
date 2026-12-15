@@ -12,6 +12,9 @@ _Avoid_: Headset FPS, submission rate
 The render dimensions recommended by the active XR runtime for an individual eye, as distinct from physical panel size or streamed video size.
 _Avoid_: Advertised resolution, headset resolution
 
+**Internal Eye Size**:
+The dimensions of one eye's world image before reconstruction to that eye's Recommended Eye Size.
+
 **Eye Temporal State**:
 An eye's image history, motion vectors relative to its own previous view, and applied jitter. Each eye has its own state even when both eyes use the same jitter phase.
 
