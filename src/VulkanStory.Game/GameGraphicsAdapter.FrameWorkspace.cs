@@ -36,7 +36,7 @@ internal sealed partial class GameGraphicsAdapter
         {
             ulong Image(Format format) => renderer.EstimateColorImageAllocationBytes(extent.Width, extent.Height, format);
             return checked(14 * Image(Format.R16G16B16A16Sfloat) + 14 * Image(Format.R8G8B8A8Unorm) +
-                2 * Image(Format.R32Sfloat));
+                2 * Image(Format.R32Sfloat) + 2 * Image(Format.R8Unorm));
         }
     }
 

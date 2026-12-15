@@ -83,17 +83,19 @@ ivec2 bilinearPixel(ivec2 base, int corner) {
 	             ivec2(0), ivec2(renderSize) - ivec2(1));
 }
 
-// Missing data changes support, not the lifetime of every neighboring sample.
-// Rescale surviving positive weights before summing, so even a tiny available
-// corner is a well-conditioned convex reconstruction without an epsilon cutoff.
-bool samplePartialBilinear(sampler2D tex, sampler2D counts, vec2 uv,
-                          int age, out vec4 value) {
-	vec2 position = uv * renderSize - 0.5;
-	ivec2 base = ivec2(floor(position));
-	vec4 weights = bilinearWeights(fract(position));
+struct SceneFootprint {
+	ivec2 base;
+	vec4 wx, wy, weights;
+	ivec4 counts;
+	int complete;
+};
+
+// Rescale surviving positive weights before summing, without an epsilon cutoff.
+bool samplePartialBilinear(sampler2D tex, SceneFootprint footprint, int age, out vec4 value) {
+	vec4 weights = footprint.weights;
 	float maximumWeight = 0.0;
 	for (int i = 0; i < 4; i++) {
-		if (weights[i] > 0.0 && availableCount(counts, bilinearPixel(base, i)) > age)
+		if (weights[i] > 0.0 && footprint.counts[i] > age)
 			maximumWeight = max(maximumWeight, weights[i]);
 		else
 			weights[i] = 0.0;
@@ -104,7 +106,7 @@ bool samplePartialBilinear(sampler2D tex, sampler2D counts, vec2 uv,
 	for (int i = 0; i < 4; i++) {
 		if (weights[i] <= 0.0) continue;
 		float weight = weights[i] / maximumWeight;
-		vec4 tap = texelFetch(tex, bilinearPixel(base, i), 0);
+		vec4 tap = texelFetch(tex, bilinearPixel(footprint.base, i), 0);
 		if (!finiteVector(tap)) return false;
 		value += tap * weight;
 		mass += weight;
@@ -114,29 +116,30 @@ bool samplePartialBilinear(sampler2D tex, sampler2D counts, vec2 uv,
 	return finiteVector(value);
 }
 
-// Signed Catmull reconstruction is retained only when its entire nonzero
-// footprint exists for this age. Never normalize an incomplete signed kernel.
-bool sampleSceneHistory(sampler2D tex, sampler2D counts, vec2 uv,
-                        int age, out vec4 value) {
-	vec2 position = uv * renderSize - 0.5;
-	ivec2 base = ivec2(floor(position));
-	vec2 f = fract(position);
-	vec4 wx = catmullWeights(f.x), wy = catmullWeights(f.y);
+// All scene ages share a footprint. Its minimum count is the number of ages
+// for which the entire nonzero signed kernel is available.
+void completeSceneFootprint(sampler2D counts, vec2 f, inout SceneFootprint footprint) {
+	footprint.wx = catmullWeights(f.x);
+	footprint.wy = catmullWeights(f.y);
 	ivec2 maximum = ivec2(renderSize) - ivec2(1);
-	bool complete = true;
+	footprint.complete = 7;
 	for (int y = 0; y < 4; y++)
 	for (int x = 0; x < 4; x++) {
-		if (wx[x] * wy[y] == 0.0) continue;
-		ivec2 pixel = clamp(base + ivec2(x - 1, y - 1), ivec2(0), maximum);
-		if (availableCount(counts, pixel) <= age) complete = false;
+		if (footprint.wx[x] * footprint.wy[y] == 0.0) continue;
+		ivec2 pixel = clamp(footprint.base + ivec2(x - 1, y - 1), ivec2(0), maximum);
+		footprint.complete = min(footprint.complete, availableCount(counts, pixel));
 	}
-	if (!complete) return samplePartialBilinear(tex, counts, uv, age, value);
+}
+
+bool sampleSceneHistory(sampler2D tex, SceneFootprint footprint, int age, out vec4 value) {
+	if (age >= footprint.complete) return samplePartialBilinear(tex, footprint, age, value);
+	ivec2 maximum = ivec2(renderSize) - ivec2(1);
 	value = vec4(0.0);
 	for (int y = 0; y < 4; y++)
 	for (int x = 0; x < 4; x++) {
-		float weight = wx[x] * wy[y];
+		float weight = footprint.wx[x] * footprint.wy[y];
 		if (weight == 0.0) continue;
-		ivec2 pixel = clamp(base + ivec2(x - 1, y - 1), ivec2(0), maximum);
+		ivec2 pixel = clamp(footprint.base + ivec2(x - 1, y - 1), ivec2(0), maximum);
 		vec4 tap = texelFetch(tex, pixel, 0);
 		if (!finiteVector(tap)) return false;
 		value += tap * weight;
@@ -147,21 +150,15 @@ bool sampleSceneHistory(sampler2D tex, sampler2D counts, vec2 uv,
 
 // Glow uses explicit positive support too, so unavailable age values are never
 // read by an opaque hardware bilinear fetch.
-bool sampleGlowHistory(sampler2D tex, sampler2D counts, vec2 uv,
-                       int age, out vec4 value) {
-	return samplePartialBilinear(tex, counts, uv, age, value);
-}
-
 // Nested per-texel counts make this maximum the longest contiguous prefix with
 // strictly positive bilinear support. Outer Catmull lobes cannot erase it.
-int historyPrefix(sampler2D counts, vec2 uv) {
-	vec2 position = uv * renderSize - 0.5;
-	ivec2 base = ivec2(floor(position));
-	vec4 weights = bilinearWeights(fract(position));
+int historyPrefix(sampler2D counts, vec2 position, vec2 f, inout SceneFootprint footprint) {
+	footprint.base = ivec2(floor(position));
+	footprint.weights = bilinearWeights(f);
 	int count = 0;
 	for (int i = 0; i < 4; i++) {
-		if (weights[i] <= 0.0) continue;
-		count = max(count, availableCount(counts, bilinearPixel(base, i)));
+		footprint.counts[i] = footprint.weights[i] > 0.0 ? availableCount(counts, bilinearPixel(footprint.base, i)) : 0;
+		count = max(count, footprint.counts[i]);
 	}
 	return count;
 }
@@ -178,7 +175,7 @@ struct HistoryGuide {
 // Keep the existing nearest-depth dilation and written/camera motion contract.
 // Resolved colors use fixed output centres; depth metadata uses its raster grid.
 HistoryGuide buildGuide(sampler2D currentDepth, sampler2D currentMotion,
-                        sampler2D oldDepth, sampler2D oldCount) {
+                        sampler2D oldDepth, sampler2D oldCount, out SceneFootprint footprint) {
 	HistoryGuide guide;
 	guide.pixel = ivec2(clamp(texCoord * renderSize, vec2(0.0), renderSize - 1.0));
 	guide.historyUv = (vec2(guide.pixel) + 0.5) / renderSize;
@@ -237,7 +234,9 @@ HistoryGuide buildGuide(sampler2D currentDepth, sampler2D currentMotion,
 	if (!finiteVector(vec4(guide.historyUv, depthUv)) || resetHistory != 0 ||
 	    any(lessThan(guide.historyUv, vec2(0.0))) ||
 	    any(greaterThan(guide.historyUv, vec2(1.0)))) return guide;
-	int count = historyPrefix(oldCount, guide.historyUv);
+	vec2 position = guide.historyUv * renderSize - 0.5;
+	vec2 f = fract(position);
+	int count = historyPrefix(oldCount, position, f, footprint);
 	if (count == 0) return guide; // No reads of fresh or unavailable old samples.
 	float historyNearest = texture(oldDepth, depthUv).r;
 	if (!finiteFloat(historyNearest)) return guide;
@@ -255,33 +254,40 @@ HistoryGuide buildGuide(sampler2D currentDepth, sampler2D currentMotion,
 		0.5 + 0.08 * closestLinearDepth;
 	if (depthMismatch && !distantDepthEdge) return guide;
 	guide.sparseDepthMismatch = depthMismatch;
+	completeSceneFootprint(oldCount, f, footprint);
 	guide.nOld = count;
 	return guide;
 }
 
-bool sceneAgesFinite(int count, vec2 uv, out vec4 c0, out vec4 c1, out vec4 c2) {
+bool sceneAgesFinite(int count, ivec2 pixel, SceneFootprint footprint, out vec4 c0, out vec4 c1, out vec4 c2) {
 	c0 = c1 = c2 = vec4(0.0);
 	vec4 value;
-	if (stage == 0) {
-		if (count > 0 && !sampleSceneHistory(oldScene0, historyCount, uv, 0, c0)) return false;
-		if (count > 1 && !sampleSceneHistory(oldScene1, historyCount, uv, 1, c1)) return false;
-		if (count > 2 && !sampleSceneHistory(oldScene2, historyCount, uv, 2, c2)) return false;
+	if ((stage & 1) == 0) {
+		if (count > 0 && !sampleSceneHistory(oldScene0, footprint, 0, c0)) return false;
+		if (count > 1 && !sampleSceneHistory(oldScene1, footprint, 1, c1)) return false;
+		if (count > 2 && !sampleSceneHistory(oldScene2, footprint, 2, c2)) return false;
 		// HIGH validates all ages and publishes the count before either resolve.
 		return true;
 	} else {
-		if (count > 0 && !sampleSceneHistory(checkScene0, historyCount, uv, 0, value)) return false;
-		if (count > 1 && !sampleSceneHistory(checkScene1, historyCount, uv, 1, value)) return false;
-		if (count > 2 && !sampleSceneHistory(checkScene2, historyCount, uv, 2, value)) return false;
-		if (count > 3 && !sampleSceneHistory(oldScene0, historyCount, uv, 3, c0)) return false;
-		if (count > 4 && !sampleSceneHistory(oldScene1, historyCount, uv, 4, c1)) return false;
-		if (count > 5 && !sampleSceneHistory(oldScene2, historyCount, uv, 5, c2)) return false;
+		if (stage == 3) {
+			// checkScene0 points at this frame's low-pass validity image.
+			if (texelFetch(checkScene0, pixel, 0).r < 0.5) return false;
+		} else {
+			if (count > 0 && !sampleSceneHistory(checkScene0, footprint, 0, value)) return false;
+			if (count > 1 && !sampleSceneHistory(checkScene1, footprint, 1, value)) return false;
+			if (count > 2 && !sampleSceneHistory(checkScene2, footprint, 2, value)) return false;
+		}
+		if (count > 3 && !sampleSceneHistory(oldScene0, footprint, 3, c0)) return false;
+		if (count > 4 && !sampleSceneHistory(oldScene1, footprint, 4, c1)) return false;
+		if (count > 5 && !sampleSceneHistory(oldScene2, footprint, 5, c2)) return false;
 	}
-	if (count > 6 && !sampleSceneHistory(checkScene3, historyCount, uv, 6, value)) return false;
+	if (count > 6 && !sampleSceneHistory(checkScene3, footprint, 6, value)) return false;
 	return true;
 }
 
 void main() {
-	HistoryGuide guide = buildGuide(depthTex, motionTex, historyDepth, historyCount);
+	SceneFootprint footprint;
+	HistoryGuide guide = buildGuide(depthTex, motionTex, historyDepth, historyCount, footprint);
 	vec2 centre = vec2(guide.pixel) + 0.5;
 	vec4 currentScene = max(sampleCurrent(sceneTex, centre), vec4(0.0));
 	vec4 currentGlow = sampleCurrent(glowTex, centre);
@@ -290,22 +296,22 @@ void main() {
 	// LOW checks its transported ages; HIGH validates all ages and publishes
 	// their shared validity count. Keep local values without sampling them twice.
 	// RGBA8 glow is finite by format; unavailable ages are never sampled.
-	if (count > 0 && !sceneAgesFinite(count, guide.historyUv, c0, c1, c2)) count = 0;
-	int firstOld = stage == 0 ? 0 : 3;
+	if (count > 0 && !sceneAgesFinite(count, guide.pixel, footprint, c0, c1, c2)) count = 0;
+	int firstOld = (stage & 1) == 0 ? 0 : 3;
 	if (count <= firstOld) c0 = currentScene;
 	if (count <= firstOld + 1) c1 = currentScene;
 	if (count <= firstOld + 2) c2 = currentScene;
 	vec4 g0 = currentGlow, g1 = currentGlow, g2 = currentGlow;
-	if (count > firstOld) sampleGlowHistory(oldGlow0, historyCount, guide.historyUv, firstOld, g0);
-	if (count > firstOld + 1) sampleGlowHistory(oldGlow1, historyCount, guide.historyUv, firstOld + 1, g1);
-	if (count > firstOld + 2) sampleGlowHistory(oldGlow2, historyCount, guide.historyUv, firstOld + 2, g2);
+	if (count > firstOld) samplePartialBilinear(oldGlow0, footprint, firstOld, g0);
+	if (count > firstOld + 1) samplePartialBilinear(oldGlow1, footprint, firstOld + 1, g1);
+	if (count > firstOld + 2) samplePartialBilinear(oldGlow2, footprint, firstOld + 2, g2);
 	// Store individual samples only. Initialize every unused age to current.
-	if (stage == 0) {
-		out0 = currentScene; out1 = currentGlow;
+	if ((stage & 1) == 0) {
+		out0 = currentScene; out1 = stage == 2 ? vec4(count > 0 ? 1.0 : 0.0) : currentGlow;
 		out2 = c0; out3 = g0; out4 = c1; out5 = g1; out6 = c2; out7 = g2;
 	} else {
 		out0 = c0; out1 = g0; out2 = c1; out3 = g1; out4 = c2; out5 = g2;
 		out6 = vec4(float(min(count + 1, 7)), 0.0, 0.0, 1.0);
-		out7 = vec4(0.0);
+		out7 = stage == 3 ? currentGlow : vec4(0.0);
 	}
 }

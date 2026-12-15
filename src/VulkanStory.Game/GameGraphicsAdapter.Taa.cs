@@ -164,12 +164,14 @@ internal sealed partial class GameGraphicsAdapter
         int[] highInputs = CacheInputs(1);
         int[] colorInputs = ResolveInputs(newBank.SceneSamples, oldBank.SceneSamples);
         int[] glowInputs = ResolveInputs(newBank.GlowSamples, oldBank.GlowSamples);
+        bool shareValidity = newBank.LowValidity != 0;
+        const int SharedValidityStageBit = 2;
         try
         {
             return DrawTaaWindowStage(nativeTaaCache, cacheProgram, newBank.Low, 255u, lowInputs,
-                       frame, inverse, previous, reset, 0) &&
-                   DrawTaaWindowStage(nativeTaaCache, cacheProgram, newBank.High, 127u, highInputs,
-                       frame, inverse, previous, reset, 1) &&
+                       frame, inverse, previous, reset, shareValidity ? SharedValidityStageBit : 0) &&
+                   DrawTaaWindowStage(nativeTaaCache, cacheProgram, newBank.High, shareValidity ? 255u : 127u, highInputs,
+                       frame, inverse, previous, reset, shareValidity ? SharedValidityStageBit | 1 : 1) &&
                    DrawTaaWindowStage(nativeTaaResolve, resolveProgram, write, 5u, colorInputs,
                        frame, inverse, previous, reset, 0) &&
                    DrawTaaWindowStage(nativeTaaResolve, resolveProgram, write, 2u, glowInputs,
@@ -185,12 +187,14 @@ internal sealed partial class GameGraphicsAdapter
         {
             int start = stage == 0 ? 0 : 3;
             int[] checks = stage == 0 ? [3, 4, 5, 6] : [0, 1, 2, 6];
+            int firstCheck = stage == 1 && newBank.LowValidity != 0
+                ? newBank.LowValidity : oldBank.SceneSamples[checks[0]];
             return [primary.ColorTextureIds[0], primary.ColorTextureIds[1], primary.DepthTextureId,
                 primary.ColorTextureIds[FrameState.MotionAttachment], read.ColorTextureIds[2], oldBank.CountTexture,
                 oldBank.SceneSamples[start], oldBank.GlowSamples[start],
                 oldBank.SceneSamples[start + 1], oldBank.GlowSamples[start + 1],
                 oldBank.SceneSamples[start + 2], oldBank.GlowSamples[start + 2],
-                oldBank.SceneSamples[checks[0]], oldBank.SceneSamples[checks[1]],
+                firstCheck, oldBank.SceneSamples[checks[1]],
                 oldBank.SceneSamples[checks[2]], oldBank.SceneSamples[checks[3]]];
         }
 
@@ -205,7 +209,7 @@ internal sealed partial class GameGraphicsAdapter
     {
         var renderer = RequireDevice();
         using VulkanDevice.GpuSection gpuSection = renderer.BeginGpuSection(
-            pass.PassName == "taa-cache" ? (stage == 0 ? "taa_cache_low" : "taa_cache_high") :
+            pass.PassName == "taa-cache" ? ((stage & 1) == 0 ? "taa_cache_low" : "taa_cache_high") :
             (stage == 0 ? "taa_resolve_color" : "taa_resolve_glow"));
         NativePipeline? pipeline = NativePostPipeline(pass, program, target.FboId, slots,
             NativeOpaqueBlend(slots), false, false, CompareOp.Less);

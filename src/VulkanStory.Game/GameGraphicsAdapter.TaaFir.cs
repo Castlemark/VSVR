@@ -19,6 +19,7 @@ internal sealed partial class GameGraphicsAdapter
         internal int[] SceneSamples = new int[7];
         internal int[] GlowSamples = new int[7];
         internal int CountTexture;
+        internal int LowValidity;
     }
 
     private sealed class TaaWindow
@@ -167,12 +168,13 @@ internal sealed partial class GameGraphicsAdapter
             bank.High.Width == width && bank.High.Height == height))
             return true;
 
-        long bytes = checked((long)width * height * 176);
+        bool shareValidity = stereoTaaEye >= 0;
+        long bytes = checked((long)width * height * (shareValidity ? 178 : 176));
         if (stereoTaaEye < 0)
             UpdateTaaWorkspaceReserve(Math.Max(width, taaWorkspaceWidth), Math.Max(height, taaWorkspaceHeight));
         bool replacing = taaSampleBanks != null;
         ReleaseTaaSampleBanks();
-        // A dimension change must not retain the previous 176 bytes/pixel while
+        // A dimension change must not retain the previous banks while
         // requesting its replacement. Ordinary frame deletion remains deferred.
         if (replacing) renderer.CompleteReleasedResources();
         InvalidateTaaSampleWindow();
@@ -180,7 +182,7 @@ internal sealed partial class GameGraphicsAdapter
         try
         {
             foreach (TaaSampleBank bank in taaSampleBanks)
-                AllocateTaaSampleBank(bank, width, height);
+                AllocateTaaSampleBank(bank, width, height, shareValidity);
             if (stereoTaaEye < 0) UpdateTaaWorkspaceReserve(taaWorkspaceWidth, taaWorkspaceHeight);
             else
             {
@@ -189,6 +191,8 @@ internal sealed partial class GameGraphicsAdapter
                     foreach (int texture in bank.SceneSamples) ActiveTaaWindow.OwnedBytes += renderer.TextureAllocationBytes(texture);
                     foreach (int texture in bank.GlowSamples) ActiveTaaWindow.OwnedBytes += renderer.TextureAllocationBytes(texture);
                     ActiveTaaWindow.OwnedBytes += renderer.TextureAllocationBytes(bank.CountTexture);
+                    if (bank.LowValidity != 0)
+                        ActiveTaaWindow.OwnedBytes += renderer.TextureAllocationBytes(bank.LowValidity);
                 }
                 PublishCachedTaaWorkspaceReserve(renderer);
             }
@@ -208,11 +212,11 @@ internal sealed partial class GameGraphicsAdapter
         }
     }
 
-    private void AllocateTaaSampleBank(TaaSampleBank bank, int width, int height)
+    private void AllocateTaaSampleBank(TaaSampleBank bank, int width, int height, bool shareValidity)
     {
         var renderer = RequireDevice();
         InitializeTaaSampleFramebuffer(bank.Low, width, height, 8);
-        InitializeTaaSampleFramebuffer(bank.High, width, height, 7);
+        InitializeTaaSampleFramebuffer(bank.High, width, height, shareValidity ? 8 : 7);
         for (int age = 0; age < bank.SceneSamples.Length; age++)
         {
             FrameBufferRef target = age < 4 ? bank.Low : bank.High;
@@ -226,10 +230,23 @@ internal sealed partial class GameGraphicsAdapter
 
             int glow = renderer.CreateTexture2D(width, height,
                 EnumTextureInternalFormat.Rgba8, EnumTexturePixelFormat.Rgba, IntPtr.Zero, false);
-            bank.GlowSamples[age] = target.ColorTextureIds[slot + 1] = glow;
+            // Both passes sample current glow. Store it in the high pass's spare slot
+            // so the low pass can publish validity without a ninth attachment.
+            FrameBufferRef glowTarget = shareValidity && age == 0 ? bank.High : target;
+            int glowSlot = shareValidity && age == 0 ? 7 : slot + 1;
+            bank.GlowSamples[age] = glowTarget.ColorTextureIds[glowSlot] = glow;
             SetupTextureSampler(glow, 9729, 33071);
-            renderer.AttachTexture(target.FboId,
-                (EnumFramebufferAttachment)((int)EnumFramebufferAttachment.ColorAttachment0 + slot + 1), glow, 0);
+            renderer.AttachTexture(glowTarget.FboId,
+                (EnumFramebufferAttachment)((int)EnumFramebufferAttachment.ColorAttachment0 + glowSlot), glow, 0);
+        }
+        if (shareValidity)
+        {
+            const int glR8 = 0x8229;
+            bank.LowValidity = renderer.CreateTexture2DRaw(width, height, glR8, IntPtr.Zero, 1);
+            bank.Low.ColorTextureIds[1] = bank.LowValidity;
+            SetupTextureSampler(bank.LowValidity, 9728, 33071);
+            renderer.AttachTexture(bank.Low.FboId,
+                (EnumFramebufferAttachment)((int)EnumFramebufferAttachment.ColorAttachment0 + 1), bank.LowValidity, 0);
         }
         bank.CountTexture = renderer.CreateTexture2DRaw(width, height, GlR32f, IntPtr.Zero, 4);
         bank.High.ColorTextureIds[6] = bank.CountTexture;
@@ -237,7 +254,7 @@ internal sealed partial class GameGraphicsAdapter
         renderer.AttachTexture(bank.High.FboId,
             (EnumFramebufferAttachment)((int)EnumFramebufferAttachment.ColorAttachment0 + 6), bank.CountTexture, 0);
         StateDrawBuffers(bank.Low.FboId, 255);
-        StateDrawBuffers(bank.High.FboId, 127);
+        StateDrawBuffers(bank.High.FboId, shareValidity ? 255 : 127);
         bool lowComplete = renderer.CheckFramebufferComplete(bank.Low.FboId, out string lowStatus);
         bool highComplete = renderer.CheckFramebufferComplete(bank.High.FboId, out string highStatus);
         if (!lowComplete || !highComplete)
@@ -285,6 +302,8 @@ internal sealed partial class GameGraphicsAdapter
             }
             if (bank.CountTexture > 0) renderer.DeleteTexture(bank.CountTexture);
             bank.CountTexture = 0;
+            if (bank.LowValidity > 0) renderer.DeleteTexture(bank.LowValidity);
+            bank.LowValidity = 0;
         }
         window.Banks = null;
         window.OwnedBytes = 0;
