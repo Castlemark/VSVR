@@ -4,7 +4,7 @@
 
 **Blocked by:** 03
 
-**Status:** claimed
+**Status:** resolved
 
 - [ ] GPU evidence identifies shared draws for each eligible terrain category and reports the scope and reason for exceptions.
 - [ ] Compare stereo views through cutouts and overlapping transparent surfaces during motion. Preserve depth, blending, ordering and each eye's occlusion history.

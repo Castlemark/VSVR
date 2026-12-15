@@ -286,8 +286,8 @@ World frames, timed commands, scenario ticks and completion advance once per
 stereo frame. Shared stock world updates, animation and particle ticks also advance
 once; visibility and draws replay per eye, including shadows. Each eye captures
 and queries its own CPU occlusion history. Eligible shadows are shared at equal
-extents; the two eyes reuse the same raster target set sequentially. Live
-multiview remains planned. With unequal extents the desktop mirror uses the left eye;
+extents; compatible Multiview draws feed both eyes while other draws replay.
+With unequal extents the desktop mirror uses the left eye;
 mirror captures do not provide right-eye visual evidence. PNG/PPM files contain the window-sized
 desktop mirror; stats and scenario `renderWidth`/`renderHeight` describe the
 mirrored eye's render target, while `displayWidth`/`displayHeight` describe the

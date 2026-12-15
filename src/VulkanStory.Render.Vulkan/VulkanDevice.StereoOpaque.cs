@@ -188,7 +188,7 @@ public sealed unsafe partial class VulkanDevice
         return _programs.TryGetValue(id, out var linked) && linked.IsNative;
     }
 
-    internal string? DrawStereoSolid(int mesh, int target, int layer, string name, ref long budget,
+    internal string? DrawStereoSolid(int mesh, int target, int layer, string name, ref long budget, bool reserveEntity,
         float[] left, float[] right, System.Numerics.Vector3 offset, System.Numerics.Vector3 color)
     {
         int layout = NativeMeshLayoutId(mesh);
@@ -201,6 +201,13 @@ public sealed unsafe partial class VulkanDevice
             return "incompatible color or depth target";
         long bytes = 2L * scene.Width * scene.Height * (formats.ColorFormats[0] == Format.R16G16B16A16Sfloat ? 12 : 8);
         if (bytes > budget) return "ordered layer memory limit";
+        // The optional mod mesh and stock bodies both target Primary. Keep
+        // room for one full MRT body even when a cheaper solid arrives first.
+        if (reserveEntity)
+        {
+            long body = EntityLayerBytes(target);
+            if (body <= budget && body > budget - bytes) return "reserved entity layer";
+        }
         if (!EnsureLayerProgram("opaque-layer", ref layerProgram) ||
             !EnsureLayerProgram("solid-stereo", ref stereoMeshProgram)) return "native solid or resolve shader unavailable";
 
@@ -288,9 +295,10 @@ public sealed unsafe partial class VulkanDevice
         layer.Formats = null;
     }
 
-    internal void BindOpaqueViews(NativePipeline pipeline, int source, OpaqueBatch batch,
-        float[] view, float[] projection, float[] previousView, float[] previousProjection,
-        System.Numerics.Vector2 jitter)
+    internal readonly record struct WorldEyeInputs(float[] View, float[] Projection,
+        float[] PreviousView, float[] PreviousProjection, System.Numerics.Vector2 Jitter);
+
+    internal void BindOpaqueViews(NativePipeline pipeline, int source, OpaqueBatch batch, WorldEyeInputs right)
     {
         var stock = _programs[source];
         // The record retains the stock prefix. The extra sampler shifts push members.
@@ -300,11 +308,16 @@ public sealed unsafe partial class VulkanDevice
             throw new InvalidOperationException("Missing native terrain view");
         WriteNative(pipeline, pipeline.Uniform("modelViewMatrix"), leftView);
         WriteNative(pipeline, pipeline.Uniform("origin"), batch.Origin);
-        WriteNative(pipeline, pipeline.Uniform("rightView"), view);
-        WriteNative(pipeline, pipeline.Uniform("rightProjection"), projection);
-        WriteNative(pipeline, pipeline.Uniform("rightPrevView"), previousView);
-        WriteNative(pipeline, pipeline.Uniform("rightPrevProjection"), previousProjection);
-        WriteNative(pipeline, pipeline.Uniform("rightJitterPx"), jitter.X, jitter.Y);
+        BindRightWorld(pipeline, right);
+    }
+
+    private void BindRightWorld(NativePipeline pipeline, WorldEyeInputs right)
+    {
+        WriteNative(pipeline, pipeline.Uniform("rightView"), right.View);
+        WriteNative(pipeline, pipeline.Uniform("rightProjection"), right.Projection);
+        WriteNative(pipeline, pipeline.Uniform("rightPrevView"), right.PreviousView);
+        WriteNative(pipeline, pipeline.Uniform("rightPrevProjection"), right.PreviousProjection);
+        WriteNative(pipeline, pipeline.Uniform("rightJitterPx"), right.Jitter.X, right.Jitter.Y);
     }
 
     // Insert only covered samples at the original pool boundary, depth testing

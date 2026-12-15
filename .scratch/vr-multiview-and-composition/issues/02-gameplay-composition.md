@@ -4,7 +4,7 @@
 
 **Blocked by:** 01
 
-**Status:** claimed
+**Status:** resolved
 
 - [ ] Gameplay, pause and transitions to and from menus produce upright, correctly paired eyes with unchanged sRGB SDR color and gaze alignment.
 - [ ] The Gameplay HUD, Pause Panel and In-game Dialog Panels retain depth, transparency and pointer alignment.

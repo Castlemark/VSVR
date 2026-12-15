@@ -216,11 +216,8 @@ internal sealed partial class GameGraphicsAdapter
         if (!session.PrepareRightEntityView()) return EntityReplay("world camera unavailable");
         if (pendingEntities.Count == entityViews.Count) entityViews.Add(new());
         var view = entityViews[pendingEntities.Count];
-        var previous = session.Temporal.RightBeforeAdvance;
         string? reason = renderer.PrepareEntityView(view, stock, target.FboId, terrainLayers, motion,
-            session.RightTerrainView, session.RightTerrainProjection, previous.CameraMatrixOrigin,
-            previous.GetProjection(EnumTemporalView.World), session.RightRasterJitter,
-            ref entityLayerBudget, out var stereo, out int framebuffer);
+            session.RightWorld, ref entityLayerBudget, out var stereo, out int framebuffer);
         if (reason != null) return EntityReplay(reason);
         terrainLayers++;
         ResolveNativeEntityTextures(stereo!, program.ProgramId, sampler, texture);

@@ -4,7 +4,7 @@
 
 **Blocked by:** 03
 
-**Status:** claimed
+**Status:** resolved
 
 - [ ] Renderer-owned entity geometry and eye-indexed inputs yield one GPU draw across both views for each compatible stock draw.
 - [ ] A moving entity has the same animation pose in both eyes, correct stereo separation and independent visibility as it crosses an occluder.

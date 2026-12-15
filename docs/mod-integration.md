@@ -166,7 +166,7 @@ vanilla Vintage Story.
 | `Writes` | Attachments written by the callback, on one target |
 | `Draw` | Render-thread callback |
 | `MotionWriter` | Optional motion declaration around the callback |
-| `Prepare` | Optional once-per-pass shared update, before drawing |
+| `Prepare` | Stereo-only update once per pair at this slot; required for `SharedEffects` |
 | `StereoScope` | Whether this pass can be isolated during stereo rendering |
 | `Eye` | Read-only in `Draw`: left 0, right 1, otherwise -1 |
 | `StereoMesh` | Optional opaque geometry provider replacing both stereo callbacks |
@@ -183,8 +183,12 @@ default), `Ordered` and `SharedEffects` select full stereo replay before drawing
 Use `EyeLocal` only if drawing depends on the current eye and its ordered
 attachments, not on interactions with the other eye or shared renderer state.
 This runs `Draw` in place once per eye without disabling adjacent Multiview draws.
-Move updates and shared side effects into `Prepare` for **all** scopes. The host
-cannot extract side effects hidden inside arbitrary draw callbacks.
+For **all** scopes, keep stereo `Draw` render-only. Put shared effects in
+`Prepare`; `SharedEffects` without it is rejected at registration. The host runs
+it before the first eye's draw or mesh provider, never during right-eye replay.
+Desktop keeps the original `Draw` only (perform desktop updates when `Eye == -1`).
+Legacy `Unspecified` callbacks still draw once per eye to preserve both images;
+the host cannot deduplicate effects hidden inside those callbacks.
 
 For an eye-local `Opaque` or `AfterOIT` pass writing exactly `PrimaryColor` and
 `PrimaryDepth`, with no reads or motion writer, `StereoMesh` can return a
@@ -233,6 +237,7 @@ because registration succeeded.
 Contract validation refuses:
 
 - Missing name or draw callback, unknown stage or attachment.
+- `SharedEffects` without `Prepare`.
 - A pass that writes nothing and declares no motion writer.
 - Reads and writes of the same named attachment in one declaration.
 - Writes spanning multiple color targets.

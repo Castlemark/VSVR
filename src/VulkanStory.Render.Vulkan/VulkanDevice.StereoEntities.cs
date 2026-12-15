@@ -28,9 +28,20 @@ public sealed unsafe partial class VulkanDevice
             (!motion || EntityBlock("AnimationPrev").SequenceEqual(view.PreviousPose));
     }
 
+    private long EntityLayerBytes(int target)
+    {
+        var scene = _targets.Get(target)!;
+        var formats = NativeTargetFormats(target, uint.MaxValue)!;
+        return 2L * scene.Width * scene.Height * (4 + formats.ColorFormats.Sum(f => f switch
+        {
+            Format.Undefined => 0,
+            Format.R16G16B16A16Sfloat => 8,
+            _ => 4
+        }));
+    }
+
     internal string? PrepareEntityView(EntityView view, NativePipeline stock, int target, int layer,
-        bool motion, float[] camera, float[] projection, float[] previousCamera, float[] previousProjection,
-        System.Numerics.Vector2 jitter, ref long budget, out NativePipeline? pipeline, out int framebuffer)
+        bool motion, WorldEyeInputs right, ref long budget, out NativePipeline? pipeline, out int framebuffer)
     {
         pipeline = null;
         framebuffer = 0;
@@ -55,10 +66,7 @@ public sealed unsafe partial class VulkanDevice
             return "distance fade";
         if (!PrepareOpaqueViews(stock.ProgramId, target, uint.MaxValue, out int stereo))
             return "incompatible native shader or target";
-        var scene = _targets.Get(target)!;
-        var formats = stock.Description.Targets!;
-        long bytes = 2L * scene.Width * scene.Height *
-            (4 + formats.ColorFormats.Sum(f => f == Format.R16G16B16A16Sfloat ? 8 : 4));
+        long bytes = EntityLayerBytes(target);
         if (bytes > budget) return "ordered layer memory limit";
 
         static void Save(ref byte[] destination, ReadOnlySpan<byte> data)
@@ -77,8 +85,8 @@ public sealed unsafe partial class VulkanDevice
             MemoryMarshal.AsBytes(values.AsSpan(0, 16)).CopyTo(view.Record.AsSpan(member.Offset, 64));
             return true;
         }
-        if (!Expect("viewMatrix", camera) || !Expect("projectionMatrix", projection) ||
-            (motion && (!Expect("prevViewMatrix", previousCamera) || !Expect("prevProjectionMatrix", previousProjection))))
+        if (!Expect("viewMatrix", right.View) || !Expect("projectionMatrix", right.Projection) ||
+            (motion && (!Expect("prevViewMatrix", right.PreviousView) || !Expect("prevProjectionMatrix", right.PreviousProjection))))
             return "nonstandard matrix layout";
 
         view.Layer = layer;
@@ -93,11 +101,7 @@ public sealed unsafe partial class VulkanDevice
         budget -= bytes;
         pipeline.Program.SetUniform(0, source.UniformShadow);
         source.PushShadow.CopyTo(pipeline.Program.PushShadow!, 0);
-        WriteNative(pipeline, pipeline.Uniform("rightView"), camera);
-        WriteNative(pipeline, pipeline.Uniform("rightProjection"), projection);
-        WriteNative(pipeline, pipeline.Uniform("rightPrevView"), previousCamera);
-        WriteNative(pipeline, pipeline.Uniform("rightPrevProjection"), previousProjection);
-        WriteNative(pipeline, pipeline.Uniform("rightJitterPx"), jitter.X, jitter.Y);
+        BindRightWorld(pipeline, right);
         return null;
     }
 }

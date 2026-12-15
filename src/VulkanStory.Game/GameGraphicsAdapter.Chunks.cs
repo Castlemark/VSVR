@@ -109,10 +109,14 @@ internal sealed partial class GameGraphicsAdapter
         }
         bool stock = depth || (motion ? ReferenceEquals(program, liquidMotionShader) :
             ReferenceEquals(program, ShaderPrograms.Chunkopaque) || ReferenceEquals(program, ShaderPrograms.Chunktopsoil));
+        if (!depth && !StockOpaqueBlend())
+        {
+            ReportOpaque($"{chunkScopeName} pass {pass} replay: overlapping blended fragments require scene order");
+            return false;
+        }
         if (pass < 0 || mode != EnumFrustumCullMode.CullNormal || program == null || !stock ||
             !chunkDepthTest || !chunkDepthWrite || currentFramebuffer == null ||
             !ReferenceEquals(currentFramebuffer, platform!.FrameBuffers[depth ? (int)EnumFrameBuffer.LiquidDepth : 0]) ||
-            (!depth && !StockOpaqueBlend()) ||
             !renderer.PrepareOpaqueViews(program.ProgramId, chunkTarget, chunkSlots, out int stereo))
         {
             if (depth) { liquidReplay = true; rightLiquidReady = false; }
@@ -134,7 +138,6 @@ internal sealed partial class GameGraphicsAdapter
         }
         int layer = terrainLayers++;
         int scene = chunkTarget;
-        var previous = session.Temporal.RightBeforeAdvance;
         try
         {
             chunkTarget = renderer.AcquireTerrainLayer(layer, scene, chunkSlots);
@@ -143,9 +146,7 @@ internal sealed partial class GameGraphicsAdapter
                 var batch = renderer.OpaqueBatchAt(i);
                 if (!TryOpenChunkPipeline(batch.Mesh, out var pipeline, out int textures, stereo))
                     throw new InvalidOperationException("Could not open multiview opaque terrain pipeline");
-                renderer.BindOpaqueViews(pipeline!, program.ProgramId, batch, session.RightTerrainView,
-                    session.RightTerrainProjection, previous.CameraMatrixOrigin, previous.GetProjection(EnumTemporalView.World),
-                    session.RightRasterJitter);
+                renderer.BindOpaqueViews(pipeline!, program.ProgramId, batch, session.RightWorld);
                 if (!renderer.DrawNativeMeshMulti(pipeline!, batch.Mesh, batch.Starts, batch.Sizes, batch.Count,
                     chunkTextures.AsSpan(0, textures), batch.Masks.AsSpan(0, batch.Count)))
                     throw new InvalidOperationException("Multiview opaque draw: " + renderer.NativeDrawRefusal);
@@ -188,9 +189,11 @@ internal sealed partial class GameGraphicsAdapter
     private bool StockOpaqueBlend()
     {
         if (!chunkBlend) return true;
-        var standard = AttachmentBlend.Default;
-        standard.Enabled = true;
-        var replace = standard;
+        // chunkopaque tests a modified alpha (including wind and LOD), not
+        // outColor.a == 1. Topsoil writes rgbaFog.a and the MRTs have their
+        // own alpha. Only replacement can discard the earlier depth winners.
+        var replace = AttachmentBlend.Default;
+        replace.Enabled = true;
         replace.SrcColor = replace.SrcAlpha = BlendFactor.One;
         replace.DstColor = replace.DstAlpha = BlendFactor.Zero;
         for (int slot = 0; slot < 5; slot++)
@@ -198,7 +201,7 @@ internal sealed partial class GameGraphicsAdapter
             if ((chunkSlots & (1u << slot)) == 0) continue;
             var blend = Stated.AttachmentFor(chunkTarget, slot);
             blend.Enabled = true;
-            if (!blend.Equals(standard) && !blend.Equals(replace)) return false;
+            if (blend.WriteMask != 0 && !blend.Equals(replace)) return false;
         }
         return true;
     }
@@ -284,8 +287,7 @@ internal sealed partial class GameGraphicsAdapter
         }
         if (!chunkPasses.TryGetValue(program.PassName, out var pass))
             chunkPasses.Add(program.PassName, pass = new NativeMeshPass(program.PassName, [], []));
-        // Pass zero enables blending even for solid terrain. Store the raw fragment
-        // (including source alpha); only CompositeOpaque blends against the scene.
+        // Only replacement-compatible pools reach the nearest-fragment layer.
         chunkPipelineRequest.Blend = stereo == 0 ? ChunkBlend(Math.Max(formats.ColorFormats.Length, 1))
             : renderer.OpaqueLayerWrites;
         chunkPipelineRequest.DepthTest = chunkDepthTest;

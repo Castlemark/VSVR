@@ -524,11 +524,11 @@ internal sealed partial class GameRenderSession
         output[14] = -2 * far * near / (far - near);
     }
 
-    private readonly double[] rightTerrainCamera = new double[16], rightTerrainOrigin = new double[16],
-        rightTerrainPerspective = new double[16];
+    private readonly double[] rightWorldCamera = new double[16], rightWorldOrigin = new double[16],
+        rightWorldPerspective = new double[16];
     private (long Tested, long Culled) earlyRightCull;
-    internal readonly float[] RightTerrainView = new float[16], RightTerrainProjection = new float[16];
-    internal Vector2 RightRasterJitter { get; private set; }
+    private readonly float[] RightWorldView = new float[16], RightWorldProjection = new float[16];
+    internal VulkanDevice.WorldEyeInputs RightWorld { get; private set; }
     internal int StockTerrainPass(MeshDataPoolManager pool)
     {
         if (!eyeCameraApplied || eyeClient == null || TerrainChunks(eyeClient) is not { } chunks) return -1;
@@ -556,21 +556,24 @@ internal sealed partial class GameRenderSession
         var orientation = Quaternion.Normalize(Quaternion.Concatenate(right.Orientation, eyeToGameRotation));
         double x = centreEyeX + offset.X, y = centreEyeY + offset.Y, z = centreEyeZ + offset.Z;
         var origin = client.EntityPlayer.CameraPos;
-        FillView(rightTerrainCamera, orientation, x, y, z);
-        FillView(rightTerrainOrigin, orientation, x - origin.X, y - origin.Y, z - origin.Z);
-        FillEyeProjection(rightTerrainPerspective, camera.ZNear, camera.ZFar, 1);
+        FillView(rightWorldCamera, orientation, x, y, z);
+        FillView(rightWorldOrigin, orientation, x - origin.X, y - origin.Y, z - origin.Z);
+        FillEyeProjection(rightWorldPerspective, camera.ZNear, camera.ZFar, 1);
         for (int i = 0; i < 16; i++)
         {
-            RightTerrainView[i] = (float)rightTerrainOrigin[i];
-            RightTerrainProjection[i] = (float)rightTerrainPerspective[i];
+            RightWorldView[i] = (float)rightWorldOrigin[i];
+            RightWorldProjection[i] = (float)rightWorldPerspective[i];
         }
         // Predict the right raster without advancing its history or borrowing
         // the left eye's applied offset. Shared draws require equal raster grids.
         var phase = Temporal.State.JitterSequencePx;
-        RightRasterJitter = stereoPairTaa && Temporal.State.JitterActive ? new(phase.X, phase.Y) : default;
+        Vector2 jitter = stereoPairTaa && Temporal.State.JitterActive ? new(phase.X, phase.Y) : default;
         var raster = platform.FrameBuffers[0];
-        RightTerrainProjection[8] -= (float)(2.0 * RightRasterJitter.X / raster.Width);
-        RightTerrainProjection[9] -= (float)(2.0 * RightRasterJitter.Y / raster.Height);
+        RightWorldProjection[8] -= (float)(2.0 * jitter.X / raster.Width);
+        RightWorldProjection[9] -= (float)(2.0 * jitter.Y / raster.Height);
+        var previous = Temporal.RightBeforeAdvance;
+        RightWorld = new(RightWorldView, RightWorldProjection, previous.CameraMatrixOrigin,
+            previous.GetProjection(EnumTemporalView.World), jitter);
         return (x, y, z);
     }
 
@@ -594,7 +597,7 @@ internal sealed partial class GameRenderSession
         {
             eye.Set(x, y, z);
             Device.TerrainEyeIndex = 1;
-            frustum.CalcFrustumEquations(client.EntityPlayer.Pos.AsBlockPos, rightTerrainPerspective, rightTerrainCamera);
+            frustum.CalcFrustumEquations(client.EntityPlayer.Pos.AsBlockPos, rightWorldPerspective, rightWorldCamera);
             long tested = Performance.PerformanceCounters.OcclusionTests;
             long culled = Performance.PerformanceCounters.OcclusionCulled;
             pool.Render(position, uniform, mode);

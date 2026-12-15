@@ -59,7 +59,7 @@ internal sealed partial class GameGraphicsAdapter
                 VulkanStoryStereoScope.EyeLocal => null,
                 VulkanStoryStereoScope.Ordered => "cross-pass ordering",
                 VulkanStoryStereoScope.SharedEffects => "shared side effects",
-                _ => "undeclared ordering and side effects"
+                _ => "legacy Draw runs per eye; move shared effects to Prepare"
             };
             if (cause == null) continue;
             ModsRequireFullReplay = true;
@@ -274,11 +274,11 @@ internal sealed partial class GameGraphicsAdapter
                 if (!pendingMods.Remove(decl, out layer))
                     throw new InvalidOperationException("No matching left-eye mod pass");
             }
-            else
+            else if (eye == 0)
             {
-                if (eye == 0 && !pendingMods.TryAdd(decl, -1)) return;
+                if (!pendingMods.TryAdd(decl, -1)) return;
                 decl.Prepare?.Invoke();
-                if (eye == 0 && opaqueSession != null)
+                if (opaqueSession != null)
                 {
                     string? reason = TryStereoModMesh(decl, plan);
                     if (reason == null) pendingMods[decl] = layer = terrainLayers++;
@@ -301,6 +301,7 @@ internal sealed partial class GameGraphicsAdapter
                 else
                 {
                     var callback = decl.Clone();
+                    callback.Prepare = null;
                     callback.Eye = eye;
                     decl.Draw(callback);
                 }
@@ -338,9 +339,9 @@ internal sealed partial class GameGraphicsAdapter
         var frame = session.Temporal.State;
         var projection = frame.CopyRasterProjection(EnumTemporalView.World, target.Width, target.Height);
         var left = Mat4f.Mul(new float[16], projection, frame.CameraMatrixOrigin);
-        var right = Mat4f.Mul(new float[16], session.RightTerrainProjection, session.RightTerrainView);
+        var right = Mat4f.Mul(new float[16], session.RightWorld.Projection, session.RightWorld.View);
         return RequireDevice().DrawStereoSolid(MeshHandle(vao), target.FboId, terrainLayers,
-            plan.Declaration.Name, ref entityLayerBudget, left, right, solid.Offset, solid.Color);
+            plan.Declaration.Name, ref entityLayerBudget, pendingEntities.Count == 0, left, right, solid.Offset, solid.Color);
     }
 
     private ModPassPlan PlanFor(VulkanStoryPassRegistration registration)

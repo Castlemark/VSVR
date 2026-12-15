@@ -326,6 +326,7 @@ internal sealed unsafe partial class OpenXrRuntime : XrRuntime
         var formats = new long[count];
         fixed (long* values = formats)
             Check(api.EnumerateSwapchainFormats(session, count, &count, values), "xrEnumerateSwapchainFormats");
+        string rejection = "";
         foreach (V.Format candidate in new[] { V.Format.R8G8B8A8Srgb, V.Format.B8G8R8A8Srgb })
         {
             if (!formats.Contains((long)candidate)) continue;
@@ -336,18 +337,25 @@ internal sealed unsafe partial class OpenXrRuntime : XrRuntime
             V.Format transfer = candidate == V.Format.B8G8R8A8Srgb ? V.Format.B8G8R8A8Unorm : V.Format.R8G8B8A8Unorm;
             context!.Api.GetPhysicalDeviceFormatProperties(context.PhysicalDevice, transfer, out V.FormatProperties formatProperties);
             const V.FormatFeatureFlags required = direct | V.FormatFeatureFlags.ColorAttachmentBlendBit;
-            if ((formatProperties.OptimalTilingFeatures & required) == required) { ColorFormat = candidate; break; }
+            if ((formatProperties.OptimalTilingFeatures & required) != required) continue;
+            ColorFormat = candidate;
+            bool complete = false;
+            try
+            {
+                complete = TryCreateSwapchain(0, EyeExtent(0), ref rejection) &&
+                    TryCreateSwapchain(1, EyeExtent(1), ref rejection);
+                if (complete) return;
+            }
+            finally
+            {
+                if (!complete) DestroySwapchains();
+            }
         }
-        if (ColorFormat == V.Format.Undefined)
-            throw new NotSupportedException("OpenXR requires RGBA8 or BGRA8 sRGB SDR eyes with matching blendable UNORM views and clear support.");
-        try
-        {
-            for (int eye = 0; eye < 2; eye++) CreateSwapchain(eye, EyeExtent(eye));
-        }
-        catch { DestroySwapchains(); throw; }
+        ColorFormat = V.Format.Undefined;
+        throw new NotSupportedException("OpenXR requires mutable RGBA8 or BGRA8 sRGB SDR eyes with matching blendable UNORM views and clear support." + rejection);
     }
 
-    private void CreateSwapchain(int slot, (int Width, int Height) extent)
+    private bool TryCreateSwapchain(int slot, (int Width, int Height) extent, ref string rejection)
     {
         var (width, height) = extent;
         var info = new SwapchainCreateInfo { Type = StructureType.SwapchainCreateInfo,
@@ -356,7 +364,13 @@ internal sealed unsafe partial class OpenXrRuntime : XrRuntime
             Format = (long)ColorFormat, SampleCount = 1,
             Width = (uint)width, Height = (uint)height, FaceCount = 1, ArraySize = 1, MipCount = 1 };
         Swapchain chain;
-        Check(api.CreateSwapchain(session, &info, &chain),
+        Result result = api.CreateSwapchain(session, &info, &chain);
+        if (result is Result.ErrorSwapchainFormatUnsupported or Result.ErrorFeatureUnsupported)
+        {
+            rejection += $" {ColorFormat} eye {slot}: {result}.";
+            return false;
+        }
+        Check(result,
             $"xrCreateSwapchain (mutable sRGB SDR {ColorFormat} with {TransferFormat} view required, slot {slot}, {width}x{height})");
         swapchains[slot] = chain;
         uint count;
@@ -367,6 +381,7 @@ internal sealed unsafe partial class OpenXrRuntime : XrRuntime
             images[slot][index] = new SwapchainImageVulkanKHR { Type = StructureType.SwapchainImageVulkanKhr };
         fixed (SwapchainImageVulkanKHR* output = images[slot])
             Check(api.EnumerateSwapchainImages(chain, count, &count, (SwapchainImageBaseHeader*)output), "xrEnumerateSwapchainImages");
+        return true;
     }
 
     internal override void PollEvents()
@@ -827,7 +842,6 @@ internal sealed unsafe partial class OpenXrRuntime : XrRuntime
             if (swapchains[eye].Handle != 0) CheckDestroy(api.DestroySwapchain(swapchains[eye]), "xrDestroySwapchain");
             swapchains[eye] = default; images[eye] = [];
         }
-        Array.Clear(eyeExtents);
     }
 
     public override void Dispose()
@@ -836,6 +850,7 @@ internal sealed unsafe partial class OpenXrRuntime : XrRuntime
         // images must not be destroyed while our submitted commands reference them.
         if (frameOpen) { ShouldRender = false; EndFrame(); }
         DestroySwapchains();
+        Array.Clear(eyeExtents);
         DestroyMenuModels();
         DestroyMenuAimSpace();
         if (gazeSpace.Handle != 0) { CheckDestroy(api.DestroySpace(gazeSpace), "xrDestroySpace"); gazeSpace = default; }

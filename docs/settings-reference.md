@@ -53,9 +53,9 @@ occlusion histories for each eye.
 **Enable VR (restart)** on the **VR** tab enables headset stereo. Connect the
 headset to the selected PC OpenXR runtime before restarting the game. VR renders
 two eye views with tracked head position/orientation and the runtime's eye FOVs.
-World drawing replays per eye, including shadows, while shared stock world updates
-advance once per frame. Eligible shadow cascades are shared between the eyes;
-multiview remains planned.
+Compatible world draws use Multiview. Other draws replay per eye, while shared
+stock world updates advance once per frame. Eligible shadow cascades are shared
+between the eyes.
 Eye resolution comes from the runtime's recommendations and is independent of
 desktop resizing or minimization. The stock HUD and in-world dialogs appear in
 the headset. The main menu, world selection, and loading screens use a curved

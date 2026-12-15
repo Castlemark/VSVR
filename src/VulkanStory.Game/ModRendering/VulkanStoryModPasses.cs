@@ -109,6 +109,7 @@ namespace VulkanStory.Game.ModRendering
         Unspecified,
         EyeLocal,
         Ordered,
+        /// <summary>Requires Prepare for all shared effects. Draw renders one eye only.</summary>
         SharedEffects
     }
 
@@ -175,7 +176,7 @@ namespace VulkanStory.Game.ModRendering
 
         /// <summary>Only EyeLocal permits isolation. Draw must perform rendering only.</summary>
         public VulkanStoryStereoScope StereoScope;
-        /// <summary>Shared update at this slot, once before either draw (also on desktop).</summary>
+        /// <summary>Stereo-only shared update at this slot, once before either draw. Required for SharedEffects.</summary>
         public Action Prepare;
         /// <summary>Optional pure replacement for both eye draws. Draw remains the fallback.</summary>
         public System.Func<VulkanStoryOpaqueMesh> StereoMesh;
@@ -326,6 +327,11 @@ namespace VulkanStory.Game.ModRendering
             if (!Enum.IsDefined(typeof(VulkanStoryStereoScope), decl.StereoScope))
             {
                 reason = "unknown stereo scope";
+                return false;
+            }
+            if (decl.StereoScope == VulkanStoryStereoScope.SharedEffects && decl.Prepare == null)
+            {
+                reason = "SharedEffects requires Prepare for once-per-pair updates and a render-only Draw";
                 return false;
             }
             if (decl.StereoMesh != null && (decl.StereoScope != VulkanStoryStereoScope.EyeLocal ||

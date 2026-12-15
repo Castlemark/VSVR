@@ -4,7 +4,7 @@
 
 **Blocked by:** 03
 
-**Status:** claimed
+**Status:** resolved
 
 - [ ] Paired captures during motion show correct eye-specific depth and post-effects, including at an edge visible to only one eye.
 - [ ] History, motion vectors and applied jitter remain eye-specific even with a common jitter phase. No image from one eye leaks into the other across frames or replay transitions.
