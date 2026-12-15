@@ -24,7 +24,7 @@ internal sealed partial class GameGraphicsAdapter
                 ? sharedRasterRightHistory.Any(target => target is null or { Disposed: true })
                 : NativePostTarget(right, TaaHistoryIndexA) == null || NativePostTarget(right, TaaHistoryIndexB) == null))
             return false;
-        if (OwnedProgram("taa-resolve", ref taaResolveProgram, ref taaResolveFailed) > 0) return true;
+        if (StereoResolveProgram() > 0) return true;
         TaaReadiness = "stereo TAA resolve shader unavailable";
         return false;
     }

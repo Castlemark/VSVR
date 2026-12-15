@@ -23,7 +23,15 @@ internal sealed partial class GameGraphicsAdapter
         ["sample0", "sample1", "sample2", "sample3", "sample4", "sample5", "sample6", "oldSample6",
             "depthTex", "motionTex", "historyDepth", "historyCount", "newCount"]);
     private readonly NativeFullscreenPass nativeTaaSharpen = new("taa-sharpen",
-        ["inputTexelSize", "sharpness"], ["inputScene"]);
+        ["inputTexelSize", "sharpness", "presentOpaque"], ["inputScene"]);
+    private readonly NativeFullscreenPass nativeStereoResolve = new("taa-stereo", TaaWindowUniformNames[..^1],
+        ["sceneTex", "glowTex", "historyScene", "historyGlow", "depthTex", "motionTex", "historyDepth"]);
+    private readonly AttachmentBlend[] stereoResolveBlend = NativeOpaqueBlend(7u);
+    private readonly int[] stereoResolveInputs = new int[7];
+    private readonly NativeTexture[] stereoResolveTextures = new NativeTexture[7];
+    private int stereoResolveProgram;
+    private bool stereoResolveFailed;
+    private int StereoResolveProgram() => OwnedProgram("taa-stereo", ref stereoResolveProgram, ref stereoResolveFailed);
     private int taaCacheProgram, taaResolveProgram, taaSharpenProgram;
     private int taaParity { get => ActiveTaaWindow.Parity; set => ActiveTaaWindow.Parity = value; }
     private bool taaCacheFailed, taaResolveFailed, taaSharpenFailed;
@@ -117,7 +125,7 @@ internal sealed partial class GameGraphicsAdapter
         { TaaReadiness = "TAA eye selection mismatch"; InvalidateTaaSampleWindow(); return false; }
         if (!stereo && !EnsureTaaSampleBanks(write.Width, write.Height)) return false;
         int cacheProgram = stereo ? 0 : OwnedProgram("taa-cache", ref taaCacheProgram, ref taaCacheFailed);
-        int program = OwnedProgram("taa-resolve", ref taaResolveProgram, ref taaResolveFailed);
+        int program = stereo ? StereoResolveProgram() : OwnedProgram("taa-resolve", ref taaResolveProgram, ref taaResolveFailed);
         if ((!stereo && cacheProgram <= 0) || program <= 0)
         { TaaReadiness = "TAA sample transport or resolve shader unavailable"; InvalidateTaaSampleWindow(); return false; }
         TaaSampleBank? newBank = stereo ? null : taaSampleBanks![taaParity & 1];
@@ -153,12 +161,14 @@ internal sealed partial class GameGraphicsAdapter
         bool drawn;
         if (stereo)
         {
-            // Stage 2 reuses the resolve binding layout. Only sample0..3 and the three
-            // guide textures are read. Supply valid descriptors even for unused slots.
-            int scene = primary.ColorTextureIds[0], depth = primary.DepthTextureId;
-            int[] inputs = [scene, primary.ColorTextureIds[1], read.ColorTextureIds[0], read.ColorTextureIds[1],
-                scene, scene, scene, scene, depth, primary.ColorTextureIds[motion], read.ColorTextureIds[2], depth, depth];
-            drawn = DrawTaaWindowStage(nativeTaaResolve, program, write, 7u, inputs,
+            stereoResolveInputs[0] = primary.ColorTextureIds[0];
+            stereoResolveInputs[1] = primary.ColorTextureIds[1];
+            stereoResolveInputs[2] = read.ColorTextureIds[0];
+            stereoResolveInputs[3] = read.ColorTextureIds[1];
+            stereoResolveInputs[4] = primary.DepthTextureId;
+            stereoResolveInputs[5] = primary.ColorTextureIds[motion];
+            stereoResolveInputs[6] = read.ColorTextureIds[2];
+            drawn = DrawTaaWindowStage(nativeStereoResolve, program, write, 7u, stereoResolveInputs,
                 frame, inverse, previous, reset, 2);
         }
         else
@@ -223,15 +233,20 @@ internal sealed partial class GameGraphicsAdapter
         using VulkanDevice.GpuSection gpuSection = renderer.BeginGpuSection(
             pass.PassName == "taa-cache" ? ((stage & 1) == 0 ? "taa_cache_low" : "taa_cache_high") :
             stage == 2 ? "taa_resolve_stereo" : (stage == 0 ? "taa_resolve_color" : "taa_resolve_glow"));
+        bool stereo = pass == nativeStereoResolve;
         NativePipeline? pipeline = NativePostPipeline(pass, program, target.FboId, slots,
-            NativeOpaqueBlend(slots), false, false, CompareOp.Less);
+            stereo ? stereoResolveBlend : NativeOpaqueBlend(slots), false, false, CompareOp.Less);
         if (pipeline == null) return StatedTaaWindowStage(pass, program, target, slots, inputs,
             frame, inverse, previous, reset, stage);
         bool drawn = false;
         try
         {
-            if (BeginNativeTargetPass(pass.PassName + "/" + stage + "/" + target.FboId,
-                    target.FboId, slots, target.Width, target.Height, inputs))
+            if (renderer.BeginNativePass(new NativePassDescription
+                {
+                    Name = stereo ? "taa-stereo" : pass.PassName + "/" + stage + "/" + target.FboId,
+                    FramebufferId = target.FboId, ColorSlots = slots, Flags = PassFlags.None,
+                    ViewportWidth = target.Width, ViewportHeight = target.Height,
+                }, inputs))
             {
                 var u = pass.Uniforms;
                 renderer.WriteNative(pipeline, u[0], target.Width, target.Height);
@@ -241,8 +256,9 @@ internal sealed partial class GameGraphicsAdapter
                 WriteNativeMatrix(pipeline, u[5], frame.CameraMatrixOrigin);
                 renderer.WriteNative(pipeline, u[6], frame.CameraPosDelta.X, frame.CameraPosDelta.Y, frame.CameraPosDelta.Z);
                 renderer.WriteNative(pipeline, u[7], reset ? 1 : 0);
-                renderer.WriteNative(pipeline, u[8], stage);
-                NativeTexture[] textures = inputs.Select((texture, index) => new NativeTexture(pass.Samplers[index], texture)).ToArray();
+                if (!stereo) renderer.WriteNative(pipeline, u[8], stage);
+                NativeTexture[] textures = stereo ? stereoResolveTextures : new NativeTexture[inputs.Length];
+                for (int i = 0; i < inputs.Length; i++) textures[i] = new NativeTexture(pass.Samplers[i], inputs[i]);
                 drawn = renderer.DrawNativeFullscreen(pipeline, textures);
             }
         }
@@ -267,7 +283,7 @@ internal sealed partial class GameGraphicsAdapter
             renderer.SetUniformMatrices(program, OwnedUniform(program, "viewMatrix"), 1, frame.CameraMatrixOrigin);
             renderer.SetUniform(program, OwnedUniform(program, "cameraDelta"), frame.CameraPosDelta.X, frame.CameraPosDelta.Y, frame.CameraPosDelta.Z);
             renderer.SetUniform(program, OwnedUniform(program, "resetHistory"), reset ? 1 : 0);
-            renderer.SetUniform(program, OwnedUniform(program, "stage"), stage);
+            if (pass != nativeStereoResolve) renderer.SetUniform(program, OwnedUniform(program, "stage"), stage);
             return DrawOwnedFullscreen(pass.PassName + "/" + stage + "/" + target.FboId,
                 slots, requirePipeline: true, reads: inputs);
         }
@@ -316,6 +332,7 @@ internal sealed partial class GameGraphicsAdapter
                 BindOwnedInputs(program, nativeTaaSharpen.SamplerNames, [scene]);
                 renderer.SetUniform(program, OwnedUniform(program, "inputTexelSize"), 1f / target.Width, 1f / target.Height);
                 renderer.SetUniform(program, OwnedUniform(program, "sharpness"), Math.Clamp(sharpness, 0f, 1f));
+                renderer.SetUniform(program, OwnedUniform(program, "presentOpaque"), 0);
                 drawn = DrawOwnedFullscreen("TaaSharpen/" + target.FboId, 1u);
             }
             finally { StatedProgram = 0; FinishTaaPass(); }
@@ -328,6 +345,7 @@ internal sealed partial class GameGraphicsAdapter
                 {
                     renderer.WriteNative(pipeline, nativeTaaSharpen.Uniforms[0], 1f / target.Width, 1f / target.Height);
                     renderer.WriteNative(pipeline, nativeTaaSharpen.Uniforms[1], Math.Clamp(sharpness, 0f, 1f));
+                    renderer.WriteNative(pipeline, nativeTaaSharpen.Uniforms[2], 0);
                     drawn = renderer.DrawNativeFullscreen(pipeline, [new NativeTexture(nativeTaaSharpen.Samplers[0], scene)]);
                 }
             }
@@ -354,6 +372,10 @@ internal sealed partial class GameGraphicsAdapter
         ReloadSdkMotionProgram();
         if (taaCacheProgram > 0) renderer.DeleteProgram(taaCacheProgram);
         if (taaResolveProgram > 0) renderer.DeleteProgram(taaResolveProgram);
+        if (stereoResolveProgram > 0) renderer.DeleteProgram(stereoResolveProgram);
+        stereoResolveProgram = 0;
+        stereoResolveFailed = false;
+        nativeStereoResolve.Pipeline = null;
         if (taaSharpenProgram > 0) renderer.DeleteProgram(taaSharpenProgram);
         taaCacheProgram = taaResolveProgram = taaSharpenProgram = 0;
         taaCacheFailed = taaResolveFailed = taaSharpenFailed = false;

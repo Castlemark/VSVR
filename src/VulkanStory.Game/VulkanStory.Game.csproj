@@ -10,6 +10,7 @@
     <ProjectReference Include="../VulkanStory.Input/VulkanStory.Input.csproj" />
     <ProjectReference Include="../VulkanStory.Render.Vulkan/VulkanStory.Render.Vulkan.csproj" />
     <EmbeddedResource Include="../../shaders/native/include/quad.glsl" LogicalName="VulkanStory.Game.Shaders.vulkanstory-quad.ash" />
+    <EmbeddedResource Include="../../shaders/native/include/taa-eye.glsl" LogicalName="VulkanStory.Game.Shaders.vulkanstory-taa-stereo.ash" />
     <EmbeddedResource Include="../../profiles/vs-1.22.7-startup-il.json" LogicalName="VulkanStory.Game.Profiles.Startup1227.json" />
     <EmbeddedResource Include="../../profiles/vs-1.22.7-startup-il-serpih.json" LogicalName="VulkanStory.Game.Profiles.Startup1227Serpih.json" />
     <EmbeddedResource Include="../../profiles/vs-1.22.7-world-gui-il.json" LogicalName="VulkanStory.Game.Profiles.WorldGui1227.json" />
@@ -75,7 +76,7 @@
   <!-- Keep one maintained fullscreen source and the existing manifest resource names. -->
   <Target Name="EmbedFullscreenAliases" BeforeTargets="AssignTargetPaths">
     <ItemGroup>
-      <_FullscreenShaderAlias Include="fsr-rcas.vsh;taa-debug.vsh;taa-resolve.vsh;taa-cache.vsh;sdk-motion.vsh;ssao-position-depth.vsh" />
+      <_FullscreenShaderAlias Include="fsr-rcas.vsh;taa-debug.vsh;taa-resolve.vsh;taa-stereo.vsh;taa-cache.vsh;sdk-motion.vsh;ssao-position-depth.vsh" />
     </ItemGroup>
     <Copy SourceFiles="@(_FullscreenShaderAlias->'Shaders/fsr-easu.vsh')"
           DestinationFiles="@(_FullscreenShaderAlias->'$(IntermediateOutputPath)fullscreen/%(Identity)')"

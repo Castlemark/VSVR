@@ -51,6 +51,7 @@ layout(set = OPTIMUM_SET_STORAGE, binding = OPTIMUM_BINDING_PROGRAM_RECORD, scal
 {
     vec2 inputTexelSize;
     float sharpness;
+    int presentOpaque;
 };
 
 #if defined(OPTIMUM_VERTEX)
@@ -121,7 +122,7 @@ void main(void)
 	lobe *= nz * strength * exp2(-2.0 * (1.0 - strength));
 
 	vec3 sharpened = (lobe * (b + d + f + h) + e) / (4.0 * lobe + 1.0);
-	outColor = vec4(max(sharpened, vec3(0.0)), center.a);
+	outColor = vec4(max(sharpened, vec3(0.0)), presentOpaque != 0 ? 1.0 : center.a);
 }
 
 #endif

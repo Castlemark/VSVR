@@ -479,9 +479,13 @@ and each projected sample keeps its texture, bounds and grid phase together
 without sharing visibility or layout policy.
 Built-in TAA uses separate eye histories and carries them forward only after
 a complete world pair is submitted. In stereo, one resolve per eye writes
-color, glow and linear depth into that eye's ping-pong targets. Color uses
-nine filtered Catmull-Rom taps and glow uses one bilinear tap. Both share the
-motion/depth guide and bound history to the current raster footprint. The
+color, glow and linear depth into that eye's ping-pong targets. The stereo shader
+gathers depth neighborhoods and skips constant history channels. Color uses
+nine filtered Catmull-Rom taps on strong edges and a normalized five-tap cross
+on low-contrast footprints. Glow uses one bilinear tap. Both share the
+motion/depth guide and bound history to the current raster footprint. At matching
+eye and output dimensions, sharpening writes directly to the presentation target
+after late overlays. Scaled presentation keeps separate filtering. The
 eight jitter phases do not require eight stored samples. Only desktop uses
 the finite-window sample banks and separate cache passes. Vendor temporal upscaling, frame
 generation and vendor latency pacing stay inactive in stereo, retaining saved

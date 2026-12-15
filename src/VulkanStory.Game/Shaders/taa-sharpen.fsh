@@ -24,6 +24,7 @@ uniform vec2 inputTexelSize;
 // factor in front takes the lobe continuously to zero as sharpness does, so
 // there is no step between "almost off" and the bypass.
 uniform float sharpness;
+uniform int presentOpaque;
 
 in vec2 texCoord;
 
@@ -71,5 +72,5 @@ void main(void)
 	lobe *= nz * strength * exp2(-2.0 * (1.0 - strength));
 
 	vec3 sharpened = (lobe * (b + d + f + h) + e) / (4.0 * lobe + 1.0);
-	outColor = vec4(max(sharpened, vec3(0.0)), center.a);
+	outColor = vec4(max(sharpened, vec3(0.0)), presentOpaque != 0 ? 1.0 : center.a);
 }

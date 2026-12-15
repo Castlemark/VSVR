@@ -54,9 +54,10 @@ internal sealed partial class GameGraphicsAdapter
         // Both history targets share formats, so one request serves either parity.
         if (NativePostTarget(targets, TaaHistoryIndexA) is { ColorTextureIds.Length: >= 3 } history)
         {
-            int resolve = OwnedProgram("taa-resolve", ref taaResolveProgram, ref taaResolveFailed);
+            int resolve = xrWorkspaceCount != 0 ? StereoResolveProgram() :
+                OwnedProgram("taa-resolve", ref taaResolveProgram, ref taaResolveFailed);
             if (resolve > 0 && xrWorkspaceCount != 0)
-                NativePostPipeline(nativeTaaResolve, resolve, history.FboId, 7u, NativeOpaqueBlend(7u), false, false, CompareOp.Less);
+                NativePostPipeline(nativeStereoResolve, resolve, history.FboId, 7u, stereoResolveBlend, false, false, CompareOp.Less);
             else if (resolve > 0)
             {
                 NativePostPipeline(nativeTaaResolve, resolve, history.FboId, 5u, NativeOpaqueBlend(5u), false, false, CompareOp.Less);

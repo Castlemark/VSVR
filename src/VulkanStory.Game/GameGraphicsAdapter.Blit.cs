@@ -61,6 +61,16 @@ internal sealed partial class GameGraphicsAdapter
         }
         // Sharpen only after final composition and late overlays; successful FSR
         // supplies RCAS above and never receives a second sharpening pass.
+        if (!UpscaledThisFrame && stereoTaaEye >= 0 && TaaResolvedThisFrame && settings.Settings.TaaSharpness > 0f &&
+            primary.Width == display.Width && primary.Height == display.Height)
+        {
+            int sharpen = OwnedProgram("taa-sharpen", ref taaSharpenProgram, ref taaSharpenFailed);
+            if (sharpen > 0 && DrawBlit(nativeTaaSharpen, sharpen, NativeDefaultTarget, display.Width,
+                    display.Height, [scene], primary.Width, primary.Height, requirePipeline: true,
+                    sharpness: Math.Clamp(settings.Settings.TaaSharpness, 0f, 1f)))
+            { FinishBlit(fsr); return true; }
+            platform!.Logger.Warning("VulkanStory: stereo sharpen blit unavailable; using separate presentation: {0}", lastBlitRefusal);
+        }
         if (!UpscaledThisFrame) scene = RenderTaaSharpen(scene, fsr && !fsrDisabled);
         ShaderProgramBlit blit = ShaderPrograms.Blit;
         if (!NativeProgramUsable(blit))
@@ -75,7 +85,8 @@ internal sealed partial class GameGraphicsAdapter
         return true;
     }
     private bool DrawBlit(NativeFullscreenPass pass, int program, int target, int width, int height,
-        int[] inputs, int inputWidth, int inputHeight, int? debugMode = null, bool requirePipeline = false)
+        int[] inputs, int inputWidth, int inputHeight, int? debugMode = null, bool requirePipeline = false,
+        float? sharpness = null)
     {
         lastBlitRefusal = null;
         var renderer = RequireDevice();
@@ -84,7 +95,7 @@ internal sealed partial class GameGraphicsAdapter
         {
             try
             {
-                if (!BeginNativeBlitPass("Blit/" + target, target, width, height, inputs))
+                if (!BeginNativeBlitPass(sharpness.HasValue ? "TaaSharpenBlit" : "Blit/" + target, target, width, height, inputs))
                 { lastBlitRefusal = "begin pass: " + renderer.NativeDrawRefusal; return false; }
                 if (debugMode.HasValue)
                 {
@@ -92,6 +103,11 @@ internal sealed partial class GameGraphicsAdapter
                     renderer.WriteNative(pipeline, pass.Uniforms[1], inputWidth, inputHeight);
                 }
                 else if (pass.Uniforms.Length > 0) renderer.WriteNative(pipeline, pass.Uniforms[0], 1f / inputWidth, 1f / inputHeight);
+                if (sharpness.HasValue)
+                {
+                    renderer.WriteNative(pipeline, pass.Uniforms[1], sharpness.Value);
+                    renderer.WriteNative(pipeline, pass.Uniforms[2], 1);
+                }
                 var textures = new NativeTexture[inputs.Length];
                 for (int index = 0; index < inputs.Length; index++) textures[index] = new NativeTexture(pass.Samplers[index], inputs[index]);
                 bool drawn = renderer.DrawNativeFullscreen(pipeline, textures, requirePipeline);
@@ -115,7 +131,12 @@ internal sealed partial class GameGraphicsAdapter
             }
             else if (pass.Uniforms.Length > 0)
                 renderer.SetUniform(program, OwnedUniform(program, "inputTexelSize"), 1f / inputWidth, 1f / inputHeight);
-            bool drawn = DrawOwnedFullscreen("Blit/" + target, 1u, requirePipeline);
+            if (sharpness.HasValue)
+            {
+                renderer.SetUniform(program, OwnedUniform(program, "sharpness"), sharpness.Value);
+                renderer.SetUniform(program, OwnedUniform(program, "presentOpaque"), 1);
+            }
+            bool drawn = DrawOwnedFullscreen(sharpness.HasValue ? "TaaSharpenBlit" : "Blit/" + target, 1u, requirePipeline);
             if (!drawn) lastBlitRefusal = "stated fallback: " + (lastStatedDrawRefusal ?? "no stated draw recorded");
             return drawn;
         }
