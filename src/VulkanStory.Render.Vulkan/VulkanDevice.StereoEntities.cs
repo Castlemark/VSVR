@@ -158,7 +158,9 @@ public sealed unsafe partial class VulkanDevice
             !FrameGlobals.TryGetMember("perceptionEffectId", out var perception) ||
             BitConverter.ToSingle(_frameGlobals, warp.Offset) > 0 ||
             BitConverter.ToSingle(_frameGlobals, glitch.Offset) > .1f ||
-            BitConverter.ToInt32(_frameGlobals, perception.Offset) == 2) return full;
+            (BitConverter.ToInt32(_frameGlobals, perception.Offset) == 2 &&
+             (!FrameGlobals.TryGetMember("perceptionEffectIntensity", out var intensity) ||
+              BitConverter.ToSingle(_frameGlobals, intensity.Offset) > 0))) return full;
         if (!CopyWorldUniform(program, "viewMatrix", "mat4", matrix)) return full;
         var leftView = MemoryMarshal.Read<Matrix4x4>(matrix);
         if (!CopyWorldUniform(program, "projectionMatrix", "mat4", matrix)) return full;
