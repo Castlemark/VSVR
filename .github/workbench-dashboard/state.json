@@ -1,7 +1,7 @@
 {
   "format": "workbench-dashboard",
   "version": 2,
-  "revision": 201,
+  "revision": 225,
   "items": [
     {
       "id": "project-5e0353d34fd2c58755ee1e4a4f8b4ba2",
@@ -395,13 +395,61 @@
       "id": "498f2e54-9b17-49d9-b308-87bd933a39a3",
       "workflow": "feature",
       "title": "VR per-eye temporal state",
-      "updatedAt": "2026-12-15T11:18:14.519Z",
+      "updatedAt": "2026-12-15T15:37:24.706Z",
       "context": "\nGive each eye its own TAA history, motion vectors and jitter before enabling temporal providers in VR. Use per-eye upscaling and frame-generation contexts where supported; otherwise leave those providers disabled.\n\n",
-      "currentStepId": "shape",
-      "history": [],
+      "currentStepId": null,
+      "history": [
+        {
+          "stepId": "shape",
+          "nextStepId": "spec",
+          "confirmedAt": "2026-12-15T11:22:09.876Z",
+          "notes": "Work item: VR per-eye temporal state (498f2e54-9b17-49d9-b308-87bd933a39a3). Shape only; no implementation or feature tracker created. The approved [Eye Temporal State](GLOSSARY.md) term is committed locally on `temporal-state` at `07ba99246c481d09ff780b3ad4c39d0625864242`. The dashboard artifact was excluded and left untouched.\n\nAgreed for the spec: Build per-eye TAA histories, same-eye motion, and per-eye applied jitter before enabling vendors. Share the jitter phase by stereo frame, not history or jitter state. Discard both temporal updates on an incomplete pair and restart both histories and phase on the next usable pair. Reset on camera cuts; world, XR session, or temporal mode changes; and incompatible eye size/projection changes, not ordinary tracking motion. Keep the temporal mode consistent across eyes, including on one-eye provider failure. A requested but unavailable SR provider falls back to built-in TAA if both eyes can use it, otherwise to non-temporal stereo; neither requested means non-temporal. Preserve saved desktop choices. These decisions supersede blanket VR temporal suppression only for modes meeting the new gates.\n\nVendor gate: Require independent per-eye contexts in the pinned integration and real-headset OpenXR verification before enabling any provider. No vendor is verified by this step. Existing desktop swapchain frame-generation paths stay disabled in VR; don't emulate stereo FG by pairing mono paths. Vendor latency pacing is unchanged. See [current temporal contracts](docs/architecture.md), [stereo replay and composition](docs/rendering.md#stereo-rendering), and [headset delivery criteria](docs/vulkanstory-vr-v1-spec.md).\n\nOpen design work: Identify qualifying pinned upscalers and specify when a complete stereo pair makes its temporal history reusable. Proposed verification: Use the [simulated stereo harness](docs/headless-harness.md#simulated-stereo) to check same-eye history, differing eye extents/projections, jitter phase, reset after a missing eye, stereo-wide fallback, and unchanged desktop behavior. Confirm real headset output separately under the repo's [Windows build and install workflow](docs/bootstrap-and-installation.md#repeatable-windows-test-builds). This step was source inspection and a glossary edit; no builds, game runs, or headset checks."
+        },
+        {
+          "stepId": "spec",
+          "nextStepId": "tickets",
+          "confirmedAt": "2026-12-15T11:24:32.244Z",
+          "notes": "Work item 498f2e54-9b17-49d9-b308-87bd933a39a3. The user approved the [spec and testing seams](.scratch/vr-per-eye-temporal-state/spec.md), marked `ready-for-agent`. Only the spec was committed on `temporal-state` at `a3cf5be46b05c6427a43ab46295d95210adddfac`. The dashboard was left untouched. No implementation, tickets, builds, or headset runs occurred.\n\nUse the spec for scope, paired reset and fallback rules, and exclusions. It supersedes blanket VR temporal suppression only for modes meeting the new gates. Use the simulated stereo-pair boundary for behavioral checks and separate real-headset delivery evidence for provider enablement. Still open: the exact history-reuse boundary for a usable pair and which pinned providers qualify. Existing desktop frame-generation paths remain disabled in VR; vendor latency pacing is unchanged."
+        },
+        {
+          "stepId": "tickets",
+          "nextStepId": "implement-spec",
+          "confirmedAt": "2026-12-15T11:25:30.707Z",
+          "notes": "Work item 498f2e54-9b17-49d9-b308-87bd933a39a3. The user approved the four [implementation tickets](.scratch/vr-per-eye-temporal-state/issues), committed on `temporal-state` at `d16769a28c8a50b21124c5c97b147b7b80fb3ceb`. Only those tickets were committed; the dashboard was untouched. No implementation or game runs occurred.\n\nFollow the [approved spec](.scratch/vr-per-eye-temporal-state/spec.md). Start with 01: define when a usable stereo pair can carry history forward and verify both eyes at the simulated stereo seam. 02 depends on 01; 03 depends on 02; 04 depends only on 01. Provider qualification remains open. Enable only pinned providers with independent eye contexts and verified real OpenXR headset delivery; otherwise keep them disabled. Desktop frame generation and vendor latency pacing are unchanged."
+        },
+        {
+          "stepId": "implement-spec",
+          "nextStepId": "review",
+          "confirmedAt": "2026-12-15T15:25:50.173Z",
+          "notes": "Agreed outcome: Stop after the bounded offline investigation. Keep `85ea689` on `temporal-state` with VR TAA off. No production changes, commit, deployment, or dashboard update. Temporary probe code removed.\n\nFinding: The eight-phase CPU model reproduced bright history on dirt on frame two via neighboring blade motion. The initial contamination in the actual headset remains unverified. Center-only motion worsened the synthetic trail. Two depth guards delayed onset but degraded the stationary edge and left trails in both headset pairs. Recorded-frame checks held the captured history fixed; the synthetic run rebuilt it.\n\nEvidence: Session DB `vr_taa_probe_results`, batch `empty-history-no-go`; prior captured evidence remains under `artifacts\\runs\\vr-taa-blend-trace`. No additional capture or performance A/B. Reopen headset verification only if a candidate clears both captured pairs and preserves clean edges offline."
+        },
+        {
+          "stepId": "review",
+          "nextStepId": "fix",
+          "confirmedAt": "2026-12-15T15:30:41.477Z",
+          "notes": "Review range: `9978505...fb55d26` on `temporal-state`, covering all 11 work-item commits. Preserve this fixed base for re-review.\n\n## Blocking finding\n\nVR TAA workspace accounting omits stereo history and motion allocation requirements.\n\n- `src/VulkanStory.Game/GameGraphicsAdapter.DefaultFramebuffers.cs:449–455`\n- `src/VulkanStory.Game/GameGraphicsAdapter.FrameWorkspace.cs:53–64,87–100`\n- Standard: `docs/rendering.md:302–307`\n\nReserve the temporal resources before competing geometry allocations grow. Credit live allocations against the correct workspace. Count shared raster resources once, independent eye histories separately, and handle unequal extents, rebuilds and disabled TAA without double-counting.\n\n## Acceptance context\n\nSee `spec.md` and tickets 01–04. Preserve same-eye history, shared jitter phase, paired resets and fallback, desktop behavior and disabled unqualified vendors.\n\nEarlier simulated checks predate the compact and specialized shaders. Final-build asymmetric reconstruction, moving-object visual quality, XR-session resets and desktop output remain incompletely verified.\n\nLatest installed candidate: `fb55d26`, TAA off. Timing evidence: `artifacts/runs/vr-taa-eye/headset-timing.log`, median GPU span 9.544 ms and resolve 1.052 ms. These do not establish visual correctness.\n\nRead-only review; no edits or commit. Dashboard and pre-existing roadmap changes excluded."
+        },
+        {
+          "stepId": "fix",
+          "nextStepId": "review",
+          "confirmedAt": "2026-12-15T15:35:32.526Z",
+          "notes": "## Review fix completed\n\nBranch: temporal-state\nCommit: f50b666de8ec58158e62e854cc258d219712c02a\nOriginal review base: 9978505\nPrevious review point: fb55d26\n\nThe XR workspace estimator omitted temporal allocations and incorrectly credited some motion images against unrelated reservations.\n\nFixed per-raster motion, depth and sharpen estimates, independent per-eye history estimates, live allocation credits, cache invalidation and stereo-wide disabled-TAA accounting. Preserved rendering algorithms and vendor gates.\n\nRelevant files:\n- src/VulkanStory.Game/GameGraphicsAdapter.FrameWorkspace.cs\n- src/VulkanStory.Game/GameGraphicsAdapter.DefaultFramebuffers.cs\n- tests/VulkanStory.Game.Tests/StereoWorkspaceTests.cs\n- docs/rendering.md\n\n## Verification\n\nThree offline budget regression tests passed after reproducing the failures. Equal-size stereo previously reserved zero additional bytes instead of 92 MiB in the tightly packed 1024-square example.\n\nTwo existing framebuffer routing tests failed identically on fb55d26 and the fixed revision. They remain outside this fix.\n\nNo deployment, headset run or real GPU pressure measurement. Previous visual acceptance limitations remain open. Installed candidate remains fb55d26 with TAA off.\n\nDashboard and unrelated roadmap changes excluded. No push.\n\nReturn to code review using the original fixed base, starting with fb55d26..f50b666."
+        },
+        {
+          "stepId": "review",
+          "nextStepId": null,
+          "confirmedAt": "2026-12-15T15:36:40.653Z",
+          "notes": "## Re-review complete\n\nBranch: temporal-state\nReviewed HEAD: f50b666de8ec58158e62e854cc258d219712c02a\nFixed base: 9978505\nPrevious review: fb55d26\n\nNo blocking findings. The sole previous blocker, missing XR temporal workspace reservations, is resolved. Both independent review axes found no material regressions.\n\nSee spec.md, issues 01–04, docs/rendering.md and tests/VulkanStory.Game.Tests/StereoWorkspaceTests.cs.\n\nThree offline budget regression tests passed during the fix step. Two unrelated framebuffer routing failures were reproduced on the previous revision.\n\nFinal-build asymmetric reconstruction, moving-object visual quality, XR-session resets, desktop output and actual GPU memory pressure remain incompletely verified. No vendor temporal provider qualifies for VR enablement.\n\nInstalled candidate remains fb55d26 with TAA disabled. No deployment or headset run during re-review.\n\nRead-only review; no changes or commit. Dashboard and unrelated roadmap changes excluded. Ready for user acceptance."
+        }
+      ],
       "status": "ready",
       "messageId": null,
-      "error": null
+      "error": null,
+      "targetBranch": "main",
+      "workflowBranch": "temporal-state",
+      "sessionId": "317cee69-4a14-45d7-81d1-39753354a89a",
+      "trackerFolder": ".scratch/vr-per-eye-temporal-state",
+      "completionSummary": ".scratch/vr-per-eye-temporal-state/issues/workflow-completion-summary.md"
     },
     {
       "id": "dbbe31fb-0070-451c-9667-9366096279fc",
