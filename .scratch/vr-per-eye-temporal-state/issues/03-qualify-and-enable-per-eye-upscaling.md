@@ -4,7 +4,7 @@
 
 **Blocked by:** 02: Fall back as a stereo pair
 
-**Status:** ready-for-agent
+**Status:** claimed
 
 - [ ] Determine which pinned upscalers can run with independent eye contexts and matching per-eye scene, depth, motion, jitter, and output dimensions. Do not treat successful desktop or single-context evaluation as stereo support.
 - [ ] Enable only providers verified to deliver correct paired output on a real OpenXR headset. Verify normal motion, history resets, and consistent fallback at the stereo-pair seam; simulated output and desktop mirrors do not qualify a provider.

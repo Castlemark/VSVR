@@ -237,15 +237,7 @@ internal sealed partial class GameRenderSession
                 else render(manager, eye == 0 ? delta : 0);
                 Device.SetXrFoveationEye(-1);
                 Graphics.ComposeUiTarget();
-                if (stereoPairTaa && !Graphics.TaaResolvedThisFrame)
-                {
-                    // This eye already rasterized with jitter. Do not mix it with
-                    // a reconstructed eye or replay/advance the world again.
-                    if (eyeSceneComposed) stereoTaaDeclinedPair = currentStereoPair;
-                    return false;
-                }
-                if (stereoPairTaa && stereoHistoryReusable && !Graphics.TaaReadHistoryThisFrame)
-                    return false; // A cut discovered after Begin: restart both at phase zero.
+                if (!AcceptStereoEyeReconstruction()) return false;
                 if (!ReferenceEquals(screen, ActiveScreen(manager)))
                 {
                     if (!frontEndPanelRetained) Device.OpenXr!.SuppressFrame();

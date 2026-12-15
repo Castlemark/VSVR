@@ -113,6 +113,7 @@ internal sealed partial class GameRenderSession : IDisposable
             session.device.OpenXrSimulatedEyeSize = HeadlessHarnessOptions.StereoEyeSize;
             session.device.OpenXrSimulatedRightEyeSize = HeadlessHarnessOptions.StereoRightEyeSize;
             services.RendererSettings.StereoRendering = session.device.OpenXrEnabled;
+            services.RendererSettings.SimulatedStereoUpscalerRequest = SimulatedStereoUpscalerRequest;
             session.device.NativeShadersEnabled = services.RendererSettings.Settings.NativeShaders;
             session.device.EnableStreamline = services.RendererSettings.Settings.Streamline;
             session.device.LatencySelection = services.RendererSettings.LatencySelection;
@@ -416,6 +417,7 @@ internal sealed partial class GameRenderSession : IDisposable
         RequireActive();
         next = next.Normalize();
         RendererSettings previous = services.RendererSettings.Settings;
+        bool previousEffectiveTaa = services.RendererSettings.EffectiveTaa;
         // Pacing/input options are consumed at pre-input; the FPS overlay reads
         // settings directly. Sharpening strength, debug views and the god-ray
         // sample cap are read per frame as shader constants or pass selection.
@@ -463,7 +465,7 @@ internal sealed partial class GameRenderSession : IDisposable
         services.RendererSettings.Apply(next);
         RefreshMapHeightCapture(next);
         upscalers!.ApplySettings();
-        if (services.RendererSettings.StereoRendering && previous.Taa != next.Taa)
+        if (services.RendererSettings.StereoRendering && previousEffectiveTaa != services.RendererSettings.EffectiveTaa)
             RequestProviderTargetRebuild();
         Temporal.RequestReset();
         ApplyTerrainLodBias(services.RendererSettings.EffectiveTaa ?

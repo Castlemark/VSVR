@@ -62,9 +62,11 @@ internal sealed partial class GameRenderSession
             nextPresentationPublish = now + Stopwatch.Frequency / 4;
         }
         RendererSettings settings = services.RendererSettings.Settings;
+        bool stereo = services.RendererSettings.StereoRendering;
         PublishSettingsAvailability();
         string sr = Graphics.UpscaledThisFrame ? services.RendererSettings.EffectiveUpscaler : "off";
         string fg = frameGeneration!.EffectiveProvider + ": " + frameGeneration.PreparationStatus;
+        bool taaResolved = stereo ? stereoSubmittedTaa == true : Graphics.TaaResolvedThisFrame;
         FrameBufferRef? primary = PrimaryTarget;
         var display = RenderExtent;
         string text = "Last rendered frame\n" +
@@ -77,12 +79,15 @@ internal sealed partial class GameRenderSession
             "Frame generation requested: " + settings.FrameGeneration + "; " + fg + "\n" +
             "Low latency requested: " + settings.LowLatencyMode +
                 (Device.XessRequiresLowLatency ? "; XeLL On (required by XeSS-FG presenter)" : "") + "\n" +
-            "TAA resolve: " + (Graphics.TaaResolvedThisFrame ? "completed" : "off") + "; motion: " +
+            "TAA resolve: " + (taaResolved ? "completed" : "off") + "; motion: " +
             (Temporal.Snapshot().MotionValid ? "current" : "unavailable") + "\n" +
             "AO: " + (Graphics.AmbientOcclusionShadersUseGtao ? "GTAO" : "SSAO / off") + "\n" +
             "Controller: " + (settings.ControllerEnabled ? controllers?.Status ?? "not initialized" : "disabled");
-        if (settings.Upscaler != "off" && upscalers?.Unavailable(settings.Upscaler) is string refusal)
-            text += "\nUpscaler unavailable: " + refusal;
+        if (settings.Upscaler != "off")
+        {
+            string? refusal = stereo ? "Unavailable in VR" : upscalers?.Unavailable(settings.Upscaler);
+            if (refusal != null) text += "\nUpscaler unavailable: " + refusal;
+        }
         if (settings.FrameGeneration != "off")
         {
             uint configured = frameGeneration.ConfiguredGeneratedFrames;
@@ -103,8 +108,17 @@ internal sealed partial class GameRenderSession
                     "; minimum dimension: " + state.MinimumSize +
                     "; VSync: " + (state.VsyncSupport == 1 ? "supported" : state.VsyncSupport == 0 ? "unsupported" : "unknown");
         }
+        if (Device.OpenXrEnabled)
+        {
+            string reconstruction = stereoSubmittedTaa switch
+            {
+                true => "built-in TAA",
+                false => "spatial",
+                null => "no world pair submitted"
+            };
+            text += "\n" + Device.OpenXrStatus + "\nVR reconstruction: " + reconstruction + "; vendor upscalers inactive.";
+        }
         Volatile.Write(ref presentation, text);
-        if (Device.OpenXrEnabled) Volatile.Write(ref presentation, text + "\n" + Device.OpenXrStatus + "\nVR: raster stereo; temporal providers inactive.");
     }
     private void ClearPresentation()
     {

@@ -32,6 +32,7 @@ internal sealed partial class GameRenderSession
     private int stereoPhase, stereoRenderedEyes;
     private float stereoPairDelta;
     private bool stereoPairTaa, stereoHistoryReusable;
+    private bool? stereoSubmittedTaa;
 
     private void BeginStereoTemporalPair(XrRuntime xr, ClientMain client, float delta)
     {
@@ -46,7 +47,8 @@ internal sealed partial class GameRenderSession
         // spatial until configuration or continuity changes, not just for one pair.
         if (!taaRequested || stereoTaaDeclinedPair?.Compatible(currentStereoPair) != true)
             stereoTaaDeclinedPair = null;
-        stereoPairTaa = taaRequested && stereoTaaDeclinedPair == null && Graphics.PrepareStereoTaa();
+        stereoPairTaa = taaRequested && stereoTaaDeclinedPair == null &&
+            !ProbeDeniesStereoTaaPreparation && Graphics.PrepareStereoTaa();
         if (!stereoPairTaa) Graphics.ReleaseStereoTaaSampleTargets();
         stereoPairDelta = delta;
         stereoHistoryReusable = stereoPairTaa && submittedStereoHistory?.Compatible(currentStereoPair) == true;
@@ -59,8 +61,24 @@ internal sealed partial class GameRenderSession
         }
     }
 
+    private bool AcceptStereoEyeReconstruction()
+    {
+        if (stereoPairTaa && !Graphics.TaaResolvedThisFrame)
+        {
+            // This eye already rasterized with jitter. Do not mix it with a
+            // reconstructed eye or replay/advance the world again.
+            if (eyeSceneComposed) stereoTaaDeclinedPair = currentStereoPair;
+            return false;
+        }
+        if (stereoPairTaa && stereoHistoryReusable && !Graphics.TaaReadHistoryThisFrame)
+            return false; // A cut discovered after Begin: restart both at phase zero.
+
+        return !ProbeRejectsStereoUpscalerEye();
+    }
+
     private void FinishStereoTemporalPair(bool submitted)
     {
+        stereoSubmittedTaa = submitted ? stereoPairTaa : null;
         bool reusable = submitted && stereoPairTaa && stereoRenderedEyes == 2 &&
             currentStereoPair?.ResetRevision == Temporal.StereoResetRevision;
         submittedStereoHistory = reusable ? currentStereoPair : null;

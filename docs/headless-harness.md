@@ -330,7 +330,7 @@ phase zero on attempts 3 and 6; attempt 5 must not submit or make history
 reusable. In the TAA-off control neither eye should resolve or make history
 reusable. These files describe renderer/simulated submission, not headset delivery.
 
-Two optional faults use the same simulated-client seam. Set
+Optional faults use the same simulated-client seam. Set
 `VULKANSTORY_STEREO_TEMPORAL_FAULT` to one value per run and use a fresh output directory:
 
 - `taa-decline` (TAA enabled): decline the right-eye resolve on attempts 1–3 if
@@ -344,6 +344,58 @@ Two optional faults use the same simulated-client seam. Set
   failed submission must retain the loading panel; the first confirmed world
   submission must retire it. The regular captures still observe composed output
   rather than the held presentation image.
+
+For paired upscaler fallback, run `upscaler-unavailable`,
+`upscaler-unavailable-spatial`, and `upscaler-right-failure` as separate simulated
+client launches with the same capture variables and a fresh output directory for
+each. These modes supply an unsaved stereo-only upscaler request. The spatial
+variant makes pair TAA preparation unavailable; the failure variant rejects
+the second eye on attempt 1 after the first eye has completed, using built-in
+TAA to exercise real temporal writes. None of these probes initializes a VR
+upscaler. Leave the normal world's offscreen rendering and post effects enabled.
+
+For each approved launch, set `$env:VULKANSTORY_STEREO_TEMPORAL_FAULT` to the
+probe name, then use `Start-Process -FilePath (Join-Path $game 'Vintagestory.exe') -WorkingDirectory $game`
+with `$game` set to the normal installed client directory. Load the same world
+and wait for the capture before closing the client.
+
+After each run, in the same PowerShell session that set the capture variables:
+
+```powershell
+function Read-Pair($attempt) {
+    Get-Content -Raw (Join-Path $env:VULKANSTORY_HEADLESS_FRAMES ('stereo-temporal-{0:D4}.json' -f $attempt)) |
+        ConvertFrom-Json
+}
+function Assert-Pair($attempt, $taa) {
+    $pair = Read-Pair $attempt
+    if (!$pair.submitted -or !$pair.stereoUpscalerRequested -or $pair.renderedEyes -ne 2 -or
+        $pair.selectedTaa -ne $taa -or $pair.reusable -ne $taa) { throw "Unexpected pair $attempt" }
+    foreach ($eye in 0,1) {
+        $png = 'stereo-temporal-{0:D4}-eye{1}.png' -f $attempt, $eye
+        if (!(Test-Path (Join-Path $env:VULKANSTORY_HEADLESS_FRAMES $png)) -or
+            $null -eq $pair.eyes[$eye] -or $pair.eyes[$eye].taa -ne $taa) { throw "Invalid eye $eye on pair $attempt" }
+    }
+}
+$fault = $env:VULKANSTORY_STEREO_TEMPORAL_FAULT
+Assert-Pair 2 ($fault -ne 'upscaler-unavailable-spatial')
+if ($fault -eq 'upscaler-right-failure') {
+    $failed = Read-Pair 1
+    if ($failed.submitted -or $failed.reusable -or !$failed.injectedUpscalerFailure -or
+        $failed.renderedEyes -ne 1 -or !$failed.eyes[0].taa -or $null -ne $failed.eyes[1]) {
+        throw 'Partial pair was not rejected after the left-eye resolve'
+    }
+    foreach ($eye in (Read-Pair 2).eyes) {
+        if (!$eye.resolve.resetHistory -or $eye.resolve.jitterPhase -ne 0) { throw 'History did not restart' }
+    }
+}
+```
+
+Inspect both submitted eye PNGs. Repeat with asymmetric eye extents. To verify
+desktop isolation, compare the renderer settings file hash before and after the
+probes and compare requested/evaluated upscaling and TAA status in a desktop
+world run before and after; unset the stereo and fault variables for desktop.
+An existing profile with TAA off also verifies that the upscaler request alone
+is enough for fallback TAA. A hash comparison does not require saving options.
 
 #### God-ray residual coverage probe
 

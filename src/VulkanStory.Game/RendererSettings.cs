@@ -274,9 +274,9 @@ internal sealed class RendererSettingsState : IUpscalerRuntimeState
     private readonly object gate = new();
     private float activeRenderScale, activeLodBias;
     internal bool TaaDisabled { get; private set; }
-    // TODO(VR-01): enable temporal providers only after histories, motion, jitter
-    // and SDK contexts are owned per eye; never share the desktop history between eyes.
+    // Vendor upscalers are not qualified for stereo. Never route VR through the desktop context.
     internal bool StereoRendering { get; set; }
+    internal bool SimulatedStereoUpscalerRequest { get; set; }
     internal float EffectiveRasterScale => StereoRendering ? 1f : Settings.RenderScale;
     internal RendererSettingsState(RendererSettings settings) => this.settings = settings.Normalize();
     internal RendererSettings Settings => Volatile.Read(ref settings);
@@ -290,7 +290,9 @@ internal sealed class RendererSettingsState : IUpscalerRuntimeState
         }
     }
     internal bool UpscalerReplacesTaa => EffectiveUpscaler != "off";
-    internal bool EffectiveTaa => Settings.Taa && !TaaDisabled && !UpscalerReplacesTaa;
+    internal bool StereoUpscalerRequested => StereoRendering && (Settings.Upscaler != "off" || SimulatedStereoUpscalerRequest);
+    // Eligibility for targets and shaders. The stereo replay still checks readiness for both eyes.
+    internal bool EffectiveTaa => !TaaDisabled && (Settings.Taa || StereoUpscalerRequested) && !UpscalerReplacesTaa;
     internal bool EffectiveTemporalPipeline => EffectiveTaa ||
         (!StereoRendering && (UpscalerReplacesTaa || Settings.FrameGeneration != "off"));
     string IUpscalerRuntimeState.RequestedUpscaler => Settings.Upscaler;
