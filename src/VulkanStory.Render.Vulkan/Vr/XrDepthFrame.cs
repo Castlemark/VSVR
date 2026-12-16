@@ -49,6 +49,11 @@ internal sealed unsafe class XrDepthFrame
     internal void ResetHistory()
     {
         Movement.Rebase();
+        ResetMotionHistory();
+    }
+
+    internal void ResetMotionHistory()
+    {
         PreviousStereoDepth = false;
         Array.Clear(motionReady);
     }
@@ -87,7 +92,7 @@ internal sealed unsafe class XrDepthFrame
 
     private ReprojectionPath SelectPath(XrReprojection support, Swapchain[] chains, bool stereo, bool any)
     {
-        if (support.Vectors && stereo && motionReady[0] && motionReady[1] && chains.Length >= XrSlot.Count)
+        if (support.Vectors && PreviousStereoDepth && stereo && motionReady[0] && motionReady[1] && chains.Length >= XrSlot.Count)
         {
             ulong left = chains[XrSlot.Motion(0)].Handle, right = chains[XrSlot.Motion(1)].Handle;
             if (left != 0 && right != 0 && left != right)

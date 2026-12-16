@@ -23,6 +23,13 @@ public sealed unsafe class XrDepthTests
         new(generation, visible, new Space { Handle = 12 }, time, views, sizes, chains);
     private Swapchain[] VectorChains() => [.. chains, new() { Handle = 30 }, new() { Handle = 31 }];
 
+    private void SeedStereoDepth(XrDepthFrame frame, long time)
+    {
+        frame.Record(0, 1, .1f, 100);
+        frame.Record(1, 1, .2f, 101);
+        frame.Submit(Projection(time), DepthOnly, _ => Result.Success);
+    }
+
     [Fact]
     public void NegotiationCanRetainVectorsWhenValveOrDepthIsRefused()
     {
@@ -72,6 +79,7 @@ public sealed unsafe class XrDepthTests
         var pair = VectorChains();
         views[1].Pose.Position.X = .03f;
         long time = 42;
+        SeedStereoDepth(frame, time);
         Posef Submit(double x, float yaw)
         {
             time++;
@@ -159,12 +167,49 @@ public sealed unsafe class XrDepthTests
         Assert.Equal(.25f, Submit(100.25, 0).Position.X);
     }
 
+    [Theory]
+    [InlineData(true, 1000211000)]
+    [InlineData(false, 1000171000)]
+    public void ResetBeforeEyeCaptureKeepsDepthUntilTheNextCompatiblePair(bool ext, int vectorType)
+    {
+        var frame = new XrDepthFrame();
+        var pair = VectorChains();
+        const int depth = (int)StructureType.CompositionLayerDepthInfoKhr;
+        void Submit(long time, bool producedMotion, int expected)
+        {
+            for (int eye = 0; eye < 2; eye++)
+            {
+                frame.Record(eye, 1, .1f, 100);
+                if (producedMotion) frame.RecordMotion(eye);
+            }
+            int calls = 0;
+            frame.Submit(Projection(time) with { Chains = pair }, new(true, true, ext, true), end =>
+            {
+                var layer = (CompositionLayerProjection*)end->Layers[0];
+                Assert.Equal(2u, layer->ViewCount);
+                for (int eye = 0; eye < 2; eye++)
+                {
+                    Assert.True(layer->Views[eye].Next != null);
+                    Assert.Equal(expected, *(int*)layer->Views[eye].Next);
+                }
+                Assert.Equal(expected == depth ? 1 : 0, calls);
+                return Result.Success;
+            }, default, (_, _) => { calls++; return Result.Success; });
+        }
+
+        Submit(1, false, depth); // Loading panel has stereo depth, not world history.
+        frame.ResetHistory();
+        Submit(2, true, depth);
+        Submit(3, true, vectorType);
+    }
+
     [Fact]
     public void MissingHistoryFallsBackForBothEyesAndNeverReusesEarlierVectors()
     {
         var frame = new XrDepthFrame();
         var pair = VectorChains();
         long time = 500;
+        SeedStereoDepth(frame, time);
         void Submit(bool ext, bool fb, bool rightValid, int expected)
         {
             int valve = 0;

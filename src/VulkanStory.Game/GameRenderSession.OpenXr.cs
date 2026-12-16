@@ -272,7 +272,12 @@ internal sealed partial class GameRenderSession
                 stereoPairMotionValid &= motionValid;
                 if (composition?.Holding != true)
                 {
-                    if (!motionValid && Device.OpenXr!.NeedsMotion) Device.InvalidateOpenXrMotion(eye);
+                    if (Device.OpenXr!.NeedsMotion)
+                    {
+                        if (!stereoHistoryReusable || Temporal.State.Reset)
+                            Device.OpenXr.Depth.ResetMotionHistory();
+                        else if (!motionValid) Device.InvalidateOpenXrMotion(eye);
+                    }
                     if (eye == 0 && !MenuPanels.TryPrepareMapElevation(mapHeightCapture)) return false;
                     if (eye == 0 && drawDesktopMirror && !MenuPanels.HasWorldPanel)
                         dialogMirror = DrawWorldDialogMirror([]);
