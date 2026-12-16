@@ -32,6 +32,7 @@
     <Compile Include="VulkanDevice.StereoRaster.cs" />
     <Compile Include="VulkanDevice.StereoEntities.cs" />
     <Compile Include="VulkanDevice.MenuProjection.cs" />
+    <Compile Include="VulkanDevice.PanelDepth.cs" />
     <Compile Include="VulkanDevice.XrFoveation.cs" />
     <Compile Include="Core\VulkanContext.XrFoveation.cs" />
     <Compile Include="VulkanDevice.GodRayMask.cs" />
