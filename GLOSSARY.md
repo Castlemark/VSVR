@@ -75,8 +75,14 @@ The stock action hints and block or entity information for the current gameplay 
 
 ### Shared input
 
+**Primary Hand**:
+The hand the player chooses for pointing at panels and aiming in the world. Changing it leaves button and stick assignments on their physical controllers.
+
+**Controller Layout**:
+The player's saved assignments of physical controls and optional modifier combinations to stock actions for one VR controller type. Each controller type recalls its own layout.
+
 **Menu Pointer**:
-The visible ray aimed by the configured primary controller, with a marker where it meets the active panel. Aiming at a control hovers it; the controller trigger activates the stock primary-button behavior.
+The visible ray aimed by the Primary Hand, with a marker where it meets the active panel. Aiming at a control hovers it; the pointing hand's trigger always provides the stock primary click, regardless of custom bindings.
 
 ### VR UI depth
 
