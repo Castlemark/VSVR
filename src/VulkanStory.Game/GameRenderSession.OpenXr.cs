@@ -398,7 +398,12 @@ internal sealed partial class GameRenderSession
     internal void MarkOpenXrWorldComposed()
     {
         if (OpenXrEye >= 0 && eyeCameraApplied)
+        {
+            if (Temporal.State.ResetReason is EnumTemporalResetReason.Teleport or
+                EnumTemporalResetReason.Dimension or EnumTemporalResetReason.WorldLoad)
+                Device.OpenXr!.Depth.Movement.Rebase();
             stereoWorldRenderedThisFrame = eyeSceneComposed = true;
+        }
     }
 
     private (float Near, float Far) worldClip;
@@ -432,6 +437,9 @@ internal sealed partial class GameRenderSession
                 (double)platform.WindowSize.Width / platform.WindowSize.Height, camera.ZNear, camera.ZFar);
             (centreEyeX, centreEyeY, centreEyeZ) = (camera.CameraEyePos.X, camera.CameraEyePos.Y, camera.CameraEyePos.Z);
             UpdateEyeRotation(xr.LocalToAnchorRotation, left.Orientation, right.Orientation);
+            // The game anchor and body basis precede both tracked orientation and IPD.
+            xr.Depth.Movement.Record(centreEyeX, centreEyeY, centreEyeZ, eyeToGameRotation,
+                TemporalFrameState.TeleportThresholdBlocks);
             rightRaster = null;
         }
 

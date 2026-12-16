@@ -48,6 +48,8 @@ internal sealed unsafe partial class OpenXrRuntime : XrRuntime
     private readonly bool[] imageHeld = new bool[4];
     private readonly bool[] imageReady = new bool[4];
     private const string DepthExtension = "XR_KHR_composition_layer_depth";
+    private const string ValveExtension = "XR_VALVE_app_space_delta_pose";
+    private SetValveDelta? setDelta;
     private readonly bool depthRequested;
     private bool depthEnabled;
     private readonly bool[] depthAvailable = new bool[2];
@@ -114,6 +116,7 @@ internal sealed unsafe partial class OpenXrRuntime : XrRuntime
         nint batteryName = 0;
         nint refreshName = 0;
         nint depthName = 0;
+        nint valveName = 0;
         Span<nint> modelNames = stackalloc nint[3];
         modelNames.Clear();
         try
@@ -154,7 +157,19 @@ internal sealed unsafe partial class OpenXrRuntime : XrRuntime
                 depthName = SilkMarshal.StringToPtr(DepthExtension);
                 names[info.EnabledExtensionCount++] = (byte*)depthName;
             }
+            bool valveEnabled = depthEnabled && api.IsInstanceExtensionPresent(null, ValveExtension);
+            if (valveEnabled)
+            {
+                valveName = SilkMarshal.StringToPtr(ValveExtension);
+                names[info.EnabledExtensionCount++] = (byte*)valveName;
+            }
             Result result = CreateInstanceWithOptionalGaze(&info, gazeName, &created);
+            if (valveEnabled && (int)result < 0)
+            {
+                valveEnabled = false;
+                --info.EnabledExtensionCount;
+                result = CreateInstanceWithOptionalGaze(&info, gazeName, &created);
+            }
             if (depthEnabled && (int)result < 0)
             {
                 depthEnabled = false;
@@ -191,6 +206,13 @@ internal sealed unsafe partial class OpenXrRuntime : XrRuntime
             Check(result, "xrCreateInstance");
             instance = created;
             api.CurrentInstance = instance;
+            if (valveEnabled)
+            {
+                nint proc = InstanceProc("xrSetAppSpaceDeltaPoseVALVE");
+                if (proc != 0) setDelta = Marshal.GetDelegateForFunctionPointer<SetValveDelta>(proc);
+            }
+            if (depthEnabled && setDelta == null)
+                Console.WriteLine("[VulkanStory] OpenXR depth without Valve movement: " + ValveExtension + " unavailable.");
             if (refreshEnabled)
             {
                 getRefresh = (delegate* unmanaged<Session, float*, Result>)InstanceProc("xrGetDisplayRefreshRateFB");
@@ -199,6 +221,7 @@ internal sealed unsafe partial class OpenXrRuntime : XrRuntime
         }
         finally
         {
+            if (valveName != 0) SilkMarshal.Free(valveName);
             if (depthName != 0) SilkMarshal.Free(depthName);
             if (refreshName != 0) SilkMarshal.Free(refreshName);
             if (batteryName != 0) SilkMarshal.Free(batteryName);
@@ -607,6 +630,7 @@ internal sealed unsafe partial class OpenXrRuntime : XrRuntime
         while (localChanges.TryPeek(out var pose, out var change) && change.Time <= displayTime)
         {
             localChanges.Dequeue();
+            Depth.Movement.Rebase();
             LocalToAnchorTranslation += Vector3.Transform(pose.Translation, LocalToAnchorRotation);
             LocalToAnchorRotation = Quaternion.Normalize(Quaternion.Concatenate(pose.Rotation, LocalToAnchorRotation));
             panelAnchored = false;
@@ -902,7 +926,8 @@ internal sealed unsafe partial class OpenXrRuntime : XrRuntime
     }
 
     private Result SubmitProjection(bool visible) =>
-        Depth.Submit(SessionGeneration, visible, space, displayTime, views, eyeExtents, swapchains, submit);
+        Depth.Submit(SessionGeneration, visible, space, displayTime, views, eyeExtents, swapchains, submit,
+            session, setDelta);
 
     private Result EndFrameWithTimelineSample(bool visible, FrameTimeline timeline, ulong submittedValue)
     {
