@@ -38,8 +38,8 @@ internal sealed partial class GameGraphicsAdapter
             });
         if (pipeline == null) { RenderMesh(mesh); return; }
         if (ConsumeBackground(handle, pipeline.ProgramId)) return;
-        // Split eye targets cannot inherit the frame sampler left by the preceding eye.
-        int liquid = xrWorkspaceCount == 2 ? FramebufferAt(EnumFrameBuffer.LiquidDepth).DepthTextureId : 0;
+        // Bind the active eye explicitly; do not inherit the preceding eye's frame sampler.
+        int liquid = xrWorkspaceCount != 0 ? FramebufferAt(EnumFrameBuffer.LiquidDepth).DepthTextureId : 0;
         int[] reads = liquid != 0 ? [sky, glow, liquid] : [sky, glow];
         var request = StatedViewportPass("Sky/" + CurrentTargetId, CurrentTargetId, slots, reads, PassFlags.AllowSplit);
         Span<NativeTexture> textures = stackalloc NativeTexture[reads.Length];

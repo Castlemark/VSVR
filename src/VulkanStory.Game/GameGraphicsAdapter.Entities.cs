@@ -185,7 +185,7 @@ internal sealed partial class GameGraphicsAdapter
         long start = XrRuntime.ProfileTimedRun ? Stopwatch.GetTimestamp() : 0;
         session.ScheduleStockBodies(scheduledBodies);
         if (XrRuntime.ProfileTimedRun) PairWork.ScheduleTicks += Stopwatch.GetTimestamp() - start;
-        RequireDevice().ReserveEntityPrefix = scheduledBodies.Count != 0;
+        RequireDevice().ReserveEntityPrefix = xrWorkspaceCount == 1 && scheduledBodies.Count != 0;
         if (XrRuntime.ProfileTimedRun && scheduledBodies.Count == 0) PairWork.EmptySchedules++;
     }
     private readonly NativePassDescription stereoEntityPass = new()
@@ -256,7 +256,8 @@ internal sealed partial class GameGraphicsAdapter
             return true;
         }
         long start = XrRuntime.ProfileTimedRun ? Stopwatch.GetTimestamp() : 0;
-        if (primaryStage != PrimaryStage.Terrain || !session.CanPairEntityDepth)
+        if (primaryStage != PrimaryStage.Terrain || !session.CanPairEntityDepth ||
+            (xrWorkspaceCount == 2 && renderer.PrimaryPasses != primarySerial))
             return EntityReplay("unpaired terrain depth or camera");
         if (pendingEntities.Count == entityViews.Count) entityViews.Add(new());
         var view = entityViews[pendingEntities.Count];
@@ -283,6 +284,7 @@ internal sealed partial class GameGraphicsAdapter
         }
         RuntimeStats.drawCallsCount++;
         if (XrRuntime.ProfileTimedRun) PairWork.EntityDraws++;
+        renderer.PublishSplitPrimary(0);
         pendingEntities.Enqueue(new(entity, mesh, revision, program.ProgramId, texture, motion, view));
         if (pendingEntities.Count > reportedSharedEntities)
         {

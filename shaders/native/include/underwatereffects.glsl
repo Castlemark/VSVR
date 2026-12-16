@@ -17,15 +17,21 @@
 #include "frame.glsl"
 #include "fogandlight.frag.glsl"
 
+#ifdef EYE_SIZE
+#define LIQUID_RASTER EYE_SIZE
+#else
+#define LIQUID_RASTER frameSize.xy
+#endif
+
 float getSkyMurkiness(sampler2D eyeLiquidDepth) {
 	if (cameraUnderwater > 0.7) {
 		return 0.0;
 	}
 
 	// Smoother ocean edge
-	float ldepth1 = linearDepth(texture(eyeLiquidDepth, gl_FragCoord.xy/frameSize.xy).r);
-	float ldepth2 = linearDepth(texture(eyeLiquidDepth, (gl_FragCoord.xy + vec2(0,3))/frameSize.xy).r);
-	float ldepth3 = linearDepth(texture(eyeLiquidDepth, (gl_FragCoord.xy + vec2(0,6))/frameSize.xy).r);
+	float ldepth1 = linearDepth(texture(eyeLiquidDepth, gl_FragCoord.xy/LIQUID_RASTER).r);
+	float ldepth2 = linearDepth(texture(eyeLiquidDepth, (gl_FragCoord.xy + vec2(0,3))/LIQUID_RASTER).r);
+	float ldepth3 = linearDepth(texture(eyeLiquidDepth, (gl_FragCoord.xy + vec2(0,6))/LIQUID_RASTER).r);
 
 	return 1-(ldepth1+ldepth2+ldepth3)/3.0;
 }
@@ -48,8 +54,8 @@ float getUnderwaterMurkiness(sampler2D eyeLiquidDepth) {
 	// so lets do that.
 	float ldepth = linearDepth(
 		max(
-			texture(eyeLiquidDepth, gl_FragCoord.xy/frameSize.xy).r,
-			texture(eyeLiquidDepth, (gl_FragCoord.xy + vec2(0,3))/frameSize.xy).r
+			texture(eyeLiquidDepth, gl_FragCoord.xy/LIQUID_RASTER).r,
+			texture(eyeLiquidDepth, (gl_FragCoord.xy + vec2(0,3))/LIQUID_RASTER).r
 		)
 	);
 

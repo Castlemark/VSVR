@@ -115,12 +115,12 @@ internal sealed partial class GameGraphicsAdapter
     private void ReserveStereoFrameWorkspace(VulkanDevice renderer, (int Width, int Height) left,
         (int Width, int Height) right)
     {
-        // SDK image handles must identify a single eye, even for equal extents.
-        xrWorkspaceCount = left == right && StereoTrial == null ? 1 : 2;
+        xrWorkspaceCount = left == right ? 1 : 2;
         if (StereoTrial is { } trial)
         {
             left = (trial.Plan(0).RenderWidth, trial.Plan(0).RenderHeight);
             right = (trial.Plan(1).RenderWidth, trial.Plan(1).RenderHeight);
+            if (left != right) xrWorkspaceCount = 2;
         }
         UpdateCommonFrameWorkspaceReserve(renderer, left.Width, left.Height, replacingTargets: true);
         if (xrWorkspaceCount == 2)

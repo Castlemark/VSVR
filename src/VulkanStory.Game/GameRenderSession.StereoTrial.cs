@@ -93,7 +93,13 @@ internal sealed partial class GameRenderSession
                 Reset = !stereoHistoryReusable,
                 FovRadians = view.AngleUp - view.AngleDown
             };
-            var frame = new UpscalerFrame(primary.ColorTextureIds[0], primary.DepthTextureId,
+            var input = primary;
+            if (buffers.Count > GameGraphicsAdapter.StereoSdkInputIndex)
+            {
+                input = buffers[GameGraphicsAdapter.StereoSdkInputIndex];
+                Device.ExtractStereoEye(primary.FboId, input.FboId, eye);
+            }
+            var frame = new UpscalerFrame(input.ColorTextureIds[0], input.DepthTextureId,
                 Graphics.PreparedSdkMotionTexture, output.ColorTextureIds[0], constants,
                 oit ? buffers[1].ColorTextureIds[1] : 0, oit, primary.ColorTextureIds[motion]);
             if (!trial.Evaluate(eye, frame, out string? error))
@@ -108,7 +114,7 @@ internal sealed partial class GameRenderSession
                 trial.Failure = "injected failure after right-eye SDK dispatch";
                 return;
             }
-            if (!Device.UpscaleDepthNearest(primary.DepthTextureId, composite.DepthTextureId))
+            if (!Device.UpscaleDepthNearest(input.DepthTextureId, composite.DepthTextureId))
             {
                 trial.Failure = "late overlay depth blit unsupported";
                 return;

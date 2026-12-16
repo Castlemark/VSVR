@@ -106,6 +106,8 @@ public sealed unsafe partial class VulkanDevice
             target.XrEyeSpace is not { } eyeSpace ||
             eyeSpace.Width != target.Width || eyeSpace.Height != target.Height) return default;
         bool paired = target.ViewMask != 0;
+        // A full-layer gaze map does not describe a padded eye rectangle.
+        if (paired && splitPrimary != null) return default;
         // Never broadcast the left gaze into a view whose sample was lost.
         if (paired && !_xrRightRasterGaze.HasValue) return default;
         var maps = _xrRates![(eyeSpace.Width, eyeSpace.Height)];

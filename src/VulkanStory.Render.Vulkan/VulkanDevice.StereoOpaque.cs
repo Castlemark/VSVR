@@ -14,7 +14,9 @@ public sealed unsafe partial class VulkanDevice
     private readonly StereoLayer liquidViews = new();
     private int liquidSource;
     private ulong liquidClear, rightLiquidClear;
-    internal int StereoLiquidDepth { get; private set; }
+    private int leftLiquidDepth;
+    internal int StereoLiquidDepth => splitLiquid?.DepthTextureId ?? leftLiquidDepth;
+    internal bool SharedLiquidImage => splitLiquid == null;
     internal AttachmentBlend[] OpaqueLayerWrites { get; private set; } = [];
     private readonly List<OpaqueBatch> opaqueBatches = new();
     private int activeBatches;
@@ -55,11 +57,11 @@ public sealed unsafe partial class VulkanDevice
 
     internal void ResetLiquidPair()
     {
-        if (liquidSource != 0 && _targets.Get(liquidSource)?.DepthTextureId == StereoLiquidDepth &&
-            _textures.Get(StereoLiquidDepth) is { SamplingLayer: 1 } depth)
+        if (liquidSource != 0 && _targets.Get(liquidSource)?.DepthTextureId == leftLiquidDepth &&
+            _textures.Get(leftLiquidDepth) is { SamplingLayer: 1 } depth)
             SelectLiquidLayer(depth, 0);
         liquidClear = rightLiquidClear = 0;
-        liquidSource = StereoLiquidDepth = 0;
+        liquidSource = leftLiquidDepth = 0;
     }
 
     internal bool BeginLiquidPool(int source, out int target)
@@ -68,18 +70,28 @@ public sealed unsafe partial class VulkanDevice
         if (_targets.Get(source) is not { DepthLayer: 0, DepthMipLevel: 0 } scene ||
             _textures.Get(scene.DepthTextureId) is not { SamplingLayer: 0, Format: Format.D32Sfloat } depth ||
             depth.Id != liquidClear || (liquidSource != 0 && liquidSource != source)) return false;
-        EnsureStereoLayer(liquidViews, scene);
-        _targets.Attach(liquidViews.Target, -1, scene.DepthTextureId);
+        if (splitLiquid == null)
+        {
+            EnsureStereoLayer(liquidViews, scene);
+            _targets.Attach(liquidViews.Target, -1, scene.DepthTextureId);
+        }
+        else if (liquidSource == 0)
+        {
+            AcquireStereoTarget(liquidViews, source, 0);
+            ClearSplitLayers(liquidViews, -1);
+        }
         liquidSource = source;
-        StereoLiquidDepth = scene.DepthTextureId;
+        leftLiquidDepth = scene.DepthTextureId;
         target = liquidViews.Target;
         return true;
     }
 
-    internal bool LiquidDepthReady => liquidClear != 0 && _textures.Get(StereoLiquidDepth)?.Id == liquidClear;
+    internal bool LiquidDepthReady => liquidClear != 0 && _textures.Get(leftLiquidDepth)?.Id == liquidClear;
 
     internal bool UseRightLiquidLayer(int source, bool pairedClear = false)
     {
+        if (splitLiquid != null)
+            return source == splitLiquid.Id && LiquidDepthReady && pairedClear;
         if (source != liquidSource || _targets.Get(source)?.DepthTextureId != StereoLiquidDepth ||
             _textures.Get(StereoLiquidDepth) is not { } depth || (!pairedClear && depth.Id != rightLiquidClear) ||
             depth.Id != liquidClear) return false;
@@ -173,7 +185,7 @@ public sealed unsafe partial class VulkanDevice
             if (!EnsureLayerProgram("opaque-layer", ref layerProgram)) return "resolve shader unavailable";
             var retained = terrainLayers[layer];
             if (!formats.Equals(retained.Formats) || _targets.Get(retained.Target) is not { } prior ||
-                prior.Width != scene.Width || prior.Height != scene.Height) return "opaque target changed";
+                (prior.Width, prior.Height) != StereoExtent(scene)) return "opaque target changed";
             framebuffer = retained.Target;
         }
         else
@@ -189,6 +201,8 @@ public sealed unsafe partial class VulkanDevice
         if (pipeline == null) return error;
         WriteNative(pipeline, pipeline.Uniform("leftClip"), left);
         WriteNative(pipeline, pipeline.Uniform("rightClip"), right);
+        var rightTarget = scene == splitLeft ? splitPrimary! : scene;
+        WriteNative(pipeline, pipeline.Uniform("stereoRaster"), scene.Width, scene.Height, rightTarget.Width, rightTarget.Height);
         WriteNative(pipeline, pipeline.Uniform("meshOffset"), offset.X, offset.Y, offset.Z);
         WriteNative(pipeline, pipeline.Uniform("meshColor"), color.X, color.Y, color.Z);
         try
@@ -238,7 +252,7 @@ public sealed unsafe partial class VulkanDevice
                 {
                     bool depth = i == formats.ColorFormats.Length;
                     if (!depth && formats.ColorFormats[i] == Format.Undefined) continue;
-                    layer.OwnedImages[image] = CreateStereoImage(scene.Width, scene.Height,
+                    layer.OwnedImages[image] = CreateStereoImage(layer.Both!.Width, layer.Both.Height,
                         depth ? formats.DepthFormat : formats.ColorFormats[i]);
                     AttachFramebufferTextureLevel(layer.Target, depth ? 0x8D00 : 0x8CE0 + i, layer.OwnedImages[image++], 0);
                 }
@@ -285,6 +299,7 @@ public sealed unsafe partial class VulkanDevice
 
     private void BindRightWorld(NativePipeline pipeline, WorldEyeInputs right)
     {
+        BindStereoRaster(pipeline);
         WriteNative(pipeline, pipeline.Uniform("rightView"), right.View);
         WriteNative(pipeline, pipeline.Uniform("rightProjection"), right.Projection);
         WriteNative(pipeline, pipeline.Uniform("rightPrevView"), right.PreviousView);
@@ -309,7 +324,7 @@ public sealed unsafe partial class VulkanDevice
         if (formats == null || !formats.Equals(layer.Formats) ||
             _targets.Get(layer.Target) is not { } source ||
             _targets.Get(ResolveNativeFramebuffer(pass.FramebufferId)) is not { } destination ||
-            source.Width != destination.Width || source.Height != destination.Height) return false;
+            source.Width < destination.Width || source.Height < destination.Height) return false;
         resolveRequest.ProgramId = layerProgram;
         resolveRequest.Targets = formats;
         resolveRequest.Blend = blend;

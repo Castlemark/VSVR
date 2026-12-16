@@ -5,9 +5,6 @@ namespace VulkanStory.Game;
 
 internal sealed partial class GameRenderSession
 {
-    internal static readonly bool SharedOpenXrShadowsEnabled =
-        Environment.GetEnvironmentVariable("VULKANSTORY_OPENXR_SHARED_SHADOWS") != "0";
-
     private OpenXrShadowCascade farOpenXrShadow, nearOpenXrShadow;
     private bool loggedSharedOpenXrShadows;
 
@@ -21,10 +18,7 @@ internal sealed partial class GameRenderSession
 
     internal void RenderOpenXrShadowStage(ClientMain client, EnumRenderStage stage, float delta)
     {
-        var xr = Device.OpenXr!;
-        // Different eye extents can change the stock cascade's aspect or use
-        // different framebuffer sets. Keep the ordinary replay in either case.
-        if (Graphics.ModsRequireFullReplay || !ReferenceEquals(client, eyeClient) || xr.EyeExtent(0) != xr.EyeExtent(1))
+        if (Graphics.ModsRequireFullReplay || !ReferenceEquals(client, eyeClient))
         {
             client.TriggerRenderStage(stage, delta);
             return;

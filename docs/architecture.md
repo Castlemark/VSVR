@@ -493,8 +493,8 @@ after late overlays. Scaled presentation keeps separate filtering. The
 eight jitter phases do not require eight stored samples. Only desktop uses
 the finite-window sample banks and separate cache passes. Vendor temporal upscaling, frame
 generation and vendor latency pacing stay inactive in stereo, retaining saved
-desktop settings. VR requires basic Vulkan Multiview. For compatible equal-size
-eyes, stock depth-writing terrain pools (including cutouts, topsoil, liquid
+desktop settings. VR requires Vulkan Multiview and `drawIndirectFirstInstance`.
+For native and reconstructed eyes, stock depth-writing terrain pools (including cutouts, topsoil, liquid
 depth and liquid motion) draw into two layers with separate visibility.
 For ordinary stock pools, one traversal evaluates each part against both
 frusta and their respective occlusion snapshots. Both tests start from the
@@ -508,9 +508,16 @@ stock pool sequence and target match, a single clear initializes both layers
 before drawing. The right eye selects its layer instead of clearing again,
 retaining the framebuffer transitions, viewport and atlas updates. Foreign
 patches on the traversal detected at pair start select ordered terrain replay.
-Each eye samples its own view without an intermediate depth resolve.
+At equal sizes each eye samples its layer directly. For unequal sizes the
+two layers use the larger width and height, with each eye's projection mapped
+to its own pixel rectangle. The liquid prepass floors each dimension independently.
+Only the active rectangles are copied to the exact-size eye targets. Per-eye
+jitter and motion use the unpadded sizes. Padded draws use full shading rate.
 
-Equal-size eyes share a two-layer primary framebuffer. Color, glow, optional
+Equal-size eyes share a two-layer primary framebuffer even during SDK trials.
+The SDK receives single-layer copies of color and depth, separate prepared motion
+and separate outputs. Its history never depends on a mutable array-layer selection.
+Color, glow, optional
 G-buffer, motion and depth expose one layer to ordinary eye passes. Transparent
 rendering follows the same depth layer. A full primary clear can initialize
 both layers. Stock sky and celestial callbacks still run in each eye; their

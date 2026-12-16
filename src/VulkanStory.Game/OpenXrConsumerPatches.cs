@@ -66,8 +66,7 @@ internal static class OpenXrConsumerPatches
             if (Render?.ReturnType != typeof(void) || CameraClient == null || Perspective == null)
                 throw new InvalidOperationException("Official stereo render/camera bindings changed.");
             FindBeforeStage(PatchProcessor.GetOriginalInstructions(WorldRender));
-            if (GameRenderSession.SharedOpenXrShadowsEnabled)
-                CheckShadowStages(PatchProcessor.GetOriginalInstructions(WorldRender));
+            CheckShadowStages(PatchProcessor.GetOriginalInstructions(WorldRender));
             CheckEntityBefore(PatchProcessor.GetOriginalInstructions(EntityBefore));
             if (PlayerBefore?.ReturnType != typeof(void) ||
                 AccessTools.Field(typeof(EntityShapeRenderer), "player")?.FieldType != typeof(IClientPlayer))
@@ -192,8 +191,7 @@ internal static class OpenXrConsumerPatches
     {
         var body = instructions.ToList();
         int before = FindBeforeStage(body);
-        bool shareShadows = GameRenderSession.SharedOpenXrShadowsEnabled;
-        if (shareShadows) CheckShadowStages(body);
+        CheckShadowStages(body);
         Label renderOnly = generator.DefineLabel();
         body[before].labels.Add(renderOnly);
         yield return new CodeInstruction(OpCodes.Call, AccessTools.Method(typeof(OpenXrFramePolicy), nameof(OpenXrFramePolicy.IsRightEye)));
@@ -201,7 +199,7 @@ internal static class OpenXrConsumerPatches
         for (int index = 0; index < body.Count; index++)
         {
             var instruction = body[index];
-            if (shareShadows && IsShadowStageCall(body, index))
+            if (IsShadowStageCall(body, index))
             {
                 instruction.opcode = OpCodes.Call;
                 instruction.operand = AccessTools.Method(typeof(OpenXrFramePolicy), nameof(OpenXrFramePolicy.RenderShadowStage));

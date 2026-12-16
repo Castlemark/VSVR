@@ -182,6 +182,7 @@ internal sealed partial class GameRenderSession
             internalHeight = PrimaryTarget?.Height,
             upscaled = Graphics.UpscaledThisFrame,
             dispatch = sdk ? trialEyes[eye] : null,
+            consumedStereoTerrain = eye == 1 && Graphics.ConsumedStereoTerrain,
             motionValid,
             taa,
             resolve = taa ? Graphics.TaaResolveCapture : null

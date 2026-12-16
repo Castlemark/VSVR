@@ -100,14 +100,12 @@ requires it.
 
 ## Stereo rendering
 
-OpenXR replays the world render path once per eye with tracked poses and asymmetric
+OpenXR uses Multiview for compatible world draws with tracked poses and asymmetric
 projections. Shared simulation, animation, particle ticks and other stock world
-updates advance once per logical frame; view-dependent visibility and draws run
-for each eye. Each eye captures and queries its own occlusion history. OpenXR
-shares completed shadow cascades between eyes in the same frame by default when
-their render extents match and both use the same live depth target. Otherwise
-it retains per-eye shadow rendering. Set `VULKANSTORY_OPENXR_SHARED_SHADOWS=0`
-before launch to force per-eye shadows. Outside reused shadow stages, render
+updates advance once per logical frame. Visibility and occlusion history remain
+per eye. Different eye sizes and independent upscaler contexts do not disable
+Multiview. Both eyes share completed shadow cascades in the same frame when
+they use the same live depth target. Outside reused shadow stages, render
 callbacks still run for the second eye with zero delta time; arbitrary mod side
 effects need an explicit view-aware contract.
 

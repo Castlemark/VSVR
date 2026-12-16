@@ -22,10 +22,13 @@ internal sealed partial class GameGraphicsAdapter
     internal const int SdkMotionIndex = 26;
     internal const int QuadMotionIndex = 27;
     internal const int StereoSdkOutputIndex = 28;
+    internal const int StereoSdkInputIndex = 29;
+    private const int AlternateSdkInput = 30, AlternateSdkMotion = 31, AlternateSdkOutput = 32;
     internal StereoProviderTrial? StereoTrial { get; set; }
     private const int GlR32f = 0x822E;
     private List<FrameBufferRef>? allocatedFramebuffers;
     private List<FrameBufferRef>? leftStereoFramebuffers, rightStereoFramebuffers;
+    internal FrameBufferRef RightRasterTarget => (rightStereoFramebuffers ?? leftStereoFramebuffers!)[0];
     private readonly FrameBufferRef?[] sharedRasterRightHistory = new FrameBufferRef?[2];
     private bool rightStereoTargetsActive;
     private int leftStereoMotion = -1, rightStereoMotion = -1;
@@ -164,6 +167,7 @@ internal sealed partial class GameGraphicsAdapter
                 var targets = BuildEyeFramebuffers(0, left, alternate: false);
                 leftStereoFramebuffers = targets;
                 rightStereoMotion = leftStereoMotion;
+                rightStereoTargetsActive = false;
                 return targets;
             }
             rightStereoFramebuffers = BuildEyeFramebuffers(1, right, alternate: true);
@@ -192,7 +196,20 @@ internal sealed partial class GameGraphicsAdapter
     internal void SelectStereoTargets(int eye)
     {
         if (xrWorkspaceCount == 1 && leftStereoFramebuffers is { Count: > 0 } shared)
+        {
             RequireDevice().SelectPrimaryEye(shared[0].FboId, shared[(int)EnumFrameBuffer.Transparent].FboId, eye);
+            if (shared.Count > AlternateSdkOutput && rightStereoTargetsActive != (eye == 1))
+            {
+                rightStereoTargetsActive = eye == 1;
+                (shared[StereoSdkInputIndex], shared[AlternateSdkInput]) = (shared[AlternateSdkInput], shared[StereoSdkInputIndex]);
+                (shared[SdkMotionIndex], shared[AlternateSdkMotion]) = (shared[AlternateSdkMotion], shared[SdkMotionIndex]);
+                (shared[StereoSdkOutputIndex], shared[AlternateSdkOutput]) = (shared[AlternateSdkOutput], shared[StereoSdkOutputIndex]);
+                AllocatedUpscalerPlan = StereoTrial?.Plan(eye);
+            }
+            return;
+        }
+        if (eye == 0 && leftStereoFramebuffers is { } left && rightStereoFramebuffers is { } other)
+            RequireDevice().SelectSplitRaster(left[0].FboId, other[0].FboId, left[5].FboId, other[5].FboId);
         bool right = eye == 1 && rightStereoFramebuffers != null;
         if (right == rightStereoTargetsActive) return;
         rightStereoTargetsActive = right;
@@ -524,8 +541,18 @@ internal sealed partial class GameGraphicsAdapter
             try
             {
                 if (xr)
+                {
                     list[StereoSdkOutputIndex] = CreateOwnedTarget(displayWidth, displayHeight,
                         withDepth: false, storage: true);
+                    if (sharedStereo)
+                    {
+                        // External SDKs take complete 2D images, not a selected view of an array.
+                        list.Add(CreateOwnedTarget(width, height, withDepth: true, storage: true));
+                        list.Add(CreateOwnedTarget(width, height, withDepth: true, storage: true));
+                        list.Add(CreateSdkMotionTarget(width, height));
+                        list.Add(CreateOwnedTarget(displayWidth, displayHeight, withDepth: false, storage: true));
+                    }
+                }
                 list[UpscaledSceneIndex] = CreateOwnedTarget(displayWidth, displayHeight,
                     withDepth: true, storage: !xr);
             }
@@ -552,10 +579,10 @@ internal sealed partial class GameGraphicsAdapter
         int farShadowSize = handheldShadows ? 1024 : shadowSize;
         int nearShadowSize = handheldShadows ? 2048 : shadowSize;
         bool compactShadowDepth = handheldShadows && renderer.SupportsCompactShadowDepth();
-        list[11] = shadowMapQuality > 0
+        list[11] = xr && !alternate && rightStereoFramebuffers != null ? rightStereoFramebuffers[11] : shadowMapQuality > 0
             ? CreateDepthTarget(farShadowSize, farShadowSize, compactShadowDepth)
             : CreatePlaceholderTarget(farShadowSize, farShadowSize);
-        list[12] = shadowMapQuality > 1
+        list[12] = xr && !alternate && rightStereoFramebuffers != null ? rightStereoFramebuffers[12] : shadowMapQuality > 1
             ? CreateDepthTarget(nearShadowSize, nearShadowSize, compactShadowDepth)
             : CreatePlaceholderTarget(nearShadowSize, nearShadowSize);
 

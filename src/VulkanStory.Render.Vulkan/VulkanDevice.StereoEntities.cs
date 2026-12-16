@@ -206,7 +206,8 @@ public sealed unsafe partial class VulkanDevice
         // Never touch the mapped slot after its recording has ended.
         if (!_frameActive || view.Serial != _frames.Current.RecordingSerial) return "sealed body recording";
         if (view.Target != target || ReserveEntityPrefix ||
-            target != primarySource || _targets.Get(target)?.DepthLayer != 1) return "changed body target";
+            (splitPrimary != null ? _targets.Get(target) != splitPrimary :
+                target != primarySource || _targets.Get(target)?.DepthLayer != 1)) return "changed body target";
         if (!textures.SequenceEqual(view.Textures)) return "changed body textures";
         if (!MatchesGlobals(view.Globals)) return "changed frame globals";
         var source = _programs[program];
@@ -255,7 +256,17 @@ public sealed unsafe partial class VulkanDevice
         entityRequest.Targets = NativeTargetFormats(primaryBoth, uint.MaxValue)!;
         pipeline = RequestNativePipeline(entityRequest, out string error, reuseDescription: true);
         if (pipeline == null) return error;
-        view.Target = target;
+        view.Target = splitPrimary?.Id ?? target;
+        if (splitPrimary != null)
+        {
+            foreach (var member in source.Interface.Members)
+            {
+                if (member.Name is not ("frameSize" or "taaRenderSize") || member.Size != 8) continue;
+                var size = MemoryMarshal.Cast<byte, float>(view.Record.AsSpan(member.Offset, 8));
+                size[0] = splitPrimary.Width;
+                size[1] = splitPrimary.Height;
+            }
+        }
         view.Joints = mesh.AnimatedInputs.Revision == mesh.GeometryRevision ? mesh.AnimatedInputs.Joints : 0;
         view.Pose = CapturePose(pose);
         view.PreviousPose = motion ? CapturePose(_clientUniformBuffers.Buffers[previous]) : default;

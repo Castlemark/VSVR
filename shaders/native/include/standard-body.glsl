@@ -241,6 +241,7 @@ void main(void)
 
 	// GL clip depth [-w, w] to Vulkan's [0, w]: the statement ShaderRewriter appends to every GLSL 330 vertex stage.
 	gl_Position.z = (gl_Position.z + gl_Position.w) * 0.5;
+    EYE_REGION(stereoRaster);
 }
 
 #elif defined(OPTIMUM_FRAGMENT)

@@ -443,7 +443,7 @@ public sealed unsafe partial class VulkanDevice
 
         CommandBuffer commandBuffer = Commands;
         _targets.SetColorInterpretation(commandBuffer, target, pass.LinearColorAttachments);
-        if (id == primarySource) PrimaryPasses++;
+        if (id == primarySource || id == splitPrimary?.Id) PrimaryPasses++;
         MarkNativePassSection(pass.Name);
         _targets.DeclareNativePass(commandBuffer, pass, id, reads, retainedReads);
         if (!ReferenceEquals(_targets.Bound, target)) _targets.Bind(commandBuffer, id);
@@ -917,6 +917,11 @@ public sealed unsafe partial class VulkanDevice
 
         int width = pass.ViewportWidth >= 0 ? pass.ViewportWidth : (int)target.Width;
         int height = pass.ViewportHeight >= 0 ? pass.ViewportHeight : (int)target.Height;
+        if (target.ViewMask != 0 && splitPrimary != null && pass.ViewportX == 0 && pass.ViewportY == 0)
+        {
+            width = (int)target.Width;
+            height = (int)target.Height;
+        }
         Rect2D scissor = pass.Scissor ?? new Rect2D(new Offset2D(0, 0), new Extent2D(target.Width, target.Height));
         // GL scissor origins can be negative, whereas Vulkan requires nonnegative
         // offsets and signed-range-safe offset + extent. Intersect with the target

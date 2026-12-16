@@ -81,7 +81,7 @@ Current release: [v0.1.5](https://github.com/KillerPixelCrew/VulkanStory/release
 
 ## Planned
 
-The existing OpenXR stereo path uses runtime-sized eye swapchains on the renderer's Vulkan device, tracked eye views, runtime FOVs and predicted frame timing. A running real OpenXR session skips primary desktop presentation. World rendering replays the game's per-draw path for each eye; shared world updates advance once per frame and occlusion and built-in TAA histories stay separate per eye. Eligible shadow cascades are shared by default, with a per-eye fallback. Enable OpenXR on the VulkanStory **VR** tab and restart with the headset connected. Temporal upscaling, frame generation and vendor latency pacing stay off; saved desktop requests are retained.
+The existing OpenXR stereo path uses runtime-sized eye swapchains on the renderer's Vulkan device, tracked eye views, runtime FOVs and predicted frame timing. A running real OpenXR session skips primary desktop presentation. Compatible world draws use Multiview even with unequal eye sizes. Shared world updates advance once per frame and occlusion and built-in TAA histories stay separate per eye. Eligible shadow cascades are shared. Enable OpenXR on the VulkanStory **VR** tab and restart with the headset connected. Temporal upscaling, frame generation and vendor latency pacing stay off; saved desktop requests are retained.
 
 **VR-01: OpenXR VR** includes the sequential V1 single-player gameplay and UI items and the additional VR work below. See the [Wayfinder map](../.scratch/v1-gameplay-ui/map.md) for the agreed scope and decisions. Mod-added gameplay actions, seated play, teleport and multiplayer are outside this V1 route.
 

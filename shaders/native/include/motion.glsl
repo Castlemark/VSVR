@@ -24,6 +24,9 @@
 // its behind-camera branch it clears writer depth and keeps reactive value 1.
 vec2 optimumMotionVector(vec4 prevClip, vec2 renderSize, vec2 jitterPx)
 {
+#ifdef EYE_SIZE
+	renderSize = EYE_SIZE;
+#endif
 	vec2 prevPixel = (prevClip.xy / prevClip.w * 0.5 + 0.5) * renderSize;
 #if defined(XR_OPAQUE) || defined(XR_TERRAIN) || defined(XR_ENTITY)
 	if (gl_ViewIndex == 1) jitterPx = rightJitterPx;

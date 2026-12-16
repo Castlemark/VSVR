@@ -15,6 +15,7 @@ internal sealed partial class GameGraphicsAdapter
     private PrimaryStage primaryStage;
     private bool primaryReplay;
     internal bool PairedTerrainComplete => primaryStage == PrimaryStage.Terrain && RequireDevice().PrimaryPasses == primarySerial;
+    internal bool ConsumedStereoTerrain => primaryStage == PrimaryStage.RightBodies && rightLiquidSelected;
     private int remainingPrimaryPools;
 
     private void ResetPrimaryPair(VulkanDevice renderer)
@@ -53,7 +54,7 @@ internal sealed partial class GameGraphicsAdapter
         }
         if (--remainingPrimaryPools != 0) return;
         primaryStage = PrimaryStage.RightBodies;
-        if (pendingEntities.Count != 0) renderer.StartRightPrefix();
+        if (xrWorkspaceCount == 1 && pendingEntities.Count != 0) renderer.StartRightPrefix();
         ReportOpaque("direct stereo primary: both eyes consumed stock terrain");
     }
 
@@ -78,6 +79,7 @@ internal sealed partial class GameGraphicsAdapter
                 return false;
             }
             primaryStage = PrimaryStage.Right;
+            renderer.PublishSplitPrimary(1);
             renderer.ReserveEntityPrefix = false;
             primarySerial = renderer.PrimaryPasses;
             return true;
@@ -94,7 +96,13 @@ internal sealed partial class GameGraphicsAdapter
         if ((Stated.DrawBuffers(target) & ((1u << colors) - 1)) != (1u << colors) - 1) return false;
         for (int i = 0; i < colors; i++)
             if ((uint)Stated.SlotColorMask(i) != 15) return false;
-        renderer.ClearBothPrimaryLayers = true;
+        renderer.ClearBothPrimaryLayers = xrWorkspaceCount == 1;
+        if (xrWorkspaceCount == 2)
+        {
+            renderer.ClearSplitPrimary(FrameState.MotionAttachment);
+            primarySerial = renderer.PrimaryPasses;
+            primaryStage = PrimaryStage.Background;
+        }
         return false;
     }
 
@@ -138,6 +146,7 @@ internal sealed partial class GameGraphicsAdapter
             primaryStage = PrimaryStage.Replay;
             return false;
         }
+        renderer.PublishSplitPrimary(0);
         background.Enqueue((mesh, pipeline.ProgramId));
         RuntimeStats.drawCallsCount++;
         return true;

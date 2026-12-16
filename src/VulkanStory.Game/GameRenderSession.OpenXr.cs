@@ -201,22 +201,15 @@ internal sealed partial class GameRenderSession
         VrMenuPanels.PreparedHud chat = default;
         VrMenuPanels.PreparedHud minimap = default;
         bool hasDialog = false;
-        if (SharedOpenXrShadowsEnabled)
-        {
-            farOpenXrShadow = default;
-            nearOpenXrShadow = default;
-        }
+        farOpenXrShadow = default;
+        nearOpenXrShadow = default;
         long pairStart = XrRuntime.ProfileTimedRun && !XrRuntime.TimedValidationRequested && Device.OpenXr is SimulatedXrRuntime
             ? System.Diagnostics.Stopwatch.GetTimestamp() : 0;
         try
         {
             earlyRightCull = default;
             capturedRightTerrain = false;
-            Graphics.BeginOpaquePair(this, Graphics.StereoTrial != null ? "independent SDK eye targets" :
-                Device.OpenXr!.EyeExtent(0) != Device.OpenXr.EyeExtent(1)
-                ? "unequal Recommended Eye Sizes" : !SharedOpenXrShadowsEnabled
-                ? "independent shadow cascades" : !Device.SupportsIndirectViewMasks
-                ? "drawIndirectFirstInstance unavailable" : null);
+            Graphics.BeginOpaquePair(this, null);
             for (int eye = 0; eye < 2; eye++)
             {
                 OpenXrEye = eye;
@@ -566,7 +559,7 @@ internal sealed partial class GameRenderSession
         var origin = client.EntityPlayer.CameraPos;
         var phase = Temporal.State.JitterSequencePx;
         Vector2 jitter = StereoTemporalActive && Temporal.State.JitterActive ? new(phase.X, phase.Y) : default;
-        var raster = platform.FrameBuffers[0];
+        var raster = Graphics.RightRasterTarget;
         var key = new RightRaster(camera.ZNear, camera.ZFar, origin.X, origin.Y, origin.Z,
             raster.Width, raster.Height, jitter);
         if (rightRaster == key) return rightPosition;
@@ -585,7 +578,7 @@ internal sealed partial class GameRenderSession
             RightWorldProjection[i] = (float)rightWorldPerspective[i];
         }
         // Predict the right raster without advancing its history or borrowing
-        // the left eye's applied offset. Shared draws require equal raster grids.
+        // the left eye's applied offset or raster dimensions.
         RightWorldProjection[8] -= (float)(2.0 * jitter.X / raster.Width);
         RightWorldProjection[9] -= (float)(2.0 * jitter.Y / raster.Height);
         var previous = Temporal.RightBeforeAdvance;

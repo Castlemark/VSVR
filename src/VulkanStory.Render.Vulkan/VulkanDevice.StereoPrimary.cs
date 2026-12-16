@@ -15,6 +15,11 @@ public sealed unsafe partial class VulkanDevice
 
     internal bool CaptureRightTerrain(int id, OcclusionCamera camera)
     {
+        if (splitPrimary != null && splitLeft?.DepthTextureId == id)
+        {
+            PublishSplitPrimary(1);
+            return StereoOcclusion(1).Capture(splitPrimary.DepthTextureId, camera);
+        }
         if (_textures.Get(id) is not { StereoPrimary: true, SamplingLayer: 0 } depth) return false;
         depth.SamplingLayer = 1;
         try { return StereoOcclusion(1).Capture(id, camera); }
@@ -31,7 +36,11 @@ public sealed unsafe partial class VulkanDevice
         return id;
     }
 
-    internal void ReleasePrimaryViews() => ReleaseStereoLayer(primaryViews);
+    internal void ReleasePrimaryViews()
+    {
+        splitLeft = splitLeftLiquid = splitPrimary = splitLiquid = null;
+        ReleaseStereoLayer(primaryViews);
+    }
 
     internal void SelectPrimaryEye(int source, int transparent, int eye)
     {
@@ -56,7 +65,7 @@ public sealed unsafe partial class VulkanDevice
 
     internal bool CanPairPrimary(int target) => _targets.Get(target) is { DepthLayer: 0 } scene &&
         scene == primaryViews.Source && primaryViews.Both is { } both && both == _targets.Get(primaryBoth) &&
-        scene.DepthTextureId == both.DepthTextureId;
+        (splitPrimary != null || scene.DepthTextureId == both.DepthTextureId);
 
     private readonly record struct PushCopy(int From, int To, int Size);
     private readonly record struct StereoProgram(int Id, PushCopy[]? Copies, NativeSamplerSlot RightLiquid = default);
@@ -133,7 +142,7 @@ public sealed unsafe partial class VulkanDevice
         var prepared = stereoOpaquePrograms[stock.ProgramId];
         foreach (var copy in prepared.Copies!)
             stock.Program.PushShadow.AsSpan(copy.From, copy.Size).CopyTo(stereo.Program.PushShadow.AsSpan(copy.To));
-        return new(prepared.RightLiquid, StereoLiquidDepth, RightEye: true);
+        return new(prepared.RightLiquid, StereoLiquidDepth, RightEye: splitLiquid == null);
     }
 
     internal bool DrawStereoBackground(NativePassDescription pass, NativePipeline stock, int mesh,
@@ -148,6 +157,7 @@ public sealed unsafe partial class VulkanDevice
         var pipeline = RequestNativePipeline(request, out _, reuseDescription: true);
         if (pipeline == null) return false;
         pipeline.Program.SetUniform(0, stock.Program.UniformShadow);
+        BindStereoRaster(pipeline);
         if (_programNames[stock.ProgramId] == "standard") BindRightWorld(pipeline, right);
         else
         {

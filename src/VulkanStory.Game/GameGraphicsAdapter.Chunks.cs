@@ -252,6 +252,7 @@ internal sealed partial class GameGraphicsAdapter
         if (depth) { liquidPools++; rightLiquidReady = last; }
         if (renderer.OpaqueBatchCount == 0)
         {
+            if (depth && last) renderer.PublishSplitLiquid();
             pendingTerrain.Enqueue(new(pool, chunkScopeName, program.ProgramId, -1));
             return true;
         }
@@ -297,6 +298,8 @@ internal sealed partial class GameGraphicsAdapter
             chunkTarget = scene;
             if (chunkPassOpen) { chunkPassOpen = false; renderer.EndNativePass(); }
         }
+        if (depth && last) renderer.PublishSplitLiquid();
+        if (direct) renderer.PublishSplitPrimary(0);
         if (!depth && !direct && !TryCompositeOpaque(layer, 0))
         {
             ReportOpaque($"{chunkScopeName} pool replay: left target changed (slots {chunkSlots:X})");
@@ -505,7 +508,7 @@ internal sealed partial class GameGraphicsAdapter
         if (sampleLiquid)
         {
             chunkReads[names.Length] = renderer.StereoLiquidDepth;
-            chunkTextures[names.Length] = new(pipeline.Sampler("rightLiquidDepth"), renderer.StereoLiquidDepth, RightEye: true);
+            chunkTextures[names.Length] = new(pipeline.Sampler("rightLiquidDepth"), renderer.StereoLiquidDepth, RightEye: renderer.SharedLiquidImage);
         }
         if (!chunkPassOpen)
         {

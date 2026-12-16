@@ -88,6 +88,7 @@ def check_run(directory, mode):
                 "performance": [(720, 800), (768, 736)]}[mode]
     sr = mode != "native"
     previous = None
+    warmup_recovery = False
     for n in range(8):
         prefix = directory / f"stereo-temporal-{n:04}"
         pair = json.loads(prefix.with_suffix(".json").read_text(encoding="utf-8-sig"))
@@ -95,6 +96,13 @@ def check_run(directory, mode):
             # Pipeline warmup can submit native spatial output, never a stretched pair.
             check(pair["submitted"] == (not sr) and not pair["reusable"] and
                   pair["renderedEyes"] == (0 if sr else 2), f"{prefix}: unsafe warmup")
+            warmup_recovery = sr and pair["failureReason"] == "resolve unavailable"
+            continue
+        if warmup_recovery and n == 1:
+            check(pair["submitted"] and pair["renderedEyes"] == 2 and pair["selectedUpscaler"] == "off"
+                  and all(not eye["upscaled"] and eye["resolve"]["resetHistory"] and
+                          (eye["internalWidth"], eye["internalHeight"]) == sizes[i]
+                          for i, eye in enumerate(pair["eyes"])), f"{prefix}: expected native recovery")
             continue
         check(pair["submitted"] == (n != 5) and pair["renderedEyes"] == 2 and
               pair["selectedUpscaler"] == ("simulated" if sr else "off") and
@@ -121,7 +129,7 @@ def check_run(directory, mode):
             check(eye["motionValid"] and (r["width"], r["height"]) == sizes[i] and
                   r["reconstruction"] == ("simulated" if sr else "stereo-accumulator"),
                   f"{path}: missing resolve")
-            if n in (3, 6):
+            if n in (3, 6) or (warmup_recovery and n == 2):
                 check(r["resetHistory"], f"{path}: reused rejected history")
             elif previous:
                 old = previous[i]["resolve"]
@@ -206,6 +214,7 @@ def check_recovery(directory):
 
 
 def check_vendor(directory, provider, quality, failure):
+    shared = False
     dlss_handles = {}
     fences = {}
     slots = {}
@@ -246,6 +255,9 @@ def check_vendor(directory, provider, quality, failure):
                   and d["Reset"] == (n in (0, 3, 6)), f"{prefix}: incorrect eye {i} dispatch")
             if i:
                 left = pair["eyes"][0]
+                shared |= pair["submitted"] and eye.get("consumedStereoTerrain", False)
+                check(all(left["dispatch"][key] != d[key] for key in ("Color", "Depth", "Motion", "Output")),
+                      f"{prefix}: SDK images must be independent")
                 check(left["displayTime"] == eye["displayTime"] and left["worldPlayer"] == eye["worldPlayer"]
                       and left["dispatch"]["FrameId"] == d["FrameId"], f"{prefix}: inconsistent views")
             if provider == "dlss":
@@ -285,6 +297,7 @@ def check_vendor(directory, provider, quality, failure):
                         primary = pfm(raw, source, 3).mean(axis=2)
                         scores.append(np.corrcoef(resolved, np.diff(primary).ravel())[0, 1])
                     check(scores[0] > scores[1] + .05, f"{folder}: ambiguous or wrong source eye: {scores}")
+    check(shared, f"{directory}: no submitted SDK pair consumed multiview terrain and liquid depth")
     if provider == "fsr4" and not failure:
         check(len(set(fences.values())) == 2 and len(slots) == 6, "FSR 4 rings not independent")
 

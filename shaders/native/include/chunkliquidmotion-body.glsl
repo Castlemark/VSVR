@@ -204,6 +204,7 @@ void main(void)
 	// It runs after the w offset above, as the rewriter's wrapper does; taaPrevClip is a varying, not a
 	// clip position, and is left in GL convention, which is what the motion arithmetic expects.
 	gl_Position.z = (gl_Position.z + gl_Position.w) * 0.5;
+    EYE_REGION(stereoRaster);
 }
 
 #elif defined(OPTIMUM_FRAGMENT)

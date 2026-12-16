@@ -15,6 +15,7 @@ layout(set = OPTIMUM_SET_STORAGE, binding = OPTIMUM_BINDING_PROGRAM_RECORD, scal
 {
     mat4 leftClip;
     mat4 rightClip;
+    vec4 stereoRaster;
 };
 
 #if defined(OPTIMUM_VERTEX)
@@ -22,6 +23,8 @@ layout(location = 0) in vec3 position;
 void main() {
     gl_Position = (gl_ViewIndex == 0 ? leftClip : rightClip) * vec4(position + meshOffset, 1.0);
     gl_Position.z = (gl_Position.z + gl_Position.w) * 0.5;
+    vec2 size = gl_ViewIndex == 0 ? stereoRaster.xy : stereoRaster.zw;
+    gl_Position.xy += (gl_Position.xy + gl_Position.ww) * (size / max(stereoRaster.xy, stereoRaster.zw) - 1.0);
 }
 #elif defined(OPTIMUM_FRAGMENT)
 layout(location = 0) out vec4 outColor;

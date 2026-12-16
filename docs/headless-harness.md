@@ -284,9 +284,9 @@ exercise OpenXR projection submission or headset output.
 
 World frames, timed commands, scenario ticks and completion advance once per
 stereo frame. Shared stock world updates, animation and particle ticks also advance
-once; visibility and draws replay per eye, including shadows. Each eye captures
-and queries its own CPU occlusion history. Eligible shadows are shared at equal
-extents; compatible Multiview draws feed both eyes while other draws replay.
+once. Each eye captures and queries its own CPU occlusion history. Eligible
+shadows and Multiview draws feed both eyes even at unequal extents. Ordered
+effects retain per-eye draws.
 With unequal extents the desktop mirror uses the left eye;
 mirror captures do not provide right-eye visual evidence. PNG/PPM files contain the window-sized
 desktop mirror; stats and scenario `renderWidth`/`renderHeight` describe the
@@ -407,7 +407,9 @@ python scripts\check-stereo-reconstruction.py --vendor fsr4 --failure FAILURE_DI
 For the second run only, keep the trial selected and set
 `VULKANSTORY_STEREO_TEMPORAL_FAULT=vendor-right-failure`. The second eye is
 rejected after SDK dispatch on attempt 1. The next pair must be native.
-Use `--mode` for non-default quality. For equal eye sizes, supply only the
+Use `--mode` for non-default quality. The vendor check requires independent
+SDK images and a submitted pair whose right eye consumed Multiview terrain
+and liquid depth. For equal eye sizes, supply only the
 trial directory to skip the asymmetric UI comparison. Use nearby textured
 geometry: the equal-size check requires each SDK result to match its own
 world input more closely than the opposite eye. A distant or flat scene

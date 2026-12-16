@@ -1166,6 +1166,8 @@ internal sealed unsafe partial class VulkanContext : IDisposable, IVulkanProvide
         Api.GetPhysicalDeviceFeatures2(PhysicalDevice, &vulkan12QueryRoot);
         if (options.OpenXr != null && !multiview.Multiview)
             throw new NotSupportedException("OpenXR requires Vulkan multiview on the headset GPU.");
+        if (options.OpenXr != null && !enabledFeatures.DrawIndirectFirstInstance)
+            throw new NotSupportedException("OpenXR multiview visibility requires drawIndirectFirstInstance.");
         multiview.MultiviewGeometryShader = false;
         multiview.MultiviewTessellationShader = false;
 

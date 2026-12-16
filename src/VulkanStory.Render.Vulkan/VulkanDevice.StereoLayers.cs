@@ -38,9 +38,10 @@ public sealed unsafe partial class VulkanDevice
     private bool EnsureStereoLayer(StereoLayer layer, VulkanFramebuffer scene,
         RenderTargetFormats? formats = null, bool primary = false)
     {
+        var (width, height) = StereoExtent(scene);
         // Framebuffer IDs are recycled; compare the objects, not just handles.
         if (layer.Source == scene && layer.Both is { } both && _targets.Get(both.Id) == both &&
-            both.Width == scene.Width && both.Height == scene.Height && Equals(formats, layer.Formats) &&
+            both.Width == width && both.Height == height && Equals(formats, layer.Formats) &&
             (primary || both.XrEyeSpace.HasValue == scene.XrEyeSpace.HasValue) &&
             (!primary || layer.Right is { } right && _targets.Get(right.Id) == right)) return false;
 
@@ -49,7 +50,7 @@ public sealed unsafe partial class VulkanDevice
         {
             layer.Source = scene;
             layer.Formats = formats;
-            layer.Both = _targets.Get(_targets.Create(scene.Width, scene.Height))!;
+            layer.Both = _targets.Get(_targets.Create(width, height))!;
             layer.Both.ViewMask = 3;
             if (primary || scene.XrEyeSpace.HasValue) MarkXrEyeSpaceTarget(layer.Target, "Multiview");
             if (primary)
