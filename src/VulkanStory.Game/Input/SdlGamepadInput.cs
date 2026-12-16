@@ -248,12 +248,13 @@ internal sealed unsafe class SdlGamepadInput : IDisposable
     /// <summary>Forces the next button read to resynchronize from SDL's device state, for example after focus changes.</summary>
     internal void ResyncButtons() => trackedButtonsValid = false;
     /// <summary>Processes controller state after the process adapter already drained SDL, propagating its hotplug flag.</summary>
-    internal void PollAfterEventPump(bool deviceChanged) => PollCore(deviceChanged);
+    internal void PollAfterEventPump(bool deviceChanged, float? lookInterval) => PollCore(deviceChanged, lookInterval);
 
     /// <summary>Samples input, manages context/dialog ownership, and dispatches gameplay or GUI actions for one frame.</summary>
     /// <remarks>SDL missing-library/entry failures disable this optional path; synthetic controls release on context loss.</remarks>
     /// <param name="deviceChanged">Whether the process-owned queue drain observed a gamepad hot-plug/remap event.</param>
-    private void PollCore(bool deviceChanged)
+    /// <param name="lookInterval">Predicted display interval for gameplay look only.</param>
+    private void PollCore(bool deviceChanged, float? lookInterval)
     {
         InputActive = false;
         sampleValid = false;
@@ -519,12 +520,13 @@ internal sealed unsafe class SdlGamepadInput : IDisposable
                 ResetDpad();
                 Vector2 curvedLook = ControllerStickProcessing.Process(lookStick, 0f, 0f,
                     profile.LookCurveExponent);
-                lookRemainderX += curvedLook.X * profile.LookSensitivity * 1.5f * dt * (profile.InvertLookX ? -1f : 1f);
-                lookRemainderY += curvedLook.Y * profile.LookSensitivity * 1.5f * dt * (profile.InvertLookY ? -1f : 1f);
+                float lookDt = dt > 0 && lookInterval is > 0 ? Math.Min(lookInterval.Value, 0.05f) : dt;
+                lookRemainderX += curvedLook.X * profile.LookSensitivity * 1.5f * lookDt * (profile.InvertLookX ? -1f : 1f);
+                lookRemainderY += curvedLook.Y * profile.LookSensitivity * 1.5f * lookDt * (profile.InvertLookY ? -1f : 1f);
                 UpdateGyroState(profile.GyroEnabled && gyroAvailable &&
                     (!profile.GyroRequireSecondaryTrigger ||
                      Trigger(profile.SecondaryTriggerAxis, profile.SecondaryTriggerNegative)));
-                if (gyroEnabled && dt > 0f)
+                if (gyroEnabled && lookDt > 0f)
                 {
                     float* rates = stackalloc float[3];
                     if (SDL_GetGamepadSensorData(gamepad, GyroSensor, rates, 3))
@@ -533,8 +535,8 @@ internal sealed unsafe class SdlGamepadInput : IDisposable
                         // Y is yaw. Integrate on the same frame as stick look.
                         float yaw = GyroRate(rates[1]);
                         float pitch = GyroRate(rates[0]);
-                        lookRemainderX += yaw * profile.GyroSensitivity * dt * (profile.InvertGyroX ? -1f : 1f);
-                        lookRemainderY += pitch * profile.GyroSensitivity * dt * (profile.InvertGyroY ? -1f : 1f);
+                        lookRemainderX += yaw * profile.GyroSensitivity * lookDt * (profile.InvertGyroX ? -1f : 1f);
+                        lookRemainderY += pitch * profile.GyroSensitivity * lookDt * (profile.InvertGyroY ? -1f : 1f);
                     }
                 }
                 int dx = (int)MathF.Truncate(lookRemainderX);

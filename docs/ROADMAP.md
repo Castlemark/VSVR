@@ -4,6 +4,7 @@ Current release: [v0.1.5](https://github.com/KillerPixelCrew/VulkanStory/release
 
 ## Done
 
+- **VR motion prediction:** A live VR switch (on by default) times camera movement and gamepad turning to the predicted display interval. Both eyes share one camera anchor. Prediction stops at the latest position on input release, reversal or horizontal collision and otherwise extends at most one physics tick. Head tracking and physics timing are unchanged.
 - Vulkan renderer, SDL3 window and input
 - TAA, render scale, SSAO / GTAO
 - Upscaling: DLSS, FSR 3.1, FSR 4 (INT8 path on NVIDIA and Intel), XeSS
@@ -70,6 +71,8 @@ Current release: [v0.1.5](https://github.com/KillerPixelCrew/VulkanStory/release
 
 ## Known defects
 
+- **VR movement:** Uneven frame pacing at 120 Hz can cause visible jitter during movement and rotation, especially while sprinting. Switching the headset to 90 Hz eliminated the reported jitter.
+
 
 - **Third-party shader conflict:** With PrismForge 0.1.0 and Simple Water Tweaks 1.3.0 together, RainReflections rejects PrismForge's replacement `final.fsh` and disables its effect. PrismForge's HDR code targets game 1.22.5 and does not apply on 1.22.7.
 
@@ -116,7 +119,6 @@ Provide a server companion mod that streams head and hand poses so other players
 
 ### VR frame timing
 
-- Align client interpolation with OpenXR's predicted display time without changing the authoritative server or physics tick clock.
 - Sample poses again near submission using synchronized per-frame uniform buffers so the CPU never overwrites matrices the GPU is still using.
 
 ### OpenXR diagnostics and recovery

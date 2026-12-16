@@ -327,6 +327,8 @@ internal sealed class RendererSettingsPanel
                 Switch("Foveated rendering", "OpenXrFoveation",
                     "Shade less detail away from where you look. Uses the center of each eye view when eye tracking is unavailable.");
                 Section("Live adjustments");
+                Switch("VR motion prediction", "VrMotionPrediction",
+                    "Time movement and gamepad turning to the next headset frame to reduce jitter. You may see small corrections when stopping. Head tracking is unchanged.");
                 Switch("Reduce peripheral god-ray samples", "OpenXrFoveatedGodRays",
                     "Use fewer god-ray samples in the outer foveation ring. Applies immediately while foveation is active.");
                 Section("World map");

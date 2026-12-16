@@ -3,6 +3,7 @@ using System.Reflection.Emit;
 using HarmonyLib;
 using Vintagestory.API.Client;
 using Vintagestory.API.Common;
+using Vintagestory.API.MathTools;
 using Vintagestory.Client;
 using Vintagestory.Client.NoObf;
 using Vintagestory.GameContent;
@@ -57,6 +58,7 @@ internal static class OpenXrConsumerPatches
     ];
     private static readonly Action<ScreenManager, float> OriginalRender = AccessTools.MethodDelegate<Action<ScreenManager, float>>(Render);
     private static readonly AccessTools.FieldRef<PlayerCamera, ClientMain> CameraClient = AccessTools.FieldRefAccess<PlayerCamera, ClientMain>("game");
+    private static readonly AccessTools.FieldRef<PlayerCamera, Vec3d> PreviousPosition = AccessTools.FieldRefAccess<PlayerCamera, Vec3d>("prevPos");
     internal static readonly AccessTools.FieldRef<ClientMain, double[]> Perspective = AccessTools.FieldRefAccess<ClientMain, double[]>("set3DProjectionTempMat4");
 
     internal static StartupPatchGroup CreateGroup(ProcessRuntime owner)
@@ -95,6 +97,7 @@ internal static class OpenXrConsumerPatches
                 harmony.Patch(counter.Method, transpiler: new HarmonyMethod(typeof(OpenXrConsumerPatches), nameof(FrameCounterTranspiler)) { priority = Priority.First });
             harmony.Patch(AccessTools.Method(typeof(PlayerCamera), nameof(PlayerCamera.OnBeforeRenderFrame3D)),
                 prefix: new HarmonyMethod(typeof(OpenXrConsumerPatches), nameof(CameraUpdate)) { priority = Priority.First },
+                transpiler: new HarmonyMethod(typeof(OpenXrConsumerPatches), nameof(CameraInterpolation)),
                 postfix: new HarmonyMethod(typeof(OpenXrConsumerPatches), nameof(CameraUpdated)) { priority = Priority.Last });
             harmony.Patch(AccessTools.Method(typeof(ClientMain), nameof(ClientMain.Set3DProjection), [typeof(float), typeof(float)]),
                 prefix: new HarmonyMethod(typeof(OpenXrConsumerPatches), nameof(Projection)) { priority = Priority.First });
@@ -162,6 +165,58 @@ internal static class OpenXrConsumerPatches
         OpenXrFramePolicy.RenderStockScreen(__instance, __0, OriginalRender);
     private static bool GameLoop(ClientMain __instance) => OpenXrFramePolicy.RunStockGameLoop(__instance);
     private static bool CameraUpdate() => OpenXrFramePolicy.AdvanceLogicalFrame();
+
+    private static IEnumerable<CodeInstruction> CameraInterpolation(IEnumerable<CodeInstruction> instructions)
+    {
+        var body = instructions.ToList();
+        var remainder = AccessTools.Field(typeof(PlayerCamera), "physicsUnsimulatedSeconds");
+        // Change only the sample used for interpolation, not the subsequent accumulator update.
+        int sample = -1;
+        for (int i = 0; i + 3 < body.Count; i++)
+        {
+            if (!body[i].LoadsField(remainder) || !body[i + 1].IsLdloc() ||
+                body[i + 2].opcode != OpCodes.Conv_R8 || body[i + 3].opcode != OpCodes.Div) continue;
+            if (sample >= 0) throw new InvalidOperationException("Ambiguous camera interpolation sample.");
+            sample = i + 4;
+        }
+        if (sample < 0) throw new InvalidOperationException("Official camera interpolation changed.");
+        body.InsertRange(sample, [
+            new CodeInstruction(OpCodes.Ldarg_0),
+            CodeInstruction.Call(typeof(OpenXrConsumerPatches), nameof(DisplayPhase))
+        ]);
+        return body;
+    }
+
+    private static double DisplayPhase(double phase, PlayerCamera camera)
+    {
+        if (!OpenXrFramePolicy.TryEyeSession(out var session) || session.OpenXrEye != 0 ||
+            session.VrMotionDelta is not float delta || !(delta > 0) || !camera.UpdateCameraPos ||
+            phase is not (>= 0 and < 1)) return phase;
+
+        var player = CameraClient(camera).EntityPlayer;
+        var position = player.Pos;
+        var previous = PreviousPosition(camera);
+        double x = position.X - previous.X, y = position.Y - previous.Y, z = position.Z - previous.Z;
+        if (x * x + y * y + z * z > TemporalFrameState.TeleportThresholdBlocks * TemporalFrameState.TeleportThresholdBlocks)
+            return phase;
+
+        // Camera (order 0) precedes player physics (order 1). Advance the last
+        // remainder by one XR interval; phase 2 is one tick beyond the latest pose.
+        double target = phase + delta / (double)(1f / 60f);
+        if (target <= 1) return target;
+        if (player.CollidedHorizontally || player.MountedOn != null) return 1;
+
+        // WalkVector still reflects the previous tick. Compare current intent
+        // with the last displacement before extending it past the known position.
+        var controls = player.Controls;
+        int forward = (controls.Forward ? 1 : 0) - (controls.Backward ? 1 : 0);
+        int left = (controls.Left ? 1 : 0) - (controls.Right ? 1 : 0);
+        var (sin, cos) = Math.SinCos(position.Yaw);
+        double along = x * (forward * sin + left * cos) + z * (forward * cos - left * sin);
+        if (along <= 0 || x * position.Motion.X + z * position.Motion.Z <= 0) return 1;
+        return Math.Min(2, target);
+    }
+
     private static void CameraUpdated(PlayerCamera __instance)
     {
         if (OpenXrFramePolicy.TryEyeSession(out var session)) session.ApplyEyeCamera(CameraClient(__instance));

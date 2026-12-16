@@ -140,7 +140,7 @@ internal sealed partial class GameRenderSession
             ControllersPumped: () =>
             {
                 bool changed = devicesChanged; devicesChanged = false;
-                if (controllerEnabled) controllers.PollAfterEventPump(changed);
+                if (controllerEnabled) controllers.PollAfterEventPump(changed, VrMotionDelta);
                 else controllers.PollSuspended();
             },
             ControllerActivity: id => { if (controllerEnabled) controllers.NoteGamepadActivity(id); },

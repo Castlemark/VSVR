@@ -60,6 +60,8 @@ internal sealed partial class GameRenderSession : IDisposable
     internal SdlWindowHost Window => window ?? throw new ObjectDisposedException(nameof(GameRenderSession));
     internal VulkanDevice Device => device ?? throw new ObjectDisposedException(nameof(GameRenderSession));
     internal bool OpenXrRunning => device?.OpenXr?.Running == true;
+    internal float? VrMotionDelta => device?.OpenXr is { Running: true, ShouldRender: true } xr &&
+        services.RendererSettings.Settings.VrMotionPrediction ? xr.FrameDeltaSeconds : null;
     internal bool CapturesVrGuiMeshBounds => device?.OpenXrEnabled == true;
     internal GameGraphicsAdapter Graphics => graphics ?? throw new ObjectDisposedException(nameof(GameRenderSession));
     internal GamePlatformAdapter Input => input ?? throw new ObjectDisposedException(nameof(GameRenderSession));
@@ -223,8 +225,6 @@ internal sealed partial class GameRenderSession : IDisposable
             Graphics.Stated.UiImageFramebuffer = 0;
             Device.RedirectDefaultFramebuffer(0);
             delta = Device.OpenXr?.FrameDeltaSeconds ?? delta;
-            // TODO(VR-01): align client interpolation with predicted display time
-            // without changing the authoritative server/physics tick clock.
             gpuCycleStarted = true;
             Device.BeginFrame();
             ManagedWindowBridge.MakePrimaryCurrent(this);
@@ -446,6 +446,7 @@ internal sealed partial class GameRenderSession : IDisposable
             VrMapRelief = next.VrMapRelief,
             VrHighResolutionMapMesh = next.VrHighResolutionMapMesh,
             VrShowCrosshair = next.VrShowCrosshair,
+            VrMotionPrediction = next.VrMotionPrediction,
             VrPanelThicknessCm = next.VrPanelThicknessCm,
             VrPanelRaiseCm = next.VrPanelRaiseCm,
             VrPanelRecessCm = next.VrPanelRecessCm,
