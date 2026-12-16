@@ -361,6 +361,8 @@ internal sealed partial class RendererSettingsPanel
                     "Time movement and gamepad turning to the next headset frame to reduce jitter. You may see small corrections when stopping. Head tracking is unchanged.");
                 Switch("Reduce peripheral god-ray samples", "OpenXrFoveatedGodRays",
                     "Use fewer god-ray samples in the outer foveation ring. Applies immediately while foveation is active.");
+                Slider("Lean Distance", "VrLeanDistanceCm", " cm",
+                    "How far you can lean before your feet follow. At zero they follow immediately.");
                 Section("World map");
                 Switch("3D map and elevation cache", "VrMapRelief",
                     "Show terrain relief and remember elevations in visited areas. Turning this off stops capture and leaves existing cache data on disk.");
@@ -372,6 +374,8 @@ internal sealed partial class RendererSettingsPanel
                 Section("Panels and controls");
                 Switch("Use right hand as Primary Hand", "VrRightPrimaryHand",
                     "Off: left hand. On: right hand. Changes pointing and aiming without swapping button or stick assignments.");
+                Switch("Use Player Facing for movement", "VrPlayerFacing",
+                    "Off: Controller Facing follows the hand with the movement stick. On: Player Facing follows your body instead.");
                 Switch("Show VR crosshair", "VrShowCrosshair",
                     "Show the crosshair at your gameplay aim point in VR. Does not change Aim Prompts or the block outline.");
                 Slider("HUD distance", "VrHudDistanceCm", " cm",

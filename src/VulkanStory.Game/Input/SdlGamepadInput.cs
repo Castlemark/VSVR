@@ -100,8 +100,6 @@ internal sealed unsafe class SdlGamepadInput : IDisposable
     private readonly bool[] dpadHeld = new bool[4];
     private readonly long[] dpadNextRepeat = new long[4];
 
-    /// <summary>Exact game hotkey mapping retained until its matching synthetic release is sent.</summary>
-    private readonly record struct HeldKey(int Code, bool Alt, bool Ctrl, bool Shift);
     /// <summary>Unsaved per-device snapshot retained when selection moves to another controller.</summary>
     private readonly record struct PendingProfileWrite(string Path, string Key, ControllerProfile Profile);
 
@@ -879,13 +877,7 @@ internal sealed unsafe class SdlGamepadInput : IDisposable
 
     private void SetKey(string action, bool pressed, GlKeys fallback)
     {
-        HeldKey mapping = new((int)fallback, false, false, false);
-        var hotkeys = ScreenManager.hotkeyManager?.HotKeys;
-        if (hotkeys != null && hotkeys.ContainsKey(action))
-        {
-            var key = hotkeys[action].CurrentMapping;
-            if (key != null) mapping = new(key.KeyCode, key.Alt, key.Ctrl, key.Shift);
-        }
+        var mapping = HeldKey.Resolve(action, fallback);
         if (heldKeys.TryGetValue(action, out HeldKey previous))
         {
             if (pressed && previous == mapping) return;
@@ -900,13 +892,7 @@ internal sealed unsafe class SdlGamepadInput : IDisposable
 
     private void SendKey(HeldKey key, bool down)
     {
-        platform.InjectControllerKey(new KeyEvent
-        {
-            KeyCode = key.Code,
-            AltPressed = key.Alt,
-            CtrlPressed = key.Ctrl,
-            ShiftPressed = key.Shift
-        }, down);
+        platform.InjectControllerKey(key.Event(), down);
     }
 
     private void SetMouse(EnumMouseButton button, bool pressed)

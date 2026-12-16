@@ -90,6 +90,7 @@ internal static class OpenXrConsumerPatches
             harmony.Patch(PlayerBefore, prefix: new HarmonyMethod(typeof(OpenXrConsumerPatches), nameof(BindLocalPlayer)));
             GameplayCrosshairHook.Install(harmony);
             GameplayAimPromptHook.Install(harmony);
+            RoomScaleCollision.Install(harmony);
             harmony.Patch(PoolFrame, prefix: new HarmonyMethod(typeof(OpenXrConsumerPatches), nameof(PoolView)) { priority = Priority.First });
             foreach (var method in LogicalFrameUpdates)
                 harmony.Patch(method, prefix: new HarmonyMethod(typeof(OpenXrConsumerPatches), nameof(LogicalFrameUpdate)) { priority = Priority.First });
@@ -189,8 +190,15 @@ internal static class OpenXrConsumerPatches
 
     private static double DisplayPhase(double phase, PlayerCamera camera)
     {
-        if (!OpenXrFramePolicy.TryEyeSession(out var session) || session.OpenXrEye != 0 ||
-            session.VrMotionDelta is not float delta || !(delta > 0) || !camera.UpdateCameraPos ||
+        if (!OpenXrFramePolicy.TryEyeSession(out var session) || session.OpenXrEye != 0) return phase;
+        double result = PredictPhase(phase, camera, session);
+        session.Input.Input.RoomScale.CameraPhase = result;
+        return result;
+    }
+
+    private static double PredictPhase(double phase, PlayerCamera camera, GameRenderSession session)
+    {
+        if (session.VrMotionDelta is not float delta || !(delta > 0) || !camera.UpdateCameraPos ||
             phase is not (>= 0 and < 1)) return phase;
 
         var player = CameraClient(camera).EntityPlayer;

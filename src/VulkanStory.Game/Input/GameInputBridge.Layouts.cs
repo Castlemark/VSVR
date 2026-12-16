@@ -25,6 +25,8 @@ internal sealed partial class GameInputBridge
         internal VrDevice Device { get; private set; }
         internal ActionBuffer Actions { get; } = new();
         internal VrControl Pressed { get; private set; }
+        internal VrControl MovementSource => previous[VrCommands.Movement.Index].Source;
+        internal void Interrupt() => initialized = false;
 
         private static int Slot(VrControl control) => BitOperations.TrailingZeroCount((uint)control);
 

@@ -118,8 +118,11 @@ internal static class AnalogClientConsumerPatches
             state.Attempts++; state.NextProbe = client.ElapsedMilliseconds + 2000;
         }
         bool physical = session.Input.Input.PhysicalMovementHeld(Forward(owner), Back(owner), Left(owner), Right(owner));
-        state.Axes = ready && client.EntityPlayer.MountedOn == null && !physical ? movement.Axes : Vector2.Zero;
-        state.Factor = AnalogMovement.EffectiveFactor(movement.Factor, physical, ready);
+        var vr = session.Input.Input.TravelAxes;
+        bool walkingVr = vr != default;
+        var axes = walkingVr ? new Vector2(vr.X, vr.Y) : movement.Axes;
+        state.Axes = ready && client.EntityPlayer.MountedOn == null && !physical ? axes : Vector2.Zero;
+        state.Factor = AnalogMovement.EffectiveFactor(walkingVr ? vr.Length() : movement.Factor, physical, ready);
         if (state.Controls != null && !ReferenceEquals(state.Controls, controls)) AnalogMovement.ClearAxes(state.Controls);
         state.Controls = controls; state.BaseSpeed = baseSpeed;
         AnalogMovement.SetAxes(controls, state.Axes.X, state.Axes.Y);

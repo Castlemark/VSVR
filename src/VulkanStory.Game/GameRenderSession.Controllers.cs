@@ -50,7 +50,11 @@ internal sealed partial class GameRenderSession
     internal ControllerMovementState ControllerMovement { get; } = new();
     /// <summary>Releases controller input/UI ownership for the departing original world.</summary>
     /// <param name="client">Departing client identity.</param>
-    internal void ReleaseControllerWorld(ClientMain client) => controllers?.WorldLeaving(client);
+    internal void ReleaseControllerWorld(ClientMain client)
+    {
+        if (input?.Input is { } bridge && bridge.Frame.Owner.Owner == client) bridge.ReleaseTravel();
+        controllers?.WorldLeaving(client);
+    }
     /// <summary>Finds the currently opened controller settings dialog for this world.</summary>
     /// <param name="owner">Original client identity.</param>
     /// <returns>The matching dialog, or null.</returns>

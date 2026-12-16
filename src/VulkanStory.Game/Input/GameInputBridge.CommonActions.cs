@@ -109,10 +109,13 @@ internal sealed partial class GameInputBridge
         return client.IsPaused || client.EntityPlayer == null ? default : new(InputContext.Gameplay, client);
     }
 
-    internal void ResolveFrame(XrRuntime.TrackingFrame tracking, bool canPoint, VrLayouts? layouts, float? elapsed)
+    internal void ResolveFrame(XrRuntime.TrackingFrame tracking, bool canPoint, VrLayouts? layouts, float? elapsed,
+        Quaternion? localToBody = null, bool playerFacing = false)
     {
         var capture = RuntimeControl.VrCapture.Read();
         var owner = tracking.Focused ? CurrentOwner(capture != null) : default;
+        if (owner.Context == InputContext.Gameplay && (tracking.Head.Orientation == null || !windowFocused))
+            owner = default;
         bool pointing = owner.Context is InputContext.Menu or InputContext.BindingCapture;
         if (!pointing || owner.Owner != Frame.Owner.Owner) EndMenuPointer(owner.Context == InputContext.Gameplay);
         else if (owner != Frame.Owner) CancelMenuPress();
@@ -122,6 +125,8 @@ internal sealed partial class GameInputBridge
         if (owner.Context != InputContext.BindingCapture) capture = null;
         var pointer = new PointerInput(pointerAim, tracking.PrimaryHand.TriggerOrSelect,
             actions[VrCommands.PrimaryClick], actions[VrCommands.SecondaryClick], actions.Axis(VrCommands.Scroll));
+        var previous = Frame;
         Frame = new(owner, tracking, actions, resolver.Device, capture, resolver.Pressed, pointer);
+        DispatchTravel(previous, localToBody, playerFacing, elapsed);
     }
 }

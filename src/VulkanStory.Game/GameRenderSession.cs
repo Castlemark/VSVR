@@ -332,7 +332,9 @@ internal sealed partial class GameRenderSession : IDisposable
         if (Device.OpenXr is not OpenXrRuntime xr) return;
         var preferences = services.RendererSettings.Settings;
         Input.Input.ResolveFrame(xr.Tracking with { RightPrimaryHand = preferences.VrRightPrimaryHand },
-            xr.ShouldRender && xr.MenuInputFocused, preferences.VrControllerLayouts, xr.FrameElapsedSeconds);
+            xr.ShouldRender && xr.MenuInputFocused, preferences.VrControllerLayouts, xr.FrameElapsedSeconds,
+            referenceReady ? System.Numerics.Quaternion.Concatenate(xr.LocalToAnchorRotation, referenceRotation) : null,
+            preferences.VrPlayerFacing);
     }
 
     private void RequestProviderTargetRebuild()
@@ -453,6 +455,7 @@ internal sealed partial class GameRenderSession : IDisposable
             VrMapRelief = next.VrMapRelief,
             VrHighResolutionMapMesh = next.VrHighResolutionMapMesh,
             VrRightPrimaryHand = next.VrRightPrimaryHand,
+            VrPlayerFacing = next.VrPlayerFacing,
             VrControllerLayouts = next.VrControllerLayouts,
             VrShowCrosshair = next.VrShowCrosshair,
             VrMotionPrediction = next.VrMotionPrediction,
@@ -464,6 +467,7 @@ internal sealed partial class GameRenderSession : IDisposable
             VrPreviewLiftCm = next.VrPreviewLiftCm,
             VrRaisedArtworkOpacityPercent = next.VrRaisedArtworkOpacityPercent,
             VrMapHeightCm = next.VrMapHeightCm,
+            VrLeanDistanceCm = next.VrLeanDistanceCm,
             VrHudDistanceCm = next.VrHudDistanceCm,
             OpenXrFoveation = next.OpenXrFoveation,
             OpenXrFoveatedGodRays = next.OpenXrFoveatedGodRays,

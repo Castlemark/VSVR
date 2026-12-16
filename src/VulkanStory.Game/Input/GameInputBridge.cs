@@ -44,6 +44,7 @@ internal sealed partial class GameInputBridge
     /// <summary>Collapses remaining controller references and emits final releases while preserving other sources' ownership.</summary>
     internal void ReleaseControllers()
     {
+        ReleaseTravel();
         if (controllerKeys != null)
         {
             foreach (int key in controllerKeys.Keys.ToArray())
@@ -294,8 +295,10 @@ internal sealed partial class GameInputBridge
 	/// <summary>Releases physical/touch held state on focus loss, preserves controller references, and notifies original focus state.</summary>
 	public void InjectPhysicalFocusChanged(bool focused)
 	{
+		windowFocused = focused;
 		if (!focused)
 		{
+			ReleaseTravel();
 			EndMenuPointer();
 			ResetMouseMotionRemainder();
 			if (physicalKeys != null)

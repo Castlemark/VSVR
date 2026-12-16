@@ -37,6 +37,7 @@ internal sealed partial class GameRenderSession
     private bool worldPairComposedThisFrame;
     private readonly double[] centreCamera = new double[16], centreOrigin = new double[16], centreProjection = new double[16];
     private double centreEyeX, centreEyeY, centreEyeZ;
+    private (double X, double Y, double Z) stockEye;
     private bool referenceReady;
     private Quaternion referenceRotation;
     internal Quaternion GameplayHudBodyBasis => Quaternion.Inverse(
@@ -449,11 +450,27 @@ internal sealed partial class GameRenderSession
             camera.CameraMatrixOrigin.CopyTo(centreOrigin, 0);
             Mat4d.Perspective(centreProjection, camera.Fov,
                 (double)platform.WindowSize.Width / platform.WindowSize.Height, camera.ZNear, camera.ZFar);
-            (centreEyeX, centreEyeY, centreEyeZ) = (camera.CameraEyePos.X, camera.CameraEyePos.Y, camera.CameraEyePos.Z);
+            stockEye = (camera.CameraEyePos.X, camera.CameraEyePos.Y, camera.CameraEyePos.Z);
+            (centreEyeX, centreEyeY, centreEyeZ) = stockEye;
             UpdateEyeRotation(xr.LocalToAnchorRotation, left.Orientation, right.Orientation);
-            // The game anchor and body basis precede both tracked orientation and IPD.
+            var player = client.EntityPlayer;
+            var room = Input.Input.RoomScale;
+            bool active = client.IsSingleplayer && !client.IsPaused && player.Alive &&
+                player.MountedOn == null && camera.UpdateCameraPos;
+            Vector3 tracked = default;
+            if (room.Observe(active ? player.Pos : null, Input.Input.Frame.Tracking,
+                xr.LocalToAnchorRotation, xr.LocalToAnchorTranslation, eyeToGameRotation,
+                services.RendererSettings.Settings.VrLeanDistanceCm * .01f))
+            {
+                var view = room.ViewOffset;
+                centreEyeX = player.CameraPos.X + view.X;
+                centreEyeY = player.CameraPos.Y + player.Properties.EyeHeight + view.Y;
+                centreEyeZ = player.CameraPos.Z + view.Z;
+                tracked = Vector3.Transform(Input.Input.Frame.Tracking.Head.Position!.Value, eyeToGameRotation);
+            }
+            // Reprojection needs movement of the tracking origin, not head motion.
             if (xr.NeedsMovement)
-                xr.Depth.Movement.Record(centreEyeX, centreEyeY, centreEyeZ, eyeToGameRotation,
+                xr.Depth.Movement.Record(centreEyeX - tracked.X, centreEyeY - tracked.Y, centreEyeZ - tracked.Z, eyeToGameRotation,
                     TemporalFrameState.TeleportThresholdBlocks);
             rightRaster = null;
         }
@@ -664,7 +681,7 @@ internal sealed partial class GameRenderSession
         centreProjection.CopyTo(OpenXrConsumerPatches.Perspective(client), 0);
         if (ReferenceEquals(Temporal.CurrentClient, client)) centreProjection.CopyTo(client.PMatrix.Top, 0);
         for (int index = 0; index < 16; index++) camera.CameraMatrixOriginf[index] = (float)centreOrigin[index];
-        camera.CameraEyePos.Set(centreEyeX, centreEyeY, centreEyeZ);
+        camera.CameraEyePos.Set(stockEye.X, stockEye.Y, stockEye.Z);
         eyeClient = null;
     }
 }
