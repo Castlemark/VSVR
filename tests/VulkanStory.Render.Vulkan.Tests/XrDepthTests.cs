@@ -173,9 +173,11 @@ public sealed unsafe class XrDepthTests
             depth.Submit(1, visible, new Space { Handle = 12 }, 42, views, sizes, chains, end =>
             {
                 Assert.Equal(visible && valid && supported ? 1 : 0, calls);
+                Assert.Equal(calls == 1 ? Result.Success : (Result?)null, depth.ValveResult);
                 if (visible)
                 {
                     var projection = (CompositionLayerProjection*)end->Layers[0];
+                    Assert.Equal(valid ? "Depth" : "Color", XrFramePacing.Input(projection->Views[0].Next));
                     Assert.True(projection->Space.Handle == 12 && end->DisplayTime == 42);
                     Assert.Equal(valid, projection->Views[0].Next != null);
                 }

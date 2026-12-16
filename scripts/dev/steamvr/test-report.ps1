@@ -55,3 +55,50 @@ $r = dotnet $tool observe $PID relative-path-not-a-library | dotnet $tool report
 Check ($r.Issues -contains 'observer unavailable') 'Missing library does not block game report'
 $r = Replay @($start,(Poll 140 @(@{Index=11; Flags=0}) 10))
 Check ($r.Status -eq 'unverified' -and $null -eq $r.Segments[0].Delta) 'Stale counters are not zero totals'
+
+$root = Join-Path $PSScriptRoot "bin\comparison-$PID"
+function Arm($mode, $step, $hz) {
+    $dir = Join-Path $root $mode
+    New-Item -ItemType Directory -Force $dir | Out-Null
+    '{"Scene":"ridge","Graphics":"medium","Streaming":"wireless A","Controls":"auto"}' |
+        Set-Content "$dir\run.json"
+    $path = if ($mode -eq 'Native') { 'Color,Color,' } else { 'Depth,Depth,Success' }
+    @(
+        'frame,pid,qpc_frequency,observed_qpc,stereo_submitted,mode,active_hz,left_input,right_input,valve_result,dropped_rows'
+        for ($i=0; $i -lt 54000; $i+=$step) {
+            "$($i/$step+1),42,900,$($i+100),1,$mode,$hz,$path,0"
+        }
+    ) | Set-Content "$dir\xr-pacing.csv"
+    0..299 | ForEach-Object {
+        Poll (100+180*$_) @(@{Index=$_; Flags=8}) ($_+1) | ConvertTo-Json -Compress -Depth 5
+    } | Set-Content "$dir\steamvr.jsonl"
+}
+function CompareRuns {
+    & "$PSScriptRoot\compare.ps1" "$root\Native" "$root\HalfRate" | ConvertFrom-Json
+}
+try {
+    Arm Native 10 90
+    Arm HalfRate 20 90
+    $pair = CompareRuns
+    $half = $pair.HalfRate
+    Check ($pair.Native.TargetFps -eq 90 -and $half.TargetFps -eq 45 -and $half.MeanMs -eq 22.22 -and $half.Pacing -eq 'on target') 'Measured fallback refresh'
+    Check ($half.Inputs[0].Count -eq 2700 -and $half.Inputs[0].Valve -eq 'Success') 'Actual submitted paths'
+    Check ($half.Host.Status -eq 'observed' -and $half.Host.Segments[0].MotionTriggers -eq 299 -and $pair.WirelessDelivery -eq 'unverified') 'Host activity is not delivery'
+    Check ($pair.Setup -eq 'operator matched') 'Same declared setup'
+    Arm HalfRate 10 90
+    Remove-Item "$root\HalfRate\steamvr.jsonl"
+    '{"Scene":"town","Graphics":"medium","Streaming":"wireless A"}' | Set-Content "$root\HalfRate\run.json"
+    $pair = CompareRuns
+    Check ($pair.Setup -eq 'mismatch' -and $pair.HalfRate.Pacing -eq 'failed' -and $pair.HalfRate.Host.Status -eq 'unverified') 'Full rate misses half rate even without observer'
+    $csv = "$root\HalfRate\xr-pacing.csv"
+    $rows = Get-Content $csv
+    $rows[1] = $rows[1].Replace('HalfRate,90,','HalfRate,72,')
+    $rows | Set-Content $csv
+    $half = (CompareRuns).HalfRate
+    Check ($null -eq $half.TargetFps -and $half.Pacing -eq 'unverified' -and $half.ObservedHz.Count -eq 2) 'Do not pool different refresh targets'
+    $rows -replace 'HalfRate,\d+,','HalfRate,,' | Set-Content $csv
+    $half = (CompareRuns).HalfRate
+    Check ($null -eq $half.TargetFps -and $half.Pacing -eq 'unverified') 'No assumed refresh'
+} finally {
+    Remove-Item -LiteralPath $root -Recurse -Force
+}

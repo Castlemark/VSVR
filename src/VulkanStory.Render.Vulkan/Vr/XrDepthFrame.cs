@@ -36,6 +36,7 @@ internal sealed unsafe class XrDepthFrame
     private uint lastGeneration;
     private Space lastSpace;
     private bool reportedValveFailure;
+    internal Result? ValveResult { get; private set; }
     internal void Clear()
     {
         Movement.Clear();
@@ -93,6 +94,7 @@ internal sealed unsafe class XrDepthFrame
         if (generation != lastGeneration || space.Handle != lastSpace.Handle) Movement.Rebase();
         lastGeneration = generation;
         lastSpace = space;
+        ValveResult = null;
         var synthesis = stackalloc XrFrameSynthesis[2];
         var warp = stackalloc XrFbWarp[2];
         if ((ext || fb) && stereoDepth &&
@@ -129,6 +131,7 @@ internal sealed unsafe class XrDepthFrame
                 AppSpace = projection.Space, DisplayTime = frame.DisplayTime,
                 Delta = Movement.Delta() };
             var movementResult = setDelta(session, &info);
+            ValveResult = movementResult;
             if ((int)movementResult < 0 && !reportedValveFailure)
             {
                 reportedValveFailure = true;
