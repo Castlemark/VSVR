@@ -9,7 +9,17 @@ Use these sections as references for the spec and tickets, not as a backlog. Thi
 - While planted, allow a configurable Lean Distance. Holding a lean inside it must not gradually move the feet. Beyond it the body follows excess displacement, subject to stock collision.
 - Use sustained horizontal travel and evidence of steps to recognize walking without requiring arm swing. Reduce the effective Lean Distance toward zero during walking. After stopping upright, settle under the head where space permits and restore the allowance around the new stance. Use distinct start and stop criteria to prevent rapid switching.
 - Use a temporary Lean Distance slider: 0-40 cm in 1 cm steps, initially 20 cm. Remove it once headset tuning establishes a reliable value. At 20 cm, a planted 10 cm lean should move the body 0 cm even after 10 seconds. A recognized 60 cm step and upright stop in open space should move it about 60 cm, not 40 cm. Stick travel alone must preserve a deliberate lean.
-- On headset position recovery, resume at the current in-game position. Treat the first valid position as a new physical reference, not a step. Never replay displacement from the tracking gap.
+
+### Travel in different gameplay states
+
+- Jump is button-only. Physical jumping does not trigger a game jump. On stairs and blocks, follow the player's elevation while preserving actual head height relative to their footing: normal when standing, lower when crouching.
+- Physical travel continues while swimming, but not while climbing. Use stock controls to climb. Keep looking and leaning available; when climbing ends, resume from the current physical stance without applying steps taken while climbing.
+- Physical travel continues with an inventory or dialog open while the world is active. This does not override dialog ownership of buttons and sticks or unpause a paused world.
+
+### Tracking loss
+
+- If headset position is unavailable but orientation remains valid, stop physical travel. Keep looking around and using valid controls, including joystick movement. If orientation is unavailable, fade to black and suspend VR movement until orientation returns.
+- On position recovery, treat the first valid position as a new physical reference, not a step. Resume at the current in-game position, including any joystick travel during the gap. Never replay missing physical displacement.
 
 **Evidence and limits:**
 
@@ -32,7 +42,7 @@ Use these sections as references for the spec and tickets, not as a backlog. Thi
 
 ## World collision and visibility
 
-**Agreed:** Keep stock movement physics and incoming hit detection. Check the head and estimated torso against solid block shapes separately. No pushback, including at ledges. Only head penetration triggers a fade to black. A torso overlap alone does not obscure the view. If the head crosses a solid barrier, remain black on the far side until the player withdraws or the obstruction clears. Allow peeking over low walls and through actual openings. This replaces the earlier pushback proposal.
+**Agreed:** Keep stock movement physics and incoming hit detection. Check the head and estimated torso against solid block shapes separately. No pushback, including at ledges. For block collisions, fade to black on head penetration only. A torso overlap alone does not obscure the view. If the head crosses a solid barrier, remain black on the far side until the player withdraws or the obstruction clears. Allow peeking over low walls and through actual openings. This replaces the earlier pushback proposal.
 
 - Vintage Story 1.22.7 [terrain movement](https://github.com/anegostudios/vsapi/blob/63d33f70018c606fb0f70ead900fe90625fbd7b2/Math/CollisionTester.cs#L49-L63) uses the entity box; [IsColliding](https://github.com/anegostudios/vsapi/blob/63d33f70018c606fb0f70ead900fe90625fbd7b2/Math/CollisionTester.cs#L245) accepts a separate box. Endpoint checks alone can miss a thin barrier between samples. See [door shapes](https://github.com/anegostudios/vssurvivalmod/blob/master/BlockBehavior/BehaviorDoor.cs) and [chiseled shapes](https://github.com/anegostudios/vssurvivalmod/blob/master/Systems/Microblock/BlockMicroBlock.cs).
 - [Collision and selection boxes](https://github.com/anegostudios/vsapi/blob/63d33f70018c606fb0f70ead900fe90625fbd7b2/Common/Entity/Entity.cs#L195-L215) serve multiple purposes. Official [projectile](https://github.com/anegostudios/vsessentialsmod/blob/81c063ad7237bf743cd816451a5473061cbc09d8/Entities/EntityProjectileBase.cs), [stone](https://github.com/anegostudios/vssurvivalmod/blob/7870ec0f3ec68da3c6ebfc4024612bfc02260e0a/Entities/EntityBluntProjectile.cs) and [melee](https://github.com/anegostudios/vsessentialsmod/blob/81c063ad7237bf743cd816451a5473061cbc09d8/Entity/AI/AiTaskBaseTargetable.cs) examples use different checks. These content snapshots are not verified against the installed version. Do not change damage or prepare hooks for pose-aware hits.
