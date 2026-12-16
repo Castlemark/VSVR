@@ -127,6 +127,7 @@ internal sealed partial class GameInputBridge
             actions[VrCommands.PrimaryClick], actions[VrCommands.SecondaryClick], actions.Axis(VrCommands.Scroll));
         var previous = Frame;
         Frame = new(owner, tracking, actions, resolver.Device, capture, resolver.Pressed, pointer);
+        DispatchSnapTurn(elapsed);
         DispatchTravel(previous, localToBody, playerFacing, elapsed);
     }
 }

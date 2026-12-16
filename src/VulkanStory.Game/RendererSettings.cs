@@ -31,6 +31,8 @@ internal sealed record RendererSettings
     public float VrRaisedArtworkOpacityPercent { get; init; } = RendererChoices.Range(nameof(VrRaisedArtworkOpacityPercent)).Fallback;
     public float VrMapHeightCm { get; init; } = RendererChoices.Range(nameof(VrMapHeightCm)).Fallback;
     public float VrLeanDistanceCm { get; init; } = RendererChoices.Range(nameof(VrLeanDistanceCm)).Fallback;
+    public float VrSneakEnterCm { get; init; } = RendererChoices.Range(nameof(VrSneakEnterCm)).Fallback;
+    public float VrSneakReleaseCm { get; init; } = RendererChoices.Range(nameof(VrSneakReleaseCm)).Fallback;
     public float VrHudDistanceCm { get; init; } = RendererChoices.Range(nameof(VrHudDistanceCm)).Fallback;
     /// <summary>Enables eye-tracked or fixed foveation when starting an OpenXR renderer.</summary>
     public bool OpenXrFoveation { get; init; } = true;
@@ -238,6 +240,7 @@ internal sealed record RendererSettings
         }
         string provider = Choice(Upscaler, nameof(Upscaler), "off");
         string quality = Choice(UpscalerQuality, nameof(UpscalerQuality), "quality", xess: provider == "xess");
+        float enter = RendererChoices.Range(nameof(VrSneakEnterCm)).Clamp(VrSneakEnterCm);
         return this with
         {
             RenderScale = RendererChoices.Range(nameof(RenderScale)).Clamp(RenderScale),
@@ -250,6 +253,8 @@ internal sealed record RendererSettings
             VrRaisedArtworkOpacityPercent = RendererChoices.Range(nameof(VrRaisedArtworkOpacityPercent)).Clamp(VrRaisedArtworkOpacityPercent),
             VrMapHeightCm = RendererChoices.Range(nameof(VrMapHeightCm)).Clamp(VrMapHeightCm),
             VrLeanDistanceCm = RendererChoices.Range(nameof(VrLeanDistanceCm)).Clamp(VrLeanDistanceCm),
+            VrSneakEnterCm = enter,
+            VrSneakReleaseCm = Math.Min(enter - 1, RendererChoices.Range(nameof(VrSneakReleaseCm)).Clamp(VrSneakReleaseCm)),
             VrHudDistanceCm = RendererChoices.Range(nameof(VrHudDistanceCm)).Clamp(VrHudDistanceCm),
             TaaSharpness = RendererChoices.Range(nameof(TaaSharpness)).Clamp(TaaSharpness),
             TaaMipBias = RendererChoices.Range(nameof(TaaMipBias)).Clamp(TaaMipBias),

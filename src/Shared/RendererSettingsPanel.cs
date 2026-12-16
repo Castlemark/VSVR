@@ -363,6 +363,10 @@ internal sealed partial class RendererSettingsPanel
                     "Use fewer god-ray samples in the outer foveation ring. Applies immediately while foveation is active.");
                 Slider("Lean Distance", "VrLeanDistanceCm", " cm",
                     "How far you can lean before your feet follow. At zero they follow immediately.");
+                Slider("Enter sneak", "VrSneakEnterCm", " cm",
+                    "How far below standing height you must crouch to sneak.");
+                Slider("Release sneak", "VrSneakReleaseCm", " cm",
+                    "Stand within this distance of standing height to stop physical sneak. Always below the entry distance.");
                 Section("World map");
                 Switch("3D map and elevation cache", "VrMapRelief",
                     "Show terrain relief and remember elevations in visited areas. Turning this off stops capture and leaves existing cache data on disk.");

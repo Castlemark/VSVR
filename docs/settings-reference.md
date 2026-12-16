@@ -61,7 +61,10 @@ desktop resizing or minimization. The stock HUD and in-world dialogs appear in
 the headset. The main menu, world selection, and loading screens use a curved
 stereo panel. The desktop window stays open but does not refresh while a real
 OpenXR session is running.
-Keyboard, mouse and ordinary controllers remain the gameplay input devices.
+In standing single-player VR, walk and use the movement stick together.
+By default, forward follows the controller supplying movement, not the
+Primary Hand. Enable **Use Player Facing for movement** to steer with your
+body instead. Keyboard, mouse and ordinary controllers remain available.
 Supported VR menus accept the Menu Pointer from either Primary Hand. The
 pointing trigger or select button remains reserved for clicking while the
 pointer owns input. Both RGBA and
@@ -231,6 +234,10 @@ choice and range definitions live in
 | `OpenXr` | bool | `false` | Enables the initial OpenXR headset stereo path on the next launch. |
 | `VrRightPrimaryHand` | bool | `false` | Live pointing and aim selection. Off uses the left hand; changing hands does not mirror bindings. |
 | `VrControllerLayouts` | object | `null` | Live OpenXR assignments by interaction profile. Missing commands use defaults; cleared commands stay unbound. Edit under **VR → Controller Layouts**. |
+| `VrPlayerFacing` | bool | `false` | Use Player Facing instead of Controller Facing for stick travel. |
+| `VrLeanDistanceCm` | float | `20` | Temporary tuning slider (0–40 cm). How far you can lean with feet planted, not an offset while walking. |
+| `VrSneakEnterCm` | float | `20` | Drop below your standing height to start sneaking (5–60 cm). |
+| `VrSneakReleaseCm` | float | `10` | Rise to within this distance of standing to stop physical sneak (1–59 cm, below the entry setting). The border stays shaded while you hold sneak. |
 | `OpenXrSubmitReprojectionData` | bool | `false` | Submit supported reprojection data from the next launch. |
 | `OpenXrFoveation` | bool | `true` | Enables OpenXR foveation on the next launch; uses fixed rings when eye tracking is unavailable. |
 | `OpenXrFoveatedGodRays` | bool | `true` | Reduces god-ray taps in the outer ring while OpenXR foveation is active. |

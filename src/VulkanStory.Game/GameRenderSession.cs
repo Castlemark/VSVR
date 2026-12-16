@@ -335,6 +335,7 @@ internal sealed partial class GameRenderSession : IDisposable
             xr.ShouldRender && xr.MenuInputFocused, preferences.VrControllerLayouts, xr.FrameElapsedSeconds,
             referenceReady ? System.Numerics.Quaternion.Concatenate(xr.LocalToAnchorRotation, referenceRotation) : null,
             preferences.VrPlayerFacing);
+        Input.Input.DispatchSneak(xr, preferences);
     }
 
     private void RequestProviderTargetRebuild()
@@ -468,6 +469,8 @@ internal sealed partial class GameRenderSession : IDisposable
             VrRaisedArtworkOpacityPercent = next.VrRaisedArtworkOpacityPercent,
             VrMapHeightCm = next.VrMapHeightCm,
             VrLeanDistanceCm = next.VrLeanDistanceCm,
+            VrSneakEnterCm = next.VrSneakEnterCm,
+            VrSneakReleaseCm = next.VrSneakReleaseCm,
             VrHudDistanceCm = next.VrHudDistanceCm,
             OpenXrFoveation = next.OpenXrFoveation,
             OpenXrFoveatedGodRays = next.OpenXrFoveatedGodRays,

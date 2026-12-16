@@ -17,6 +17,7 @@ internal sealed partial class GameInputBridge
     internal void ReleaseTravel()
     {
         resolver.Interrupt();
+        CancelSnapTurn();
         leftHeading = rightHeading = bodyHeading = null;
         glanceSeconds = 0;
         StopTravel();
@@ -25,6 +26,7 @@ internal sealed partial class GameInputBridge
     private void StopTravel()
     {
         TravelAxes = default;
+        Sneaking = false;
         foreach (var key in travelKeys.Values) InjectControllerKey(key.Event(), false);
         travelKeys.Clear();
     }

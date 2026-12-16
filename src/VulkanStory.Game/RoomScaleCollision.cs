@@ -16,7 +16,7 @@ internal static class RoomScaleCollision
             prefix: new HarmonyMethod(typeof(RoomScaleCollision), nameof(Before)),
             finalizer: new HarmonyMethod(typeof(RoomScaleCollision), nameof(After)));
 
-    private readonly record struct Tick(RoomScaleMovement? Room, Vector3 Request,
+    private readonly record struct Tick(RoomScaleMovement? Room, Vector3 Request, Vector3 Turn, Vector3 Physical,
         double X, double Z, double MotionX, double MotionZ, double WalkX, double WalkZ, bool Forward);
 
     // After stock acceleration/drag, before the single collision and stepping pass.
@@ -32,12 +32,19 @@ internal static class RoomScaleCollision
         var frame = input.Frame.Tracking;
         if (!frame.Focused || frame.Head.FullyTracked == null) return;
         var room = input.RoomScale;
-        var request = room.BeginTick(__0);
-        if (request == Vector3.Zero || __1.IsClimbing) return;
+        var physical = room.BeginTick(__0);
+        var turn = room.ConsumeTurn(__0);
+        var request = physical + turn;
+        if (__1.IsClimbing) return;
+        if (request == Vector3.Zero)
+        {
+            if (turn != Vector3.Zero) room.AcceptBodyTravel(default, turn, physical);
+            return;
+        }
 
         var motion = __0.Motion;
         var walk = __1.WalkVector;
-        __state = new(room, request, __0.X, __0.Z, motion.X, motion.Z, walk.X, walk.Z, __1.Forward);
+        __state = new(room, request, turn, physical, __0.X, __0.Z, motion.X, motion.Z, walk.X, walk.Z, __1.Forward);
         double factor = __2 * 60f;
         motion.X += request.X / factor;
         motion.Z += request.Z / factor;
@@ -63,7 +70,8 @@ internal static class RoomScaleCollision
         motion.X = Restore(motion.X, __state.MotionX, dx, x);
         motion.Z = Restore(motion.Z, __state.MotionZ, dz, z);
         if (__exception == null)
-            room.AcceptTravel(new(Accepted(x, __state.MotionX, dx), 0, Accepted(z, __state.MotionZ, dz)));
+            room.AcceptBodyTravel(new(Accepted(x, __state.MotionX, dx), 0, Accepted(z, __state.MotionZ, dz)),
+                __state.Turn, __state.Physical);
 
         double Restore(double result, double original, float request, double actual)
         {
