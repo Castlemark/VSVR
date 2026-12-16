@@ -27,6 +27,13 @@ $last = Poll 190 @(@{Index=12; Flags=12}, @{Index=13; Flags=10}) 13
 $outside = Poll 200 @(@{Index=14; Flags=8}) 14
 $r = (Replay @($start,$next,$last,$outside)).Segments[0]
 Check ($r.Observed -eq 3 -and $r.MotionTriggers -eq 2) 'Latest flags per index within QPC window'
+Check ($null -eq $r.PresentCounts) 'Older captures cannot establish per-frame presentations'
+$firstPoll = Poll 150 @(@{Index=11; Flags=0; Presents=1}, @{Index=12; Flags=0; Presents=1}) 12
+$secondPoll = Poll 190 @(@{Index=12; Flags=0; Presents=3}, @{Index=13; Flags=0; Presents=0}) 13
+$counts = (Replay @($start,$firstPoll,$secondPoll)).Segments[0]
+Check ($counts.PresentCounts.Once -eq 1 -and $counts.PresentCounts.Zero -eq 1 -and
+    $counts.PresentCounts.Repeated -eq 1 -and $counts.PresentCounts.ExtraPresents -eq 2 -and
+    $counts.MotionTriggers -eq 0) 'Only latest presents count; repeats do not imply smoothing'
 $r = Replay @($start,$last)
 Check ($r.Status -eq 'unverified' -and $r.Segments[0].Missing -eq 1 -and $r.Segments[0].Observed -eq 2) 'Missing index'
 $foreign = Poll 165 @(@{Index=13; Flags=8}) 13

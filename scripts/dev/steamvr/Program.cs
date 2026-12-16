@@ -95,6 +95,12 @@ void Finish()
     segments.Add(new {
         baseline.Start, final.End, final.Supported, final.Enabled, Missing = missing,
         Observed = frames.Length,
+        PresentCounts = frames.All(f => f.Presents.HasValue) ? new {
+            Zero = frames.Count(f => f.Presents == 0),
+            Once = frames.Count(f => f.Presents == 1),
+            Repeated = frames.Count(f => f.Presents > 1),
+            ExtraPresents = frames.Sum(f => Math.Max(0L, (long)f.Presents!.Value - 1))
+        } : null,
         MotionTriggers = frames.Count(f => (f.Flags & 8) != 0),
         ReprojectionReasons = frames.Count(f => (f.Flags & 3) != 0),
         ThrottledFrames = frames.Sum(f => (f.Flags >> 8) & 15),
@@ -102,7 +108,7 @@ void Finish()
     });
 }
 
-record Frame(uint Index, uint Flags);
+record Frame(uint Index, uint Flags, uint? Presents = null);
 record Stats(uint Pid, uint Submits, uint Presents, uint Reprojected, uint Dropped)
 {
     public bool ResetSince(Stats start) => Submits < start.Submits || Presents < start.Presents ||

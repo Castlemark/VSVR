@@ -24,11 +24,17 @@ rows. `Game.StereoSubmissions` counts submitted rows, not headset frames.
 
 Only polls wholly between first and last game `observed_qpc` are considered.
 Segment Start/End are QPC ticks. Each segment discards initial timing history,
-then uses the latest flags per new index. Both focus and last renderer must
+then uses the latest flags and presentation count per new index. Both focus and last renderer must
 match before and after sampling, and totals must identify the same game PID.
 Polling cannot exclude brief intervening focus switches. Missing indices,
 resets, state changes, interruptions or uncovered edges over 250 ms compromise
 whole-window evidence. Do not extrapolate partial segments.
+
+`PresentCounts` groups the last observed `m_nNumFramePresents` for each
+frame into `Zero`, `Once` and `Repeated` (two or more). `ExtraPresents`
+counts presentations beyond the first. Recent frames may still be in flight.
+Older captures without these counts report `null`. A repeated PC presentation
+does not establish Motion Smoothing or what the headset displayed.
 
 Read `MotionTriggers / Observed` as host timing records with bit `0x08`,
 not synthesized frames. `Supported` and `Enabled` are separate queries.

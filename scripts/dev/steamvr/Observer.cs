@@ -10,6 +10,7 @@ static unsafe class Observer
     {
         [FieldOffset(0)] public uint Size;
         [FieldOffset(4)] public uint Index;
+        [FieldOffset(8)] public uint Presents;
         [FieldOffset(20)] public uint Flags;
     }
 
@@ -84,7 +85,7 @@ static unsafe class Observer
         }
         long end = Stopwatch.GetTimestamp();
         var frames = new Frame[count];
-        for (int i = 0; i < count; i++) frames[i] = new(history[i].Index, history[i].Flags);
+        for (int i = 0; i < count; i++) frames[i] = new(history[i].Index, history[i].Flags, history[i].Presents);
         return new(start, end, scene, last, support, active,
             new(totals.Pid, totals.Submits, totals.Presents, totals.Reprojected, totals.Dropped), frames);
     }
