@@ -18,6 +18,7 @@ internal sealed partial class GameGraphicsAdapter
 
     internal int WorldDepthForPresentation =>
         postSettings?.Settings.TaaDebugView != 0 || AoSettings.Settings.AmbientOcclusionDebugView ? 0 :
+        UpscaledThisFrame && StereoReconstructionQuality != null && StereoUpscaler == null ? 0 :
         UpscaledThisFrame ? NativePostTarget(platform!.FrameBuffers, UpscaledSceneIndex)?.DepthTextureId ?? 0 :
         FramebufferAt(EnumFrameBuffer.Primary).DepthTextureId;
 

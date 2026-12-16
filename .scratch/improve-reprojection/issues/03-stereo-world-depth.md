@@ -4,7 +4,7 @@
 
 **Blocked by:** 01
 
-**Status:** claimed
+**Status:** resolved
 
 - [ ] On a supported runtime, capture XR_KHR_composition_layer_depth at the outgoing OpenXR boundary. Verify each eye's final color rectangle, array index, projection and depth encoding, including unequal eye extents.
 - [ ] Simulated stereo scenes with distinct near and far geometry verify eye pairing. Never reuse stale depth, swap eyes or submit world depth for a view whose visible surfaces it does not represent.

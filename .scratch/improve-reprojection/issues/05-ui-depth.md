@@ -4,7 +4,9 @@
 
 **Blocked by:** 03
 
-**Status:** ready-for-agent
+**Status:** claimed
+
+Worktree: C:\Users\Marc\Git\VSVR-reproject-05
 
 - [ ] Panel composition and simulated XR tests exercise front end, loading, gameplay, dialogs, pause and return to the unobstructed world in both eyes.
 - [ ] Check outgoing depth against final visible surfaces, including a nearby panel over distant scenery. Keep uncovered world depth correct and remove stale panel depth when the panel closes.
