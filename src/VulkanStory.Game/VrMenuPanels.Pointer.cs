@@ -14,7 +14,8 @@ internal sealed partial class VrMenuPanels
     {
         var sample = input.Tracking.PrimaryHand;
         menuRay = UpdateMenuPointer(target, sample.Profile != null && input.Tracking.PointerAim is { } pose ? (pose.Position, pose.Orientation) : null,
-            panel, sample.TriggerOrSelect, sample.Bumper, sample.Scroll, delta);
+            panel, sample.TriggerOrSelect, input.Actions.PointerButton("SecondaryClick"), input.Actions.Scroll,
+            delta, input.Actions.PointerButton("PrimaryClick"));
     }
 
     private int BuildMenuPointerSurfaces(Span<VulkanDevice.MenuSurface> surfaces, VrMenuPanelGeometry geometry,

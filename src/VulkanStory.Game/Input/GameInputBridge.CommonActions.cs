@@ -33,6 +33,13 @@ internal sealed partial class GameInputBridge
 
         internal IReadOnlyDictionary<string, TrackedAction<Vector2>> Sticks => sticks;
         internal IReadOnlyDictionary<string, TrackedAction<float>> Buttons => buttons;
+        internal bool? PointerButton(string id)
+        {
+            var state = buttons.GetValueOrDefault(id);
+            return state.Phase == ActionPhase.Cancelled || state.Value == null ? null : state.Active;
+        }
+        internal float? Scroll => sticks.GetValueOrDefault("Scroll") is { Phase: not ActionPhase.Cancelled } state
+            ? state.Value?.Y : null;
         internal TrackedAction<Vector2> Movement => sticks.GetValueOrDefault(VrCommands.Movement.Id);
         internal TrackedAction<Vector2> Turning => sticks.GetValueOrDefault(VrCommands.Turning.Id);
         internal TrackedAction<float> PrimaryWorld => buttons.GetValueOrDefault(VrCommands.PrimaryWorld.Id);
@@ -56,9 +63,11 @@ internal sealed partial class GameInputBridge
             if (command.Stick)
             {
                 if (!inContext) stick = null;
-                float magnitude = stick.GetValueOrDefault().LengthSquared();
-                var next = sticks.GetValueOrDefault(command.Id).Next(stick, reset,
-                    magnitude >= .2f * .2f, magnitude <= .15f * .15f);
+                var axis = stick.GetValueOrDefault();
+                float magnitude = axis.LengthSquared();
+                var next = command.Id == "Scroll"
+                    ? sticks.GetValueOrDefault(command.Id).Next(stick, reset, MathF.Abs(axis.Y) >= .5f, MathF.Abs(axis.Y) <= .25f)
+                    : sticks.GetValueOrDefault(command.Id).Next(stick, reset, magnitude >= .2f * .2f, magnitude <= .15f * .15f);
                 sticks[command.Id] = next.Phase == ActionPhase.Unbound ? new(missing, null) : next;
             }
             else
@@ -73,16 +82,32 @@ internal sealed partial class GameInputBridge
 
     internal CommonActions Actions { get; } = new();
     private MenuTarget? previousActionTarget;
+    private bool previousGameplay;
+    private (XrRuntime.TrackingFrame Previous, VrLayouts? Layouts)? pendingActions;
 
-    private void ObserveCommonActions(XrRuntime.TrackingFrame previous, XrRuntime.TrackingFrame frame, VrLayouts? layouts)
+    internal void FinishTracking()
     {
-        var sources = ReadSources(previous, frame, layouts);
-        bool targetChanged = previousActionTarget != menuTarget;
-        previousActionTarget = menuTarget;
+        // Some loading frames bypass the stock screen hook entirely.
+        if (pendingActions == null) return;
+        ResolveActions(null);
+        EndMenuPointer();
+    }
+
+    // SDL and stock dialogs can change ownership after the XR wait. Resolve only
+    // once the current panel is known, before any stock pointer callbacks.
+    internal void ResolveActions(MenuTarget? target, bool gameplay = false)
+    {
+        if (pendingActions is not { } pending) return;
+        pendingActions = null;
+        bool targetChanged = previousActionTarget != target || previousGameplay != gameplay ||
+            target != null && menuTarget != target;
+        previousActionTarget = target;
+        previousGameplay = gameplay;
+        var sources = ReadSources(pending.Previous, Tracking, pending.Layouts, targetChanged);
         foreach (var (command, source) in sources)
         {
-            bool inContext = (command.Context == VrCommands.UiContext) == (menuTarget != null);
-            Actions.Observe(command, inContext, source.Binding != null, source.Reset || targetChanged,
+            bool inContext = command.Context == VrCommands.UiContext ? target != null : gameplay;
+            Actions.Observe(command, inContext, source.Binding != null, source.Reset,
                 source.Value, source.Stick);
         }
     }

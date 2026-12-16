@@ -15,7 +15,7 @@ internal sealed partial class GameInputBridge
     private readonly HashSet<(string Context, VrControl Control)> claimedButtons = new();
 
     private Dictionary<VrCommand, ActionSource> ReadSources(XrRuntime.TrackingFrame previous,
-        XrRuntime.TrackingFrame frame, VrLayouts? layouts)
+        XrRuntime.TrackingFrame frame, VrLayouts? layouts, bool targetChanged)
     {
         var left = frame.Left;
         var right = frame.Right;
@@ -35,21 +35,18 @@ internal sealed partial class GameInputBridge
         Include(VrControl.RightY, right.Y != null);
         Include(VrControl.LeftX, left.X != null);
         Include(VrControl.LeftY, left.Y != null);
-        var device = new VrDevice(profile, available, left.Profile != profile ? left.Profile : null);
+        var scrollAxes = (left.Scroll != null ? VrControl.LeftStick : VrControl.None) |
+            (right.Scroll != null ? VrControl.RightStick : VrControl.None);
+        var device = new VrDevice(profile, available, left.Profile != profile ? left.Profile : null,
+            frame.RightPrimaryHand, scrollAxes);
         bool refresh = LayoutDevice != device || previousLayouts != layouts;
         bool reset = previous.SessionGeneration != frame.SessionGeneration || previous.LocalSpace != frame.LocalSpace ||
-            previous.InputRevision != frame.InputRevision || previous.RightPrimaryHand != frame.RightPrimaryHand;
+            previous.InputRevision != frame.InputRevision || targetChanged;
         LayoutDevice = device;
         previousLayouts = layouts;
 
-        if (!Tracked(left)) left = default;
-        if (!Tracked(right)) right = default;
-        // Keep the raw click available to the pointer, but never to a remapped action while it owns input.
-        if (menuTarget != null)
-        {
-            if (frame.RightPrimaryHand) right = right with { Trigger = null, Select = null };
-            else left = left with { Trigger = null, Select = null };
-        }
+        if (!frame.Focused || left.Profile == null) left = default;
+        if (!frame.Focused || right.Profile == null) right = default;
         claimedButtons.Clear();
         foreach (var command in VrCommands.All)
         {
@@ -57,12 +54,17 @@ internal sealed partial class GameInputBridge
             var binding = refresh ? VrLayouts.Resolve(layouts, device, command) : old.Binding;
             var control = refresh ? binding?.Source ?? VrControl.None : old.Control;
             var modifier = refresh ? binding?.ModifierSource ?? VrControl.None : old.Modifier;
-            if (refresh && (!command.Accepts(control) || (binding is { Modifier: not null } pair && !pair.Available(device))))
+            if (refresh && binding is { } assigned && (!command.Accepts(control) ||
+                !assigned.Available(device.ForSource(control).ForCommand(command))))
                 control = VrControl.None;
-            bool changed = reset || binding != old.Binding || ProfileChanged(control) || ProfileChanged(modifier);
+            bool changed = reset || control != old.Control || binding != old.Binding ||
+                ProfileChanged(control) || ProfileChanged(modifier);
             float? value = ReadButton(control);
             Vector2? stick = control == VrControl.LeftStick ? left.Stick :
                 control == VrControl.RightStick ? right.Stick : null;
+            if (command.Id == "Scroll" && stick == null &&
+                (control == VrControl.LeftStick ? left.Scroll : control == VrControl.RightStick ? right.Scroll : null) is { } y)
+                stick = new Vector2(0, y);
             TrackedAction<float> buttonState = default, modifierState = default;
             bool combined = false;
             if (modifier != VrControl.None)
@@ -112,8 +114,6 @@ internal sealed partial class GameInputBridge
         };
 
         void Include(VrControl control, bool present) { if (present) available |= control; }
-        bool Tracked(XrRuntime.HandTracking hand) => frame.Focused && hand.Profile != null &&
-            (hand.Aim.FullyTracked != null || hand.Grip.FullyTracked != null);
         static float? Digital(bool? pressed) => pressed == null ? null : pressed.Value ? 1f : 0f;
     }
 }

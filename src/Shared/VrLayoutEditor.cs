@@ -93,6 +93,7 @@ internal sealed partial class RendererSettingsPanel
         string profile = selectedProfile ?? activeDevice.Profile ?? VrDevice.Frame;
         bool live = profile == activeDevice.Profile || profile == activeDevice.OtherProfile;
         var device = live ? activeDevice.ForProfile(profile) : new VrDevice(profile, VrDevice.Supported(profile));
+        device = device with { RightPrimaryHand = draft["VrRightPrimaryHand"]?.GetValue<bool>() ?? false };
         if (deviceError != null) text(deviceError);
         text($"Controller Layout: {VrDevice.Name(profile)} ({(live ? "active" : "offline")})");
         if (editing is not { } command)
@@ -134,7 +135,8 @@ internal sealed partial class RendererSettingsPanel
         }
         Buttons(("Back", () => editing = null), ("Clear", () => Apply(null, false)));
         var choices = new List<(string, Action)>();
-        var controls = Enum.GetValues<VrControl>().Where(source => (device.Available & source) != 0).ToArray();
+        var choicesDevice = device.ForCommand(command);
+        var controls = Enum.GetValues<VrControl>().Where(source => (choicesDevice.Available & source) != 0).ToArray();
         if (layoutModifier == VrControl.None)
         {
             text("Choose a button to hold:");
@@ -150,7 +152,7 @@ internal sealed partial class RendererSettingsPanel
         foreach (var source in controls)
         {
             var binding = new VrBinding(source.ToString(), layoutModifier?.ToString());
-            if (!command.Accepts(source) || !binding.Available(device)) continue;
+            if (!command.Accepts(source) || !binding.Available(choicesDevice)) continue;
             choices.Add((binding.Label, () => Apply(binding, false)));
         }
         text(choices.Count == 0 ? "No compatible controls available." : "Choose a control:");
@@ -161,7 +163,7 @@ internal sealed partial class RendererSettingsPanel
             var current = VrLayouts.Resolve(layouts, device, item);
             var standard = item.Default(device);
             string label = current?.Label ?? "Unbound";
-            if (current is { } assigned && !assigned.Available(device)) label += " (unavailable)";
+            if (current is { } assigned && !assigned.Available(device.ForCommand(item))) label += " (unavailable)";
             if (current == null && layouts.GetValueOrDefault(profile)?.ContainsKey(item.Id) == true)
                 label += " (cleared)";
             if (current == null && standard == null) return label;

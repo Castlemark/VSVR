@@ -16,12 +16,15 @@ internal sealed record VrCommand(string Id, string Label, bool Stick = false, st
             "Turning" => VrControl.RightStick,
             "PrimaryWorld" => VrControl.RightTrigger,
             "SecondaryWorld" => VrControl.LeftTrigger,
+            "SecondaryClick" => VrControl.LeftBumper,
+            "Scroll" => VrControl.LeftStick,
             "Jump" => VrControl.RightA,
             "Sneak" => VrControl.RightB,
             "Sprint" => (supported & VrControl.RightX) != 0 ? VrControl.RightX : VrControl.LeftX,
             "Inventory" => (supported & VrControl.RightY) != 0 ? VrControl.RightY : VrControl.LeftY,
             _ => VrControl.None
         };
+        if (Id is "SecondaryClick" or "Scroll") supported |= device.ForCommand(this).Available;
         return (supported & source) != 0 ? new VrBinding(source.ToString()) : null;
     }
 }

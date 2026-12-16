@@ -12,13 +12,30 @@ internal enum VrControl
     RightX = 4096, RightY = 8192
 }
 
-internal readonly record struct VrDevice(string? Profile, VrControl Available, string? OtherProfile = null)
+internal readonly record struct VrDevice(string? Profile, VrControl Available, string? OtherProfile = null,
+    bool RightPrimaryHand = false, VrControl ScrollAxes = VrControl.None)
 {
     internal const VrControl Left = VrControl.LeftStick | VrControl.LeftTrigger | VrControl.LeftSelect |
         VrControl.LeftBumper | VrControl.LeftX | VrControl.LeftY;
 
-    internal VrDevice ForProfile(string profile) => OtherProfile == null ? this :
-        new(profile, Available & (profile == OtherProfile ? Left : ~Left));
+    internal VrDevice ForProfile(string profile)
+    {
+        if (OtherProfile == null) return this;
+        var side = profile == OtherProfile ? Left : ~Left;
+        return new(profile, Available & side, RightPrimaryHand: RightPrimaryHand, ScrollAxes: ScrollAxes & side);
+    }
+
+    internal VrDevice ForCommand(VrCommand command)
+    {
+        if (command.Context != VrCommands.UiContext) return this;
+        if (command.Id == "Scroll") return this with { Available = Available | ScrollAxes };
+        var reserved = RightPrimaryHand ? VrControl.RightTrigger | VrControl.RightSelect :
+            VrControl.LeftTrigger | VrControl.LeftSelect;
+        return this with { Available = Available & ~reserved };
+    }
+
+    internal VrDevice ForSource(VrControl source) => OtherProfile is { } left && (source & Left) != 0
+        ? ForProfile(left) : Profile == null ? this : ForProfile(Profile);
 
     internal const string Frame = "/interaction_profiles/valve/frame_controller_valve";
     internal const string Touch = "/interaction_profiles/oculus/touch_controller";
@@ -69,10 +86,14 @@ internal sealed class VrLayouts : Dictionary<string, Dictionary<string, VrBindin
         if (device.Profile == null) return null;
         if (device.OtherProfile is { } left)
         {
-            var rightBinding = Resolve(layouts, device.ForProfile(device.Profile), command);
-            if (rightBinding is { } right && (right.Source & ~VrDevice.Left) != 0) return right;
-            var leftBinding = Resolve(layouts, device.ForProfile(left), command);
-            return leftBinding is { } candidate && (candidate.Source & VrDevice.Left) != 0 ? candidate : null;
+            var rightDevice = device.ForProfile(device.Profile);
+            var leftDevice = device.ForProfile(left);
+            var right = Resolve(layouts, rightDevice, command);
+            var other = Resolve(layouts, leftDevice, command);
+            if (right is { } r && r.Available(rightDevice.ForCommand(command))) return r;
+            if (other is { } l && l.Available(leftDevice.ForCommand(command))) return l;
+            if (right is { } savedRight && (savedRight.Source & ~VrDevice.Left) != 0) return savedRight;
+            return other is { } savedLeft && (savedLeft.Source & VrDevice.Left) != 0 ? savedLeft : null;
         }
         if (layouts?.GetValueOrDefault(device.Profile)?.TryGetValue(command.Id, out var saved) == true)
             return saved;
@@ -86,7 +107,7 @@ internal sealed class VrLayouts : Dictionary<string, Dictionary<string, VrBindin
     internal void Assign(VrDevice device, VrCommand command, VrBinding? binding, bool replace)
     {
         if (device.Profile == null) throw new ArgumentException("Choose a controller type.");
-        if (binding is { } value && (!command.Accepts(value.Source) || !value.Available(device)))
+        if (binding is { } value && (!command.Accepts(value.Source) || !value.Available(device.ForCommand(command))))
             throw new ArgumentException("That control is unavailable. Choose another control.");
         var conflicts = Conflicts(device, command, binding);
         if (conflicts.Length != 0 && !replace) throw new ArgumentException("Confirm replacement first.");

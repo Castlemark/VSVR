@@ -242,14 +242,24 @@ internal static class MenuGuiPointer
     internal static void Move(GuiComposer composer, int x, int y, int dx, int dy) =>
         Dispatch(composer, new MouseEvent(x, y, dx, dy), null, false);
 
+    internal static void Scroll(GuiComposer? primary, GuiComposer? secondary, int x, int y, int step)
+    {
+        var args = new MouseWheelEventArgs { delta = step, deltaPrecise = step, value = step, valuePrecise = step };
+        WithPointer(x, y, false, () =>
+        {
+            if (primary is { Composed: true }) primary.OnMouseWheel(args);
+            if (!args.IsHandled && secondary is { Composed: true }) secondary.OnMouseWheel(args);
+        }, null);
+    }
+
     internal static bool Button(GuiComposer composer, int x, int y, bool down, bool cancel = false,
         Action<MouseEvent>? press = null) =>
         Button(composer, x, y, down, out _, cancel, press);
 
     internal static bool Button(GuiComposer composer, int x, int y, bool down, out GuiElement? control,
-        bool cancel = false, Action<MouseEvent>? press = null)
+        bool cancel = false, Action<MouseEvent>? press = null, EnumMouseButton button = EnumMouseButton.Left)
     {
-        var e = new MouseEvent(x, y, EnumMouseButton.Left, 0);
+        var e = new MouseEvent(x, y, button, 0);
         var (previous, previousDown) = (acceptedControl, frontEndDown);
         (acceptedControl, frontEndDown) = (null, down);
         try

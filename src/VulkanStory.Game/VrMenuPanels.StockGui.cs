@@ -32,7 +32,7 @@ internal sealed partial class VrMenuPanels
     private bool controlSeparated;
     private VrControlDepth controlDepth;
 
-    internal void PrepareFrontEnd(GuiScreen screen, (int Width, int Height) extent, bool depthEnabled)
+    internal void PrepareFrontEnd(GuiScreen screen, (int Width, int Height) extent, bool depthEnabled, float delta)
     {
         (depthPrimary, depthSecondary) = (null, null);
         if (!ReferenceEquals(frontEndScreen, screen))
@@ -47,6 +47,7 @@ internal sealed partial class VrMenuPanels
         frontEndGeometry = layout.Place(ResolveAnchor(layout, ref screenAnchor), extent);
         if (!GameInputBridge.AllowsMenuPointer(screen) || !Xr.ShouldRender)
         {
+            input.ResolveActions(null);
             EndPointer(enteringGameplay: false);
             return;
         }
@@ -62,8 +63,9 @@ internal sealed partial class VrMenuPanels
         {
             frontEndRaised = null;
         }
+        input.ResolveActions(target);
         if (!TrySampleControlDepthScenario(screen, target, frontEndGeometry))
-            SampleMenuPointer(target, frontEndGeometry);
+            SampleMenuPointer(target, frontEndGeometry, delta);
         // Stock callbacks can replace the screen during pointer dispatch.
         if (!ReferenceEquals(screen, depthGui.CurrentScreenOf(screen.ScreenManager)))
             (depthPrimary, depthSecondary) = (null, null);
@@ -238,6 +240,7 @@ internal sealed partial class VrMenuPanels
         workspace.UpdateExtent();
         if (manager == null)
         {
+            input.ResolveActions(null);
             EndPointer(enteringGameplay: true);
             return;
         }
@@ -246,6 +249,14 @@ internal sealed partial class VrMenuPanels
         // Sample three deterministic steps even on a slow diagnostic readback.
         ArrangeWorldDialogs(modalChanged ? 0 : DialogWorkspaceHarness.Enabled ? .05f : delta);
         SyncWorldPointerLayout();
+        var pointerTarget = new GameInputBridge.MenuTarget(workspace, null, World: target);
+        bool pending = target.HasUncapturedDialog();
+        if (workspace.ViewGeometry == null)
+        {
+            EndPointer(enteringGameplay: true);
+            input.ResolveActions(null, gameplay: !pending && target.ModalDialog == null);
+        }
+        else input.ResolveActions(pending ? null : pointerTarget);
         if (workspace.ViewGeometry is { } geometry)
         {
             uint revision = workspace.LayoutRevision;
@@ -253,7 +264,7 @@ internal sealed partial class VrMenuPanels
             try
             {
                 if (!TrySamplePauseSliderHarness(manager, geometry) && !TrySampleWorkspaceClickForHarness(manager, geometry))
-                    SampleMenuPointer(new(workspace, null, World: target), geometry, delta);
+                    SampleMenuPointer(pointerTarget, geometry, delta);
             }
             finally { samplingWorldPointer = false; }
             if (manager.World is not ClientMain { disposed: false, exitToMainMenu: false, exitToDisconnectScreen: false })

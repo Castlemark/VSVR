@@ -46,7 +46,9 @@ internal sealed partial class GameInputBridge
     private (Vector3 Origin, Vector3 Direction)? sliderDragRay;
     private int sliderDragX;
     private GuiDialog? pointerHoverDialog;
-    private bool traditionalCursor, triggerArmed, bumperArmed, scrollArmed;
+    private bool traditionalCursor, triggerArmed, mappedArmed, bumperArmed, scrollArmed;
+    private enum PointerSource { Reserved, Mapped, Secondary }
+    private PointerSource pressSource;
     private bool? menuXrFocused;
     private int scrollDirection;
     private float scrollRepeat;
@@ -59,7 +61,8 @@ internal sealed partial class GameInputBridge
     {
         var previous = Tracking;
         Tracking = frame;
-        ObserveCommonActions(previous, frame, layouts);
+        pendingActions = (previous, layouts);
+        if (!canPoint) ResolveActions(null);
         ObserveMenuXrFocus(frame.Focused);
         if (!canPoint || !frame.Focused || frame.PointerAim == null || frame.PrimaryHand.Profile == null ||
             frame.RightPrimaryHand != previous.RightPrimaryHand || frame.PrimaryHand.Profile != previous.PrimaryHand.Profile ||
@@ -69,6 +72,11 @@ internal sealed partial class GameInputBridge
             CancelMenuPress();
             MoveMenuHover(null);
             lastPanelHit = takeoverHit = null;
+        }
+        else if (frame.PrimaryHand.Trigger.HasValue != previous.PrimaryHand.Trigger.HasValue)
+        {
+            triggerArmed = false;
+            if (PointerPressed && pressSource == PointerSource.Reserved) Release(-1, -1, cancel: true);
         }
     }
 
@@ -87,7 +95,8 @@ internal sealed partial class GameInputBridge
 
     internal MenuRay? UpdateMenuPointer(MenuTarget target, (Vector3 Position, Quaternion Orientation)? aim,
         VrMenuPanelGeometry panel, float? leftTrigger, bool? bumper = null, float? scroll = null, float delta = 0,
-        RaisedMenuProbe? probe = null, System.Func<GuiElementSlider, Vector3, Vector3, float?>? sliderProbe = null)
+        RaisedMenuProbe? probe = null, System.Func<GuiElementSlider, Vector3, Vector3, float?>? sliderProbe = null,
+        bool? mappedPrimary = null)
     {
         flatDragPoint = null;
         if (menuTarget != target)
@@ -119,40 +128,34 @@ internal sealed partial class GameInputBridge
             return null;
         }
 
-        bool squeeze = false, release = false, secondaryPress = false;
-        if (leftTrigger is not { } value)
+        static bool DownEdge(bool? down, ref bool armed)
         {
-            triggerArmed = false;
-            if (pressedWorld?.Button != EnumMouseButton.Right) Release(-1, -1, cancel: true);
+            bool edge = armed && down == true;
+            armed = down == false;
+            return edge;
         }
-        else if (value <= .4f)
+        bool reservedPress = triggerArmed && leftTrigger >= .6f;
+        if (leftTrigger == null || reservedPress) triggerArmed = false;
+        else if (leftTrigger <= .4f) triggerArmed = true;
+        bool mappedPress = DownEdge(mappedPrimary, ref mappedArmed);
+        bool secondaryPress = DownEdge(bumper, ref bumperArmed);
+        bool squeeze = reservedPress || mappedPress;
+        bool release = false;
+        // Only the source that started a drag can finish it. A missing source
+        // cancels stock capture rather than delivering a drop at the current hit.
+        if (PointerPressed)
         {
-            triggerArmed = true;
-            release = PointerPressed && pressedWorld?.Button != EnumMouseButton.Right;
-        }
-        else if (value >= .6f && triggerArmed)
-        {
-            triggerArmed = false;
-            squeeze = true;
-        }
-        if (target.World != null)
-        {
-            if (bumper == null)
+            bool? held = pressSource switch
             {
-                bumperArmed = false;
-                if (pressedWorld?.Button == EnumMouseButton.Right) Release(-1, -1, cancel: true);
-            }
-            else if (bumper == false)
-            {
-                bumperArmed = true;
-                release |= pressedWorld?.Button == EnumMouseButton.Right;
-            }
-            else if (bumperArmed)
-            {
-                bumperArmed = false;
-                secondaryPress = true;
-            }
+                PointerSource.Mapped => mappedPrimary,
+                PointerSource.Secondary => bumper,
+                _ => leftTrigger == null ? null : leftTrigger > .4f
+            };
+            if (held == null) Release(-1, -1, cancel: true);
+            else release = !held.Value;
+            if (!release) squeeze = secondaryPress = false;
         }
+        var source = reservedPress ? PointerSource.Reserved : mappedPress ? PointerSource.Mapped : PointerSource.Secondary;
 
         Vector3 origin = panel.ToLocal(pose.Position), direction = panel.AimDirection(pose.Orientation);
         var hit = target.World == null ? panel.Hit(origin, direction) : null;
@@ -225,7 +228,7 @@ internal sealed partial class GameInputBridge
             return max > min ? Math.Max((int)Math.Ceiling(slider.Bounds.renderX), (int)MathF.Round(x - centerOffset)) : x;
         }
         lastPanelHit = flatHit;
-        int scrollStep = target.World != null ? SampleScroll(scroll, hit.HasValue, delta) : 0;
+        int scrollStep = SampleScroll(scroll, hit.HasValue, delta);
         if (OtherMouseGestureActive)
         {
             CancelMenuPress();
@@ -276,6 +279,7 @@ internal sealed partial class GameInputBridge
             // mouse-up. Keep one active button; a second edge cannot end it.
             if (menuTarget == target && !PointerPressed && (squeeze || secondaryPress) && !worldTarget.HasUncapturedDialog())
             {
+                pressSource = source;
                 var gesture = new MenuGuiPointer.WorldGesture(worldTarget,
                     squeeze ? EnumMouseButton.Left : EnumMouseButton.Right, hitDialog);
                 pressedWorld = gesture;
@@ -290,13 +294,16 @@ internal sealed partial class GameInputBridge
             var (x, y) = MenuGuiPointer.RasterPoint(uv, panel.Extent);
             if (!PointerPressed) x = PressX(x);
             MoveMenuHover(SliderDragPoint() ?? (dragOffset != null && flatDragPoint is { } drag ? StableDragPoint(drag) : (x, y)));
-            if (menuTarget == target && squeeze)
+            if (release) Release(x, y, cancel: false);
+            if (menuTarget == target && !PointerPressed && (squeeze || secondaryPress))
             {
+                pressSource = source;
                 Press(target.Primary, x, y, target.PrimaryPress);
                 if (menuTarget == target && pressedComposer == null) Press(target.Secondary, x, y);
                 StartDrag(PressedMenuControl, x, y);
             }
-            else if (release) Release(x, y, cancel: false);
+            if (menuTarget == target && scrollStep != 0)
+                MenuGuiPointer.Scroll(target.Primary, target.Secondary, x, y, scrollStep);
         }
         else
         {
@@ -360,7 +367,7 @@ internal sealed partial class GameInputBridge
     {
         if (composer == null) return;
         pressedComposer = composer;
-        bool handled = MenuGuiPointer.Button(composer, x, y, true, out var button, press: press);
+        bool handled = MenuGuiPointer.Button(composer, x, y, true, out var button, press: press, button: PressButton);
         if (!ReferenceEquals(composer, pressedComposer)) return;
         if (!handled) Release(-1, -1, cancel: true);
         else
@@ -374,9 +381,11 @@ internal sealed partial class GameInputBridge
         }
     }
 
+    private EnumMouseButton PressButton => pressSource == PointerSource.Secondary ? EnumMouseButton.Right : EnumMouseButton.Left;
+
     private void CancelMenuPress()
     {
-        triggerArmed = bumperArmed = scrollArmed = false;
+        triggerArmed = mappedArmed = bumperArmed = scrollArmed = false;
         scrollDirection = 0;
         Release(-1, -1, cancel: true);
     }
@@ -414,6 +423,6 @@ internal sealed partial class GameInputBridge
         sliderDragRay = null;
         SliderOverpull = 0;
         world?.Release(x, y, cancel, releaseDialog);
-        if (composer != null) MenuGuiPointer.Button(composer, x, y, down: false, cancel);
+        if (composer != null) MenuGuiPointer.Button(composer, x, y, down: false, out _, cancel, button: PressButton);
     }
 }

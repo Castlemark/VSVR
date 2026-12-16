@@ -260,6 +260,7 @@ internal sealed partial class GameRenderSession : IDisposable
                 frameGeneration!.Generate(Graphics, platform.FrameBuffers, Temporal.Snapshot(), hold);
             ObserveCompositionReadiness(pipelineSkipsAtStart);
             bool injectedFirstWorldDrop = DropFirstStereoWorldSubmission(hold);
+            if (Device.OpenXr is OpenXrRuntime) Input.Input.FinishTracking();
             Device.Present(preserveMirrorAspect: letterboxOpenXrDesktopMirror, mirrorTexture: openXrMirrorTexture);
             bool worldSubmitted = worldPairComposedThisFrame && Device.OpenXr?.WorldSubmittedThisFrame == true;
             if (worldSubmitted) frontEndPanelRetained = false;

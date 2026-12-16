@@ -142,9 +142,17 @@ Choose DLSS, FSR 3.1, FSR 4 or XeSS and quality under **Image** for both
 desktop and VR. If unavailable, both eyes use native resolution without changing
 your choice. Frame generation and vendor latency pacing stay off in VR. The stock HUD
 appears in the headset. Main menus, world selection, and loading screens use a
-curved stereo headset panel. The tracked left controller can point and click in
-supported menus, including Back to Game and Save & Leave in Pause. Use the
-usual keyboard, mouse, or gamepad for gameplay.
+curved stereo headset panel. Point with the left controller by default. To switch,
+open **VR → Panels and controls → Use right hand as Primary Hand**. The pointing
+hand's trigger (or select button) always clicks. Other assignments stay on their
+physical controllers. If tracking drops mid-drag, release and press again.
+
+Open **VR → Controller Layouts** to edit the active controller type. Choose
+**Edit**, optionally **Add modifier**, then a control. Confirm any replacement
+and choose **Save**. The game remembers each controller type separately.
+Bindings live in VulkanStory, not in SteamVR Input's list of named actions.
+Menu clicks and scrolling use the layout now. Gameplay bindings report input
+but do not yet drive the player; use keyboard, mouse or gamepad for gameplay.
 
 ## Controllers and multiplayer
 

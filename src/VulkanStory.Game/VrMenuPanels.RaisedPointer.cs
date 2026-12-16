@@ -22,13 +22,13 @@ internal sealed partial class VrMenuPanels
 
     private GameInputBridge.MenuRay? UpdateMenuPointer(GameInputBridge.MenuTarget target,
         (Vector3 Position, Quaternion Orientation)? aim, VrMenuPanelGeometry panel, float? trigger,
-        bool? bumper = null, float? scroll = null, float delta = 0)
+        bool? bumper = null, float? scroll = null, float delta = 0, bool? mappedPrimary = null)
     {
         // Dispatch against the last presented pose; the current pose is built after stock input.
         var raised = target.World == null ? frontEndRaised : worldRaised;
         if (raised == null)
-            return input.UpdateMenuPointer(target, aim, panel, trigger, bumper, scroll, delta);
-        return input.UpdateMenuPointer(target, aim, panel, trigger, bumper, scroll, delta, Probe, SliderProbe);
+            return input.UpdateMenuPointer(target, aim, panel, trigger, bumper, scroll, delta, mappedPrimary: mappedPrimary);
+        return input.UpdateMenuPointer(target, aim, panel, trigger, bumper, scroll, delta, Probe, SliderProbe, mappedPrimary);
 
         float? SliderProbe(GuiElementSlider slider, Vector3 origin, Vector3 direction)
         {

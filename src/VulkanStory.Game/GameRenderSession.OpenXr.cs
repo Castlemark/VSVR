@@ -144,7 +144,7 @@ internal sealed partial class GameRenderSession
                 screen.OnWindowResized(width, height);
                 openXrMenuLayoutExtent = (width, height);
             }
-            MenuPanels.PrepareFrontEnd(screen, (width, height), FrontEndControlDepth());
+            MenuPanels.PrepareFrontEnd(screen, (width, height), FrontEndControlDepth(), delta);
             MenuPanels.RenderFrontEndControls(() => render(manager, delta), FrontEndControlDepth(), delta);
             CaptureOpenXrUiImage();
             frontEndPanelRetained = true;

@@ -1,7 +1,7 @@
 # Settings reference
 
 Renderer settings are stored at `<data>/ModConfig/vulkanstory.json`.
-Controller profiles are separate, in `vulkanstory-controllers.json`; their
+SDL gamepad profiles are separate, in `vulkanstory-controllers.json`; their
 processing is described in [window and controllers](window-and-input.md).
 
 Defaults below are the `RendererSettings` source defaults for a missing property.
@@ -62,7 +62,9 @@ the headset. The main menu, world selection, and loading screens use a curved
 stereo panel. The desktop window stays open but does not refresh while a real
 OpenXR session is running.
 Keyboard, mouse and ordinary controllers remain the gameplay input devices.
-Supported VR menus also accept pointing and clicking with the tracked left controller. Both RGBA and
+Supported VR menus accept the Menu Pointer from either Primary Hand. The
+pointing trigger or select button remains reserved for clicking while the
+pointer owns input. Both RGBA and
 BGRA sRGB runtimes are supported.
 
 The **VR** tab groups settings under **Headset**, **Live adjustments**, **World map**, **Panels and
@@ -227,6 +229,8 @@ choice and range definitions live in
 | --- | --- | --- | --- |
 | `Enabled` | bool | `true` | Whether early startup should create the Vulkan/SDL session; disabling takes effect at the next launch. |
 | `OpenXr` | bool | `false` | Enables the initial OpenXR headset stereo path on the next launch. |
+| `VrRightPrimaryHand` | bool | `false` | Live pointing and aim selection. Off uses the left hand; changing hands does not mirror bindings. |
+| `VrControllerLayouts` | object | `null` | Live OpenXR assignments by interaction profile. Missing commands use defaults; cleared commands stay unbound. Edit under **VR → Controller Layouts**. |
 | `OpenXrSubmitReprojectionData` | bool | `false` | Submit supported reprojection data from the next launch. |
 | `OpenXrFoveation` | bool | `true` | Enables OpenXR foveation on the next launch; uses fixed rings when eye tracking is unavailable. |
 | `OpenXrFoveatedGodRays` | bool | `true` | Reduces god-ray taps in the outer ring while OpenXR foveation is active. |
