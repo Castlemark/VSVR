@@ -4,8 +4,8 @@ Checks eight attempts from one fresh simulated stereo temporal capture.
 .DESCRIPTION
 Use the capture procedure in docs/headless-harness.md with 1440x1600 left,
 1536x1472 right and desktop frame generation requested. Supply the expected
-desktop choices independently. Check off and an unverified provider without
-a fault, then repeat the latter with upscaler-unavailable and -Unavailable.
+desktop choices independently. Check off or an unverified provider without
+a fault. For simulated refusal use upscaler-unavailable and -Unavailable.
 Check client-main.log for the provider, quality and decline reason on changes.
 These captures cannot qualify a provider.
 .EXAMPLE
@@ -20,6 +20,7 @@ param(
 )
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
+$expectedReason = if ($Unavailable) { 'simulated provider unavailable' } else { 'not verified for VR' }
 foreach ($attempt in 0..7) {
     $prefix = 'stereo-temporal-{0:D4}' -f $attempt
     $pair = Get-Content -Raw -LiteralPath (Join-Path $Directory "$prefix.json") | ConvertFrom-Json
@@ -33,8 +34,7 @@ foreach ($attempt in 0..7) {
         if ($Unavailable -or $pair.stereoUpscalerRequested -or $null -ne $pair.declineReason) {
             throw "$prefix unexpected request or refusal"
         }
-    } elseif (!$pair.stereoUpscalerRequested -or $pair.declineReason -notmatch 'not verified for VR' -or
-        ($Unavailable -and $pair.declineReason -notmatch 'simulated provider unavailable')) {
+    } elseif (!$pair.stereoUpscalerRequested -or $pair.declineReason -notmatch $expectedReason) {
         throw "$prefix missing fallback diagnostic"
     }
     if ($pair.desktopUpscalerAfter -ne $Provider -or $pair.desktopQualityAfter -ne $Quality) {

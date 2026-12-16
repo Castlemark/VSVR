@@ -78,7 +78,6 @@ internal sealed partial class GameRenderSession
     {
         failedEye = failedWidth = failedHeight = null;
         failureReason = null;
-        awaitingInitialMotion = false;
         BeginStereoTemporalCapture(xr, client);
         var settings = services.RendererSettings;
         var provider = Graphics.StereoUpscaler;
@@ -153,12 +152,7 @@ internal sealed partial class GameRenderSession
         failedWidth = PrimaryTarget?.Width;
         failedHeight = PrimaryTarget?.Height;
         failureReason = error;
-        if (provider != null)
-        {
-            // Allow bounded first-eye motion pipeline warmup, never retry SDK failures.
-            if (!awaitingInitialMotion || providerPairs > 0 || OpenXrEye == 1 || ++providerWarmupFailures >= 8)
-                provider.Failure ??= error;
-        }
+        if (provider != null) provider.Failure ??= error;
         else if (stereoPlan.Reconstruct) nativeRecoveryPending = true;
         if (stereoPlan.Reconstruct)
             platform.Logger.Warning("VulkanStory: stereo {0} rejected eye {1}: {2}; withholding pair.",
@@ -176,11 +170,7 @@ internal sealed partial class GameRenderSession
             currentStereoPair?.ResetRevision == Temporal.StereoResetRevision;
         if (stereoPlan.Provider is { } provider && currentStereoPair != null)
         {
-            if (complete)
-            {
-                providerWarmupFailures = 0;
-                providerPairs++;
-            }
+            if (complete) providerPairs++;
             ReportProviderPair(provider, complete, reusable);
         }
         submittedStereoHistory = reusable ? currentStereoPair : null;

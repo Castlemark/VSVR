@@ -424,6 +424,13 @@ can be inconclusive and will fail this check. FSR 4 receipts check
 separate timelines and slot reuse, not GPU execution times. Never use these
 capture runs as headset benchmarks.
 
+To test missing motion on the first vendor pair, keep the trial selected,
+enable TAA for native recovery and set
+`VULKANSTORY_STEREO_TEMPORAL_FAULT=vendor-first-motion`. Run
+`python scripts\check-stereo-reconstruction.py --vendor dlss --mode balanced --first-motion TRIAL_DIRECTORY`
+with the matching provider and mode. Attempt 0 must be withheld and attempt 1
+must submit both eyes at native size with fresh histories.
+
 For paired upscaler fallback, run `upscaler-unavailable`,
 `upscaler-unavailable-spatial`, and `upscaler-right-failure` as separate simulated
 client launches with the same capture variables and a fresh output directory for

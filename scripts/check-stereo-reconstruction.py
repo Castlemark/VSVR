@@ -260,6 +260,26 @@ def check_sdk_samples(directory, prefix, eyes):
         check(not np.array_equal(left, right), f"{prefix}: identical SDK {name}")
 
 
+def check_first_motion(directory, provider, quality):
+    failed, recovery = [json.loads((directory / f"stereo-temporal-{n:04}.json").read_text(encoding="utf-8-sig"))
+                        for n in range(2)]
+    check(failed["injectedStereoEyeFault"] == "vendor-first-motion" and failed["failedEye"] == 0
+          and failed["selectedUpscaler"] == provider and failed["probeQuality"] == quality
+          and failed["failureReason"] == "motion coverage reset" and not failed["submitted"]
+          and not failed["reusable"] and failed["renderedEyes"] == 0, "expected first-eye motion rejection")
+    check(recovery["submitted"] and recovery["selectedUpscaler"] == "off" and recovery["renderedEyes"] == 2,
+          "first pair after motion rejection must be submitted natively")
+    for pair in (failed, recovery):
+        check(pair["worldAdvances"] == 1 and pair["effectiveFrameGeneration"] == "off"
+              and pair["hostGeneratedPresents"] == 0 and all(
+                  failed["requested" + key] == pair["desktop" + key + "After"]
+                  for key in ("Upscaler", "Quality", "FrameGeneration")), "world replay or changed settings")
+    for eye in recovery["eyes"]:
+        check(not eye["upscaled"] and eye["dispatch"] is None and
+              extent(eye) == (eye["recommendedWidth"], eye["recommendedHeight"]) and
+              eye["resolve"]["resetHistory"], "expected native eye with fresh history")
+
+
 def check_vendor(directory, provider, quality, failure, layout=None):
     shared = 0
     previous = None
@@ -451,7 +471,9 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--vendor", choices=["dlss", "fsr3", "fsr4", "xess"])
     parser.add_argument("--mode", default="quality")
-    parser.add_argument("--failure", action="store_true")
+    faults = parser.add_mutually_exclusive_group()
+    faults.add_argument("--failure", action="store_true")
+    faults.add_argument("--first-motion", action="store_true")
     parser.add_argument("--no-write", action="store_true", help="do not save UI comparisons")
     parser.add_argument("--layout", choices=["equal", "asymmetric"], help="require standard SDK eye sizes")
     parser.add_argument("--liquid", action="store_true", help="check 0-eye0 through 2-eye1 sky/water dumps")
@@ -460,8 +482,11 @@ if __name__ == "__main__":
     parser.add_argument("test", type=Path, nargs="?")
     parser.add_argument("quality", choices=["quality", "performance"], nargs="?")
     args = parser.parse_args()
-    if (args.layout or args.failure) and not args.vendor:
-        parser.error("--layout and --failure require --vendor")
+    if (args.layout or args.failure or args.first_motion) and not args.vendor:
+        parser.error("vendor layout and fault checks require --vendor")
+    if args.first_motion:
+        check_first_motion(args.native, args.vendor, args.mode)
+        parser.exit(message="Initial motion recovery passed.\n")
     if args.clouds:
         if args.liquid or args.vendor or args.test:
             parser.error("--clouds takes one daylight capture directory")

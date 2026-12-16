@@ -8,16 +8,15 @@ internal sealed partial class GameRenderSession
         internal static StereoRequest? Select(RendererSettings settings, (int Width, int Height) left,
             (int Width, int Height) right, string? trial, string trialQuality, string? fault)
         {
-            if (fault is not (null or "vendor-right-failure")) return null;
+            if (fault is not (null or "vendor-right-failure" or "vendor-first-motion")) return null;
             string provider = trial ?? settings.Upscaler;
             return provider == "off" ? null : new(provider, trial == null ? settings.UpscalerQuality : trialQuality,
                 settings.UpscalerLodBiasOffset, provider == "dlss" ? settings.DlssPreset : "default", left, right);
         }
     }
     private StereoRequest? stereoAttempt;
-    private bool awaitingInitialMotion;
     private string? stereoProviderDecline;
-    private int providerPairs, providerWarmupFailures;
+    private int providerPairs;
 
     // FSR4 retirement drains both queues. Only change plans between frames.
     private void ApplyStereoTargets()
@@ -48,7 +47,7 @@ internal sealed partial class GameRenderSession
         {
             stereoAttempt = request;
             stereoProviderDecline = null;
-            providerPairs = providerWarmupFailures = 0;
+            providerPairs = 0;
             if (request is { } next) OpenStereoTargets(next);
         }
         if (active != null || Graphics.StereoUpscaler != null)
@@ -76,10 +75,10 @@ internal sealed partial class GameRenderSession
     {
         if (provider.Failure != null || Graphics.UpscaledThisFrame) return;
         int eye = OpenXrEye;
+        ProbeInitialMotion(eye);
         var temporal = Temporal.Snapshot();
         if (!temporal.MotionValid || !temporal.HasCamera || temporal.FrameId != Device.LatencyFrameId)
         {
-            awaitingInitialMotion = temporal.FrameId == Device.LatencyFrameId && !temporal.MotionValid;
             failureReason = Temporal.MotionReadiness;
             return;
         }

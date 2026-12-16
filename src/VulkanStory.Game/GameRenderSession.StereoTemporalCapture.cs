@@ -17,7 +17,7 @@ internal sealed partial class GameRenderSession
     private static readonly string RequestedStereoQuality =
         Environment.GetEnvironmentVariable("VULKANSTORY_STEREO_SR_QUALITY") ?? "quality";
     private static string? RequestedStereoProvider => (stereoTemporalFault == null ||
-        (HeadlessHarnessOptions.Stereo && stereoTemporalFault == "vendor-right-failure")) &&
+        (HeadlessHarnessOptions.Stereo && stereoTemporalFault is "vendor-right-failure" or "vendor-first-motion")) &&
         requestedProvider is "dlss" or "xess" or "fsr3" or "fsr4" ? requestedProvider : null;
     private static string? ProbeQuality => HeadlessHarnessOptions.Stereo ? stereoTemporalFault switch
     {
@@ -113,6 +113,14 @@ internal sealed partial class GameRenderSession
         if (stereoTemporalFault != "taa-decline" || stereoTemporalProbePair is not (1 or 4)) return false;
         injectedStereoEyeFault = stereoTemporalFault;
         return true;
+    }
+
+    private void ProbeInitialMotion(int eye)
+    {
+        if (!StereoTemporalProbeActive || stereoTemporalFault != "vendor-first-motion" ||
+            stereoTemporalProbePair != 0 || eye != 0) return;
+        injectedStereoEyeFault = stereoTemporalFault;
+        Temporal.PublishMotionCoverage(false);
     }
 
     private bool ProbeRejectsProviderDispatch(int eye)
@@ -243,7 +251,7 @@ internal sealed partial class GameRenderSession
     {
         if (!StereoTemporalProbeActive) return;
         // Start the failure sequence with a completed reduced pair, not pipeline warmup.
-        if (stereoTemporalProbePair == 0 &&
+        if (stereoTemporalProbePair == 0 && injectedStereoEyeFault != "vendor-first-motion" &&
             ((ReconstructionRecovery && (!reusable || stereoPlan.SimulatedQuality == null)) ||
              (stereoPlan.Provider is { Failure: null } && !reusable)))
         {
