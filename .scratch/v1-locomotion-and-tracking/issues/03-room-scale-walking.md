@@ -4,8 +4,7 @@
 
 **Blocked by:** [01: Move with the joystick, jump and sprint](01-joystick-travel.md), [02: Lean and follow ground elevation](02-lean-and-elevation.md)
 
-Status: claimed
-Worktree: C:\Users\Marc\Git\vs-loco03
+Status: resolved
 
 - [ ] Use adaptive physical step detection and sustained horizontal travel with distinct start and stop criteria. Walking requires neither arm swing nor extra trackers or neural inference.
 - [ ] Reduce the effective Lean Distance toward zero while walking. A recognized 60 cm step in open space with the default allowance ends near 60 cm, not 40 cm. Restore the allowance around the new upright stance without shifting the view.

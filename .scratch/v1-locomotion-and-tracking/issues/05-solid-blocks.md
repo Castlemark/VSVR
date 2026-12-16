@@ -4,8 +4,7 @@
 
 **Blocked by:** [02: Lean and follow ground elevation](02-lean-and-elevation.md)
 
-Status: claimed
-Worktree: C:\Users\Marc\Git\vs-loco05
+Status: resolved
 
 - [ ] Check the head and estimated torso separately against actual solid block shapes. Torso overlap alone does not obscure the view. Leaning over a low wall remains possible.
 - [ ] Fade to black on head penetration, including crossing a thin barrier between samples. Remain black on the far side until withdrawal or clearance, including when the door opens.

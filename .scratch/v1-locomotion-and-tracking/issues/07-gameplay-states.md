@@ -4,7 +4,8 @@
 
 **Blocked by:** [03: Walk naturally alongside joystick travel](03-room-scale-walking.md)
 
-**Status:** ready-for-agent
+Status: claimed
+Worktree: C:\Users\Marc\Git\vs-loco07
 
 - [ ] Physical steps still move the player while swimming alongside stock swimming controls.
 - [ ] While climbing, allow looking and leaning but use only stock controls for travel. On exit, resume from the current stance without replaying steps taken while climbing.
