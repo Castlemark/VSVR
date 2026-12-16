@@ -4,7 +4,8 @@
 
 **Blocked by:** None (can start immediately)
 
-**Status:** ready-for-agent
+Status: claimed
+Worktree: C:\Users\Marc\Git\vs-loco02
 
 - [ ] Use the shared OpenXR pose to track the viewpoint directly. Estimate the head pivot separately so looking down does not turn into a step.
 - [ ] Provide a temporary VR Lean Distance slider from 0 to 40 cm in 1 cm steps, initially 20 cm. Retain it until headset tuning establishes a fixed value.
