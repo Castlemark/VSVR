@@ -3,6 +3,7 @@ using Vintagestory.API.Client;
 using Vintagestory.API.Common;
 using Vintagestory.Client;
 using VulkanStory.Render.Vulkan.Vr;
+using VulkanStory.Settings;
 
 namespace VulkanStory.Game.Input;
 
@@ -54,11 +55,11 @@ internal sealed partial class GameInputBridge
 
     internal XrRuntime.TrackingFrame Tracking { get; private set; }
 
-    internal void ObserveTracking(XrRuntime.TrackingFrame frame, bool canPoint)
+    internal void ObserveTracking(XrRuntime.TrackingFrame frame, bool canPoint, VrLayouts? layouts = null)
     {
         var previous = Tracking;
         Tracking = frame;
-        ObserveCommonActions(previous, frame, pointerOnRight: frame.RightPrimaryHand);
+        ObserveCommonActions(previous, frame, layouts);
         ObserveMenuXrFocus(frame.Focused);
         if (!canPoint || !frame.Focused || frame.PointerAim == null || frame.PrimaryHand.Profile == null ||
             frame.RightPrimaryHand != previous.RightPrimaryHand || frame.PrimaryHand.Profile != previous.PrimaryHand.Profile ||

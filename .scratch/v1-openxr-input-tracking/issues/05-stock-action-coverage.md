@@ -4,7 +4,9 @@
 
 **Blocked by:** 04: Edit and recall Controller Layouts
 
-**Status:** ready-for-agent
+**Status:** claimed
+
+Worktree: C:\Users\Marc\Git\vsxr-7207-05
 
 - [ ] Reconcile the editor with the supported game's stock controls and hotkeys plus non-hotkey pointer, navigation and continuous commands. Cover movement, turning, jump, sprint, sneak, world actions, hotbar, inventory, menus, dialogs and editing.
 - [ ] Include visibly unbound commands. Exclude mod-only actions, individual widgets and typed characters. Distinguish missing controls from intentionally cleared bindings.

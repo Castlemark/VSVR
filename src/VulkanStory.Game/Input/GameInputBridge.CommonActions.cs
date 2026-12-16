@@ -1,5 +1,6 @@
 using System.Numerics;
 using VulkanStory.Render.Vulkan.Vr;
+using VulkanStory.Settings;
 
 namespace VulkanStory.Game.Input;
 
@@ -9,7 +10,7 @@ internal sealed partial class GameInputBridge
 
     internal readonly record struct TrackedAction<T>(ActionPhase Phase, T? Value) where T : struct
     {
-        private bool Active => Phase is ActionPhase.Pressed or ActionPhase.Held;
+        internal bool Active => Phase is ActionPhase.Pressed or ActionPhase.Held;
 
         internal TrackedAction<T> Next(T? value, bool interrupted, bool pressed, bool neutral)
         {
@@ -32,45 +33,34 @@ internal sealed partial class GameInputBridge
 
     internal CommonActions Actions { get; private set; }
 
-    private void ObserveCommonActions(XrRuntime.TrackingFrame previous, XrRuntime.TrackingFrame frame, bool pointerOnRight)
+    private void ObserveCommonActions(XrRuntime.TrackingFrame previous, XrRuntime.TrackingFrame frame, VrLayouts? layouts)
     {
-        bool reset = previous.SessionGeneration != frame.SessionGeneration || previous.LocalSpace != frame.LocalSpace ||
-            previous.InputRevision != frame.InputRevision;
-        var left = Available(frame.Left);
-        var right = Available(frame.Right);
-        bool resetLeft = reset || previous.Left.Profile != left.Profile;
-        bool resetRight = reset || previous.Right.Profile != right.Profile;
-
-        // Frame has all four face buttons on the right; Touch splits them across hands.
-        bool xyRight = frame.Right.Profile == OpenXrRuntime.FrameControllerProfile;
-        var xy = xyRight ? right : left;
-        bool resetXY = (xyRight ? resetRight : resetLeft) ||
-            xyRight != (previous.Right.Profile == OpenXrRuntime.FrameControllerProfile);
-        bool reserveClick = menuTarget != null;
+        var sources = ReadSources(previous, frame, layouts);
         Actions = new(
-            Stick(Actions.Movement, left.Stick, resetLeft),
-            Stick(Actions.Turning, right.Stick, resetRight),
-            Trigger(Actions.PrimaryWorld, reserveClick && pointerOnRight ? null : right.Trigger, resetRight),
-            Trigger(Actions.SecondaryWorld, reserveClick && !pointerOnRight ? null : left.Trigger, resetLeft),
-            Button(Actions.Jump, right.A, resetRight),
-            Button(Actions.Sneak, right.B, resetRight),
-            Button(Actions.Sprint, xy.X, resetXY),
-            Button(Actions.Inventory, xy.Y, resetXY));
+            Stick(Actions.Movement, sources[VrCommands.Movement]),
+            Stick(Actions.Turning, sources[VrCommands.Turning]),
+            Trigger(Actions.PrimaryWorld, sources[VrCommands.PrimaryWorld]),
+            Trigger(Actions.SecondaryWorld, sources[VrCommands.SecondaryWorld]),
+            Button(Actions.Jump, sources[VrCommands.Jump]),
+            Button(Actions.Sneak, sources[VrCommands.Sneak]),
+            Button(Actions.Sprint, sources[VrCommands.Sprint]),
+            Button(Actions.Inventory, sources[VrCommands.Inventory]));
 
-        XrRuntime.HandTracking Available(XrRuntime.HandTracking hand) =>
-            frame.Focused && hand.Profile != null && (hand.Aim.FullyTracked != null || hand.Grip.FullyTracked != null)
-                ? hand : default;
-
-        static TrackedAction<bool> Button(TrackedAction<bool> action, bool? value, bool reset) =>
-            action.Next(value, reset, value == true, value == false);
-
-        static TrackedAction<float> Trigger(TrackedAction<float> action, float? value, bool reset) =>
-            action.Next(value, reset, value >= .6f, value <= .4f);
-
-        static TrackedAction<Vector2> Stick(TrackedAction<Vector2> action, Vector2? value, bool reset)
+        static TrackedAction<bool> Button(TrackedAction<bool> action, ActionSource source)
         {
+            float? value = source.Value;
+            bool down = value >= .6f || (action.Active && value > .4f);
+            return action.Next(value == null ? null : down, source.Reset, down, value <= .4f);
+        }
+
+        static TrackedAction<float> Trigger(TrackedAction<float> action, ActionSource source) =>
+            action.Next(source.Value, source.Reset, source.Value >= .6f, source.Value <= .4f);
+
+        static TrackedAction<Vector2> Stick(TrackedAction<Vector2> action, ActionSource source)
+        {
+            var value = source.Stick;
             float magnitude = value.GetValueOrDefault().LengthSquared();
-            return action.Next(value, reset, magnitude >= .2f * .2f, magnitude <= .15f * .15f);
+            return action.Next(value, source.Reset, magnitude >= .2f * .2f, magnitude <= .15f * .15f);
         }
     }
 }

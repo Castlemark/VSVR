@@ -4,7 +4,7 @@
 
 **Blocked by:** 02: Choose and save the Primary Hand; 03: Report common stock actions
 
-**Status:** ready-for-agent
+**Status:** resolved
 
 - [ ] In-game settings show defaults and unbound actions. Assigning, replacing and clearing compatible controls changes reported actions and persists after restart.
 - [ ] Identify an identical binding in the same context and require confirmation before replacing it. Declining leaves both assignments intact.

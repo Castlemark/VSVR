@@ -23,6 +23,8 @@ internal sealed class RuntimeControlBridge
     internal void Install(ProcessRuntime runtime)
     {
         Register(RuntimeControl.ReadSettings, runtime.ReadSettings);
+        Register(RuntimeControl.VrDevice, () => runtime.IsActive
+            ? JsonSerializer.Serialize(runtime.Session.Input.Input.LayoutDevice) : "{}");
         Register(RuntimeControl.SettingsAvailability, () => runtime.IsActive ? runtime.Session.SettingsAvailability : "{}");
         Register(RuntimeControl.ImageStatus, () => runtime.IsActive ? runtime.Session.ImageStatusJson : "null");
         Register(RuntimeControl.PerformanceCapture, Performance.PerformanceCaptureControl.Command);

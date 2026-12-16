@@ -7,7 +7,7 @@ namespace VulkanStory.Settings;
 // Shared source linked into the early menu integration and ordinary API-only mod.
 /// <summary>Shared renderer settings draft, live preview, Save/Cancel behavior, and page composition for both GUI hosts.</summary>
 /// <remarks>Runtime actions are supplied through process callbacks; failed actions remain visible on the current page.</remarks>
-internal sealed class RendererSettingsPanel
+internal sealed partial class RendererSettingsPanel
 {
     private readonly JsonObject draft;
     private readonly Func<string, string?> save;
@@ -34,6 +34,7 @@ internal sealed class RendererSettingsPanel
     private void SelectPage(int index)
     {
         if (index < 0 || index == page || controllerPending) return;
+        layoutOpen = false;
         page = index;
         refresh = true;
     }
@@ -75,6 +76,7 @@ internal sealed class RendererSettingsPanel
         {
             nextStatusRefresh = Environment.TickCount64 + 1000;
             ReadAvailability();
+            if (layoutOpen) ReadVrDevice();
             if (!value && !refresh) refreshImageStatus?.Invoke();
             value |= refresh; refresh = false;
             if (PageNames[page] == "Status") return true;
@@ -310,6 +312,27 @@ internal sealed class RendererSettingsPanel
                 y += 52;
                 break;
             case "VR":
+                if (layoutOpen)
+                {
+                    columnWidth = width;
+                    ComposeLayout(composer, width, Editable, line => Text(line), () => y, next => y = next,
+                        (label, offset) =>
+                        {
+                            columnX = offset;
+                            columnWidth = width - offset;
+                            Text(label);
+                            columnX = 0;
+                            columnWidth = width;
+                        });
+                    break;
+                }
+                const string layouts = "Controller Layouts";
+                composer.AddButton(layouts, () =>
+                {
+                    if (Editable()) OpenLayouts();
+                    return true;
+                }, StockButtonBounds(layouts, columnX, y), key: "vulkanstory-vr-layouts");
+                y += 52;
                 Section("VR reconstruction");
                 LiveImageSummary(true);
                 composer.AddButton("Image settings", () =>

@@ -1,6 +1,9 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <ItemGroup>
     <Compile Include="../Shared/RendererSettingsPanel.cs" Link="Settings/RendererSettingsPanel.cs" />
+    <Compile Include="../Shared/VrLayouts.cs" Link="Settings/VrLayouts.cs" />
+    <Compile Include="../Shared/VrCommands.cs" Link="Settings/VrCommands.cs" />
+    <Compile Include="../Shared/VrLayoutEditor.cs" Link="Settings/VrLayoutEditor.cs" />
     <Compile Include="../Shared/SettingsScrollContent.cs" Link="Settings/SettingsScrollContent.cs" />
     <Compile Include="../Shared/RendererChoices.cs" Link="Settings/RendererChoices.cs" />
     <Compile Include="../Shared/RuntimeControl.cs" Link="RuntimeControl.cs" />

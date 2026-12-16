@@ -4,9 +4,7 @@
 
 **Blocked by:** 01: Drive the Menu Pointer from shared tracking
 
-**Status:** claimed
-
-Worktree: C:\Users\Marc\Git\vsxr-7207-02
+**Status:** resolved
 
 - [ ] Default to left. Changing Primary Hand moves pointing and the selected aim pose, not physical button or stick assignments. Save the choice independently of Controller Layouts.
 - [ ] Prefer native Steam Frame for Windows streaming; retain Touch and Simple Controller fallback bindings for both hands. Use select where no trigger exists.

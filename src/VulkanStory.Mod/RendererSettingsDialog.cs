@@ -9,6 +9,7 @@ internal sealed class RendererSettingsDialog : GuiDialog
 {
     private readonly RendererSettingsPanel panel;
     private float scrollOffset;
+    private long shownErrorRevision;
     private (int Width, int Height, float Scale) geometry;
     private string composedPage = "";
     /// <summary>Creates the panel from current settings JSON using the supplied persist/apply callback.</summary>
@@ -72,6 +73,9 @@ internal sealed class RendererSettingsDialog : GuiDialog
         initialize();
         var scrollbar = composer.GetScrollbar("vulkanstory-scroll");
         scrollbar.SetHeights((float)visibleHeight, (float)Math.Max(visibleHeight, contentHeight));
+        if (panel.ErrorRevision != shownErrorRevision && panel.ErrorContentY is double errorY)
+            requestedOffset = (float)errorY;
+        shownErrorRevision = panel.ErrorRevision;
         scrollbar.CurrentYPosition = Math.Clamp(requestedOffset, 0, (float)Math.Max(0, contentHeight - visibleHeight));
         scrollbar.TriggerChanged();
         focus?.Restore(composer, body);

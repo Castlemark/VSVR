@@ -310,7 +310,8 @@ internal sealed partial class GameRenderSession : IDisposable
             runtime.PointWithRightHand = services.RendererSettings.Settings.VrRightPrimaryHand;
         Device.BeginOpenXrFrame(); // Pace first; collect SDL input after the XR wait.
         if (Device.OpenXr is OpenXrRuntime xr)
-            Input.Input.ObserveTracking(xr.Tracking, xr.ShouldRender && xr.MenuInputFocused);
+            Input.Input.ObserveTracking(xr.Tracking, xr.ShouldRender && xr.MenuInputFocused,
+                services.RendererSettings.Settings.VrControllerLayouts);
         if (!OpenXrRunning && settings.FrameSleep && !Device.VendorLatencyOwnsFrameCap &&
             settings.MaxFps > 10 && settings.MaxFps < MenuSettingsConsumerPatches.UnlimitedMaxFps)
         {
@@ -448,6 +449,7 @@ internal sealed partial class GameRenderSession : IDisposable
             VrMapRelief = next.VrMapRelief,
             VrHighResolutionMapMesh = next.VrHighResolutionMapMesh,
             VrRightPrimaryHand = next.VrRightPrimaryHand,
+            VrControllerLayouts = next.VrControllerLayouts,
             VrShowCrosshair = next.VrShowCrosshair,
             VrMotionPrediction = next.VrMotionPrediction,
             VrPanelThicknessCm = next.VrPanelThicknessCm,
