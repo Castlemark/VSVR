@@ -1,7 +1,7 @@
 {
   "format": "workbench-dashboard",
   "version": 2,
-  "revision": 282,
+  "revision": 283,
   "items": [
     {
       "id": "project-5e0353d34fd2c58755ee1e4a4f8b4ba2",
@@ -568,6 +568,18 @@
       "sessionId": "17167041-40c8-4007-a7cb-45045d60ebba",
       "trackerFolder": ".scratch/vr-temporal-upscaling",
       "completionSummary": ".scratch/vr-temporal-upscaling/issues/workflow-completion-summary.md"
+    },
+    {
+      "id": "b75b28df-7ef6-4874-b698-a9e1a4fbe6f0",
+      "workflow": "feature",
+      "title": "Improve reprojection",
+      "updatedAt": "2026-12-16T16:04:21.434Z",
+      "context": "\nOffer an optional mode targeting 60 fresh stereo frames per second at 120 Hz on Steam Frame streamed wirelessly from Windows SteamVR. Keep native rendering as the default. Reprojected frames do not count toward the [V1 Native Cadence target](vulkanstory-vr-v1-spec.md).\n\n- Submit per-eye depth through `XR_KHR_composition_layer_depth`, matching each final color view's image rectangle and array index.\n- Pair depth with `XR_VALVE_app_space_delta_pose` when available. Call `xrSetAppSpaceDeltaPoseVALVE` once between `xrWaitFrame` and `xrEndFrame` using the first projection layer's space and the frame's display time. Report the current app space relative to the previous one (`inverse(previous) * current`). Include locomotion and smooth or snap turns, exclude tracked head motion and use identity for teleports. See [Valve's reprojection guide](https://partner.steamgames.com/doc/steamhardware/steamframe/reprojection) and [Unity reference implementation](https://github.com/ValveSoftware/Unity/commit/f72d988f4e2bfac4f9b8a7ef16ce3edba02a6a42).\n- Request 120 Hz through `XR_FB_display_refresh_rate` when available and use SteamVR's half-rate pacing where supported. Report active refresh rate, game frame times and actual motion smoothing separately where observable. A 60 FPS cap alone cannot force SteamVR to synthesize frames.\n- Reuse per-eye motion vectors only when the connected PC runtime supports `XR_EXT_frame_synthesis` (preferred) or `XR_FB_space_warp`. Submit player movement through that extension instead of making a separate Valve delta-pose call. The tested Windows SteamVR runtime advertised the Valve extension but neither motion-vector extension.\n\n",
+      "currentStepId": "shape",
+      "history": [],
+      "status": "ready",
+      "messageId": null,
+      "error": null
     }
   ]
 }

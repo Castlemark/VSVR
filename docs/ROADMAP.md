@@ -119,15 +119,6 @@ Provide a server companion mod that streams head and hand poses so other players
 - Align client interpolation with OpenXR's predicted display time without changing the authoritative server or physics tick clock.
 - Sample poses again near submission using synchronized per-frame uniform buffers so the CPU never overwrites matrices the GPU is still using.
 
-### Improve reprojection
-
-Offer an optional mode targeting 60 fresh stereo frames per second at 120 Hz on Steam Frame streamed wirelessly from Windows SteamVR. Keep native rendering as the default. Reprojected frames do not count toward the [V1 Native Cadence target](vulkanstory-vr-v1-spec.md).
-
-- Submit per-eye depth through `XR_KHR_composition_layer_depth`, matching each final color view's image rectangle and array index.
-- Pair depth with `XR_VALVE_app_space_delta_pose` when available. Call `xrSetAppSpaceDeltaPoseVALVE` once between `xrWaitFrame` and `xrEndFrame` using the first projection layer's space and the frame's display time. Report the current app space relative to the previous one (`inverse(previous) * current`). Include locomotion and smooth or snap turns, exclude tracked head motion and use identity for teleports. See [Valve's reprojection guide](https://partner.steamgames.com/doc/steamhardware/steamframe/reprojection) and [Unity reference implementation](https://github.com/ValveSoftware/Unity/commit/f72d988f4e2bfac4f9b8a7ef16ce3edba02a6a42).
-- Request 120 Hz through `XR_FB_display_refresh_rate` when available and use SteamVR's half-rate pacing where supported. Report active refresh rate, game frame times and actual motion smoothing separately where observable. A 60 FPS cap alone cannot force SteamVR to synthesize frames.
-- Reuse per-eye motion vectors only when the connected PC runtime supports `XR_EXT_frame_synthesis` (preferred) or `XR_FB_space_warp`. Submit player movement through that extension instead of making a separate Valve delta-pose call. The tested Windows SteamVR runtime advertised the Valve extension but neither motion-vector extension.
-
 ### OpenXR diagnostics and recovery
 
 - Enable optional `XR_EXT_debug_utils` object names and messages when renderer diagnostics are requested.
