@@ -3,6 +3,7 @@ namespace VulkanStory.Render.Vulkan.Vr;
 internal sealed class StereoPacing(bool halfRate)
 {
     private float? refresh;
+    internal float? ActiveRefresh => refresh;
     private string request = "";
     private float? Target => halfRate ? refresh / 2 : refresh;
     private readonly double[] times = new double[33];

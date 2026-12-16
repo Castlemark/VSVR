@@ -576,7 +576,8 @@ internal sealed unsafe partial class OpenXrRuntime : XrRuntime
         gazeOrigin = null;
         menuTracking.ClearFrame();
         var pacing = Pacing;
-        if (pacing is not null) pacing.Sample = default;
+        if (pacing is not null)
+            pacing.Sample = new() { ActiveHz = stereoPacing.ActiveRefresh, HalfRate = depthRequested };
         WorldSubmittedThisFrame = false;
         if (ProfileTimedRun)
         {
@@ -955,7 +956,17 @@ internal sealed unsafe partial class OpenXrRuntime : XrRuntime
     private Result EndFrameNative(FrameEndInfo* end)
     {
         var pacing = Pacing;
-        if (pacing is not null) pacing.Sample.EndEnter = Stopwatch.GetTimestamp();
+        if (pacing is not null)
+        {
+            if (end->LayerCount != 0)
+            {
+                var projection = (CompositionLayerProjection*)end->Layers[0];
+                pacing.Sample.LeftInput = XrFramePacing.Input(projection->Views[0].Next);
+                pacing.Sample.RightInput = XrFramePacing.Input(projection->Views[1].Next);
+                pacing.Sample.ValveResult = Depth.ValveResult;
+            }
+            pacing.Sample.EndEnter = Stopwatch.GetTimestamp();
+        }
         var result = api.EndFrame(session, end);
         if (pacing is not null) pacing.Sample.EndExit = Stopwatch.GetTimestamp();
         return result;
