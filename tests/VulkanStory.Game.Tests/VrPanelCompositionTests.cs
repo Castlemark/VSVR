@@ -13,6 +13,90 @@ namespace VulkanStory.Game.Tests;
 
 public sealed class VrPanelCompositionTests
 {
+    [Fact]
+    [Trait("Category", "Vulkan")]
+    public void SimulatedPanelsReplaceOnlyCoveredWorldDepthAcrossStereoTransitions()
+    {
+        using var device = new VulkanDevice
+        {
+            OpenXrEnabled = true, OpenXrSimulated = true, OpenXrHalfRate = true,
+            OpenXrSimulatedEyeSize = (80, 60), OpenXrSimulatedRightEyeSize = (90, 72),
+            EnableStreamline = false, NativeShadersEnabled = false
+        };
+        Assert.True(device.Initialize(null, 80, 60, out string reason), reason);
+        var composer = new VrPanelComposer(message => throw new Exception(message), device);
+        var xr = device.OpenXr!;
+        int mesh = 0, texture = 0;
+        foreach (string stage in new[] { "Menu", "Loading", "HUD", "Dialog", "Pause", "Unmatched", "World" })
+        {
+            device.BeginOpenXrFrame();
+            device.BeginFrame();
+            if (mesh == 0)
+            {
+                mesh = device.CreateMesh(new VulkanStory.Contracts.MeshUploadData
+                {
+                    VerticesCount = 4, IndicesCount = 6, Indices = [0, 1, 2, 2, 3, 0],
+                    xyz = [-.5f,-.5f,-1, .5f,-.5f,-1, .5f,.5f,-1, -.5f,.5f,-1],
+                    Uv = [0,0, 1,0, 1,1, 0,1], Rgba = Enumerable.Repeat((byte)255, 16).ToArray()
+                }, true);
+                texture = device.CreateTexture2D(1, 1, VulkanStory.Contracts.TextureInternalFormat.Rgba8,
+                    VulkanStory.Contracts.TexturePixelFormat.Rgba, 0, false);
+                int paint = device.CreateFramebuffer(1, 1);
+                device.AttachTexture(paint, VulkanStory.Contracts.FramebufferAttachment.ColorAttachment0, texture, 0);
+                device.ClearNativeColor(paint, 0, 1, 1, 1, 1);
+            }
+            bool menu = stage is "Menu" or "Loading";
+            for (int eye = 0; eye < 2; eye++)
+            {
+                device.SelectOpenXrDefaultFramebuffer(eye);
+                using var composition = device.ScopeOpenXrEye(eye, menu ? XrRuntime.Projection.Menu : XrRuntime.Projection.World);
+                const int target = VulkanStory.Render.Vulkan.Graph.PassDeclaration.DefaultFramebuffer;
+                float world = eye == 0 ? .995f : .998f;
+                var panel = new VulkanDevice.MenuSurface(mesh, texture, Premultiplied: true, PanelDepth: true);
+                if (menu)
+                {
+                    Assert.True(composer.TryEye(xr, stage, eye, new(xr.MenuAnchor, panel, [], []),
+                        stage == "Loading" ? Vector4.UnitW : Vector4.One));
+                }
+                else
+                {
+                    device.BeginOpenXrEye(eye);
+                    device.ClearNativeColor(target, 0, 0, 0, 0, 1);
+                    int source = device.CreateTexture2D(1, 1, VulkanStory.Contracts.TextureInternalFormat.DepthComponent32,
+                        VulkanStory.Contracts.TexturePixelFormat.DepthComponent, 0, false);
+                    int scene = device.CreateFramebuffer(1, 1);
+                    device.AttachTexture(scene, VulkanStory.Contracts.FramebufferAttachment.DepthAttachment, source, 0);
+                    device.ClearNativeDepth(scene, world);
+                    device.CaptureOpenXrWorldDepth(source, .1f, 100);
+                    if (stage != "World")
+                    {
+                        device.ClearNativeDepth(target, 1);
+                        device.DrawMenuProjection(eye, [panel with { Model = Matrix4x4.CreateTranslation(0, 0, -1) }], null);
+                    }
+                    if (stage is "Dialog" or "Pause")
+                        Assert.True(composer.TryEye(xr, stage, eye, new(xr.MenuAnchor, default, [], [], [panel])));
+                    if (stage == "Unmatched" && eye == 0) device.ClearNativeColor(target, 0, 1, 0, 0, 1);
+                }
+                composition.Complete();
+                bool valid = stage != "Unmatched" || eye != 0;
+                Assert.Equal(valid, xr.Depth.Valid(eye, xr.SessionGeneration));
+                if (!valid) continue;
+                Assert.True(device.TryFramebufferAttachment(device.SimulatedEyeFramebuffer(eye), 0x8D00,
+                    out int depth, out _, out _));
+                var image = device.ReadTextureForParity(depth)!;
+                Assert.Equal(menu ? 1 : world, image.Floats![0], 5);
+                float expected = stage switch
+                {
+                    "Menu" or "Loading" => .950297f, "HUD" or "Unmatched" => .950951f,
+                    "Dialog" or "Pause" => .900901f, _ => world
+                };
+                Assert.Equal(expected, image.Floats![(image.Height / 2) * image.Width + image.Width / 2], 5);
+            }
+            device.Present();
+            Assert.Equal(!menu, xr.WorldSubmittedThisFrame);
+        }
+    }
+
     [Theory]
     [InlineData(0, false)]
     [InlineData(.012f, true)]

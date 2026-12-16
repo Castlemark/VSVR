@@ -31,7 +31,9 @@ public sealed unsafe partial class VulkanDevice
     private int directEye = -1;
     internal bool ComposingOpenXrEye => directEye >= 0;
     internal int SimulatedEyeFramebuffer(int eye) =>
-        OpenXr is SimulatedXrRuntime { ShouldRender: true } ? openXrEyes[eye].Framebuffer : 0;
+        OpenXr is SimulatedXrRuntime { ShouldRender: true } xr
+            ? xr.Depth.Valid(eye, xr.SessionGeneration) ? panelDepth[eye].Output : openXrEyes[eye].Framebuffer
+            : 0;
     internal static readonly (byte R, byte G, byte B) OpenXrMarkerRim = (36, 67, 83);
     internal static readonly (byte R, byte G, byte B) OpenXrMarkerCore = (126, 196, 226);
     private bool openXrRightDefaultActive;
@@ -96,6 +98,7 @@ public sealed unsafe partial class VulkanDevice
                 device._defaultFramebuffer != device.openXrEyes[eye].Framebuffer || device._defaultRedirect != 0)
                 throw new XrCompositionException("The eye target changed during composition");
 
+            device.FinishProjectionDepth(xr, eye);
             device.EndOpenXrEye();
             xr.CompleteEye(eye, projection);
         }
@@ -120,6 +123,7 @@ public sealed unsafe partial class VulkanDevice
             throw new XrCompositionException("No ready OpenXR eye");
         Image image = xr.Image(eye);
         xr.Depth.Invalidate(eye);
+        panelDepth[eye].HasPanels = false;
         var (width, height) = xr.EyeExtent(eye);
         _targets.EndPass(Commands);
         _targets.EndRendering(Commands);
@@ -162,27 +166,8 @@ public sealed unsafe partial class VulkanDevice
         uint layer = source.SamplingLayer ?? 0;
         if (layer >= source.Layers || (source.Layers > 1 && layer != eye)) return;
 
-        VulkanTexture destination;
-        if (xr is SimulatedXrRuntime) destination = _textures.Get(openXrEyes[eye].Depth)!;
-        else
-        {
-            var image = xr.DepthImage(eye);
-            if (image.Handle == 0) return;
-            if (!openXrDepthImages.TryGetValue(image.Handle, out var borrowed))
-            {
-                var (width, height) = xr.EyeExtent(eye);
-                // Transfer-only access needs no VkImageView or descriptor.
-                borrowed = new VulkanTexture(_context)
-                {
-                    BorrowedImage = true, Image = image, Width = (uint)width, Height = (uint)height,
-                    Format = Format.D32Sfloat, Aspect = ImageAspectFlags.DepthBit, Layers = 1, MipLevels = 1,
-                    Usage = ImageUsageFlags.TransferDstBit | ImageUsageFlags.DepthStencilAttachmentBit
-                };
-                openXrDepthImages.Add(image.Handle, borrowed);
-            }
-            destination = borrowed;
-            destination.Sync.Reset(PipelineStageFlags2.AllCommandsBit);
-        }
+        if (!PrepareProjectionDepth(xr, eye, near, far)) return;
+        var destination = _textures.Get(panelDepth[eye].Depth)!;
         if (source.Image.Handle == destination.Image.Handle) return;
         _targets.EndPass(Commands);
         _targets.FlushAllPendingClears(Commands);
