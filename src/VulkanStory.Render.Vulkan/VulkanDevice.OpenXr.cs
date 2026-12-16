@@ -1,5 +1,6 @@
 using Silk.NET.Vulkan;
 using VulkanStory.Render.Vulkan.Core;
+using VulkanStory.Render.Vulkan.Graph;
 using VulkanStory.Render.Vulkan.Vr;
 
 namespace VulkanStory.Render.Vulkan;
@@ -16,13 +17,14 @@ public sealed unsafe partial class VulkanDevice
     internal bool SuppressOpenXrDesktopMirror => OpenXr is OpenXrRuntime { Running: true };
     internal bool OpenXrDesktopMirrorBypassedThisFrame { get; private set; }
     internal string OpenXrStatus => OpenXr is { } xr ? xr.Status + " " + xr.FrameStatus +
-        (xr is OpenXrRuntime real ? "\n" + real.PacingStatus : "") : openXrRefusal ?? "OpenXR disabled.";
+        (xr is OpenXrRuntime real ? "\n" + real.PacingStatus + real.DepthStatus : "") : openXrRefusal ?? "OpenXR disabled.";
     private string? openXrRefusal;
     private (int Framebuffer, int Color, int Depth) openXrAlternateDefault;
     private (int Framebuffer, int Color, int Depth) openXrMenuDefault;
     private readonly (int Framebuffer, int Color, int Depth)[] openXrLoadingBackdrops = new (int, int, int)[2];
     private int openXrLoadingBackdropSlot = -1;
     private readonly Dictionary<ulong, int> openXrColorViews = [];
+    private readonly Dictionary<ulong, VulkanTexture> openXrDepthImages = [];
     private readonly (int Framebuffer, int Depth)[] openXrEyes = new (int, int)[2];
     private (int Framebuffer, int Color, int Depth) savedEyeRaster;
     private int savedEyeBinding, savedEyeRedirect;
@@ -117,6 +119,7 @@ public sealed unsafe partial class VulkanDevice
         if (OpenXr is not { ShouldRender: true } xr || ComposingOpenXrEye)
             throw new XrCompositionException("No ready OpenXR eye");
         Image image = xr.Image(eye);
+        xr.Depth.Invalidate(eye);
         var (width, height) = xr.EyeExtent(eye);
         _targets.EndPass(Commands);
         _targets.EndRendering(Commands);
@@ -145,6 +148,62 @@ public sealed unsafe partial class VulkanDevice
         _defaultRedirect = 0;
         (_defaultFramebuffer, _defaultColor, _defaultDepth) = (target.Framebuffer, color, target.Depth);
         directEye = eye;
+    }
+
+    internal void CaptureOpenXrWorldDepth(int sourceId, float near, float far)
+    {
+        if (!OpenXrHalfRate || directEye < 0 || OpenXr is not { ShouldRender: true } xr) return;
+        int eye = directEye;
+        xr.Depth.Invalidate(eye);
+        if (!(near > 0 && far > near && float.IsFinite(far)) ||
+            _textures.Get(sourceId) is not { Format: Format.D32Sfloat, Samples: SampleCountFlags.Count1Bit } source ||
+            (source.Usage & ImageUsageFlags.TransferSrcBit) == 0 ||
+            !SupportsDepthBlit(source.Format, Format.D32Sfloat)) return;
+        uint layer = source.SamplingLayer ?? 0;
+        if (layer >= source.Layers || (source.Layers > 1 && layer != eye)) return;
+
+        VulkanTexture destination;
+        if (xr is SimulatedXrRuntime) destination = _textures.Get(openXrEyes[eye].Depth)!;
+        else
+        {
+            var image = xr.DepthImage(eye);
+            if (image.Handle == 0) return;
+            if (!openXrDepthImages.TryGetValue(image.Handle, out var borrowed))
+            {
+                var (width, height) = xr.EyeExtent(eye);
+                // Transfer-only access needs no VkImageView or descriptor.
+                borrowed = new VulkanTexture(_context)
+                {
+                    BorrowedImage = true, Image = image, Width = (uint)width, Height = (uint)height,
+                    Format = Format.D32Sfloat, Aspect = ImageAspectFlags.DepthBit, Layers = 1, MipLevels = 1,
+                    Usage = ImageUsageFlags.TransferDstBit | ImageUsageFlags.DepthStencilAttachmentBit
+                };
+                openXrDepthImages.Add(image.Handle, borrowed);
+            }
+            destination = borrowed;
+            destination.Sync.Reset(PipelineStageFlags2.AllCommandsBit);
+        }
+        if (source.Image.Handle == destination.Image.Handle) return;
+        _targets.EndPass(Commands);
+        _targets.FlushAllPendingClears(Commands);
+        _targets.EndRendering(Commands);
+        _textures.Require(_barriers, Commands, source, ResourceUsage.TransferSrc);
+        _textures.Require(_barriers, Commands, destination, ResourceUsage.TransferDst);
+        _barriers.Flush(Commands);
+
+        // Match the negative viewport of the final color draw, not the GL raster.
+        // The scene shaders already mapped GL clip Z to Vulkan [0,1].
+        ImageBlit region = default;
+        region.SrcSubresource = new(ImageAspectFlags.DepthBit, 0, layer, 1);
+        region.DstSubresource = new(ImageAspectFlags.DepthBit, 0, 0, 1);
+        region.SrcOffsets.Element1 = new((int)source.Width, (int)source.Height, 1);
+        region.DstOffsets.Element0 = new(0, (int)destination.Height, 0);
+        region.DstOffsets.Element1 = new((int)destination.Width, 0, 1);
+        _context.Api.CmdBlitImage(Commands, source.Image, ImageLayout.TransferSrcOptimal,
+            destination.Image, ImageLayout.TransferDstOptimal, 1, &region, Filter.Nearest);
+        _textures.Require(_barriers, Commands, destination, ResourceUsage.DepthWrite);
+        _barriers.Flush(Commands);
+        xr.Depth.Record(eye, xr.SessionGeneration, near, far);
     }
 
     private void EndOpenXrEye()

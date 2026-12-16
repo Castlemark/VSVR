@@ -16,6 +16,11 @@ internal sealed partial class GameGraphicsAdapter
     private bool fsrEasuFailed, fsrRcasFailed, taaDebugFailed, fsrDisabled;
     private string? lastBlitRefusal;
 
+    internal int WorldDepthForPresentation =>
+        postSettings?.Settings.TaaDebugView != 0 || AoSettings.Settings.AmbientOcclusionDebugView ? 0 :
+        UpscaledThisFrame ? NativePostTarget(platform!.FrameBuffers, UpscaledSceneIndex)?.DepthTextureId ?? 0 :
+        FramebufferAt(EnumFrameBuffer.Primary).DepthTextureId;
+
     /// <summary>Copies the completed scene through the selected reconstruction/sharpening path into the default presentation target.</summary>
     internal bool BlitPrimaryToDefault()
     {
@@ -34,6 +39,7 @@ internal sealed partial class GameGraphicsAdapter
                 [primary.ColorTextureIds[motion], primary.DepthTextureId, scene], primary.Width, primary.Height, settings.Settings.TaaDebugView))
             { FinishBlit(false); return true; }
         }
+
         var target = NativePostTarget(platform!.FrameBuffers, FsrFramebufferIndex);
         bool fsr = !UpscaledThisFrame && !settings.UpscalerReplacesTaa && !fsrDisabled &&
             settings.EffectiveRasterScale < 1f && target != null;

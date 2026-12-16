@@ -401,6 +401,8 @@ internal sealed partial class GameRenderSession
             stereoWorldRenderedThisFrame = eyeSceneComposed = true;
     }
 
+    private (float Near, float Far) worldClip;
+
     internal void PresentWorldScene()
     {
         bool direct = OpenXrEye >= 0 && eyeSceneComposed && composition?.Holding != true;
@@ -410,6 +412,8 @@ internal sealed partial class GameRenderSession
             Device.BeginOpenXrEye(OpenXrEye);
         }
         if (!Graphics.BlitPrimaryToDefault() || OpenXrEye < 0 || !eyeSceneComposed) return;
+        if (direct && Device.OpenXrHalfRate)
+            Device.CaptureOpenXrWorldDepth(Graphics.WorldDepthForPresentation, worldClip.Near, worldClip.Far);
         eyeSceneBlitted = true;
         worldEyeObserver?.BeforeStockUi();
     }
@@ -444,6 +448,7 @@ internal sealed partial class GameRenderSession
         var origin = client.EntityPlayer.CameraPos;
         FillView(camera.CameraMatrixOrigin, orientation, x - origin.X, y - origin.Y, z - origin.Z);
         for (int index = 0; index < 16; index++) camera.CameraMatrixOriginf[index] = (float)camera.CameraMatrixOrigin[index];
+        worldClip = ((float)camera.ZNear, (float)camera.ZFar);
         client.Set3DProjection(camera.ZFar, camera.Fov);
         // Before-stage entity visibility runs before MainRenderLoop's ordinary
         // frustum refresh. It must see this eye, not the previous rendered view.

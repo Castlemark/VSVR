@@ -965,6 +965,8 @@ public sealed unsafe partial class VulkanDevice
         // coordinates, UI captures and diagnostic projections in GL raster space.
         if (directEye >= 0 && target.Id == openXrEyes[directEye].Framebuffer)
         {
+            // A later draw (HUD, panel, mod) no longer matches world-only depth.
+            OpenXr!.Depth.Invalidate(directEye);
             values.Viewport.Y = target.Height - values.Viewport.Y;
             values.Viewport.Height = -values.Viewport.Height;
             values.Scissor.Offset.Y = (int)(target.Height - values.Scissor.Extent.Height) - values.Scissor.Offset.Y;

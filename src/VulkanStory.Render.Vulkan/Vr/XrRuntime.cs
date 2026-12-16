@@ -127,7 +127,13 @@ internal abstract unsafe class XrRuntime : IDisposable
         else throw new ArgumentOutOfRangeException(nameof(eye));
     }
 
-    internal void DiscardProjection() => leftEye = rightEye = Projection.None;
+    internal XrDepthFrame Depth { get; } = new();
+    internal virtual Silk.NET.Vulkan.Image DepthImage(int eye) => default;
+    internal void DiscardProjection()
+    {
+        Depth.Clear();
+        leftEye = rightEye = Projection.None;
+    }
     internal readonly record struct MenuPointerSample(XrGripPose? Aim, float? Trigger, bool? Bumper = null, float? Scroll = null);
     internal virtual MenuPointerSample SampleMenuPointer() => default;
     internal virtual (XrMenuControllerModel? Left, XrMenuControllerModel? Right) SampleMenuControllers() => default;
