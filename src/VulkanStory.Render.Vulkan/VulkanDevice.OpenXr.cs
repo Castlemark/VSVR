@@ -123,6 +123,7 @@ public sealed unsafe partial class VulkanDevice
             throw new XrCompositionException("No ready OpenXR eye");
         Image image = xr.Image(eye);
         xr.Depth.Invalidate(eye);
+        xrMotion[eye].Scene = 0;
         panelDepth[eye].HasPanels = false;
         var (width, height) = xr.EyeExtent(eye);
         _targets.EndPass(Commands);

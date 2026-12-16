@@ -26,6 +26,7 @@
     <Compile Include="VulkanDevice.cs" />
     <Compile Include="VulkanDevice.LatencyHost.cs" />
     <Compile Include="VulkanDevice.OpenXr.cs" />
+    <Compile Include="VulkanDevice.OpenXrMotion.cs" />
     <Compile Include="VulkanDevice.StereoLayers.cs" />
     <Compile Include="VulkanDevice.StereoOpaque.cs" />
     <Compile Include="VulkanDevice.StereoPrimary.cs" />
@@ -42,6 +43,7 @@
     <Compile Include="Vr/OpenXrRuntime.cs" />
     <Compile Include="Vr/StereoPacing.cs" />
     <Compile Include="Vr/XrDepthFrame.cs" />
+    <Compile Include="Vr/XrFrameSynthesis.cs" />
     <Compile Include="Vr/XrAppMovement.cs" />
     <Compile Include="Vr/OpenXrRuntime.MenuPointer.cs" />
     <Compile Include="Vr/OpenXrRuntime.MenuModels.cs" />

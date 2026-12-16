@@ -114,6 +114,8 @@ public sealed unsafe partial class VulkanDevice
             image, ImageLayout.TransferDstOptimal, 1, &region);
         _textures.Require(_barriers, Commands, destination, ResourceUsage.DepthWrite);
         _barriers.Flush(Commands);
+        if (xr is OpenXrRuntime real && real.MotionImage(eye).Handle != 0)
+            FinishOpenXrMotion(real, eye, state);
     }
 
     private bool ResolvePanelDepth(PanelDepth state, (int Width, int Height) size)

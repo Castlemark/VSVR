@@ -41,12 +41,15 @@ internal sealed unsafe partial class OpenXrRuntime : XrRuntime
     private readonly View[] views = new View[2];
     private readonly ViewConfigurationView[] configuration = new ViewConfigurationView[2];
     private readonly (int Width, int Height)[] eyeExtents = new (int, int)[2];
-    // Color slots 0/1 and optional depth slots 2/3 have independent image indices.
-    private readonly Swapchain[] swapchains = new Swapchain[4];
-    private readonly SwapchainImageVulkanKHR[][] images = new SwapchainImageVulkanKHR[4][];
-    private readonly uint[] acquired = new uint[4];
-    private readonly bool[] imageHeld = new bool[4];
-    private readonly bool[] imageReady = new bool[4];
+    // Independent image indices: color 0/1, depth 2/3, motion 4/5.
+    private readonly Swapchain[] swapchains = new Swapchain[6];
+    private readonly SwapchainImageVulkanKHR[][] images = new SwapchainImageVulkanKHR[6][];
+    private readonly uint[] acquired = new uint[6];
+    private readonly bool[] imageHeld = new bool[6];
+    private readonly bool[] imageReady = new bool[6];
+    private const string ExtSynthesis = "XR_EXT_frame_synthesis", FbWarp = "XR_FB_space_warp";
+    private bool synthesisEnabled, warpEnabled, motionAvailable;
+    private bool NeedsDepth => depthEnabled || synthesisEnabled || warpEnabled;
     private const string DepthExtension = "XR_KHR_composition_layer_depth";
     private const string ValveExtension = "XR_VALVE_app_space_delta_pose";
     private SetValveDelta? setDelta;
@@ -117,13 +120,14 @@ internal sealed unsafe partial class OpenXrRuntime : XrRuntime
         nint refreshName = 0;
         nint depthName = 0;
         nint valveName = 0;
+        nint synthesisName = 0, warpName = 0;
         Span<nint> modelNames = stackalloc nint[3];
         modelNames.Clear();
         try
         {
             if (gazeExtensionEnabled) gazeName = SilkMarshal.StringToPtr(EyeGazeExtension);
             if (frameControllerEnabled) frameControllerName = SilkMarshal.StringToPtr(FrameControllerExtension);
-            byte** names = stackalloc byte*[10];
+            byte** names = stackalloc byte*[12];
             uint extensionCount = 1;
             names[0] = (byte*)name;
             if (frameControllerEnabled) names[extensionCount++] = (byte*)frameControllerName;
@@ -163,7 +167,39 @@ internal sealed unsafe partial class OpenXrRuntime : XrRuntime
                 valveName = SilkMarshal.StringToPtr(ValveExtension);
                 names[info.EnabledExtensionCount++] = (byte*)valveName;
             }
+            uint baseCount = info.EnabledExtensionCount;
+            synthesisEnabled = depthRequested && api.IsInstanceExtensionPresent(null, ExtSynthesis);
+            warpEnabled = depthRequested && api.IsInstanceExtensionPresent(null, FbWarp);
+            if (synthesisEnabled)
+            {
+                synthesisName = SilkMarshal.StringToPtr(ExtSynthesis);
+                names[info.EnabledExtensionCount++] = (byte*)synthesisName;
+            }
+            if (warpEnabled)
+            {
+                warpName = SilkMarshal.StringToPtr(FbWarp);
+                names[info.EnabledExtensionCount++] = (byte*)warpName;
+            }
             Result result = CreateInstanceWithOptionalGaze(&info, gazeName, &created);
+            if (synthesisEnabled && warpEnabled && (int)result < 0)
+            {
+                warpEnabled = false;
+                --info.EnabledExtensionCount;
+                result = CreateInstanceWithOptionalGaze(&info, gazeName, &created);
+                if ((int)result < 0)
+                {
+                    synthesisEnabled = false;
+                    warpEnabled = true;
+                    names[baseCount] = (byte*)warpName;
+                    result = CreateInstanceWithOptionalGaze(&info, gazeName, &created);
+                }
+            }
+            if ((synthesisEnabled || warpEnabled) && (int)result < 0)
+            {
+                synthesisEnabled = warpEnabled = false;
+                info.EnabledExtensionCount = baseCount;
+                result = CreateInstanceWithOptionalGaze(&info, gazeName, &created);
+            }
             if (valveEnabled && (int)result < 0)
             {
                 valveEnabled = false;
@@ -176,7 +212,7 @@ internal sealed unsafe partial class OpenXrRuntime : XrRuntime
                 --info.EnabledExtensionCount;
                 result = CreateInstanceWithOptionalGaze(&info, gazeName, &created);
             }
-            if (depthRequested && !depthEnabled) DepthStatus = "\nDepth unavailable: " + DepthExtension;
+            if (depthRequested && !NeedsDepth) DepthStatus = "\nDepth unavailable: " + DepthExtension;
             if (refreshEnabled && (int)result < 0)
             {
                 refreshEnabled = false;
@@ -221,6 +257,8 @@ internal sealed unsafe partial class OpenXrRuntime : XrRuntime
         }
         finally
         {
+            if (synthesisName != 0) SilkMarshal.Free(synthesisName);
+            if (warpName != 0) SilkMarshal.Free(warpName);
             if (valveName != 0) SilkMarshal.Free(valveName);
             if (depthName != 0) SilkMarshal.Free(depthName);
             if (refreshName != 0) SilkMarshal.Free(refreshName);
@@ -419,18 +457,37 @@ internal sealed unsafe partial class OpenXrRuntime : XrRuntime
                     TryCreateSwapchain(1, EyeExtent(1), ref rejection);
                 if (complete)
                 {
-                    if (depthEnabled)
+                    if (NeedsDepth)
                     {
                         for (int eye = 0; eye < 2; eye++)
                         {
                             try
                             {
-                                depthAvailable[eye] = formats.Contains((long)V.Format.D32Sfloat) &&
-                                    TryCreateSwapchain(eye + 2, EyeExtent(eye), ref rejection);
+                                if (!formats.Contains((long)V.Format.D32Sfloat)) continue;
+                                if (warpEnabled)
+                                {
+                                    depthAvailable[eye] = TryCreateSwapchain(eye + 2, EyeExtent(eye), ref rejection, true);
+                                    if (!depthAvailable[eye]) warpEnabled = false;
+                                }
+                                if (!depthAvailable[eye])
+                                    depthAvailable[eye] = TryCreateSwapchain(eye + 2, EyeExtent(eye), ref rejection);
                             }
                             catch (InvalidOperationException error)
                             {
                                 Console.WriteLine($"[VulkanStory] XR depth eye {eye}: {error.Message}");
+                            }
+                        }
+                        if ((synthesisEnabled || warpEnabled) && depthAvailable[0] && depthAvailable[1] &&
+                            formats.Contains((long)V.Format.R16G16B16A16Sfloat))
+                        {
+                            try
+                            {
+                                motionAvailable = TryCreateSwapchain(4, EyeExtent(0), ref rejection) &&
+                                    TryCreateSwapchain(5, EyeExtent(1), ref rejection);
+                            }
+                            catch (InvalidOperationException error)
+                            {
+                                Console.WriteLine($"[VulkanStory] XR motion unavailable: {error.Message}");
                             }
                         }
                     }
@@ -446,23 +503,26 @@ internal sealed unsafe partial class OpenXrRuntime : XrRuntime
         throw new NotSupportedException("OpenXR requires mutable RGBA8 or BGRA8 sRGB SDR eyes with matching blendable UNORM views and clear support." + rejection);
     }
 
-    private bool TryCreateSwapchain(int slot, (int Width, int Height) extent, ref string rejection)
+    private bool TryCreateSwapchain(int slot, (int Width, int Height) extent, ref string rejection, bool sampled = false)
     {
         var (width, height) = extent;
-        bool depth = slot >= 2;
+        bool depth = slot is 2 or 3, motion = slot >= 4;
         var info = new SwapchainCreateInfo { Type = StructureType.SwapchainCreateInfo,
-            UsageFlags = SwapchainUsageFlags.TransferDstBit | (depth ? SwapchainUsageFlags.DepthStencilAttachmentBit :
+            UsageFlags = SwapchainUsageFlags.TransferDstBit | (sampled ? SwapchainUsageFlags.SampledBit : 0) |
+                (depth ? SwapchainUsageFlags.DepthStencilAttachmentBit :
+                motion ? SwapchainUsageFlags.ColorAttachmentBit | SwapchainUsageFlags.SampledBit :
                 SwapchainUsageFlags.ColorAttachmentBit | SwapchainUsageFlags.MutableFormatBit),
-            Format = (long)(depth ? V.Format.D32Sfloat : ColorFormat), SampleCount = 1,
+            Format = (long)(depth ? V.Format.D32Sfloat : motion ? V.Format.R16G16B16A16Sfloat : ColorFormat), SampleCount = 1,
             Width = (uint)width, Height = (uint)height, FaceCount = 1, ArraySize = 1, MipCount = 1 };
         Swapchain chain;
         Result result = api.CreateSwapchain(session, &info, &chain);
-        if (result is Result.ErrorSwapchainFormatUnsupported or Result.ErrorFeatureUnsupported)
+        if (result is Result.ErrorSwapchainFormatUnsupported or Result.ErrorFeatureUnsupported ||
+            (sampled && result == Result.ErrorValidationFailure))
         {
             rejection += $" {ColorFormat} eye {slot}: {result}.";
             return false;
         }
-        Check(result, depth ? $"xrCreateSwapchain (D32 depth slot {slot})" :
+        Check(result, motion ? $"xrCreateSwapchain (motion slot {slot})" : depth ? $"xrCreateSwapchain (D32 depth slot {slot})" :
             $"xrCreateSwapchain (mutable sRGB SDR {ColorFormat} with {TransferFormat} view required, slot {slot}, {width}x{height})");
         swapchains[slot] = chain;
         uint count;
@@ -665,6 +725,14 @@ internal sealed unsafe partial class OpenXrRuntime : XrRuntime
                     if (terminal || lossPending) return;
                 }
             }
+            if (motionAvailable && imageReady[2] && imageReady[3])
+            {
+                try { if (!AcquireImage(4) || !AcquireImage(5)) return; }
+                catch (Exception error) when (error is InvalidOperationException or TimeoutException)
+                {
+                    if (terminal || lossPending) return;
+                }
+            }
             SampleEyeGaze();
         }
         catch
@@ -793,6 +861,7 @@ internal sealed unsafe partial class OpenXrRuntime : XrRuntime
     internal override V.Image Image(int eye) => imageReady[eye] ? new(images[eye][acquired[eye]].Image) :
         throw new InvalidOperationException("OpenXR eye image has not completed its acquire/wait sequence.");
     internal override V.Image DepthImage(int eye) => imageReady[eye + 2] ? Image(eye + 2) : default;
+    internal V.Image MotionImage(int eye) => motionAvailable && imageReady[4] && imageReady[5] ? Image(eye + 4) : default;
     internal override void SuppressFrame(string? reason)
     {
         if (terminal || lossPending) return;
@@ -830,7 +899,8 @@ internal sealed unsafe partial class OpenXrRuntime : XrRuntime
                 try { ReleaseHeldImage(eye); }
                 catch (Exception error) when (error is InvalidOperationException or TimeoutException)
                 {
-                    if (eye >= 2) Depth.Invalidate(eye - 2);
+                    if (eye >= 4) Depth.InvalidateMotion(eye - 4);
+                    else if (eye >= 2) Depth.Invalidate(eye - 2);
                     else
                     {
                         ShouldRender = false;
@@ -850,6 +920,7 @@ internal sealed unsafe partial class OpenXrRuntime : XrRuntime
             return;
         }
         // Quarantine a stuck optional chain until destruction. Never acquire it again.
+        if (imageHeld[4] || imageHeld[5]) motionAvailable = false;
         for (int eye = 0; eye < 2; eye++)
             if (imageHeld[eye + 2]) depthAvailable[eye] = false;
         var ready = lossPending ? Projection.None : ReadyProjection;
@@ -927,7 +998,7 @@ internal sealed unsafe partial class OpenXrRuntime : XrRuntime
 
     private Result SubmitProjection(bool visible) =>
         Depth.Submit(SessionGeneration, visible, space, displayTime, views, eyeExtents, swapchains, submit,
-            session, setDelta);
+            session, setDelta, synthesisEnabled && motionAvailable, warpEnabled && motionAvailable, depthEnabled);
 
     private Result EndFrameWithTimelineSample(bool visible, FrameTimeline timeline, ulong submittedValue)
     {
