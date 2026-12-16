@@ -13,6 +13,10 @@
 
 ## Comments
 
+**Shared sky correction (04–07), not headset approval.** Split workspaces inherited the preceding eye's liquid depth during the sky draw. With the current eye bound explicitly, simulated Balanced captures for all four providers matched the correct eye on >99.7% of distinguishable dark sky pixels (DLSS previously <1%). The daylight clear-depth defect went from 29 pixels to zero at the reproduced heading. See `artifacts/runs/sky-angle-dlss` and `sky-bound-{dlss,fsr3,fsr4,xess,off}`. The replay used headset views but not the exact original game heading. Retest the horizon, stereo motion and menus on the headset before qualification.
+
+Capture-free simulated 3504x3504 comparison (`sky-perf-{off,balanced,performance}`): median GPU spans 8.71/12.47/14.16 ms across 50 interior intervals. DLSS reconstruction alone took 4.52/6.49 ms for Balanced/Performance. Native used multiview terrain; split workspaces replayed terrain per eye. These measurements do not isolate headset pacing or explain the SDK's internal model choice.
+
 **Headset verdict: failed.** The user saw dark doubled rectangles above the horizon with all four providers, absent at native. This supersedes the pending verdict below. SteamVR/OpenXR, RTX 4080, disposable save, 3504x3504 per eye. Native averaged 11.89 ms per stereo submission; DLSS Balanced (2032x2032) 14.62 ms and Performance (1752x1752) 17.81 ms. Both views dispatched with distinct handles. These are 60-second submission averages, not GPU timings. See `artifacts/runs/xr-balanced-1200-{native,dlss}` and `artifacts/runs/xr-performance-dlss-20261216-121051`. No paired image captures from these runs. Keep disabled pending correction and visual retest.
 
 **Stereo harness passed; normal VR remains disabled pending headset qualification.** This supersedes the source-only blocker at ReScaleFrame `3e3a7de7`: a single retained feature would share history for identical plans or discard history on alternate sizes. The local patch lends one initialized NGX session to two views with independent features and parameter blocks.

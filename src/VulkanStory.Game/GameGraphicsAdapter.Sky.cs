@@ -38,8 +38,14 @@ internal sealed partial class GameGraphicsAdapter
             });
         if (pipeline == null) { RenderMesh(mesh); return; }
         if (ConsumeBackground(handle, pipeline.ProgramId)) return;
-        var request = StatedViewportPass("Sky/" + CurrentTargetId, CurrentTargetId, slots, [sky, glow], PassFlags.AllowSplit);
-        ReadOnlySpan<NativeTexture> textures = [new(nativeSky.Samplers[0], sky), new(nativeSky.Samplers[1], glow)];
+        // Split eye targets cannot inherit the frame sampler left by the preceding eye.
+        int liquid = xrWorkspaceCount == 2 ? FramebufferAt(EnumFrameBuffer.LiquidDepth).DepthTextureId : 0;
+        int[] reads = liquid != 0 ? [sky, glow, liquid] : [sky, glow];
+        var request = StatedViewportPass("Sky/" + CurrentTargetId, CurrentTargetId, slots, reads, PassFlags.AllowSplit);
+        Span<NativeTexture> textures = stackalloc NativeTexture[reads.Length];
+        textures[0] = new(nativeSky.Samplers[0], sky);
+        textures[1] = new(nativeSky.Samplers[1], glow);
+        if (liquid != 0) textures[2] = new(pipeline.Sampler("liquidDepth"), liquid);
         if (modelView is { Length: >= 16 }) renderer.WriteNative(pipeline, nativeSky.Uniforms[0], modelView.AsSpan(0, 16));
         if (PairBackground(request, pipeline, handle, textures, request.Reads, true)) return;
         try
