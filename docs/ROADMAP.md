@@ -68,6 +68,8 @@ Current release: [v0.1.5](https://github.com/KillerPixelCrew/VulkanStory/release
 
 ## Known defects
 
+- **VR temporal upscaling:** Dark, doubled rectangles appear above the horizon on the headset with DLSS SR, FSR 3.1, FSR 4 and XeSS. Native rendering is unaffected. All four remain disabled for normal VR.
+
 - **Third-party shader conflict:** With PrismForge 0.1.0 and Simple Water Tweaks 1.3.0 together, RainReflections rejects PrismForge's replacement `final.fsh` and disables its effect. PrismForge's HDR code targets game 1.22.5 and does not apply on 1.22.7.
 
 - **REN-08:** TAA / temporal reconstruction sometimes drops completely during play.

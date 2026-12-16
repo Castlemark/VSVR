@@ -7,11 +7,13 @@
 **Status:** claimed
 
 - [x] Demonstrate independent XeSS contexts and Eye Temporal State across frames and per-eye sizing for supported quality choices, or document the blocker and keep XeSS disabled.
-- [ ] If supported, compare against native in disposable world save on a real OpenXR headset. Confirm active XeSS and reduced Internal Eye Sizes, not fallback.
+- [x] If supported, compare against native in disposable world save on a real OpenXR headset. Confirm active XeSS and reduced Internal Eye Sizes, not fallback.
 - [ ] Verify correct eye order, stable depth, no cross-eye imagery or distracting trails during head turns and movement past nearby objects, and sharp menus when opened.
 - [ ] Record verdict, reasons, quality, GPU, headset/runtime and comparable frame times where measurable. Missing headset evidence cannot count as a pass.
 
 ## Comments
+
+**Headset verdict: failed.** Supersedes pending results below. The user saw dark doubled rectangles above the horizon, absent at native. SteamVR/OpenXR, RTX 4080, disposable save: XeSS Balanced submitted both eyes at 1752x1752 to 3504x3504, averaging 15.26 ms per stereo submission versus native 11.89 ms over 60 seconds. See `artifacts/runs/xr-balanced-1200-{native,xess}`. Keep disabled pending correction and visual retest.
 
 Controlled check: request Quality with unequal Recommended Eye Sizes. Require two successful context creations, each eye's reduced SDK plan and successful execution on consecutive moving frames. Reject a pair and require both histories to restart. Repeat for the other reduced XeSS modes; Native AA is not evidence of upscaling. These checks do not establish headset image quality.
 
