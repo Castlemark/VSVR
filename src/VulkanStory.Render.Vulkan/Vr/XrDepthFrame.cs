@@ -2,6 +2,21 @@ using Silk.NET.OpenXR;
 
 namespace VulkanStory.Render.Vulkan.Vr;
 
+// Valve v1 ABI (not in Khronos headers):
+// https://partner.steamgames.com/doc/steamhardware/steamframe/reprojection#XR_VALVE_app_space_delta_pose
+internal unsafe struct ValveDeltaInfo
+{
+    internal StructureType Type;
+    internal void* Next;
+    internal ulong Flags;
+    internal Space AppSpace;
+    internal long DisplayTime;
+    internal Posef Delta;
+    internal float NearZ, FarZ;
+}
+
+internal unsafe delegate Result SetValveDelta(Session session, ValveDeltaInfo* info);
+
 internal sealed unsafe class XrDepthFrame
 {
     internal delegate Result End(FrameEndInfo* frame);
@@ -10,7 +25,15 @@ internal sealed unsafe class XrDepthFrame
     internal void Record(int eye, uint generation, float near, float far) =>
         planes[eye] = (generation, near, far);
 
-    internal void Clear() => Array.Clear(planes);
+    internal XrAppMovement Movement { get; } = new();
+    private uint lastGeneration;
+    private Space lastSpace;
+    private bool reportedValveFailure;
+    internal void Clear()
+    {
+        Movement.Clear();
+        Array.Clear(planes);
+    }
     internal void Invalidate(int eye) => planes[eye] = default;
     internal bool Valid(int eye, uint generation)
     {
@@ -27,7 +50,8 @@ internal sealed unsafe class XrDepthFrame
     }
 
     internal Result Submit(uint generation, bool visible, Space space, long displayTime, View[] views,
-        (int Width, int Height)[] sizes, Swapchain[] chains, End end)
+        (int Width, int Height)[] sizes, Swapchain[] chains, End end,
+        Session session = default, SetValveDelta? setDelta = null)
     {
         var colors = stackalloc CompositionLayerProjectionView[2];
         var depths = stackalloc CompositionLayerDepthInfoKHR[2];
@@ -51,7 +75,26 @@ internal sealed unsafe class XrDepthFrame
         var frame = new FrameEndInfo { Type = StructureType.FrameEndInfo, DisplayTime = displayTime,
             EnvironmentBlendMode = EnvironmentBlendMode.Opaque,
             LayerCount = visible ? 1u : 0u, Layers = visible ? &layer : null };
-        Clear();
-        return end(&frame);
+        bool hasDepth = colors[0].Next != null || colors[1].Next != null;
+        if (generation != lastGeneration || space.Handle != lastSpace.Handle) Movement.Rebase();
+        lastGeneration = generation;
+        lastSpace = space;
+        if (hasDepth && setDelta != null)
+        {
+            var info = new ValveDeltaInfo { Type = (StructureType)1000084000,
+                Next = null, Flags = 0, NearZ = 0, FarZ = 0,
+                AppSpace = projection.Space, DisplayTime = frame.DisplayTime,
+                Delta = Movement.Delta() };
+            var movementResult = setDelta(session, &info);
+            if ((int)movementResult < 0 && !reportedValveFailure)
+            {
+                reportedValveFailure = true;
+                Console.WriteLine("[VulkanStory] xrSetAppSpaceDeltaPoseVALVE failed: " + movementResult);
+            }
+        }
+        var result = end(&frame);
+        Movement.Finish(hasDepth && result == Result.Success);
+        Array.Clear(planes);
+        return result;
     }
 }

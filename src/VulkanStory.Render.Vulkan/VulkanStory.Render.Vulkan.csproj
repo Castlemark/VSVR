@@ -41,6 +41,7 @@
     <Compile Include="Vr/OpenXrRuntime.cs" />
     <Compile Include="Vr/StereoPacing.cs" />
     <Compile Include="Vr/XrDepthFrame.cs" />
+    <Compile Include="Vr/XrAppMovement.cs" />
     <Compile Include="Vr/OpenXrRuntime.MenuPointer.cs" />
     <Compile Include="Vr/OpenXrRuntime.MenuModels.cs" />
     <Compile Include="Vr/SimulatedXrRuntime.cs" />
