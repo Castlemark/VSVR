@@ -9,6 +9,8 @@ using Vintagestory.Client;
 using Vintagestory.Client.NoObf;
 using Vintagestory.Common;
 using VulkanStory.Game.Input;
+using VulkanStory.Render.Vulkan.Vr;
+using VulkanStory.Settings;
 using System.Numerics;
 using Xunit;
 
@@ -68,6 +70,52 @@ public sealed class InputArbitrationTests
         AccessTools.Field(typeof(GuiDialog), "Composers").SetValue(dialog, new GuiDialog.DlgComposers(dialog));
         AccessTools.Field(typeof(GuiDialog), "opened").SetValue(dialog, true);
         return dialog;
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void ReservedTriggerPreemptsSecondaryCapture(bool triggerReleasedFirst)
+    {
+        var fixture = new Fixture();
+        var probe = new GuiProbe();
+        var target = GuiTarget(probe);
+        var center = (Vector3.Zero, Quaternion.Identity);
+        void Sample(float trigger, bool secondary) =>
+            fixture.Input.UpdateMenuPointer(target, center, new(center, (1600, 900)), trigger, secondary);
+        Sample(0, false);
+        Sample(0, true);
+        Sample(1, true);
+        Sample(triggerReleasedFirst ? 0 : 1, triggerReleasedFirst);
+        Sample(0, false);
+        Assert.Equal([EnumMouseButton.Right, EnumMouseButton.Left], probe.PressButtons);
+        Assert.Equal([EnumMouseButton.Right, EnumMouseButton.Left], probe.ReleaseButtons);
+        Assert.Equal([(true, 800, 450), (false, -1, -1), (true, 800, 450), (false, 800, 450)], probe.Buttons);
+    }
+
+    [Theory]
+    [InlineData(VrControls.Simple, "LeftMenu", "RightMenu")]
+    [InlineData(VrControls.Touch, "LeftMenu", "LeftSqueeze", "RightSqueeze", "LeftStickClick", "RightStickClick")]
+    public void FallbackControlsAreAssignableAndReportPresses(string profile, params string[] controls)
+    {
+        var input = new Fixture().Input;
+        bool touch = profile == VrControls.Touch;
+        void Sample(bool down)
+        {
+            var left = new XrRuntime.HandTracking(profile, default, default, null, null, null,
+                Menu: down, Squeeze: touch ? (down ? .8f : 0f) : null, StickClick: touch ? down : null);
+            var right = touch ? left with { Menu = null } : left;
+            input.ResolveFrame(new(down ? 2 : 1, 1, 1, true, default, left, right, 1), false, null, null);
+        }
+        Sample(false);
+        Sample(true);
+        foreach (var name in controls)
+        {
+            var binding = new VrBinding(name);
+            Assert.True(binding.Available(input.Frame.Device), name);
+            Assert.True(input.Frame.Captured.HasFlag(binding.Source), name);
+            new VrLayouts().Assign(new(profile, profile, VrControls.Supported(profile)), VrCommands.Jump, binding, false);
+        }
     }
 
     [Fact]

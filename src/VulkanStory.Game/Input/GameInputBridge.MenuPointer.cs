@@ -153,6 +153,11 @@ internal sealed partial class GameInputBridge
         bool secondaryPress = secondary.Phase == ActionPhase.Pressed;
         bool squeeze = reservedPress || mappedPress;
         bool release = false;
+        if (reservedPress && PointerPressed && pressSource == PointerSource.Secondary)
+        {
+            Release(-1, -1, cancel: true);
+            if (menuTarget != target) return null;
+        }
         // Only the source that started a drag can finish it. A missing source
         // cancels stock capture rather than delivering a drop at the current hit.
         if (PointerPressed)

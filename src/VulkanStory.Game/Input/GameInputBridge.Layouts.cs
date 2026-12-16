@@ -159,6 +159,9 @@ internal sealed partial class GameInputBridge
         {
             VrControl.LeftTrigger or VrControl.RightTrigger => hand.Trigger,
             VrControl.LeftSelect or VrControl.RightSelect => Digital(hand.Select),
+            VrControl.LeftMenu or VrControl.RightMenu => Digital(hand.Menu),
+            VrControl.LeftSqueeze or VrControl.RightSqueeze => hand.Squeeze,
+            VrControl.LeftStickClick or VrControl.RightStickClick => Digital(hand.StickClick),
             VrControl.LeftBumper or VrControl.RightBumper => Digital(hand.Bumper),
             VrControl.RightA => Digital(hand.A), VrControl.RightB => Digital(hand.B),
             VrControl.LeftX or VrControl.RightX => Digital(hand.X),

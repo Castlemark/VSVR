@@ -14,6 +14,7 @@ internal sealed unsafe partial class OpenXrRuntime
     private XrAction aimAction, gripAction;
     private XrAction triggerAction, bumperAction, scrollAction;
     private XrAction selectAction, stickXAction, aAction, bAction, xAction, yAction;
+    private XrAction menuClickAction, squeezeAction, stickClickAction;
     private Space leftAim, rightAim, leftGripSpace, rightGripSpace, headSpace;
     private readonly MenuTracking menuTracking;
     private ulong leftHandPath, rightHandPath;
@@ -66,6 +67,9 @@ internal sealed unsafe partial class OpenXrRuntime
             gripAction = CreateOptionalMenuAction(ActionType.PoseInput, "controller_model_pose"u8, "Hand grip"u8);
             triggerAction = CreateOptionalMenuAction(ActionType.FloatInput, "left_menu_trigger"u8, "Hand trigger"u8);
             selectAction = CreateOptionalMenuAction(ActionType.BooleanInput, "hand_select"u8, "Hand select"u8);
+            menuClickAction = CreateOptionalMenuAction(ActionType.BooleanInput, "menu_click"u8, "Menu button"u8);
+            squeezeAction = CreateOptionalMenuAction(ActionType.FloatInput, "hand_squeeze"u8, "Hand squeeze"u8);
+            stickClickAction = CreateOptionalMenuAction(ActionType.BooleanInput, "stick_click"u8, "Stick click"u8);
             stickXAction = CreateOptionalMenuAction(ActionType.FloatInput, "stick_x"u8, "Stick horizontal"u8);
             scrollAction = CreateOptionalMenuAction(ActionType.FloatInput, "left_menu_scroll"u8, "Hand scroll"u8);
             aAction = CreateOptionalMenuAction(ActionType.BooleanInput, "face_a"u8, "Button A"u8);
@@ -136,6 +140,9 @@ internal sealed unsafe partial class OpenXrRuntime
                     break;
                 case VrControl.LeftTrigger or VrControl.RightTrigger: Add(BindingGroup.Pointer, triggerAction, "trigger/value", side); break;
                 case VrControl.LeftSelect or VrControl.RightSelect: Add(BindingGroup.Pointer, selectAction, "select/click", side); break;
+                case VrControl.LeftMenu or VrControl.RightMenu: Add(BindingGroup.Extra, menuClickAction, "menu/click", side); break;
+                case VrControl.LeftSqueeze or VrControl.RightSqueeze: Add(BindingGroup.Extra, squeezeAction, "squeeze/value", side); break;
+                case VrControl.LeftStickClick or VrControl.RightStickClick: Add(BindingGroup.Extra, stickClickAction, "thumbstick/click", side); break;
                 case VrControl.LeftBumper or VrControl.RightBumper: Add(BindingGroup.Menu, bumperAction, "bumper/click", side); break;
                 case VrControl.RightA: Add(BindingGroup.Controls, aAction, "a/click", side); break;
                 case VrControl.RightB: Add(BindingGroup.Controls, bAction, "b/click", side); break;
@@ -145,7 +152,7 @@ internal sealed unsafe partial class OpenXrRuntime
         }
         var bindings = stackalloc ActionSuggestedBinding[entries.Count];
         int previousCount = 0;
-        foreach (var level in new[] { BindingGroup.Controls, BindingGroup.Menu, BindingGroup.Grip, BindingGroup.Pointer })
+        foreach (var level in new[] { BindingGroup.Extra, BindingGroup.Controls, BindingGroup.Menu, BindingGroup.Grip, BindingGroup.Pointer })
         {
             if (terminal || lossPending) return;
             int count = 0;
@@ -173,7 +180,7 @@ internal sealed unsafe partial class OpenXrRuntime
         }
     }
 
-    private enum BindingGroup { Pointer, Grip, Menu, Controls }
+    private enum BindingGroup { Pointer, Grip, Menu, Controls, Extra }
 
     private bool SyncInputActions()
     {
@@ -227,7 +234,8 @@ internal sealed unsafe partial class OpenXrRuntime
         Vector2? stick = horizontal is { } x && scroll is { } y ? new Vector2(x, y) : null;
         return new(profile, aimPose, gripPose, trigger, ReadButton(bumperAction, hand), scroll,
             ReadButton(selectAction, hand), stick, ReadButton(aAction, hand), ReadButton(bAction, hand),
-            ReadButton(xAction, hand), ReadButton(yAction, hand));
+            ReadButton(xAction, hand), ReadButton(yAction, hand), ReadButton(menuClickAction, hand),
+            ReadMenuAxis(squeezeAction, hand), ReadButton(stickClickAction, hand));
     }
 
     private bool? ReadButton(XrAction action, ulong hand)

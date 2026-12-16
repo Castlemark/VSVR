@@ -159,6 +159,8 @@ or **Cancel** to restore your previous settings. Layouts are saved separately
 for each controller type. Hold the modifier before pressing the other button.
 If two combinations match the same press, neither activates.
 Bindings live in VulkanStory, not in SteamVR Input's list of named actions.
+Simple Controller supports Menu on either hand. Touch supports the left Menu
+button, both squeezes and both stick clicks when the runtime exposes them.
 Menu clicks and scrolling use the layout now. Gameplay bindings report input
 but do not yet drive the player; use keyboard, mouse or gamepad for gameplay.
 
