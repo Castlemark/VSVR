@@ -4,7 +4,7 @@
 
 **Blocked by:** 04
 
-**Status:** claimed
+**Status:** resolved
 
 - [ ] Capture outgoing EXT submissions with distinct per-eye motion from valid Eye Temporal State and matching depth. Verify EXT selection when the runtime advertises both vector extensions and EXT is usable.
 - [ ] Verify locomotion, turns, head-only motion and teleports follow the movement contract through EXT with no separate Valve call.
