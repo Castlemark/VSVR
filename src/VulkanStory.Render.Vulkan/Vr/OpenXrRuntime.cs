@@ -690,6 +690,11 @@ internal sealed unsafe partial class OpenXrRuntime : XrRuntime
             !TryGetUnitRotation(views[0].Pose.Orientation, out var left) ||
             !TryGetUnitRotation(views[1].Pose.Orientation, out var right)) return false;
 
+        // Projection submission reads these poses directly, not the normalized
+        // rotations used below to reconstruct stereo separation.
+        views[0].Pose.Orientation = new() { X = left.X, Y = left.Y, Z = left.Z, W = left.W };
+        views[1].Pose.Orientation = new() { X = right.X, Y = right.Y, Z = right.Z, W = right.W };
+
         // A valid inferred pose can still be submitted, but cannot drive travel.
         var head = Tracking.Head;
         bool positions = (flags & ViewStateFlags.PositionValidBit) != 0 &&

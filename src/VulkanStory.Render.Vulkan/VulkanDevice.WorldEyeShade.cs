@@ -11,16 +11,16 @@ public sealed unsafe partial class VulkanDevice
     private int eyeBorderProgram;
 
     // Last color operation on the acquired eye. Keep underlying depth for the border.
-    internal void ShadeWorldEye(int eye, bool blackout)
+    internal void ShadeWorldEye(int eye, float opacity, bool sneaking)
     {
         int target = PassDeclaration.DefaultFramebuffer;
-        if (blackout)
+        if (opacity >= 1)
         {
             ClearNativeColor(target, 0, 0, 0, 0, 1);
             return;
         }
 
-        if (eyeBorderProgram == 0)
+        if (eyeBorderProgram == 0 || !IsProgram(eyeBorderProgram))
         {
             var vertex = new ShaderStageDefinition { Type = ShaderStageType.VertexShader, Code = """
                 #version 330 core
@@ -34,10 +34,11 @@ public sealed unsafe partial class VulkanDevice
             var fragment = new ShaderStageDefinition { Type = ShaderStageType.FragmentShader, Code = """
                 #version 330 core
                 in vec2 screen;
+                uniform vec2 shadeStrength;
                 layout(location=0) out vec4 shade;
                 void main() {
                     float edge = smoothstep(0.62, 1.0, length(screen));
-                    shade = vec4(0.0, 0.0, 0.0, 0.22 * edge);
+                    shade = vec4(0.0, 0.0, 0.0, mix(shadeStrength.y * edge, 1.0, shadeStrength.x));
                 }
                 """ };
             if (!CompileShader(vertex) || !CompileShader(fragment))
@@ -47,8 +48,8 @@ public sealed unsafe partial class VulkanDevice
         }
         var xr = OpenXr!;
         var (width, height) = xr.EyeExtent(eye);
-        if (CanComposeProjection(eye) && PanelTarget(xr, eye) is > 0 and var paired)
-            target = paired;
+        // Both projection paths bind the acquired color as the eye default.
+        // Leave the paired panel distance attachment untouched.
         var blend = AttachmentBlend.For(true, RenderBlendMode.PremultipliedAlpha);
         blend.WriteMask &= ~ColorComponentFlags.ABit;
         var pipeline = RequestNativePipeline(new NativePipelineDescription
@@ -56,6 +57,7 @@ public sealed unsafe partial class VulkanDevice
             ProgramId = eyeBorderProgram, Targets = NativeTargetFormats(target, 1)!,
             Blend = [blend], DepthTest = false, DepthWrite = false, Cull = CullModeFlags.None
         }, out string reason) ?? throw new XrCompositionException(reason);
+        WriteNative(pipeline, pipeline.Uniform("shadeStrength"), opacity, sneaking ? .22f : 0f);
         try
         {
             if (!BeginNativePass(new NativePassDescription

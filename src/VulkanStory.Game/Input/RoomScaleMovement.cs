@@ -13,7 +13,7 @@ internal sealed partial class RoomScaleMovement
 {
     private EntityPos? body;
     private uint generation;
-    private bool tracking;
+    private bool tracking, paused;
     private bool climbing, replantAfterClimb;
     private Vector3 eyeOrigin, pivotOrigin, lastTravel;
     private Quaternion anchorToWorld;
@@ -33,7 +33,7 @@ internal sealed partial class RoomScaleMovement
     }
 
     internal bool Observe(EntityPos? position, XrRuntime.TrackingFrame frame, Quaternion localToAnchor,
-        Vector3 translation, Quaternion localToWorld, float leanMetres)
+        Vector3 translation, Quaternion localToWorld, float leanMetres, float? standingHeight, bool isPaused)
     {
         if (!ReferenceEquals(body, position) || generation != frame.SessionGeneration)
         {
@@ -49,32 +49,27 @@ internal sealed partial class RoomScaleMovement
             return false;
         }
 
-        // LOCAL has no floor. Use the first eye height as standing, retaining
-        // subsequent physical height changes independently of stock sneak/bob.
         Vector3 eye = Vector3.Transform(head.Position, localToAnchor) + translation;
         var localPivot = head.Position + Vector3.Transform(new Vector3(0, -.1f, .08f), head.Orientation);
         Pivot = Vector3.Transform(localPivot, localToAnchor) + translation;
         anchorToWorld = Quaternion.Concatenate(Quaternion.Inverse(localToAnchor), localToWorld);
         // Only raw LOCAL motion counts, never turns, anchor corrections or accepted travel.
-        bool replant = !tracking || replantAfterClimb;
+        bool replant = !tracking || replantAfterClimb || (paused && !isPaused);
+        paused = isPaused;
         allowance = walk.Observe(localPivot, frame.DisplayTime, frame.LocalSpace, replant) ? 0 : leanMetres;
         if (replant)
         {
             ResetTurn();
             lastTravel = default;
-            // Recovery holds the view relative to the moving player. Dismount
-            // discards horizontal ladder displacement even if both coincide.
-            if (!tracking)
-                eyeOrigin = eye - Vector3.Transform(EyeOffset, Quaternion.Inverse(anchorToWorld));
-            if (replantAfterClimb)
-            {
-                eyeOrigin.X = eye.X;
-                eyeOrigin.Z = eye.Z;
-            }
+            // Replant both horizontal references together. Otherwise the old
+            // lean survives even after the pivot has caught up with the feet.
+            eyeOrigin = eye;
             pivotOrigin = Pivot;
             tracking = true;
             replantAfterClimb = false;
         }
+        // Height belongs to the session's continuous anchor, not this stance.
+        eyeOrigin.Y = standingHeight ?? eye.Y;
         EyeOffset = Vector3.Transform(eye - eyeOrigin, anchorToWorld);
         if (climbing) ResetTurn();
         else ObserveTurn();
@@ -93,7 +88,7 @@ internal sealed partial class RoomScaleMovement
         // Several physics ticks can precede the first pose after dismount.
         if (climbing && !isClimbing) replantAfterClimb = true;
         climbing = isClimbing;
-        if (!tracking || climbing || replantAfterClimb)
+        if (!tracking || paused || climbing || replantAfterClimb)
         {
             ResetTurn();
             return default;

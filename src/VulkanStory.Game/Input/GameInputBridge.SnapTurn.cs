@@ -1,5 +1,4 @@
 using Vintagestory.API.MathTools;
-using Vintagestory.Client.NoObf;
 
 namespace VulkanStory.Game.Input;
 
@@ -19,9 +18,7 @@ internal sealed partial class GameInputBridge
     private void DispatchSnapTurn(float? elapsed)
     {
         var turn = Actions.Turning;
-        if (Frame.Owner.Context != InputContext.Gameplay || Frame.Owner.Owner is not ClientMain client ||
-            !client.IsSingleplayer || !client.EntityPlayer.Alive || client.EntityPlayer.MountedOn != null ||
-            !client.MainCamera.UpdateCameraPos || turn.Value is not { } stick || turn.Phase == ActionPhase.Cancelled)
+        if (LocomotionClient is not { } client || turn.Value is not { } stick || turn.Phase == ActionPhase.Cancelled)
         {
             CancelSnapTurn();
             return;

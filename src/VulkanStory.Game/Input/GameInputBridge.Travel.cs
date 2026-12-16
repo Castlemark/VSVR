@@ -1,6 +1,7 @@
 using System.Numerics;
 using Vintagestory.API.Client;
 using Vintagestory.API.Common;
+using Vintagestory.Client.NoObf;
 using VulkanStory.Render.Vulkan.Vr;
 using VulkanStory.Settings;
 
@@ -13,6 +14,10 @@ internal sealed partial class GameInputBridge
     private Vector2? leftHeading, rightHeading, bodyHeading;
     private float glanceSeconds;
     internal Vector2 TravelAxes { get; private set; }
+    private ClientMain? LocomotionClient => Frame.Owner.Context == InputContext.Gameplay &&
+        Frame.Owner.Owner is ClientMain { IsSingleplayer: true, IsPaused: false,
+            EntityPlayer: { Alive: true, MountedOn: null }, MainCamera.UpdateCameraPos: true } client
+        ? client : null;
 
     internal void ReleaseTravel()
     {
@@ -43,7 +48,7 @@ internal sealed partial class GameInputBridge
         }
         if (previous.Left.Profile != sample.Left.Profile) leftHeading = null;
         if (previous.Right.Profile != sample.Right.Profile) rightHeading = null;
-        if (Frame.Owner.Context != InputContext.Gameplay || basis is not { } localToBody)
+        if (LocomotionClient == null || basis is not { } localToBody)
         {
             StopTravel();
             return;

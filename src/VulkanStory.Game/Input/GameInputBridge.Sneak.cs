@@ -1,7 +1,6 @@
 using System.Numerics;
 using Vintagestory.API.Client;
 using Vintagestory.API.Common;
-using Vintagestory.Client.NoObf;
 using VulkanStory.Render.Vulkan.Vr;
 using VulkanStory.Settings;
 
@@ -11,6 +10,8 @@ internal sealed partial class GameInputBridge
 {
     private uint heightSession;
     private float standing = float.NegativeInfinity;
+    private float? initialHeight;
+    internal float? StandingHeight => float.IsFinite(standing) ? standing : initialHeight;
     private float low, high, stableSeconds = -1;
     private bool crouching;
     internal bool Sneaking { get; private set; }
@@ -22,6 +23,7 @@ internal sealed partial class GameInputBridge
         {
             heightSession = xr.SessionGeneration;
             standing = float.NegativeInfinity;
+            initialHeight = null;
             stableSeconds = -1;
             crouching = false;
         }
@@ -31,6 +33,7 @@ internal sealed partial class GameInputBridge
         {
             // Use the continuous anchor, not the room-scale origin reset on world entry.
             float height = Vector3.Transform(position, xr.LocalToAnchorRotation).Y + xr.LocalToAnchorTranslation.Y;
+            initialHeight ??= height;
             ObserveHeight(height, xr.FrameElapsedSeconds);
             float drop = (standing - height) * 100;
             if (drop >= settings.VrSneakEnterCm) crouching = true;
@@ -39,8 +42,7 @@ internal sealed partial class GameInputBridge
         else stableSeconds = -1;
 
         // One held stock key, independent of the SDL gamepad's toggle preference.
-        Sneaking = Frame.Owner.Context == InputContext.Gameplay &&
-            Frame.Owner.Owner is ClientMain { IsSingleplayer: true, EntityPlayer: { Alive: true, MountedOn: null } } &&
+        Sneaking = LocomotionClient != null &&
             (Actions.Sneak.Active || (tracked && crouching));
         TravelKey(VrCommands.Sneak.Hotkey!, GlKeys.LShift, Sneaking);
     }

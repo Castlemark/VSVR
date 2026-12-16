@@ -15,8 +15,20 @@ internal sealed partial class GameRenderSession
 {
     internal int OpenXrEye { get; private set; } = -1;
     private bool obstructed, trackingBlackout;
-    internal void SetObstructed(bool obstructed) => this.obstructed = obstructed;
-    internal void SetTrackingBlackout(bool blackout) => trackingBlackout = blackout;
+    private float eyeShade;
+
+    private void SetTrackingBlackout(bool blackout)
+    {
+        trackingBlackout = blackout;
+        // Invalid views skip rendering entirely. Latch black for their return.
+        if (blackout) eyeShade = 1;
+    }
+
+    private void UpdateEyeShade(float elapsed)
+    {
+        // Never reveal even one frame across a thin wall. Fade only on clearance.
+        eyeShade = obstructed || trackingBlackout ? 1 : MathF.Max(0, eyeShade - elapsed / .2f);
+    }
     internal bool OpenXrScreenReplay { get; private set; }
     internal (int Width, int Height) RenderExtent =>
         OpenXrScreenReplay ? Device.OpenXrMenuExtent :
@@ -317,8 +329,9 @@ internal sealed partial class GameRenderSession
                             openXrMirrorTexture = dialogMirror;
                         return false;
                     }
-                    if (obstructed || trackingBlackout || Input.Input.Sneaking)
-                        Device.ShadeWorldEye(eye, obstructed || trackingBlackout);
+                    if (eye == 0) UpdateEyeShade(Device.OpenXr!.FrameDeltaSeconds ?? 0);
+                    if (eyeShade > 0 || Input.Input.Sneaking)
+                        Device.ShadeWorldEye(eye, eyeShade, Input.Input.Sneaking);
                     if (comparison != null) CaptureComparison(comparison, eye, "after");
                     CaptureStereoTemporalEye(eye, motionValid);
                     eyeComposition.Complete();
@@ -462,12 +475,12 @@ internal sealed partial class GameRenderSession
             Vector3 eyeRadius = Vector3.Transform((right.Position - left.Position) * .5f, eyeToGameRotation);
             var player = client.EntityPlayer;
             var room = Input.Input.RoomScale;
-            bool active = client.IsSingleplayer && !client.IsPaused && player.Alive &&
+            bool active = client.IsSingleplayer && player.Alive &&
                 player.MountedOn == null && camera.UpdateCameraPos;
             Vector3 tracked = default;
             if (room.Observe(active ? player.Pos : null, Input.Input.Frame.Tracking,
                 xr.LocalToAnchorRotation, xr.LocalToAnchorTranslation, eyeToGameRotation,
-                services.RendererSettings.Settings.VrLeanDistanceCm * .01f))
+                services.RendererSettings.Settings.VrLeanDistanceCm * .01f, Input.Input.StandingHeight, client.IsPaused))
             {
                 var view = room.ViewOffset;
                 centreEyeX = player.CameraPos.X + view.X;
@@ -484,16 +497,16 @@ internal sealed partial class GameRenderSession
                 centreEyeZ = player.CameraPos.Z + held.Z;
             }
 
-            if (client.IsSingleplayer && player.Alive && player.MountedOn == null && camera.UpdateCameraPos)
+            if (active)
             {
                 var contact = visibility.Observe(client.BlockAccessor, player.Pos, Input.Input.Frame.Tracking.SessionGeneration,
                     player.CameraPos, centreEyeX, centreEyeY, centreEyeZ, eyeRadius);
-                SetObstructed(contact.Head);
+                obstructed = contact.Head;
             }
             else
             {
                 visibility.Reset();
-                SetObstructed(false);
+                obstructed = false;
             }
             // Reprojection needs movement of the tracking origin, not head motion.
             if (xr.NeedsMovement)
