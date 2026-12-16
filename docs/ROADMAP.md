@@ -8,6 +8,7 @@ Current release: [v0.1.5](https://github.com/KillerPixelCrew/VulkanStory/release
 - TAA, render scale, SSAO / GTAO
 - Upscaling: DLSS, FSR 3.1, FSR 4 (INT8 path on NVIDIA and Intel), XeSS
 - OpenXR follows the Image upscaler and quality settings with independent per-eye histories, full-resolution UI and native fallback for both eyes.
+- **VR Menu Pointer:** Stronger smoothing steadies fine aim in menus and dialogs. Larger movements get less smoothing, and button presses are not delayed.
 - Stable geometry boundaries against sky and clouds with TAA and upscaling
 - Frame generation: DLSS-G (up to 6×), FSR 3 FG, XeSS-FG
 - Low latency: Reflex / PC Latency, Anti-Lag, XeLL

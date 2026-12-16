@@ -176,7 +176,7 @@ internal sealed unsafe partial class OpenXrRuntime
     }
 
     internal override MenuPointerSample SampleMenuPointer() =>
-        ShouldRender && menuActionsAttached && MenuInputFocused ? menuTracking.Pointer() : default;
+        ShouldRender && menuActionsAttached && MenuInputFocused ? menuTracking.Pointer(FrameElapsedSeconds) : default;
 
     internal override (XrMenuControllerModel? Left, XrMenuControllerModel? Right) SampleMenuControllers() =>
         ShouldRender && menuActionsAttached && MenuInputFocused && menuModelAction.Handle != 0
@@ -220,16 +220,32 @@ internal sealed unsafe partial class OpenXrRuntime
         private bool? synced;
         private bool pointerSampled, modelsSampled, modelsDirty = true;
         private MenuPointerSample pointer;
+        private XrGripPose? previousAim;
         private (XrMenuControllerModel? Left, XrMenuControllerModel? Right) controllers;
 
-        internal MenuPointerSample Pointer()
+        internal MenuPointerSample Pointer(float? elapsed = null)
         {
             if (!pointerSampled && (synced ??= sync()))
             {
                 pointer = readPointer();
+                if (previousAim is { } previous && pointer.Aim is { } aim && elapsed is > 0 and < .1f)
+                    pointer = pointer with { Aim = SmoothAim(previous, aim, elapsed.Value) };
                 pointerSampled = true;
             }
             return pointer;
+        }
+
+        private static XrGripPose SmoothAim(XrGripPose previous, XrGripPose aim, float seconds)
+        {
+            // Stabilize fine aim, then catch up faster beyond one marker radius at 1 m.
+            var from = Vector3.Transform(-Vector3.UnitZ, previous.Orientation);
+            var to = Vector3.Transform(-Vector3.UnitZ, aim.Orientation);
+            float motion = MathF.Max(Vector3.Distance(from, to), Vector3.Distance(previous.Position, aim.Position));
+            float excess = MathF.Max(0, motion / MenuMarkerAngularRadiusTangent - 1);
+            float rate = 1 / .050f + excess / .020f;
+            float weight = 1 - MathF.Exp(-seconds * rate);
+            return new(Vector3.Lerp(previous.Position, aim.Position, weight),
+                Quaternion.Normalize(Quaternion.Slerp(previous.Orientation, aim.Orientation, weight)));
         }
 
         internal (XrMenuControllerModel? Left, XrMenuControllerModel? Right) Controllers()
@@ -255,6 +271,7 @@ internal sealed unsafe partial class OpenXrRuntime
 
         internal void ClearFrame()
         {
+            previousAim = pointer.Aim;
             synced = null;
             pointerSampled = modelsSampled = false;
             pointer = default;
