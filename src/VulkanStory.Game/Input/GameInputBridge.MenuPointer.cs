@@ -58,6 +58,7 @@ internal sealed partial class GameInputBridge
     {
         var previous = Tracking;
         Tracking = frame;
+        ObserveCommonActions(previous, frame, pointerOnRight: frame.RightPrimaryHand);
         ObserveMenuXrFocus(frame.Focused);
         if (!canPoint || !frame.Focused || frame.PointerAim == null || frame.PrimaryHand.Profile == null ||
             frame.RightPrimaryHand != previous.RightPrimaryHand || frame.PrimaryHand.Profile != previous.PrimaryHand.Profile ||
