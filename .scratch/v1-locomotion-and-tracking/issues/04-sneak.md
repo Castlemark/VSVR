@@ -4,7 +4,8 @@
 
 **Blocked by:** [02: Lean and follow ground elevation](02-lean-and-elevation.md)
 
-**Status:** ready-for-agent
+Status: claimed
+Worktree: C:\Users\Marc\Git\vs-loco04
 
 - [ ] Estimate the highest stable standing height each VR session without prompting or carrying height across sessions. Ignore brief peaks and never lower the estimate during a sustained crouch.
 - [ ] Expose separate tuning settings. By default enter physical sneak at a 20 cm drop and release within 10 cm of standing. Between thresholds retain the previous physical state.

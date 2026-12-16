@@ -4,8 +4,7 @@
 
 **Blocked by:** None (can start immediately)
 
-Status: claimed
-Worktree: C:\Users\Marc\Git\vs-loco01
+Status: resolved
 
 - [ ] Remapped movement, jump and sprint reach stock controls through the game input bridge. Respect input ownership and cancellation. Keep locomotion state and physics outside the renderer.
 - [ ] Controller Facing defaults to the horizontal direction of the controller supplying movement, regardless of Primary Hand. Switching to Player Facing follows physical body turns without steering on a brief sideways glance.
