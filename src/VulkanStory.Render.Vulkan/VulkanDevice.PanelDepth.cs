@@ -30,12 +30,9 @@ public sealed unsafe partial class VulkanDevice
         state.Far = far;
         try
         {
-            if (state.Depth == 0)
-            {
-                state.Depth = _textures.Create((uint)width, (uint)height, Format.D32Sfloat);
-                state.Output = CreateFramebuffer(width, height);
-                _targets.Attach(state.Output, -1, state.Depth);
-            }
+            if (state.Depth == 0) state.Depth = _textures.Create((uint)width, (uint)height, Format.D32Sfloat);
+            if (state.Output == 0) state.Output = CreateFramebuffer(width, height);
+            _targets.Attach(state.Output, -1, state.Depth);
             if (xr is SimulatedXrRuntime) _targets.Attach(state.Output, 0, _defaultColor);
             return true;
         }
@@ -50,14 +47,12 @@ public sealed unsafe partial class VulkanDevice
         try
         {
             if (menuDepthProgram == 0) menuDepthProgram = LinkMenuProjection(false, true);
-            if (state.Panels == 0)
-            {
-                var (width, height) = xr.EyeExtent(eye);
+            var (width, height) = xr.EyeExtent(eye);
+            if (state.ReciprocalDistance == 0)
                 state.ReciprocalDistance = _textures.Create((uint)width, (uint)height, Format.R32Sfloat);
-                state.Panels = CreateFramebuffer(width, height);
-                _targets.Attach(state.Panels, -1, _defaultDepth);
-                _targets.Attach(state.Panels, 1, state.ReciprocalDistance);
-            }
+            if (state.Panels == 0) state.Panels = CreateFramebuffer(width, height);
+            _targets.Attach(state.Panels, -1, _defaultDepth);
+            _targets.Attach(state.Panels, 1, state.ReciprocalDistance);
             _targets.Attach(state.Panels, 0, _defaultColor);
             ClearNativeColor(state.Panels, 1, 0, 0, 0, 0);
             state.HasPanels = true;

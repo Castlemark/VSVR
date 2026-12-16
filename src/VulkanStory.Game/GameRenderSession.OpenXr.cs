@@ -418,7 +418,13 @@ internal sealed partial class GameRenderSession
         }
         if (!Graphics.BlitPrimaryToDefault() || OpenXrEye < 0 || !eyeSceneComposed) return;
         if (direct && Device.OpenXrHalfRate)
+        {
             Device.CaptureOpenXrWorldDepth(Graphics.WorldDepthForPresentation, worldClip.Near, worldClip.Far);
+            int slot = Graphics.FrameState.MotionAttachment;
+            int motion = PrimaryTarget is { } primary && (uint)slot < (uint)primary.ColorTextureIds.Length
+                ? primary.ColorTextureIds[slot] : 0;
+            Device.CaptureOpenXrMotion(OpenXrEye, motion, motion > 0 && StereoEyeMotionValid());
+        }
         eyeSceneBlitted = true;
         worldEyeObserver?.BeforeStockUi();
     }
