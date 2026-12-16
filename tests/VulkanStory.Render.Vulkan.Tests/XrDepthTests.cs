@@ -18,42 +18,93 @@ public sealed unsafe class XrDepthTests
         [new() { Handle = 10 }, new() { Handle = 11 }, new() { Handle = 20 }, new() { Handle = 21 }];
     private readonly (int, int)[] sizes = [(800, 600), (900, 720)];
 
-    [Fact]
-    public void ExtWinsAndCarriesStereoDepthAndAppMovementInsteadOfValve()
+    [Theory]
+    [InlineData(true, true)]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    [InlineData(false, false)]
+    public void PreferredVectorsCarryStereoDepthAndAppMovementInsteadOfValve(bool extEnabled, bool khr)
     {
         var frame = new XrDepthFrame();
         Swapchain[] pair = [.. chains, new() { Handle = 30 }, new() { Handle = 31 }];
+        views[1].Pose.Position.X = .03f;
+        long time = 42;
         Posef Submit(double x, float yaw)
         {
+            time++;
             frame.Movement.Record(x, 0, 0, Quaternion.CreateFromAxisAngle(Vector3.UnitY, yaw), 8);
             for (int eye = 0; eye < 2; eye++)
             {
-                frame.Record(eye, 1, .1f, 100 + eye);
+                frame.Record(eye, 1, eye == 0 ? .1f : .2f, 100 + eye);
                 frame.RecordMotion(eye);
             }
             Posef delta = default;
-            frame.Submit(1, true, default, 42, views, sizes, pair, end =>
+            int ends = 0;
+            frame.Submit(1, true, new Space { Handle = 12 }, time, views, sizes, pair, end =>
             {
+                ends++;
+                Assert.Equal(time, end->DisplayTime);
+                Assert.Equal(1u, end->LayerCount);
                 var layer = (CompositionLayerProjection*)end->Layers[0];
+                Assert.Equal(12UL, layer->Space.Handle);
+                Assert.Equal(2u, layer->ViewCount);
                 for (int i = 0; i < 2; i++)
                 {
                     var view = layer->Views[i];
-                    var ext = (XrFrameSynthesis*)view.Next;
-                    Assert.True(ext != null && (int)ext->Type == 1000211000);
-                    Assert.Equal(pair[i + 4].Handle, ext->Motion.Swapchain.Handle);
-                    Assert.Equal(pair[i + 2].Handle, ext->Depth.Swapchain.Handle);
-                    Assert.Equal(view.SubImage.ImageRect, ext->Motion.ImageRect);
-                    Assert.Equal(view.SubImage.ImageRect, ext->Depth.ImageRect);
-                    Assert.Equal((.1f, 100f + i), (ext->NearZ, ext->FarZ));
-                    Assert.Equal(Vector4.One, ext->Scale);
-                    if (i == 0) delta = ext->Delta;
-                    else Assert.Equal(delta, ext->Delta);
+                    Assert.Equal(views[i].Pose, view.Pose);
+                    Assert.Equal(views[i].Fov, view.Fov);
+                    Assert.Equal(extEnabled ? "EXT" : "FB", XrFramePacing.Input(view.Next));
+                    void Image(SwapchainSubImage image, int slot)
+                    {
+                        Assert.Equal(pair[slot + i].Handle, image.Swapchain.Handle);
+                        Assert.Equal(0u, image.ImageArrayIndex);
+                        Assert.Equal((0, 0), (image.ImageRect.Offset.X, image.ImageRect.Offset.Y));
+                        Assert.Equal(sizes[i], (image.ImageRect.Extent.Width, image.ImageRect.Extent.Height));
+                    }
+                    Image(view.SubImage, 0);
+                    var clip = i == 0 ? (0f, 1f, .1f, 100f) : (0f, 1f, .2f, 101f);
+                    Posef movement;
+                    CompositionLayerDepthInfoKHR* depth;
+                    if (extEnabled)
+                    {
+                        var ext = (XrFrameSynthesis*)view.Next;
+                        Assert.Equal(1000211000, (int)ext->Type);
+                        Image(ext->Motion, 4);
+                        Image(ext->Depth, 2);
+                        Assert.Equal(clip, (ext->MinDepth, ext->MaxDepth, ext->NearZ, ext->FarZ));
+                        Assert.Equal(Vector4.One, ext->Scale);
+                        Assert.Equal(Vector4.Zero, ext->Offset);
+                        movement = ext->Delta;
+                        depth = (CompositionLayerDepthInfoKHR*)ext->Next;
+                    }
+                    else
+                    {
+                        var fb = (CompositionLayerSpaceWarpInfoFB*)view.Next;
+                        Assert.Equal(StructureType.CompositionLayerSpaceWarpInfoFB, fb->Type);
+                        Image(fb->MotionVectorSubImage, 4);
+                        Image(fb->DepthSubImage, 2);
+                        Assert.Equal(clip, (fb->MinDepth, fb->MaxDepth, fb->NearZ, fb->FarZ));
+                        movement = fb->AppSpaceDeltaPose;
+                        depth = (CompositionLayerDepthInfoKHR*)fb->Next;
+                    }
+                    Assert.Equal(khr, depth != null);
+                    if (khr)
+                    {
+                        Assert.Equal(StructureType.CompositionLayerDepthInfoKhr, depth->Type);
+                        Assert.True(depth->Next == null);
+                        Image(depth->SubImage, 2);
+                        Assert.Equal(clip, (depth->MinDepth, depth->MaxDepth, depth->NearZ, depth->FarZ));
+                    }
+                    if (i == 0) delta = movement;
+                    else Assert.Equal(delta, movement);
                 }
                 return Result.Success;
-            }, default, (_, _) => throw new InvalidOperationException(), true, true);
+            }, default, (_, _) => throw new InvalidOperationException(), extEnabled, true, khr);
+            Assert.Equal(1, ends);
             return delta;
         }
         var identity = Submit(1, 0);
+        Assert.Equal(new Posef { Orientation = new() { W = 1 } }, identity);
         views[0].Pose.Position.X = .25f;
         Assert.Equal(identity, Submit(1, 0));
         var turn = Submit(2, MathF.PI / 2);
@@ -69,21 +120,41 @@ public sealed unsafe class XrDepthTests
     {
         var frame = new XrDepthFrame();
         Swapchain[] pair = [.. chains, new() { Handle = 30 }, new() { Handle = 31 }];
+        long time = 500;
         void Submit(bool ext, bool fb, bool rightValid, int expected)
         {
             int valve = 0;
+            bool ended = false;
+            frame.Movement.Record(++time, 0, 0, Quaternion.Identity, 8);
             frame.Record(0, 1, .1f, 100);
             frame.Record(1, 1, .1f, 100);
             frame.RecordMotion(0);
             if (rightValid) frame.RecordMotion(1);
-            frame.Submit(1, true, default, 42, views, sizes, pair, end =>
+            frame.Submit(1, true, new Space { Handle = 12 }, time, views, sizes, pair, end =>
             {
+                Assert.False(ended);
+                ended = true;
                 var layer = (CompositionLayerProjection*)end->Layers[0];
+                Assert.Equal(time, end->DisplayTime);
+                Assert.Equal(12UL, layer->Space.Handle);
                 for (int i = 0; i < 2; i++)
+                {
+                    Assert.True(layer->Views[i].Next != null);
                     Assert.Equal(expected, *(int*)layer->Views[i].Next);
+                }
                 Assert.Equal(expected == (int)StructureType.CompositionLayerDepthInfoKhr ? 1 : 0, valve);
                 return Result.Success;
-            }, default, (_, _) => { valve++; return Result.Success; }, ext, fb);
+            }, new Session { Handle = 7 }, (session, info) =>
+            {
+                Assert.False(ended);
+                Assert.Equal(7UL, session.Handle);
+                Assert.Equal(time, info->DisplayTime);
+                Assert.Equal(12UL, info->AppSpace.Handle);
+                Assert.Equal(new Posef { Position = new() { X = 1 }, Orientation = new() { W = 1 } }, info->Delta);
+                valve++;
+                return Result.Success;
+            }, ext, fb);
+            Assert.True(ended);
         }
         Submit(true, true, true, 1000211000);
         Submit(true, true, false, (int)StructureType.CompositionLayerDepthInfoKhr);
@@ -210,12 +281,40 @@ public sealed unsafe class XrDepthTests
         int current = device.CreateUpscaleTexture(4, 4, Silk.NET.Vulkan.Format.R32Sfloat, false, (nint)z, 4);
         new Span<float>(z, 16).Fill(.5f);
         int previous = device.CreateUpscaleTexture(4, 4, Silk.NET.Vulkan.Format.R32Sfloat, false, (nint)z, 4);
-        Assert.True(device.ConvertOpenXrMotion(motion, current, previous, 0, output));
+        Assert.True(device.ConvertOpenXrMotion(0, motion, current, previous, 0, output));
         var pixels = device.ReadTextureForParity(output)!.Floats!;
         Assert.Equal(-.5f, pixels[0]);
         Assert.Equal(-.5f, pixels[1]);
         Assert.Equal(.25f, pixels[2]);
         Assert.Equal(0f, pixels[48]);
+        device.Present();
+    }
+
+    [Fact]
+    [Trait("Category", "Vulkan")]
+    public void SharedPrimaryConvertsOnlyTheSelectedEyesMotion()
+    {
+        using var device = new VulkanDevice { EnableStreamline = false, NativeShadersEnabled = false };
+        Assert.True(device.Initialize(null, 80, 60, out string reason), reason);
+        device.BeginFrame();
+        int primary = device.CreateFramebuffer(2, 2);
+        int motion = device.CreatePrimaryAttachment(2, 2, TextureInternalFormat.Rgba16f, true);
+        int depth = device.CreatePrimaryAttachment(2, 2, TextureInternalFormat.DepthComponent32, true);
+        device.AttachTexture(primary, FramebufferAttachment.ColorAttachment0, motion, 0);
+        device.AttachTexture(primary, FramebufferAttachment.DepthAttachment, depth, 0);
+        float* z = stackalloc float[4] { .75f, .75f, .75f, .75f };
+        int current = device.CreateUpscaleTexture(2, 2, Silk.NET.Vulkan.Format.R32Sfloat, false, (nint)z, 4);
+        int[] outputs = new int[2];
+        for (int eye = 0; eye < 2; eye++)
+        {
+            device.SelectPrimaryEye(primary, 0, eye);
+            device.ClearNativeColor(primary, 0, eye == 0 ? .25f : -.5f, 0, 0, .75f);
+            outputs[eye] = device.CreateUpscaleTexture(2, 2, Silk.NET.Vulkan.Format.R16G16B16A16Sfloat, true);
+            Assert.False(device.ConvertOpenXrMotion(1 - eye, motion, current, current, 0, outputs[eye]));
+            Assert.True(device.ConvertOpenXrMotion(eye, motion, current, current, 0, outputs[eye]));
+        }
+        Assert.Equal(-.25f, device.ReadTextureForParity(outputs[0])!.Floats![0]);
+        Assert.Equal(.5f, device.ReadTextureForParity(outputs[1])!.Floats![0]);
         device.Present();
     }
 

@@ -23,9 +23,14 @@ public sealed unsafe partial class VulkanDevice
     {
         if (eye < 0 || eye != directEye || OpenXr is not OpenXrRuntime xr || xr.MotionImage(eye).Handle == 0) return;
         xrMotion[eye].Scene = motionValid && xr.Depth.Valid(eye, xr.SessionGeneration) &&
-            _textures.Get(scene) is { Format: Format.R16G16B16A16Sfloat, Layers: 1,
-                Samples: SampleCountFlags.Count1Bit } ? scene : 0;
+            IsEyeMotionSource(eye, scene) ? scene : 0;
     }
+
+    private bool IsEyeMotionSource(int eye, int scene) =>
+        (uint)eye < 2 && _textures.Get(scene) is { Format: Format.R16G16B16A16Sfloat,
+            Samples: SampleCountFlags.Count1Bit } texture &&
+        (texture.Layers == 1 || texture is { StereoPrimary: true, Layers: 2 } &&
+            texture.SamplingLayer == (uint)eye);
 
     private void FinishOpenXrMotion(OpenXrRuntime xr, int eye, PanelDepth depth)
     {
@@ -41,7 +46,7 @@ public sealed unsafe partial class VulkanDevice
                 if (state.Output == 0)
                     state.Output = CreateUpscaleTexture((int)source.Width, (int)source.Height,
                         Format.R16G16B16A16Sfloat, true);
-                if (ConvertOpenXrMotion(state.Scene, depth.Depth, state.PreviousDepth,
+                if (ConvertOpenXrMotion(eye, state.Scene, depth.Depth, state.PreviousDepth,
                     depth.HasPanels ? depth.ReciprocalDistance : 0, state.Output))
                 {
                     var image = xr.MotionImage(eye);
@@ -93,8 +98,10 @@ public sealed unsafe partial class VulkanDevice
 
     // EXT_frame_synthesis and FB_space_warp both consume CurrNDC - PrevNDC.xyz.
     // Scene RG is previous minus current in bottom-first render pixels, not display pixels.
-    internal bool ConvertOpenXrMotion(int scene, int current, int previous, int panels, int output)
+    internal bool ConvertOpenXrMotion(int eye, int scene, int current, int previous, int panels, int output)
     {
+        // RecordComputePass binds SamplingLayer as a 2D view. Recheck it at dispatch.
+        if (!IsEyeMotionSource(eye, scene)) return false;
         if (xrMotionProgram == 0)
             xrMotionProgram = CreateComputeProgram("""
                 #version 450

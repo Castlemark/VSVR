@@ -115,6 +115,7 @@ internal sealed unsafe class XrDepthFrame
                 else
                 {
                     warp[eye] = XrFbWarp.Create(motion, depths[eye], delta);
+                    if (khr) warp[eye].Info.Next = &depths[eye];
                     colors[eye].Next = &warp[eye];
                 }
             }
