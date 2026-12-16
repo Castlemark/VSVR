@@ -4,7 +4,9 @@
 
 **Blocked by:** None (can start immediately)
 
-**Status:** ready-for-agent
+**Status:** claimed
+
+Worktree: C:\Users\Marc\Git\VSVR-reproject-01
 
 - [ ] Settings tests cover Native by default, saving either mode, the restart notice and applying changes only at startup. Returning to Native restores existing behavior without changing graphics settings.
 - [ ] Request 120 Hz through XR_FB_display_refresh_rate when supported in Half-Rate Rendering. Follow confirmed refresh changes, including after a refused request. Verify 60/120, 45/90 and 36/72; unknown refresh means unknown target, not an estimate from xrWaitFrame.

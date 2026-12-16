@@ -4,7 +4,9 @@
 
 **Blocked by:** None (can start immediately)
 
-**Status:** ready-for-agent
+**Status:** claimed
+
+Worktree: C:\Users\Marc\Git\VSVR-reproject-02
 
 - [ ] Collect host evidence during the game measurement window without taking scene ownership. The proposed OpenVR background observer must verify game process attribution before accepting samples.
 - [ ] Report support, enabled state, throttling, generic reprojections, drops and VRCompositor_ReprojectionMotion (0x08) triggers separately. Show triggered versus observed timing records, not a count of synthesized or wirelessly delivered frames.
