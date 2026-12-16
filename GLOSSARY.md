@@ -45,6 +45,20 @@ _Avoid_: Foveated Streaming
 **Foveated Streaming**:
 An uneven distribution of streamed video quality across the eye view, distinct from how much work the game does to render it.
 
+### VR locomotion
+
+**Room-scale Movement**:
+Physical steps move the player through the game world, even while the joystick is also moving the player.
+
+**Lean Distance**:
+The horizontal distance the player can lean from a neutral stance without moving their in-game feet. It does not keep the body behind the head during walking.
+
+**Player Facing**:
+The horizontal direction the player's body faces in the game world. A brief glance to one side need not change it.
+
+**Controller Facing**:
+The horizontal direction pointed by the controller supplying movement, regardless of which hand is the Primary Hand.
+
 ### VR front end
 
 **Menu Panel**:
