@@ -30,11 +30,11 @@ internal sealed partial class RendererSettingsPanel
     /// <summary>Current error block's composed Y position, or null when no error block exists.</summary>
     internal double? ErrorContentY { get; private set; }
     private long nextStatusRefresh;
-    private Action? refreshImageStatus;
+    private Action? refreshVisibleText;
     private void SelectPage(int index)
     {
         if (index < 0 || index == page || controllerPending) return;
-        layoutOpen = false;
+        layout = null;
         page = index;
         refresh = true;
     }
@@ -71,13 +71,14 @@ internal sealed partial class RendererSettingsPanel
     /// <returns>Whether the host should recompose its content; Image status text may update in place.</returns>
     internal bool TakeRefresh()
     {
+        PollLayoutCapture();
         bool value = refresh; refresh = false;
         if (Environment.TickCount64 >= nextStatusRefresh)
         {
             nextStatusRefresh = Environment.TickCount64 + 1000;
             ReadAvailability();
-            if (layoutOpen) ReadVrDevice();
-            if (!value && !refresh) refreshImageStatus?.Invoke();
+            if (layout != null) ReadVrDevice();
+            if (!value && !refresh) refreshVisibleText?.Invoke();
             value |= refresh; refresh = false;
             if (PageNames[page] == "Status") return true;
         }
@@ -85,6 +86,11 @@ internal sealed partial class RendererSettingsPanel
     }
     private bool Save()
     {
+        if (layout?.Edit != null)
+        {
+            ShowError("Apply or discard the current binding before saving.");
+            return true;
+        }
         string? error = save(draft.ToJsonString());
         if (error != null) { ShowError("Could not save: " + error); return true; }
         committed = draft.ToJsonString(); previewApplied = false;
@@ -157,31 +163,40 @@ internal sealed partial class RendererSettingsPanel
 
     private const string SaveHint = "Save keeps changes. Cancel restores the previous settings.";
 
+    private sealed class ButtonRow(double width, double start, bool small = false)
+    {
+        private double x;
+        internal double Y { get; private set; } = start;
+        internal ElementBounds Place(string label)
+        {
+            var bounds = StockButtonBounds(label, x, Y);
+            if (small)
+            {
+                CairoFont.SmallButtonText().AutoBoxSize(label, bounds);
+                bounds.WithFixedSize(bounds.fixedWidth + 18, 30).WithFixedPadding(0, 2);
+            }
+            if (x != 0 && x + bounds.fixedWidth > width)
+            {
+                x = 0;
+                Y += small ? 40 : 52;
+                bounds.WithFixedPosition(x, Y);
+            }
+            x += bounds.fixedWidth + (small ? 10 : 15);
+            return bounds;
+        }
+    }
+
     /// <summary>Adds width-adaptive page buttons and returns the height reserved for navigation.</summary>
     internal double AddPageNavigation(GuiComposer composer, double width, double y = 0,
         Func<bool>? canInteract = null, bool secondary = false)
     {
         string[] pages = PageNames;
         var font = secondary ? CairoFont.SmallButtonText() : CairoFont.ButtonText();
-        double gap = secondary ? 10 : 15;
-        double rowPitch = secondary ? 40 : 52;
-        double x = 0;
-        double rowY = y;
+        var row = new ButtonRow(width, y, secondary);
         for (int index = 0; index < pages.Length; index++)
         {
             int selected = index;
-            var bounds = StockButtonBounds(pages[index], x, rowY);
-            if (secondary)
-            {
-                font.AutoBoxSize(pages[index], bounds);
-                bounds.WithFixedSize(bounds.fixedWidth + 18, 30).WithFixedPadding(0, 2);
-            }
-            if (x != 0 && x + bounds.fixedWidth > width)
-            {
-                x = 0;
-                rowY += rowPitch;
-                bounds.WithFixedPosition(x, rowY);
-            }
+            var bounds = row.Place(pages[index]);
             string key = "vulkanstory-page-" + pages[index];
             composer.AddToggleButton(pages[index], font, on =>
             {
@@ -194,9 +209,8 @@ internal sealed partial class RendererSettingsPanel
                 SelectPage(selected);
             }, bounds, key);
             composer.GetToggleButton(key).SetValue(page == selected);
-            x += bounds.fixedWidth + gap;
         }
-        return rowY - y + (secondary ? 48 : 58);
+        return row.Y - y + (secondary ? 48 : 58);
     }
 
     /// <summary>Adds a single-row page selector for standalone hosts with a bounded viewport.</summary>
@@ -232,7 +246,7 @@ internal sealed partial class RendererSettingsPanel
         var initialize = new List<Action>();
         ReadAvailability();
         refresh = false;
-        refreshImageStatus = null;
+        refreshVisibleText = null;
         ErrorContentY = null;
         double y = includePages ? AddPageNavigation(composer, width, canInteract: canInteract) : 0;
         double top = y, leftBottom = y;
@@ -312,18 +326,9 @@ internal sealed partial class RendererSettingsPanel
                 y += 52;
                 break;
             case "VR":
-                if (layoutOpen)
+                if (layout != null)
                 {
-                    columnWidth = width;
-                    ComposeLayout(composer, width, Editable, line => Text(line), () => y, next => y = next,
-                        (label, offset) =>
-                        {
-                            columnX = offset;
-                            columnWidth = width - offset;
-                            Text(label);
-                            columnX = 0;
-                            columnWidth = width;
-                        });
+                    y = ComposeLayout(layout, composer, width, y, Editable, viewport);
                     break;
                 }
                 const string layouts = "Controller Layouts";
@@ -485,7 +490,7 @@ internal sealed partial class RendererSettingsPanel
             var label = new GuiElementDynamicText(composer.Api, current, CairoFont.WhiteSmallText(), bounds);
             composer.AddInteractiveElement(label, key);
             y += bounds.fixedHeight + 8;
-            refreshImageStatus = () =>
+            refreshVisibleText = () =>
             {
                 string next = Read();
                 if (current == next) return;
@@ -652,7 +657,7 @@ internal sealed partial class RendererSettingsPanel
         }
         composer.AddButton(cancel, () => Live() ? Cancel() : true, cancelBounds, key: "vulkanstory-cancel")
             .AddButton(saveLabel, () => Live() && !controllerPending ? Save() : true, saveBounds, key: "vulkanstory-save");
-        if (controllerPending) composer.GetButton("vulkanstory-save").Enabled = false;
+        if (controllerPending || layout?.Edit != null) composer.GetButton("vulkanstory-save").Enabled = false;
         return composer;
     }
 }

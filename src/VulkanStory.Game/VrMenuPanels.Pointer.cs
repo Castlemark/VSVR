@@ -3,6 +3,7 @@ using VulkanStory.Contracts;
 using VulkanStory.Game.Input;
 using VulkanStory.Render.Vulkan;
 using VulkanStory.Render.Vulkan.Vr;
+using VulkanStory.Settings;
 
 namespace VulkanStory.Game;
 
@@ -12,10 +13,12 @@ internal sealed partial class VrMenuPanels
     private int menuPointerMesh, menuPointerMarkerMesh, menuPointerTexture;
     private void SampleMenuPointer(GameInputBridge.MenuTarget target, VrMenuPanelGeometry panel, float delta = 0)
     {
-        var sample = input.Tracking.PrimaryHand;
-        menuRay = UpdateMenuPointer(target, sample.Profile != null && input.Tracking.PointerAim is { } pose ? (pose.Position, pose.Orientation) : null,
-            panel, sample.TriggerOrSelect, input.Actions.PointerButton("SecondaryClick"), input.Actions.Scroll,
-            delta, input.Actions.PointerButton("PrimaryClick"));
+        var actions = input.CapturingBinding ? null : input.Actions;
+        var scroll = actions?.Axis(VrCommands.Scroll) ?? default;
+        menuRay = UpdateMenuPointer(target, input.PointerAim is { } pose ? (pose.Position, pose.Orientation) : null,
+            panel, input.Tracking.PrimaryHand.TriggerOrSelect,
+            scroll: scroll.Phase == GameInputBridge.ActionPhase.Cancelled ? null : scroll.Value?.Y,
+            delta: delta, mapped: actions);
     }
 
     private int BuildMenuPointerSurfaces(Span<VulkanDevice.MenuSurface> surfaces, VrMenuPanelGeometry geometry,

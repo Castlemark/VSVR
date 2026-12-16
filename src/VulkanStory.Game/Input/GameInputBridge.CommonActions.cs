@@ -12,103 +12,87 @@ internal sealed partial class GameInputBridge
     {
         internal bool Active => Phase is ActionPhase.Pressed or ActionPhase.Held;
 
-        internal TrackedAction<T> Next(T? value, bool interrupted, bool pressed, bool neutral)
+        internal TrackedAction<T> Next(T? value, bool reset, bool pressed, bool neutral,
+            ActionPhase missing = ActionPhase.Unavailable)
         {
-            if (Active && (value == null || interrupted))
+            if (Active && (value == null || reset))
                 return new(ActionPhase.Cancelled, neutral ? value : null);
-            if (value == null) return default;
-
-            // A newly available source must be observed at rest before it can activate.
-            if (interrupted || Value == null)
+            if (value == null) return new(missing, null);
+            if (reset || Value == null)
                 return neutral ? new(ActionPhase.Idle, value) : new(ActionPhase.WaitingForRelease, null);
             if (Active) return new(neutral ? ActionPhase.Released : ActionPhase.Held, value);
             return new(pressed ? ActionPhase.Pressed : ActionPhase.Idle, value);
         }
     }
 
+    private static TrackedAction<float> Button(TrackedAction<float> state, float? value, bool reset = false) =>
+        state.Next(value, reset, value >= .6f, value <= .4f);
+
     internal sealed class CommonActions
     {
-        private readonly Dictionary<string, TrackedAction<Vector2>> sticks = new();
-        private readonly Dictionary<string, TrackedAction<float>> buttons = new();
+        private readonly TrackedAction<float>[] buttons = new TrackedAction<float>[VrCommands.All.Length];
+        private readonly TrackedAction<Vector2>[] sticks = new TrackedAction<Vector2>[VrCommands.All.Length];
+        internal TrackedAction<float> this[VrCommand command] => buttons[command.Index];
+        internal TrackedAction<Vector2> Axis(VrCommand command) => sticks[command.Index];
+        internal TrackedAction<Vector2> Movement => Axis(VrCommands.Movement);
+        internal TrackedAction<Vector2> Turning => Axis(VrCommands.Turning);
+        internal TrackedAction<float> PrimaryWorld => this[VrCommands.PrimaryWorld];
+        internal TrackedAction<float> SecondaryWorld => this[VrCommands.SecondaryWorld];
+        internal TrackedAction<float> Jump => this[VrCommands.Jump];
+        internal TrackedAction<float> Sneak => this[VrCommands.Sneak];
+        internal TrackedAction<float> Sprint => this[VrCommands.Sprint];
+        internal TrackedAction<float> Inventory => this[VrCommands.Inventory];
 
-        internal IReadOnlyDictionary<string, TrackedAction<Vector2>> Sticks => sticks;
-        internal IReadOnlyDictionary<string, TrackedAction<float>> Buttons => buttons;
-        internal bool? PointerButton(string id)
+        internal void Disable(VrCommand command, ActionPhase reason)
         {
-            var state = buttons.GetValueOrDefault(id);
-            return state.Phase == ActionPhase.Cancelled || state.Value == null ? null : state.Active;
-        }
-        internal float? Scroll => sticks.GetValueOrDefault("Scroll") is { Phase: not ActionPhase.Cancelled } state
-            ? state.Value?.Y : null;
-        internal TrackedAction<Vector2> Movement => sticks.GetValueOrDefault(VrCommands.Movement.Id);
-        internal TrackedAction<Vector2> Turning => sticks.GetValueOrDefault(VrCommands.Turning.Id);
-        internal TrackedAction<float> PrimaryWorld => buttons.GetValueOrDefault(VrCommands.PrimaryWorld.Id);
-        internal TrackedAction<float> SecondaryWorld => buttons.GetValueOrDefault(VrCommands.SecondaryWorld.Id);
-        internal TrackedAction<bool> Jump => Digital(VrCommands.Jump);
-        internal TrackedAction<bool> Sneak => Digital(VrCommands.Sneak);
-        internal TrackedAction<bool> Sprint => Digital(VrCommands.Sprint);
-        internal TrackedAction<bool> Inventory => Digital(VrCommands.Inventory);
-
-        private TrackedAction<bool> Digital(VrCommand command)
-        {
-            var action = buttons.GetValueOrDefault(command.Id);
-            return new(action.Phase, action.Value == null ? null : action.Active);
+            int i = command.Index;
+            if (command.Stick) sticks[i] = sticks[i].Next(null, true, false, false, reason);
+            else buttons[i] = buttons[i].Next(null, true, false, false, reason);
         }
 
-        internal void Observe(VrCommand command, bool inContext, bool bound, bool reset,
-            float? value, Vector2? stick)
+        internal void Sample(VrCommand command, bool reset, float? value, Vector2? axis)
         {
-            var missing = !bound ? ActionPhase.Unbound :
-                !inContext ? ActionPhase.InactiveContext : ActionPhase.Unavailable;
-            if (command.Stick)
-            {
-                if (!inContext) stick = null;
-                var axis = stick.GetValueOrDefault();
-                float magnitude = axis.LengthSquared();
-                var next = command.Id == "Scroll"
-                    ? sticks.GetValueOrDefault(command.Id).Next(stick, reset, MathF.Abs(axis.Y) >= .5f, MathF.Abs(axis.Y) <= .25f)
-                    : sticks.GetValueOrDefault(command.Id).Next(stick, reset, magnitude >= .2f * .2f, magnitude <= .15f * .15f);
-                sticks[command.Id] = next.Phase == ActionPhase.Unbound ? new(missing, null) : next;
-            }
+            int i = command.Index;
+            if (!command.Stick) buttons[i] = Button(buttons[i], value, reset);
             else
             {
-                if (!inContext) value = null;
-                var next = buttons.GetValueOrDefault(command.Id).Next(value, reset, value >= .6f, value <= .4f);
-                buttons[command.Id] = next.Phase == ActionPhase.Unbound ? new(missing, null) : next;
+                var stick = axis.GetValueOrDefault();
+                bool scroll = command == VrCommands.Scroll;
+                float magnitude = scroll ? Math.Abs(stick.Y) : stick.LengthSquared();
+                sticks[i] = sticks[i].Next(axis, reset, magnitude >= (scroll ? .5f : .2f * .2f),
+                    magnitude <= (scroll ? .25f : .15f * .15f));
             }
         }
-
     }
 
-    internal CommonActions Actions { get; } = new();
-    private MenuTarget? previousActionTarget;
-    private bool previousGameplay;
-    private (XrRuntime.TrackingFrame Previous, VrLayouts? Layouts)? pendingActions;
+    internal CommonActions Actions => resolver.Actions;
+    internal VrDevice LayoutDevice => resolver.Device;
+    private bool captureRequested;
+    internal bool CapturingBinding { get; private set; }
+    internal VrControl PollBinding()
+    {
+        // Lease one frame. Closing the settings host cannot leave input captured.
+        captureRequested = true;
+        return resolver.Pressed;
+    }
+    private readonly InputResolver resolver = new();
+    private bool awaitingContext;
+    private VrLayouts? currentLayouts;
 
+    // The stock GUI determines ownership after the XR wait. No screen callback means a loading frame.
     internal void FinishTracking()
     {
-        // Some loading frames bypass the stock screen hook entirely.
-        if (pendingActions == null) return;
+        if (!awaitingContext) return;
         ResolveActions(null);
         EndMenuPointer();
     }
 
-    // SDL and stock dialogs can change ownership after the XR wait. Resolve only
-    // once the current panel is known, before any stock pointer callbacks.
     internal void ResolveActions(MenuTarget? target, bool gameplay = false)
     {
-        if (pendingActions is not { } pending) return;
-        pendingActions = null;
-        bool targetChanged = previousActionTarget != target || previousGameplay != gameplay ||
-            target != null && menuTarget != target;
-        previousActionTarget = target;
-        previousGameplay = gameplay;
-        var sources = ReadSources(pending.Previous, Tracking, pending.Layouts, targetChanged);
-        foreach (var (command, source) in sources)
-        {
-            bool inContext = command.Context == VrCommands.UiContext ? target != null : gameplay;
-            Actions.Observe(command, inContext, source.Binding != null, source.Reset,
-                source.Value, source.Stick);
-        }
+        if (!awaitingContext) return;
+        awaitingContext = false;
+        CapturingBinding = captureRequested && target != null;
+        captureRequested = false;
+        resolver.Resolve(Tracking, currentLayouts, target, gameplay, menuTarget != target);
     }
 }

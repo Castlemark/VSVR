@@ -47,6 +47,7 @@
     <Compile Include="Vr/XrFrameSynthesis.cs" />
     <Compile Include="Vr/XrAppMovement.cs" />
     <Compile Include="Vr/OpenXrRuntime.MenuPointer.cs" />
+    <Compile Include="../Shared/VrControls.cs" Link="Vr/VrControls.cs" />
     <Compile Include="Vr/OpenXrRuntime.MenuModels.cs" />
     <Compile Include="Vr/SimulatedXrRuntime.cs" />
     <Compile Include="VulkanDevice.Binding.cs" />

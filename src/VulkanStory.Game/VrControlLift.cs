@@ -2,6 +2,10 @@ namespace VulkanStory.Game;
 
 internal sealed class VrControlLift
 {
+    // Settings rebuilds replace stock widgets. Only the visual lift follows a row across rebuilds;
+    // pressed gestures and hit testing must always refer to the actual widget.
+    private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<object, string> Rows = new();
+    internal static void RememberRow(object widget, string command) => Rows.AddOrUpdate(widget, command);
     private object? control;
     private VrControlDepth depth;
     private float from, current, elapsed;
@@ -10,8 +14,10 @@ internal sealed class VrControlLift
 
     internal float Sample(object selected, VrControlDepth target, float delta)
     {
+        if (selected is Vintagestory.API.Client.GuiElementTextButton && Rows.TryGetValue(selected, out var command))
+            selected = command;
         float targetWeight = Weight(target);
-        if (!ReferenceEquals(control, selected))
+        if (!ReferenceEquals(control, selected) && !(control is string key && key.Equals(selected)))
         {
             control = selected;
             depth = target;

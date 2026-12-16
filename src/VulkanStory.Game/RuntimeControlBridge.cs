@@ -1,6 +1,7 @@
 using System.Collections.Concurrent;
 using System.Text.Json;
 using Vintagestory.API.Config;
+using Vintagestory.API.Client;
 using Vintagestory.Client.NoObf;
 
 namespace VulkanStory.Game;
@@ -25,6 +26,16 @@ internal sealed class RuntimeControlBridge
         Register(RuntimeControl.ReadSettings, runtime.ReadSettings);
         Register(RuntimeControl.VrDevice, () => runtime.IsActive
             ? JsonSerializer.Serialize(runtime.Session.Input.Input.LayoutDevice) : "{}");
+        Register(RuntimeControl.VrPressedControls, () => runtime.IsActive ? (int)runtime.Session.Input.Input.PollBinding() : 0);
+        Register(RuntimeControl.VrBindingRow, (owner, key, glyph) =>
+        {
+            var composer = (GuiComposer)owner;
+            var widget = composer.GetButton(key);
+            VrControlLift.RememberRow(widget, key);
+            if (glyph.Length == 0) return;
+            var bounds = ElementBounds.Fixed(widget.Bounds.fixedX - 38, widget.Bounds.fixedY + 7, 30, 30);
+            composer.AddStaticCustomDraw(bounds, (ctx, _, area) => Input.ControllerGlyphs.Draw(ctx, composer.Api, area, glyph));
+        });
         Register(RuntimeControl.SettingsAvailability, () => runtime.IsActive ? runtime.Session.SettingsAvailability : "{}");
         Register(RuntimeControl.ImageStatus, () => runtime.IsActive ? runtime.Session.ImageStatusJson : "null");
         Register(RuntimeControl.PerformanceCapture, Performance.PerformanceCaptureControl.Command);

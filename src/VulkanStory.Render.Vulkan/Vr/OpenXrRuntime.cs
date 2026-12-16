@@ -73,7 +73,7 @@ internal sealed unsafe partial class OpenXrRuntime : XrRuntime
         submit = EndFrameNative;
         depthRequested = submitReprojectionData;
         menuTracking = new(SyncInputActions,
-            ReadMenuPointer, RefreshMenuModels, ReadMenuController);
+            ReadHands, RefreshMenuModels, ReadMenuController);
     }
 
     internal static OpenXrRuntime Create(bool submitReprojectionData)
@@ -695,7 +695,7 @@ internal sealed unsafe partial class OpenXrRuntime : XrRuntime
         return !lossPending && WaitForImage(slot) && !lossPending;
     }
 
-    private uint inputRevision, sampledRevision;
+    private uint inputRevision;
 
     private void SampleEyeGaze()
     {

@@ -46,7 +46,10 @@ internal sealed partial class GameInputBridge
     private (Vector3 Origin, Vector3 Direction)? sliderDragRay;
     private int sliderDragX;
     private GuiDialog? pointerHoverDialog;
-    private bool traditionalCursor, triggerArmed, mappedArmed, bumperArmed, scrollArmed;
+    private bool traditionalCursor;
+    private TrackedAction<float> reservedClick, simulatedSecondary, scrollInput;
+    private XrRuntime.XrGripPose? pointerAim;
+    internal XrRuntime.XrGripPose? PointerAim => pointerAim;
     private enum PointerSource { Reserved, Mapped, Secondary }
     private PointerSource pressSource;
     private bool? menuXrFocused;
@@ -57,27 +60,45 @@ internal sealed partial class GameInputBridge
 
     internal XrRuntime.TrackingFrame Tracking { get; private set; }
 
-    internal void ObserveTracking(XrRuntime.TrackingFrame frame, bool canPoint, VrLayouts? layouts = null)
+    internal void ObserveTracking(XrRuntime.TrackingFrame frame, bool canPoint, VrLayouts? layouts, float? elapsed)
     {
         var previous = Tracking;
         Tracking = frame;
-        pendingActions = (previous, layouts);
-        if (!canPoint) ResolveActions(null);
+        currentLayouts = layouts;
+        awaitingContext = true;
         ObserveMenuXrFocus(frame.Focused);
-        if (!canPoint || !frame.Focused || frame.PointerAim == null || frame.PrimaryHand.Profile == null ||
+        if (!canPoint) ResolveActions(null);
+        var aim = canPoint && frame.Focused && frame.PrimaryHand.Profile != null ? frame.PrimaryHand.Aim.FullyTracked : null;
+        if (aim == null ||
             frame.RightPrimaryHand != previous.RightPrimaryHand || frame.PrimaryHand.Profile != previous.PrimaryHand.Profile ||
             frame.SessionGeneration != previous.SessionGeneration ||
             frame.LocalSpace != previous.LocalSpace || frame.InputRevision != previous.InputRevision)
         {
+            pointerAim = aim;
             CancelMenuPress();
             MoveMenuHover(null);
             lastPanelHit = takeoverHit = null;
+            return;
         }
-        else if (frame.PrimaryHand.Trigger.HasValue != previous.PrimaryHand.Trigger.HasValue)
+        pointerAim = pointerAim is { } last && elapsed is > 0 and < .1f
+            ? SmoothAim(last, aim.Value, elapsed.Value) : aim;
+        if (frame.PrimaryHand.TriggerOrSelect.HasValue != previous.PrimaryHand.TriggerOrSelect.HasValue)
         {
-            triggerArmed = false;
+            reservedClick = default;
             if (PointerPressed && pressSource == PointerSource.Reserved) Release(-1, -1, cancel: true);
         }
+    }
+
+    private static XrRuntime.XrGripPose SmoothAim(XrRuntime.XrGripPose previous, XrRuntime.XrGripPose aim, float seconds)
+    {
+        // Only the Menu Pointer follows the filtered pose. Buttons and gameplay aim stay instantaneous.
+        var from = Vector3.Transform(-Vector3.UnitZ, previous.Orientation);
+        var to = Vector3.Transform(-Vector3.UnitZ, aim.Orientation);
+        float motion = MathF.Max(Vector3.Distance(from, to), Vector3.Distance(previous.Position, aim.Position));
+        float excess = MathF.Max(0, motion / XrRuntime.MenuMarkerAngularRadiusTangent - 1);
+        float weight = 1 - MathF.Exp(-seconds * (1 / .050f + excess / .020f));
+        return new(Vector3.Lerp(previous.Position, aim.Position, weight),
+            Quaternion.Normalize(Quaternion.Slerp(previous.Orientation, aim.Orientation, weight)));
     }
 
     internal static bool AllowsMenuPointer(object screen) =>
@@ -96,7 +117,7 @@ internal sealed partial class GameInputBridge
     internal MenuRay? UpdateMenuPointer(MenuTarget target, (Vector3 Position, Quaternion Orientation)? aim,
         VrMenuPanelGeometry panel, float? leftTrigger, bool? bumper = null, float? scroll = null, float delta = 0,
         RaisedMenuProbe? probe = null, System.Func<GuiElementSlider, Vector3, Vector3, float?>? sliderProbe = null,
-        bool? mappedPrimary = null)
+        CommonActions? mapped = null)
     {
         flatDragPoint = null;
         if (menuTarget != target)
@@ -128,31 +149,27 @@ internal sealed partial class GameInputBridge
             return null;
         }
 
-        static bool DownEdge(bool? down, ref bool armed)
-        {
-            bool edge = armed && down == true;
-            armed = down == false;
-            return edge;
-        }
-        bool reservedPress = triggerArmed && leftTrigger >= .6f;
-        if (leftTrigger == null || reservedPress) triggerArmed = false;
-        else if (leftTrigger <= .4f) triggerArmed = true;
-        bool mappedPress = DownEdge(mappedPrimary, ref mappedArmed);
-        bool secondaryPress = DownEdge(bumper, ref bumperArmed);
+        reservedClick = Button(reservedClick, leftTrigger);
+        if (mapped == null) simulatedSecondary = Button(simulatedSecondary, bumper == null ? null : bumper.Value ? 1f : 0f);
+        var primary = mapped?[VrCommands.PrimaryClick] ?? default;
+        var secondary = mapped?[VrCommands.SecondaryClick] ?? simulatedSecondary;
+        bool reservedPress = reservedClick.Phase == ActionPhase.Pressed;
+        bool mappedPress = primary.Phase == ActionPhase.Pressed;
+        bool secondaryPress = secondary.Phase == ActionPhase.Pressed;
         bool squeeze = reservedPress || mappedPress;
         bool release = false;
         // Only the source that started a drag can finish it. A missing source
         // cancels stock capture rather than delivering a drop at the current hit.
         if (PointerPressed)
         {
-            bool? held = pressSource switch
+            var held = pressSource switch
             {
-                PointerSource.Mapped => mappedPrimary,
-                PointerSource.Secondary => bumper,
-                _ => leftTrigger == null ? null : leftTrigger > .4f
+                PointerSource.Mapped => primary,
+                PointerSource.Secondary => secondary,
+                _ => reservedClick
             };
-            if (held == null) Release(-1, -1, cancel: true);
-            else release = !held.Value;
+            if (held.Phase == ActionPhase.Released) release = true;
+            else if (!held.Active) Release(-1, -1, cancel: true);
             if (!release) squeeze = secondaryPress = false;
         }
         var source = reservedPress ? PointerSource.Reserved : mappedPress ? PointerSource.Mapped : PointerSource.Secondary;
@@ -327,7 +344,7 @@ internal sealed partial class GameInputBridge
     {
         if (menuTarget == null) return;
         if (PointerPressed) CancelMenuPress();
-        scrollArmed = false;
+        scrollInput = default;
         scrollDirection = 0;
         MoveMenuHover(null);
         traditionalCursor = true;
@@ -385,16 +402,17 @@ internal sealed partial class GameInputBridge
 
     private void CancelMenuPress()
     {
-        triggerArmed = mappedArmed = bumperArmed = scrollArmed = false;
+        reservedClick = simulatedSecondary = scrollInput = default;
         scrollDirection = 0;
         Release(-1, -1, cancel: true);
     }
 
     private int SampleScroll(float? axis, bool hit, float delta)
     {
-        if (axis is not { } value || !float.IsFinite(value)) scrollArmed = false;
-        else if (MathF.Abs(value) <= .25f) scrollArmed = true;
-        int direction = scrollArmed && hit && axis is { } y && MathF.Abs(y) >= .5f ? Math.Sign(y) : 0;
+        if (!float.IsFinite(axis.GetValueOrDefault())) axis = null;
+        float magnitude = Math.Abs(axis.GetValueOrDefault());
+        scrollInput = scrollInput.Next(axis, false, magnitude >= .5f, magnitude <= .25f);
+        int direction = scrollInput.Active && hit && magnitude >= .5f ? Math.Sign(axis.GetValueOrDefault()) : 0;
         if (direction == 0) return scrollDirection = 0;
         scrollRepeat -= float.IsFinite(delta) ? Math.Clamp(delta, 0, .1f) : 0;
         if (direction == scrollDirection && scrollRepeat > 0) return 0;

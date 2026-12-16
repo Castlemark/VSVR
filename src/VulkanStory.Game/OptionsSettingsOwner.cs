@@ -286,8 +286,8 @@ internal sealed class OptionsSettingsOwner
         string key = cachePrefix + ++composition;
         var manager = Manager(owner);
         float savedOffset = scrollOffset;
-        var focus = panel?.CurrentPageName == composedPage ? SettingsScrollContent.Focus.Capture(current) : null;
-        float requestedOffset = panel?.CurrentPageName == composedPage ? savedOffset : 0;
+        var focus = panel?.ViewKey == composedPage ? SettingsScrollContent.Focus.Capture(current) : null;
+        float requestedOffset = panel?.ScrollPosition(composedPage, savedOffset) ?? 0;
         string? oldKey = null;
         try
         {
@@ -383,7 +383,7 @@ internal sealed class OptionsSettingsOwner
             if (composite.TryGetTarget(out var target)) Composer.SetValue(target, replacement);
             oldKey = cacheKey;
             current = replacement; cacheKey = key; lastGeometry = geometry; failedGeometry = null;
-            composedPage = panel.CurrentPageName;
+            composedPage = panel.ViewKey;
             shownErrorRevision = panel.ErrorRevision;
             published = true;
         }

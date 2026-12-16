@@ -137,7 +137,15 @@ internal abstract unsafe class XrRuntime : IDisposable
         ClearProjection();
     }
     protected void ClearProjection() => leftEye = rightEye = Projection.None;
-    internal readonly record struct MenuPointerSample(XrGripPose? Aim, float? Trigger, bool? Bumper = null, float? Scroll = null);
+    internal readonly record struct MenuPointerSample(HandTracking Left, HandTracking Right)
+    {
+        internal XrGripPose? Aim => Left.Aim.FullyTracked;
+        internal float? Trigger => Left.TriggerOrSelect;
+        internal MenuPointerSample(XrGripPose aim, float trigger) : this(default(HandTracking) with
+        {
+            Aim = new(aim.Position, aim.Orientation, true, true), Trigger = trigger
+        }, default) { }
+    }
     internal readonly record struct TrackedPose(Vector3? Position, Quaternion? Orientation,
         bool PositionTracked, bool OrientationTracked)
     {
@@ -153,7 +161,7 @@ internal abstract unsafe class XrRuntime : IDisposable
         internal float? TriggerOrSelect => Trigger ?? (Select is { } down ? (down ? 1f : 0f) : (float?)null);
     }
     internal readonly record struct TrackingFrame(long DisplayTime, uint SessionGeneration, ulong LocalSpace,
-        bool Focused, TrackedPose Head, HandTracking Left, HandTracking Right, XrGripPose? PointerAim, uint InputRevision,
+        bool Focused, TrackedPose Head, HandTracking Left, HandTracking Right, uint InputRevision,
         bool RightPrimaryHand = false)
     {
         internal HandTracking PrimaryHand => RightPrimaryHand ? Right : Left;

@@ -39,15 +39,15 @@ internal sealed class RendererSettingsDialog : GuiDialog
     private void CloseTitle() => TryClose();
     private void ComposePanel()
     {
-        var focus = composedPage == panel.CurrentPageName ? SettingsScrollContent.Focus.Capture(SingleComposer) : null;
-        float requestedOffset = composedPage == panel.CurrentPageName ? scrollOffset : 0;
+        var focus = composedPage == panel.ViewKey ? SettingsScrollContent.Focus.Capture(SingleComposer) : null;
+        float requestedOffset = panel.ScrollPosition(composedPage, scrollOffset);
         ClearComposers();
         geometry = (capi.Render.FrameWidth, capi.Render.FrameHeight, RuntimeEnv.GUIScale);
         double scale = Math.Max(.1, RuntimeEnv.GUIScale), padding = GuiStyle.ElementToDialogPadding;
         double width = Math.Max(180, Math.Min(580, capi.Render.FrameWidth / scale - 2 * padding - 20));
         double height = Math.Max(128, Math.Min(620, capi.Render.FrameHeight / scale - 2 * padding - 30));
         double contentWidth = width - 25, visibleHeight = height - 102;
-        composedPage = panel.CurrentPageName;
+        composedPage = panel.ViewKey;
         var background = ElementBounds.Fixed(0, 0, width, height).WithFixedPadding(padding);
         GuiComposer? composer = null;
         composer = capi.Gui.CreateCompo("vulkanstory-renderer-settings", ElementStdBounds.AutosizedMainDialog)

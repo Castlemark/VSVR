@@ -147,9 +147,15 @@ open **VR → Panels and controls → Use right hand as Primary Hand**. The poin
 hand's trigger (or select button) always clicks. Other assignments stay on their
 physical controllers. If tracking drops mid-drag, release and press again.
 
-Open **VR → Controller Layouts** to edit the active controller type. Choose
-**Edit**, optionally **Add modifier**, then a control. Confirm any replacement
-and choose **Save**. The game remembers each controller type separately.
+Open **VR → Controller Layouts** and pick a controller and category. Select the
+assignment next to an action. Choose an optional modifier and a control, or use
+**Press a control** with a connected controller. Use the list for the pointing
+trigger, which stays available for menu clicks. **Apply** previews a binding.
+**Clear** leaves it unbound; **Restore default** returns to the standard layout
+for that action. Confirm any replacement, then **Save** to keep your changes
+or **Cancel** to restore your previous settings. Layouts are saved separately
+for each controller type. Hold the modifier before pressing the other button.
+If two combinations match the same press, neither activates.
 Bindings live in VulkanStory, not in SteamVR Input's list of named actions.
 Menu clicks and scrolling use the layout now. Gameplay bindings report input
 but do not yet drive the player; use keyboard, mouse or gamepad for gameplay.
