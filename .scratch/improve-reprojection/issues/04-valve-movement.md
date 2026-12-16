@@ -4,9 +4,7 @@
 
 **Blocked by:** 03
 
-**Status:** claimed
-
-Worktree: C:\Users\Marc\Git\VSVR-reproject-04
+**Status:** resolved
 
 - [ ] With valid depth and XR_VALVE_app_space_delta_pose, capture exactly one xrSetAppSpaceDeltaPoseVALVE call per eligible frame between xrWaitFrame and xrEndFrame, using the first projection layer's space and the frame's display time.
 - [ ] Verify inverse(previous) times current app space for combined translation and rotation, smooth turns and snap turns. Head-only movement contributes identity.

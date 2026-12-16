@@ -4,7 +4,9 @@
 
 **Blocked by:** 04
 
-**Status:** ready-for-agent
+**Status:** claimed
+
+Worktree: C:\Users\Marc\Git\VSVR-reproject-07
 
 - [ ] Capture FB submissions on an FB-only runtime fixture with matching depth and distinct motion from each eye's valid Eye Temporal State.
 - [ ] Verify movement through FB alone for locomotion, turns, head-only motion and teleports. Never send a duplicate Valve delta.

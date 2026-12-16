@@ -4,7 +4,9 @@
 
 **Blocked by:** 02, 04, 05
 
-**Status:** ready-for-agent
+**Status:** claimed
+
+Worktree: C:\Users\Marc\Git\VSVR-reproject-08
 
 - [ ] With user authorization, compare both modes using the same scene, graphics and streaming settings. Record active refresh, available per-app controls, selected input path and measured game intervals against two refresh periods per fresh frame.
 - [ ] Check world and UI stability in the headset during movement, turns, teleports and panel transitions. Exercise refresh fallback and missing inputs where available. Exercise EXT or FB when supported and implemented; record untested paths explicitly.
