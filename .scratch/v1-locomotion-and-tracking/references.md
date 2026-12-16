@@ -8,7 +8,8 @@ Use these sections as references for the spec and tickets, not as a backlog. Thi
 
 - While planted, allow a configurable Lean Distance. Holding a lean inside it must not gradually move the feet. Beyond it the body follows excess displacement, subject to stock collision.
 - Use sustained horizontal travel and evidence of steps to recognize walking without requiring arm swing. Reduce the effective Lean Distance toward zero during walking. After stopping upright, settle under the head where space permits and restore the allowance around the new stance. Use distinct start and stop criteria to prevent rapid switching.
-- This supersedes always trailing by Lean Distance. With an illustrative 15 cm allowance, a planted 10 cm lean should move the body 0 cm even after 10 seconds. A recognized 60 cm step and upright stop in open space should move it about 60 cm, not 45 cm. Stick travel alone must preserve a deliberate lean.
+- Use a temporary Lean Distance slider: 0-40 cm in 1 cm steps, initially 20 cm. Remove it once headset tuning establishes a reliable value. At 20 cm, a planted 10 cm lean should move the body 0 cm even after 10 seconds. A recognized 60 cm step and upright stop in open space should move it about 60 cm, not 40 cm. Stick travel alone must preserve a deliberate lean.
+- On headset position recovery, resume at the current in-game position. Treat the first valid position as a new physical reference, not a step. Never replay displacement from the tracking gap.
 
 **Evidence and limits:**
 
@@ -19,7 +20,11 @@ Use these sections as references for the spec and tickets, not as a backlog. Thi
 
 ## Facing, turning and crouch
 
-**Agreed:** Standing single-player. Default joystick forward to Controller Facing on the controller supplying movement, independent of Primary Hand. Offer Player Facing instead. If the controller points vertically or loses orientation, retain its last reliable horizontal heading; use Player Facing if none exists. Stop joystick travel if stick input is lost. A glance need not steer the body. Support remappable snap or smooth turning, jump, sprint and held sneak. Physical crouch OR held sneak activates sneak; both must clear before it ends.
+**Agreed:** Standing single-player. Default joystick forward to Controller Facing on the controller supplying movement, independent of Primary Hand. Offer Player Facing instead. If the controller points vertically or loses orientation, retain its last reliable horizontal heading; use Player Facing if none exists. Stop joystick travel if stick input is lost. A glance need not steer the body. Keep turning, jump, sprint and held sneak remappable.
+
+- **Snap turns only**, superseding the Wayfinder option for continuous smooth turning. Interpolate each 45-degree turn over 0.1 seconds. Turn once per stick deflection; require return to center before another turn. Pivot around the current head position. Apply normal physics to body travel: a blocked turn can shift the view, and turning while leaning near an edge can cause a fall. No special ledge protection.
+- Estimate standing height automatically each VR session from the highest stable headset height. Ignore brief peaks and do not lower the estimate during a sustained crouch. No prompt or saved height. Starting crouched can delay physical sneak until first standing upright; button sneak remains available.
+- Provide separate tuning settings for physical sneak: enter at a 20 cm drop and release when back within 10 cm of standing height. Physical crouch OR held sneak activates sneak; both must clear before it ends. Show a subtle shaded border while either source is active. Button sneak never lowers the view; only physical crouching does.
 
 - [Vivecraft body yaw](https://github.com/Vivecraft/VivecraftMod/blob/64ab33eb730962d7764000c49250c174742ffed6/common/src/main/java/org/vivecraft/client_vr/VRData.java) uses head direction and hand positions relative to the head when both track. This is distinct from the pointing direction used for Controller Facing.
 - [Godot room-scale guide](https://docs.godotengine.org/en/stable/tutorials/xr/xr_room_scale.html) explains why collisions and turns around the tracking origin are wrong after a physical step. [Unity locomotion](https://docs.unity3d.com/Packages/com.unity.xr.interaction.toolkit@7.0/manual/locomotion.html) separates body estimation from movement constraints.
@@ -38,8 +43,8 @@ Use these sections as references for the spec and tickets, not as a backlog. Thi
 
 Neural approaches are excluded, not dependencies. [AvatarPoser](https://arxiv.org/abs/2207.13784) has [MIT code](https://github.com/eth-siplab/AvatarPoser), [weights](https://github.com/eth-siplab/AvatarPoser/releases/tag/v1.0) and separate [body asset terms](https://mano.is.tue.mpg.de/license.html). [AGRoL](https://arxiv.org/abs/2304.08577) has [non-commercial code](https://github.com/facebookresearch/AGRoL) and [weights](https://github.com/facebookresearch/AGRoL/releases/tag/v0), but sequence throughput is not live latency. [SSD-Poser](https://arxiv.org/abs/2504.18332) lacks a verified public implementation and weights. None demonstrates reliable isolated-step versus lean classification.
 
-## Open tuning and proposed checks
+## Headset tuning and proposed checks
 
-Lean Distance range and default (0-40 cm with 15 cm initial was proposed), step thresholds, standing calibration, turn settings and tracking recovery remain open. Do not treat illustrative values as measured defaults.
+Step detection thresholds and the eventual fixed Lean Distance need headset tuning. The initial settings above are decisions, not measured results.
 
 Compare planted peeks, fast bends, single slow or sideways steps, walking without arm swing, crouch-walking and stopping upright. Measure unintended travel, residual lean, response delay and CPU cost. Repeat with stick input, turns away from room center, tracking interruption and both sneak release orders. Check low walls, openings, thin partitions and opening a door while faded. These are proposed checks, not results.
