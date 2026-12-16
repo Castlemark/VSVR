@@ -50,7 +50,7 @@ occlusion histories for each eye.
 
 ## Choices
 
-**Enable VR (restart)** on the **VR** tab enables headset stereo. Connect the
+**Enable VR** on the **VR** tab enables headset stereo. Connect the
 headset to the selected PC OpenXR runtime before restarting the game. VR renders
 two eye views with tracked head position/orientation and the runtime's eye FOVs.
 Compatible world draws use Multiview. Other draws replay per eye, while shared
@@ -65,7 +65,7 @@ Keyboard, mouse and ordinary controllers remain the gameplay input devices.
 Supported VR menus also accept pointing and clicking with the tracked left controller. Both RGBA and
 BGRA sRGB runtimes are supported.
 
-The **VR** tab groups settings under **Headset**, **World map**, **Panels and
+The **VR** tab groups settings under **Headset**, **Live adjustments**, **World map**, **Panels and
 controls**, and **Items and previews**. Passive chat is centered above the
 hotbar and is 1.5 times its previous size. It tilts toward neutral eye level,
 and its visibility does not depend on the hotbar. The minimap is centered
@@ -116,8 +116,9 @@ frame limiter use the player's saved setting.
 Headset loss or missing tracking submits no
 scene layer; runtime session exit returns to desktop presentation.
 
-**Submit reprojection data (restart)** on the **VR** tab sends valid per-eye
+**Submit reprojection data** under **Headset** takes effect after restart. It sends valid per-eye
 depth, player movement and motion vectors where supported. It is off by default.
+Status reports the last submitted inputs, not whether the headset used them.
 The runtime controls refresh rate, throttling and Motion Smoothing independently.
 No frame limit is required. Existing `OpenXrHalfRate` preferences carry over
 to `OpenXrSubmitReprojectionData` on the next save.

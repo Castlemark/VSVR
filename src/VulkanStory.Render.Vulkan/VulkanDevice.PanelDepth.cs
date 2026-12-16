@@ -19,13 +19,41 @@ public sealed unsafe partial class VulkanDevice
 
     private readonly PanelDepth[] panelDepth = [new(), new()];
     private int panelDepthProgram, menuDepthProgram, stockUiDepthProgram;
+    private bool reportedPanelFailure;
+
+    private void ReportPanelFailure(string reason)
+    {
+        if (reportedPanelFailure) return;
+        Console.WriteLine("[VulkanStory] XR panel depth omitted: " + reason);
+        reportedPanelFailure = true;
+    }
+
+    private void BeginProjectionEye(XrRuntime xr, int eye)
+    {
+        xr.Depth.Invalidate(eye);
+        xrMotion[eye].Scene = 0;
+        panelDepth[eye].HasPanels = false;
+    }
+
+    private bool CanComposeProjection(int eye) => WantsProjectionDepth(eye) && _defaultRedirect == 0 &&
+        _defaultFramebuffer == openXrEyes[eye].Framebuffer;
+
+    // A paired draw owns both outputs. Unclassified writes to the eye color alone
+    // cannot preserve a previously captured surface.
+    private bool IsProjectionTarget(int target, bool writesColor)
+    {
+        if (directEye < 0) return false;
+        if (target != openXrEyes[directEye].Framebuffer)
+            return target != 0 && target == panelDepth[directEye].Panels;
+        if (writesColor && OpenXrSubmitReprojectionData) OpenXr!.Depth.Invalidate(directEye);
+        return true;
+    }
 
     internal bool TryComposeOpenXrUi(int color, int width, int height)
     {
         int eye = directEye;
-        if (!OpenXrSubmitReprojectionData || eye < 0 || _defaultRedirect != 0 || OpenXr is not { } xr ||
-            _defaultFramebuffer != openXrEyes[eye].Framebuffer) return false;
-        int target = PanelTarget(xr, eye);
+        if (!CanComposeProjection(eye)) return false;
+        int target = PanelTarget(OpenXr!, eye);
         if (target == 0) return false;
         try
         {
@@ -50,7 +78,8 @@ public sealed unsafe partial class VulkanDevice
                     layout(location=1) out float visibleDistance;
                     void main() {
                         artwork = texture(uiTex, uv);
-                        if (artwork.a == 0.0 && all(equal(artwork.rgb, vec3(0.0)))) discard;
+                        // Premultiplied blending still adds nonzero RGB when alpha is zero.
+                        if (all(equal(artwork, vec4(0.0)))) discard;
                         visibleDistance = inverseFar;
                     }
                     """ };
@@ -91,7 +120,7 @@ public sealed unsafe partial class VulkanDevice
             if (xr is SimulatedXrRuntime) _targets.Attach(state.Output, 0, _defaultColor);
             return true;
         }
-        catch (InvalidOperationException) { return false; }
+        catch (InvalidOperationException error) { ReportPanelFailure(error.Message); return false; }
     }
 
     private int PanelTarget(XrRuntime xr, int eye)
@@ -101,7 +130,6 @@ public sealed unsafe partial class VulkanDevice
         if (state.HasPanels) return state.Panels;
         try
         {
-            if (menuDepthProgram == 0) menuDepthProgram = LinkMenuProjection(false, true);
             var (width, height) = xr.EyeExtent(eye);
             if (state.ReciprocalDistance == 0)
                 state.ReciprocalDistance = _textures.Create((uint)width, (uint)height, Format.R32Sfloat);
@@ -113,8 +141,9 @@ public sealed unsafe partial class VulkanDevice
             state.HasPanels = true;
             return state.Panels;
         }
-        catch (InvalidOperationException)
+        catch (InvalidOperationException error)
         {
+            ReportPanelFailure(error.Message);
             xr.Depth.Invalidate(eye);
             return 0;
         }
@@ -137,34 +166,11 @@ public sealed unsafe partial class VulkanDevice
             return;
         }
         var source = _textures.Get(state.Depth)!;
-        if (!openXrDepthImages.TryGetValue(image.Handle, out var destination))
-        {
-            destination = new VulkanTexture(_context)
-            {
-                BorrowedImage = true, Image = image, Width = source.Width, Height = source.Height,
-                Format = Format.D32Sfloat, Aspect = ImageAspectFlags.DepthBit, Layers = 1, MipLevels = 1,
-                Usage = ImageUsageFlags.TransferDstBit | ImageUsageFlags.DepthStencilAttachmentBit
-            };
-            openXrDepthImages.Add(image.Handle, destination);
-        }
         _targets.EndPass(Commands);
         _targets.EndRendering(Commands);
         _targets.FlushPendingClears(Commands, source);
-        destination.Sync.Reset(PipelineStageFlags2.AllCommandsBit);
-        _textures.Require(_barriers, Commands, source, ResourceUsage.TransferSrc);
-        _textures.Require(_barriers, Commands, destination, ResourceUsage.TransferDst);
-        _barriers.Flush(Commands);
-        ImageCopy region = new()
-        {
-            SrcSubresource = new(ImageAspectFlags.DepthBit, 0, 0, 1),
-            DstSubresource = new(ImageAspectFlags.DepthBit, 0, 0, 1),
-            Extent = new(source.Width, source.Height, 1)
-        };
-        _context.Api.CmdCopyImage(Commands, source.Image, ImageLayout.TransferSrcOptimal,
-            image, ImageLayout.TransferDstOptimal, 1, &region);
-        _textures.Require(_barriers, Commands, destination, ResourceUsage.DepthWrite);
-        _barriers.Flush(Commands);
-        if (xr is OpenXrRuntime real && real.MotionImage(eye).Handle != 0)
+        CopyToProjectionImage(source, image);
+        if (xr is OpenXrRuntime { NeedsMotion: true } real)
             FinishOpenXrMotion(real, eye, state);
     }
 
@@ -211,7 +217,7 @@ public sealed unsafe partial class VulkanDevice
                 state.ReciprocalDistance, SamplerState.Default with { MinFilter = Filter.Nearest, MagFilter = Filter.Nearest })],
                 requirePipeline: true);
         }
-        catch (InvalidOperationException) { return false; }
+        catch (InvalidOperationException error) { ReportPanelFailure(error.Message); return false; }
         finally { EndNativePass(); }
     }
 }

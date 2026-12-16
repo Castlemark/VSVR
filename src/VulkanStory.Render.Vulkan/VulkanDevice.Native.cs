@@ -963,11 +963,8 @@ public sealed unsafe partial class VulkanDevice
         };
         // Only the acquired image is top-first. Keep intermediate effects, gaze
         // coordinates, UI captures and diagnostic projections in GL raster space.
-        if (directEye >= 0 && (target.Id == openXrEyes[directEye].Framebuffer ||
-            target.Id == panelDepth[directEye].Panels))
+        if (IsProjectionTarget(target.Id, description.Blend.Length > 0 && description.Blend[0].WriteMask != 0))
         {
-            // Only the paired panel target updates visible depth alongside color.
-            if (target.Id == openXrEyes[directEye].Framebuffer) OpenXr!.Depth.Invalidate(directEye);
             values.Viewport.Y = target.Height - values.Viewport.Y;
             values.Viewport.Height = -values.Viewport.Height;
             values.Scissor.Offset.Y = (int)(target.Height - values.Scissor.Extent.Height) - values.Scissor.Offset.Y;

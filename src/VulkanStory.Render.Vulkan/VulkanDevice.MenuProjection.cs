@@ -68,12 +68,10 @@ public sealed unsafe partial class VulkanDevice
         bool timeMapDraw = false, (float Near, float Far)? clip = null)
     {
         var xr = OpenXr!;
-        var (width, height) = xr.EyeExtent(eye);
-        int target = PassDeclaration.DefaultFramebuffer;
-        bool direct = OpenXrSubmitReprojectionData && !mapDepthProbe && directEye == eye &&
-            _defaultFramebuffer == openXrEyes[eye].Framebuffer && _defaultRedirect == 0;
+        bool direct = !mapDepthProbe && CanComposeProjection(eye);
         if (clear is { } color)
         {
+            int target = PassDeclaration.DefaultFramebuffer;
             ClearNativeColor(target, 0, color.X, color.Y, color.Z, color.W);
             ClearNativeDepth(target, 1);
             if (direct && PrepareProjectionDepth(xr, eye, MenuNear, MenuFar))
@@ -82,16 +80,39 @@ public sealed unsafe partial class VulkanDevice
                 xr.Depth.Record(eye, xr.SessionGeneration, MenuNear, MenuFar);
             }
         }
+        while (!surfaces.IsEmpty && surfaces[0].Opacity <= 0) surfaces = surfaces[1..];
         if (surfaces.IsEmpty) return;
-        int paired = direct ? PanelTarget(xr, eye) : 0;
-        if (paired != 0) target = paired;
-        uint slots = paired != 0 ? 3u : 1u;
         Matrix4x4 matrix = clip is { } planes
             ? MenuViewProjection(xr.Eye(eye), anchor ?? xr.MenuAnchor, planes.Near, planes.Far)
             : MenuViewProjection(xr.MenuEye(eye), anchor ?? xr.MenuAnchor);
+        int paired = direct ? PanelTarget(xr, eye) : 0;
+        if (paired != 0)
+        {
+            bool started = false;
+            try
+            {
+                if (menuDepthProgram == 0) menuDepthProgram = LinkMenuProjection(false, true);
+                DrawMenuPass(eye, surfaces, matrix, drawShadows, timeMapDraw, paired, menuDepthProgram, ref started);
+                return;
+            }
+            catch (XrCompositionException error) when (!started)
+            {
+                xr.Depth.Invalidate(eye);
+                ReportPanelFailure(error.Message);
+            }
+        }
         ref int cachedProgram = ref (mapDepthProbe ? ref mapDepthProbeProgram : ref menuProjectionProgram);
-        int program = paired != 0 ? menuDepthProgram :
-            cachedProgram == 0 ? cachedProgram = LinkMenuProjection(mapDepthProbe) : cachedProgram;
+        if (cachedProgram == 0) cachedProgram = LinkMenuProjection(mapDepthProbe);
+        bool drawn = false;
+        DrawMenuPass(eye, surfaces, matrix, drawShadows, timeMapDraw, 0, cachedProgram, ref drawn);
+    }
+
+    private void DrawMenuPass(int eye, ReadOnlySpan<MenuSurface> surfaces, Matrix4x4 matrix, bool drawShadows,
+        bool timeMapDraw, int paired, int program, ref bool drewColor)
+    {
+        var (width, height) = OpenXr!.EyeExtent(eye);
+        int target = paired != 0 ? paired : PassDeclaration.DefaultFramebuffer;
+        uint slots = paired != 0 ? 3u : 1u;
         var formats = NativeTargetFormats(target, slots) ?? throw new XrCompositionException("Menu targets unavailable");
         int capacity = surfaces.Length * (drawShadows ? 3 : 2);
         Span<int> reads = capacity <= 96 ? stackalloc int[capacity] : MenuProjectionReadScratch(capacity);
@@ -124,7 +145,6 @@ public sealed unsafe partial class VulkanDevice
         int mapSampleX = GetUniformLocation(program, "mapSampleX");
         int mapSampleY = GetUniformLocation(program, "mapSampleY");
         int mapRegion = GetUniformLocation(program, "mapRegion");
-        bool drewColor = false;
         try
         {
             if (!BeginNativePass(new NativePassDescription
@@ -136,6 +156,7 @@ public sealed unsafe partial class VulkanDevice
             Span<NativeTexture> texture = stackalloc NativeTexture[2];
             foreach (var surface in surfaces)
             {
+                if (surface.Opacity <= 0) continue;
                 int image = surface.TextureForEye(eye);
                 SetUniform(program, opaqueLocation, surface.Opaque ? 1f : 0f);
                 SetUniform(program, vertexAlphaLocation, surface.BlendVertexAlpha ? 1f : 0f);
@@ -172,6 +193,7 @@ public sealed unsafe partial class VulkanDevice
                 if (drawShadows && surface.Shadow is { } shadow)
                 {
                     DrawShadow(shadow, surface.PanelDepth, image);
+                    drewColor = true;
                     SetUniform(program, shadowStyle, 0f, 0f, 0f);
                     SetUniformMatrix(program, projectionLocation,
                         MemoryMarshal.Cast<Matrix4x4, float>(MemoryMarshal.CreateReadOnlySpan(ref transform, 1)));
@@ -218,13 +240,6 @@ public sealed unsafe partial class VulkanDevice
                         DrawShadow(restingShadow, surface.PanelDepth, image);
             }
         }
-        catch (XrCompositionException) when (paired != 0 && !drewColor)
-        {
-            // A refused MRT pass must not cost the eye its color. Never replay blended pixels.
-            EndNativePass();
-            xr.Depth.Invalidate(eye);
-            DrawMenuProjection(eye, surfaces, null, anchor, drawShadows, mapDepthProbe, timeMapDraw, clip);
-        }
         finally { EndNativePass(); }
 
         void DrawShadow(MenuShadow shadow, bool depthTest, int source)
@@ -235,7 +250,8 @@ public sealed unsafe partial class VulkanDevice
             var pipeline = RequestNativePipeline(new NativePipelineDescription
             {
                 ProgramId = program, Targets = formats, VertexLayoutId = NativeMeshLayoutId(shadow.Mesh),
-                Blend = [AttachmentBlend.For(true, RenderBlendMode.PremultipliedAlpha)],
+                // Decorative shadows tint the receiver; never replace its distance or motion mask.
+                Blend = [AttachmentBlend.For(true, RenderBlendMode.PremultipliedAlpha), default],
                 DepthTest = depthTest, DepthWrite = false, DepthCompare = CompareOp.LessOrEqual, Cull = CullModeFlags.None,
             }, out string reason) ?? throw new XrCompositionException($"Menu shadow pipeline ({formats}): {reason}");
             var shadowTransform = shadow.Model is { } model ? model * matrix : matrix;
@@ -250,7 +266,6 @@ public sealed unsafe partial class VulkanDevice
             shadowTexture[1] = new(pipeline.Sampler("elevation"), source);
             if (!DrawNativeMesh(pipeline, shadow.Mesh, shadowTexture, requirePipeline: true))
                 throw new XrCompositionException($"Menu shadow draw: {NativeDrawRefusal}");
-            drewColor = true;
         }
     }
 
@@ -396,8 +411,6 @@ public sealed unsafe partial class VulkanDevice
         const string captureDistance = """
             // Reciprocal eye-space distance, independent of this layer's clip planes.
             visibleDistance = gl_FragCoord.w;
-            if (shadowStyle.x == 0.0 && (surfaceOpacity <= 0.0 ||
-                (blendVertexAlpha > 0.5 && lightColor.a <= 0.0))) discard;
             """;
         ShaderStageDefinition fragment = new() { Type = ShaderStageType.FragmentShader, Code = $$"""
             #version 330
@@ -431,6 +444,7 @@ public sealed unsafe partial class VulkanDevice
                     return;
                 }
                 vec2 artworkUv = texCoord;
+                if (blendVertexAlpha > 0.5 && lightColor.a <= 0.0) discard;
                 if (mapRegion == 2.0 && !insideMap(displayCoord)) discard;
                 if (mapRegion == 1.0 && insideMap(texCoord)) discard;
                 if (mapRegion == 0.0 && insideMap(texCoord)) {

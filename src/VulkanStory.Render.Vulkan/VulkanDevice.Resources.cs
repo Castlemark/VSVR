@@ -437,8 +437,7 @@ public sealed unsafe partial class VulkanDevice
     internal void ClearNativeColor(int framebufferId, int attachment, float r, float g, float b, float a)
     {
         if (!BindForNativeClear(framebufferId)) return;
-        if (directEye >= 0 && _targets.Bound!.Id == openXrEyes[directEye].Framebuffer)
-            OpenXr!.Depth.Invalidate(directEye);
+        IsProjectionTarget(_targets.Bound!.Id, attachment == 0);
         if (RenderTrace.Enabled)
         {
             RenderTrace.Write("clearColor attachment=" + attachment + " target=" + _targets.Bound!.Id +

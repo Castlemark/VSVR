@@ -120,10 +120,62 @@ record Poll(long Start, long End, uint Focus, uint Renderer, bool Supported, boo
 
 record Game(uint Pid, long Frequency, long First, long Last, int StereoSubmissions)
 {
+    public double SpanSeconds => (Last - First) / (double)Frequency;
+    public string? Mode { get; init; }
+    public int? DroppedRows { get; init; }
+    public double? SubmissionFps => DroppedRows == 0 && SpanSeconds is >= 59.5 and <= 60
+        ? Math.Round(StereoSubmissions / 60d, 2) : null;
+    public double? MeanMs { get; init; }
+    public double? P95Ms { get; init; }
+    public double? MaxMs { get; init; }
+    public record Input(string Left, string Right, string Valve, int Count);
+    public Input[] Inputs { get; init; } = [];
+
     public static Game Read(string path)
     {
-        var rows = File.ReadLines(path).Skip(1).Select(line => line.Split(',')).ToArray();
-        return new(uint.Parse(rows[0][1]), long.Parse(rows[0][2]), long.Parse(rows[0][3]),
-            long.Parse(rows[^1][3]), rows.Count(row => row[4] == "1"));
+        using var file = File.OpenText(path);
+        string[] headers = (file.ReadLine() ?? "").Split(',');
+        int mode = Array.IndexOf(headers, "mode"), left = Array.IndexOf(headers, "left_input");
+        int right = Array.IndexOf(headers, "right_input"), valve = Array.IndexOf(headers, "valve_result");
+        int dropped = Array.IndexOf(headers, "dropped_rows");
+        if (!headers.Take(5).SequenceEqual(["frame", "pid", "qpc_frequency", "observed_qpc", "stereo_submitted"]))
+            throw new InvalidDataException("Invalid OpenXR timing header.");
+        string[]? first = null;
+        long last = 0, previous = 0;
+        int frame = 0, submitted = 0;
+        var gaps = new List<long>();
+        var inputs = new Dictionary<(string Left, string Right, string Valve), int>();
+        while (file.ReadLine() is { } line)
+        {
+            var row = line.Split(',');
+            first ??= row;
+            if (row.Length != headers.Length || int.Parse(row[0]) != ++frame || row[1] != first[1] ||
+                row[2] != first[2] || !long.TryParse(row[3], out long time) || time <= last ||
+                row[4] is not ("0" or "1") || mode >= 0 && row[mode] != first[mode] ||
+                dropped >= 0 && row[dropped] != first[dropped])
+                throw new InvalidDataException($"Invalid trace at row {frame} in {path}");
+            last = time;
+            if (row[4] != "1") continue;
+            submitted++;
+            if (previous != 0) gaps.Add(time - previous);
+            previous = time;
+            if (left < 0 || right < 0 || valve < 0) continue;
+            var key = (row[left], row[right], row[valve]);
+            inputs[key] = inputs.GetValueOrDefault(key) + 1;
+        }
+        if (first == null || !uint.TryParse(first[1], out uint pid) || pid == 0 ||
+            !long.TryParse(first[2], out long frequency) || frequency <= 0)
+            throw new InvalidDataException($"Missing or invalid trace identity in {path}");
+        gaps.Sort();
+        double Ms(double ticks) => Math.Round(ticks * 1000 / frequency, 2);
+        return new(pid, frequency, long.Parse(first[3]), last, submitted)
+        {
+            Mode = mode < 0 ? null : first[mode] == "HalfRate" ? "ReprojectionData" : first[mode],
+            DroppedRows = dropped < 0 ? null : int.Parse(first[dropped]),
+            Inputs = inputs.Select(x => new Input(x.Key.Left, x.Key.Right, x.Key.Valve, x.Value)).ToArray(),
+            MeanMs = gaps.Count == 0 ? null : Ms(gaps.Average()),
+            P95Ms = gaps.Count == 0 ? null : Ms(gaps[(int)Math.Ceiling(gaps.Count * .95) - 1]),
+            MaxMs = gaps.Count == 0 ? null : Ms(gaps[^1])
+        };
     }
 }

@@ -21,6 +21,9 @@ Get-Content "$run\steamvr.jsonl" | dotnet $tool report "$run\xr-pacing.csv" > "$
 process exit. If unavailable, retain the game's original CSV and log; an empty
 poll file also yields an unverified report. Check the game log for dropped CSV
 rows. `Game.StereoSubmissions` counts submitted rows, not headset frames.
+`report` reads the game trace once for both the standalone and comparison
+reports. Historical `HalfRate` traces are labeled `ReprojectionData`; this
+describes the requested inputs, not an achieved frame rate.
 
 Only polls wholly between first and last game `observed_qpc` are considered.
 Segment Start/End are QPC ticks. Each segment discards initial timing history,

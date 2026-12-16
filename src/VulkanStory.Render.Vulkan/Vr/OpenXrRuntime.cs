@@ -41,23 +41,24 @@ internal sealed unsafe partial class OpenXrRuntime : XrRuntime
     private readonly View[] views = new View[2];
     private readonly ViewConfigurationView[] configuration = new ViewConfigurationView[2];
     private readonly (int Width, int Height)[] eyeExtents = new (int, int)[2];
-    // Independent image indices: color 0/1, depth 2/3, motion 4/5.
-    private readonly Swapchain[] swapchains = new Swapchain[6];
-    private readonly SwapchainImageVulkanKHR[][] images = new SwapchainImageVulkanKHR[6][];
-    private readonly uint[] acquired = new uint[6];
-    private readonly bool[] imageHeld = new bool[6];
-    private readonly bool[] imageReady = new bool[6];
+    private readonly Swapchain[] swapchains = new Swapchain[XrSlot.Count];
+    private readonly SwapchainImageVulkanKHR[][] images = new SwapchainImageVulkanKHR[XrSlot.Count][];
+    private readonly uint[] acquired = new uint[XrSlot.Count];
+    private readonly bool[] imageHeld = new bool[XrSlot.Count];
+    private readonly bool[] imageReady = new bool[XrSlot.Count];
     private const string ExtSynthesis = "XR_EXT_frame_synthesis", FbWarp = "XR_FB_space_warp";
-    private bool synthesisEnabled, warpEnabled, motionAvailable;
-    private bool NeedsDepth => depthEnabled || synthesisEnabled || warpEnabled;
+    private XrReprojection support;
+    private bool motionAvailable;
     private const string DepthExtension = "XR_KHR_composition_layer_depth";
     private const string ValveExtension = "XR_VALVE_app_space_delta_pose";
     private SetValveDelta? setDelta;
     private readonly bool depthRequested;
-    private bool depthEnabled;
     private readonly bool[] depthAvailable = new bool[2];
     private readonly XrDepthFrame.End submit;
-    internal string DepthStatus { get; private set; } = "";
+    internal string ReprojectionStatus => depthRequested ? Depth.Status : "";
+    internal override bool NeedsMovement => (support.Valve && (imageReady[XrSlot.Depth(0)] ||
+        imageReady[XrSlot.Depth(1)])) || NeedsMotion;
+    internal override bool NeedsMotion => motionAvailable && imageReady[XrSlot.Motion(0)] && imageReady[XrSlot.Motion(1)];
     private bool frameOpen, terminal, lossPending;
     private long displayTime;
     private long previousDisplayTime;
@@ -139,65 +140,27 @@ internal sealed unsafe partial class OpenXrRuntime : XrRuntime
             Encoding.UTF8.GetBytes("VulkanStory", new Span<byte>(info.ApplicationInfo.ApplicationName, 128));
             Encoding.UTF8.GetBytes("VulkanStory", new Span<byte>(info.ApplicationInfo.EngineName, 128));
             info.ApplicationInfo.ApiVersion = 1ul << 48; // OpenXR 1.0, including the Vulkan enable2 extension.
-            Instance created;
-            depthEnabled = depthRequested && api.IsInstanceExtensionPresent(null, DepthExtension);
-            if (depthEnabled)
+            Instance created = default;
+            Result result = Result.ErrorExtensionNotPresent;
+            nint Optional(string extensionName) => depthRequested && api.IsInstanceExtensionPresent(null, extensionName)
+                ? SilkMarshal.StringToPtr(extensionName) : 0;
+            depthName = Optional(DepthExtension);
+            if (depthName != 0) valveName = Optional(ValveExtension);
+            synthesisName = Optional(ExtSynthesis);
+            warpName = Optional(FbWarp);
+            var advertised = new XrReprojection(depthName != 0, valveName != 0, synthesisName != 0, warpName != 0);
+            foreach (var candidate in advertised.Candidates())
             {
-                depthName = SilkMarshal.StringToPtr(DepthExtension);
-                names[info.EnabledExtensionCount++] = (byte*)depthName;
-            }
-            bool valveEnabled = depthEnabled && api.IsInstanceExtensionPresent(null, ValveExtension);
-            if (valveEnabled)
-            {
-                valveName = SilkMarshal.StringToPtr(ValveExtension);
-                names[info.EnabledExtensionCount++] = (byte*)valveName;
-            }
-            uint baseCount = info.EnabledExtensionCount;
-            synthesisEnabled = depthRequested && api.IsInstanceExtensionPresent(null, ExtSynthesis);
-            warpEnabled = depthRequested && api.IsInstanceExtensionPresent(null, FbWarp);
-            if (synthesisEnabled)
-            {
-                synthesisName = SilkMarshal.StringToPtr(ExtSynthesis);
-                names[info.EnabledExtensionCount++] = (byte*)synthesisName;
-            }
-            if (warpEnabled)
-            {
-                warpName = SilkMarshal.StringToPtr(FbWarp);
-                names[info.EnabledExtensionCount++] = (byte*)warpName;
-            }
-            Result result = CreateInstanceWithOptionalGaze(&info, gazeName, &created);
-            if (synthesisEnabled && warpEnabled && (int)result < 0)
-            {
-                warpEnabled = false;
-                --info.EnabledExtensionCount;
+                info.EnabledExtensionCount = extensionCount;
+                if (candidate.Khr) names[info.EnabledExtensionCount++] = (byte*)depthName;
+                if (candidate.Valve) names[info.EnabledExtensionCount++] = (byte*)valveName;
+                if (candidate.Ext) names[info.EnabledExtensionCount++] = (byte*)synthesisName;
+                if (candidate.Fb) names[info.EnabledExtensionCount++] = (byte*)warpName;
                 result = CreateInstanceWithOptionalGaze(&info, gazeName, &created);
-                if ((int)result < 0)
-                {
-                    synthesisEnabled = false;
-                    warpEnabled = true;
-                    names[baseCount] = (byte*)warpName;
-                    result = CreateInstanceWithOptionalGaze(&info, gazeName, &created);
-                }
+                if ((int)result < 0) continue;
+                support = candidate;
+                break;
             }
-            if ((synthesisEnabled || warpEnabled) && (int)result < 0)
-            {
-                synthesisEnabled = warpEnabled = false;
-                info.EnabledExtensionCount = baseCount;
-                result = CreateInstanceWithOptionalGaze(&info, gazeName, &created);
-            }
-            if (valveEnabled && (int)result < 0)
-            {
-                valveEnabled = false;
-                --info.EnabledExtensionCount;
-                result = CreateInstanceWithOptionalGaze(&info, gazeName, &created);
-            }
-            if (depthEnabled && (int)result < 0)
-            {
-                depthEnabled = false;
-                --info.EnabledExtensionCount;
-                result = CreateInstanceWithOptionalGaze(&info, gazeName, &created);
-            }
-            if (depthRequested && !NeedsDepth) DepthStatus = "\nDepth unavailable: " + DepthExtension;
             if (menuBatteryEnabled && (int)result < 0)
             {
                 Console.WriteLine("[VulkanStory] OpenXR controller battery display disabled: " + result);
@@ -221,12 +184,14 @@ internal sealed unsafe partial class OpenXrRuntime : XrRuntime
             Check(result, "xrCreateInstance");
             instance = created;
             api.CurrentInstance = instance;
-            if (valveEnabled)
+            if (support.Valve)
             {
                 nint proc = InstanceProc("xrSetAppSpaceDeltaPoseVALVE");
                 if (proc != 0) setDelta = Marshal.GetDelegateForFunctionPointer<SetValveDelta>(proc);
             }
-            if (depthEnabled && setDelta == null)
+            if (setDelta == null) support = support with { Valve = false };
+            if (depthRequested) Console.WriteLine($"[VulkanStory] OpenXR reprojection: {support}");
+            if (support.Khr && setDelta == null)
                 Console.WriteLine("[VulkanStory] OpenXR depth without Valve movement: " + ValveExtension + " unavailable.");
         }
         finally
@@ -426,37 +391,37 @@ internal sealed unsafe partial class OpenXrRuntime : XrRuntime
             bool complete = false;
             try
             {
-                complete = TryCreateSwapchain(0, EyeExtent(0), ref rejection) &&
-                    TryCreateSwapchain(1, EyeExtent(1), ref rejection);
+                complete = TryCreateSwapchain(XrSlot.Color(0), EyeExtent(0), ref rejection) &&
+                    TryCreateSwapchain(XrSlot.Color(1), EyeExtent(1), ref rejection);
                 if (complete)
                 {
-                    if (NeedsDepth)
+                    if (support.NeedsDepth)
                     {
                         for (int eye = 0; eye < 2; eye++)
                         {
                             try
                             {
                                 if (!formats.Contains((long)V.Format.D32Sfloat)) continue;
-                                if (warpEnabled)
+                                if (support.Fb)
                                 {
-                                    depthAvailable[eye] = TryCreateSwapchain(eye + 2, EyeExtent(eye), ref rejection, true);
-                                    if (!depthAvailable[eye]) warpEnabled = false;
+                                    depthAvailable[eye] = TryCreateSwapchain(XrSlot.Depth(eye), EyeExtent(eye), ref rejection, true);
+                                    if (!depthAvailable[eye]) support = support with { Fb = false };
                                 }
                                 if (!depthAvailable[eye])
-                                    depthAvailable[eye] = TryCreateSwapchain(eye + 2, EyeExtent(eye), ref rejection);
+                                    depthAvailable[eye] = TryCreateSwapchain(XrSlot.Depth(eye), EyeExtent(eye), ref rejection);
                             }
                             catch (InvalidOperationException error)
                             {
                                 Console.WriteLine($"[VulkanStory] XR depth eye {eye}: {error.Message}");
                             }
                         }
-                        if ((synthesisEnabled || warpEnabled) && depthAvailable[0] && depthAvailable[1] &&
+                        if (support.Vectors && depthAvailable[0] && depthAvailable[1] &&
                             formats.Contains((long)V.Format.R16G16B16A16Sfloat))
                         {
                             try
                             {
-                                motionAvailable = TryCreateSwapchain(4, EyeExtent(0), ref rejection) &&
-                                    TryCreateSwapchain(5, EyeExtent(1), ref rejection);
+                                motionAvailable = TryCreateSwapchain(XrSlot.Motion(0), EyeExtent(0), ref rejection) &&
+                                    TryCreateSwapchain(XrSlot.Motion(1), EyeExtent(1), ref rejection);
                             }
                             catch (InvalidOperationException error)
                             {
@@ -479,7 +444,7 @@ internal sealed unsafe partial class OpenXrRuntime : XrRuntime
     private bool TryCreateSwapchain(int slot, (int Width, int Height) extent, ref string rejection, bool sampled = false)
     {
         var (width, height) = extent;
-        bool depth = slot is 2 or 3, motion = slot >= 4;
+        bool depth = XrSlot.IsDepth(slot), motion = XrSlot.IsMotion(slot);
         var info = new SwapchainCreateInfo { Type = StructureType.SwapchainCreateInfo,
             UsageFlags = SwapchainUsageFlags.TransferDstBit | (sampled ? SwapchainUsageFlags.SampledBit : 0) |
                 (depth ? SwapchainUsageFlags.DepthStencilAttachmentBit :
@@ -561,6 +526,7 @@ internal sealed unsafe partial class OpenXrRuntime : XrRuntime
                 if (lossPending) { StopForLoss("session loss pending"); return; }
                 Running = true;
                 SessionGeneration++;
+                Depth.Discard();
                 previousDisplayTime = 0;
             }
             else if (state == SessionState.Stopping && Running)
@@ -634,7 +600,7 @@ internal sealed unsafe partial class OpenXrRuntime : XrRuntime
         Check(result, "xrBeginFrame");
         frameOpen = true;
         displayTime = frame.PredictedDisplayTime;
-        DiscardProjection();
+        ClearProjection();
         // Even when wait/begin reports pending loss, finish the begun frame empty.
         if (lossPending) return;
         long elapsed = previousDisplayTime != 0 && displayTime > previousDisplayTime
@@ -648,7 +614,7 @@ internal sealed unsafe partial class OpenXrRuntime : XrRuntime
         while (localChanges.TryPeek(out var pose, out var change) && change.Time <= displayTime)
         {
             localChanges.Dequeue();
-            Depth.Movement.Rebase();
+            Depth.ResetHistory();
             LocalToAnchorTranslation += Vector3.Transform(pose.Translation, LocalToAnchorRotation);
             LocalToAnchorRotation = Quaternion.Normalize(Quaternion.Concatenate(pose.Rotation, LocalToAnchorRotation));
             panelAnchored = false;
@@ -672,20 +638,20 @@ internal sealed unsafe partial class OpenXrRuntime : XrRuntime
         try
         {
             for (int eye = 0; eye < 2; eye++)
-                if (!AcquireImage(eye)) return;
+                if (!AcquireImage(XrSlot.Color(eye))) return;
             for (int eye = 0; eye < 2; eye++)
             {
-                if (!depthAvailable[eye]) continue;
-                try { if (!AcquireImage(eye + 2)) return; }
+                if (!depthAvailable[eye] || (!support.Khr && !motionAvailable)) continue;
+                try { if (!AcquireImage(XrSlot.Depth(eye))) return; }
                 catch (Exception error) when (error is InvalidOperationException or TimeoutException)
                 {
                     Depth.Invalidate(eye);
                     if (terminal || lossPending) return;
                 }
             }
-            if (motionAvailable && imageReady[2] && imageReady[3])
+            if (motionAvailable && imageReady[XrSlot.Depth(0)] && imageReady[XrSlot.Depth(1)])
             {
-                try { if (!AcquireImage(4) || !AcquireImage(5)) return; }
+                try { if (!AcquireImage(XrSlot.Motion(0)) || !AcquireImage(XrSlot.Motion(1))) return; }
                 catch (Exception error) when (error is InvalidOperationException or TimeoutException)
                 {
                     if (terminal || lossPending) return;
@@ -818,8 +784,8 @@ internal sealed unsafe partial class OpenXrRuntime : XrRuntime
 
     internal override V.Image Image(int eye) => imageReady[eye] ? new(images[eye][acquired[eye]].Image) :
         throw new InvalidOperationException("OpenXR eye image has not completed its acquire/wait sequence.");
-    internal override V.Image DepthImage(int eye) => imageReady[eye + 2] ? Image(eye + 2) : default;
-    internal V.Image MotionImage(int eye) => motionAvailable && imageReady[4] && imageReady[5] ? Image(eye + 4) : default;
+    internal override V.Image DepthImage(int eye) => imageReady[XrSlot.Depth(eye)] ? Image(XrSlot.Depth(eye)) : default;
+    internal V.Image MotionImage(int eye) => NeedsMotion ? Image(XrSlot.Motion(eye)) : default;
     internal override void SuppressFrame(string? reason)
     {
         if (terminal || lossPending) return;
@@ -857,8 +823,8 @@ internal sealed unsafe partial class OpenXrRuntime : XrRuntime
                 try { ReleaseHeldImage(eye); }
                 catch (Exception error) when (error is InvalidOperationException or TimeoutException)
                 {
-                    if (eye >= 4) Depth.InvalidateMotion(eye - 4);
-                    else if (eye >= 2) Depth.Invalidate(eye - 2);
+                    if (XrSlot.IsMotion(eye)) Depth.InvalidateMotion(XrSlot.Eye(eye));
+                    else if (XrSlot.IsDepth(eye)) Depth.Invalidate(XrSlot.Eye(eye));
                     else
                     {
                         ShouldRender = false;
@@ -869,7 +835,7 @@ internal sealed unsafe partial class OpenXrRuntime : XrRuntime
             }
             if (!imageHeld.Contains(true)) break;
         }
-        if (imageHeld[0] || imageHeld[1])
+        if (XrSlot.HoldsColor(imageHeld))
         {
             // No further frame calls are safe. Leave reclamation to swapchain
             // destruction after the device owner drains submitted GPU work.
@@ -878,21 +844,13 @@ internal sealed unsafe partial class OpenXrRuntime : XrRuntime
             return;
         }
         // Quarantine a stuck optional chain until destruction. Never acquire it again.
-        if (imageHeld[4] || imageHeld[5]) motionAvailable = false;
+        if (XrSlot.HoldsMotion(imageHeld)) motionAvailable = false;
         for (int eye = 0; eye < 2; eye++)
-            if (imageHeld[eye + 2]) depthAvailable[eye] = false;
+            if (imageHeld[XrSlot.Depth(eye)]) depthAvailable[eye] = false;
+        motionAvailable &= depthAvailable[0] && depthAvailable[1];
         var ready = lossPending ? Projection.None : ReadyProjection;
         bool submitProjection = ready != Projection.None;
         bool submitWorld = ready == Projection.World;
-        if (submitProjection && depthEnabled)
-            DepthStatus = (Depth.CanSubmit(0, SessionGeneration, views[0], swapchains[2]),
-                Depth.CanSubmit(1, SessionGeneration, views[1], swapchains[3])) switch
-            {
-                (true, true) => "\nDepth: stereo.",
-                (true, false) => "\nDepth omitted: right eye unavailable or unmatched.",
-                (false, true) => "\nDepth omitted: left eye unavailable or unmatched.",
-                _ => "\nDepth omitted: unavailable or unmatched surfaces."
-            };
         var pacing = Pacing;
         long endStart = ProfileTimedRun || pacing is not null ? Stopwatch.GetTimestamp() : 0;
         if (pacing is not null) pacing.Sample.EndWithLockEnter = endStart;
@@ -951,8 +909,8 @@ internal sealed unsafe partial class OpenXrRuntime : XrRuntime
     }
 
     private Result SubmitProjection(bool visible) =>
-        Depth.Submit(SessionGeneration, visible, space, displayTime, views, eyeExtents, swapchains, submit,
-            session, setDelta, synthesisEnabled && motionAvailable, warpEnabled && motionAvailable, depthEnabled);
+        Depth.Submit(new(SessionGeneration, visible, space, displayTime, views, eyeExtents, swapchains),
+            support, submit, session, setDelta);
 
     private Result EndFrameWithTimelineSample(bool visible, FrameTimeline timeline, ulong submittedValue)
     {
@@ -999,7 +957,8 @@ internal sealed unsafe partial class OpenXrRuntime : XrRuntime
     private void ClearFrame()
     {
         frameOpen = false; ShouldRender = false;
-        DiscardProjection();
+        if (terminal) Depth.Discard();
+        ClearProjection();
         Array.Clear(imageHeld); Array.Clear(imageReady);
     }
 

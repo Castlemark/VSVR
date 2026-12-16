@@ -26,8 +26,9 @@ public sealed class VrPanelCompositionTests
         Assert.True(device.Initialize(null, 80, 60, out string reason), reason);
         var composer = new VrPanelComposer(message => throw new Exception(message), device);
         var xr = device.OpenXr!;
-        int mesh = 0, texture = 0, transparent = 0;
-        foreach (string stage in new[] { "Menu", "Loading", "HUD", "Dialog", "Pause", "Unmatched", "Overlay", "World" })
+        int mesh = 0, texture = 0, transparent = 0, additive = 0;
+        foreach (string stage in new[] { "Menu", "Loading", "HUD", "Dialog", "Pause", "Unmatched", "Overlay",
+                     "Fading", "Hidden", "Shadow", "Additive", "World" })
         {
             device.BeginOpenXrFrame();
             device.BeginFrame();
@@ -49,6 +50,11 @@ public sealed class VrPanelCompositionTests
                 int empty = device.CreateFramebuffer(1, 1);
                 device.AttachTexture(empty, VulkanStory.Contracts.FramebufferAttachment.ColorAttachment0, transparent, 0);
                 device.ClearNativeColor(empty, 0, 0, 0, 0, 0);
+                additive = device.CreateTexture2D(1, 1, VulkanStory.Contracts.TextureInternalFormat.Rgba8,
+                    VulkanStory.Contracts.TexturePixelFormat.Rgba, 0, false);
+                int glow = device.CreateFramebuffer(1, 1);
+                device.AttachTexture(glow, VulkanStory.Contracts.FramebufferAttachment.ColorAttachment0, additive, 0);
+                device.ClearNativeColor(glow, 0, 1, 0, 0, 0);
             }
             bool menu = stage is "Menu" or "Loading";
             for (int eye = 0; eye < 2; eye++)
@@ -75,11 +81,20 @@ public sealed class VrPanelCompositionTests
                     device.CaptureOpenXrWorldDepth(source, .1f, 100);
                     device.ClearNativeDepth(target, 1);
                     var (width, height) = xr.EyeExtent(eye);
-                    Assert.True(device.TryComposeOpenXrUi(stage == "Overlay" ? texture : transparent, width, height));
-                    if (stage != "World")
+                    int artwork = stage switch { "Overlay" => texture, "Additive" => additive, _ => transparent };
+                    Assert.True(device.TryComposeOpenXrUi(artwork, width, height));
+                    if (stage == "Shadow")
+                    {
+                        var shadow = new VulkanDevice.MenuShadow(mesh, null, new Vector4(.5f, .5f, .5f, .5f), .5f, 1);
+                        device.DrawMenuProjection(eye, [panel with { Texture = transparent, Shadow = shadow }],
+                            null, drawShadows: true);
+                    }
+                    else if (stage is not ("World" or "Additive"))
                     {
                         device.ClearNativeDepth(target, 1);
-                        device.DrawMenuProjection(eye, [panel with { Model = Matrix4x4.CreateTranslation(0, 0, -1) }], null);
+                        float opacity = stage switch { "Hidden" => 0, "Fading" => .5f, _ => 1 };
+                        device.DrawMenuProjection(eye, [panel with { Model = Matrix4x4.CreateTranslation(0, 0, -1),
+                            Opacity = opacity }], null);
                     }
                     if (stage is "Dialog" or "Pause")
                         Assert.True(composer.TryEye(xr, stage, eye, new(xr.MenuAnchor, default, [], [], [panel])));
@@ -92,11 +107,11 @@ public sealed class VrPanelCompositionTests
                 Assert.True(device.TryFramebufferAttachment(device.SimulatedEyeFramebuffer(eye), 0x8D00,
                     out int depth, out _, out _));
                 var image = device.ReadTextureForParity(depth)!;
-                Assert.Equal(menu || stage == "Overlay" ? 1 : world, image.Floats![0], 5);
+                Assert.Equal(menu || stage is "Overlay" or "Additive" ? 1 : world, image.Floats![0], 5);
                 float expected = stage switch
                 {
-                    "Menu" or "Loading" => .950297f, "HUD" or "Unmatched" or "Overlay" => .950951f,
-                    "Dialog" or "Pause" => .900901f, _ => world
+                    "Menu" or "Loading" => .950297f, "HUD" or "Unmatched" or "Overlay" or "Fading" => .950951f,
+                    "Dialog" or "Pause" => .900901f, "Additive" => 1, _ => world
                 };
                 Assert.Equal(expected, image.Floats![(image.Height / 2) * image.Width + image.Width / 2], 5);
             }

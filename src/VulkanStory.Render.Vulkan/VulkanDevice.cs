@@ -1646,10 +1646,8 @@ public sealed unsafe partial class VulkanDevice : IDisposable, ILatencyStageList
         // The GPU is idle. Destroy our views before the runtime destroys its images.
         foreach (int color in openXrColorViews.Values) _textures.Get(color)?.Dispose();
         openXrColorViews.Clear();
-        foreach (var depth in openXrDepthImages.Values) depth.Dispose();
-        openXrDepthImages.Clear();
-        foreach (var motion in openXrMotionImages.Values) motion.Dispose();
-        openXrMotionImages.Clear();
+        foreach (var image in reprojectionImages.Values) image.Dispose();
+        reprojectionImages.Clear();
         OpenXr?.Dispose(); OpenXr = null;
         DisposeAuxiliaryTargets();
 

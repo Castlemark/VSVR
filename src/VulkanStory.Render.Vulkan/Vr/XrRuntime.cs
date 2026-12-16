@@ -128,12 +128,15 @@ internal abstract unsafe class XrRuntime : IDisposable
     }
 
     internal XrDepthFrame Depth { get; } = new();
+    internal virtual bool NeedsMovement => false;
+    internal virtual bool NeedsMotion => false;
     internal virtual Silk.NET.Vulkan.Image DepthImage(int eye) => default;
     internal void DiscardProjection()
     {
-        Depth.Clear();
-        leftEye = rightEye = Projection.None;
+        Depth.Discard();
+        ClearProjection();
     }
+    protected void ClearProjection() => leftEye = rightEye = Projection.None;
     internal readonly record struct MenuPointerSample(XrGripPose? Aim, float? Trigger, bool? Bumper = null, float? Scroll = null);
     internal virtual MenuPointerSample SampleMenuPointer() => default;
     internal virtual (XrMenuControllerModel? Left, XrMenuControllerModel? Right) SampleMenuControllers() => default;

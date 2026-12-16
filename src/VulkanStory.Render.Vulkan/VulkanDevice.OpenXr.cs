@@ -17,14 +17,14 @@ public sealed unsafe partial class VulkanDevice
     internal bool SuppressOpenXrDesktopMirror => OpenXr is OpenXrRuntime { Running: true };
     internal bool OpenXrDesktopMirrorBypassedThisFrame { get; private set; }
     internal string OpenXrStatus => OpenXr is { } xr ? xr.Status + " " + xr.FrameStatus +
-        (xr is OpenXrRuntime real ? real.DepthStatus : "") : openXrRefusal ?? "OpenXR disabled.";
+        (xr is OpenXrRuntime real ? real.ReprojectionStatus : "") : openXrRefusal ?? "OpenXR disabled.";
     private string? openXrRefusal;
     private (int Framebuffer, int Color, int Depth) openXrAlternateDefault;
     private (int Framebuffer, int Color, int Depth) openXrMenuDefault;
     private readonly (int Framebuffer, int Color, int Depth)[] openXrLoadingBackdrops = new (int, int, int)[2];
     private int openXrLoadingBackdropSlot = -1;
     private readonly Dictionary<ulong, int> openXrColorViews = [];
-    private readonly Dictionary<ulong, VulkanTexture> openXrDepthImages = [];
+    private readonly Dictionary<ulong, VulkanTexture> reprojectionImages = [];
     private readonly (int Framebuffer, int Depth)[] openXrEyes = new (int, int)[2];
     private (int Framebuffer, int Color, int Depth) savedEyeRaster;
     private int savedEyeBinding, savedEyeRedirect;
@@ -98,7 +98,7 @@ public sealed unsafe partial class VulkanDevice
                 device._defaultFramebuffer != device.openXrEyes[eye].Framebuffer || device._defaultRedirect != 0)
                 throw new XrCompositionException("The eye target changed during composition");
 
-            device.FinishProjectionDepth(xr, eye);
+            if (device.OpenXrSubmitReprojectionData) device.FinishProjectionDepth(xr, eye);
             device.EndOpenXrEye();
             xr.CompleteEye(eye, projection);
         }
@@ -122,9 +122,7 @@ public sealed unsafe partial class VulkanDevice
         if (OpenXr is not { ShouldRender: true } xr || ComposingOpenXrEye)
             throw new XrCompositionException("No ready OpenXR eye");
         Image image = xr.Image(eye);
-        xr.Depth.Invalidate(eye);
-        xrMotion[eye].Scene = 0;
-        panelDepth[eye].HasPanels = false;
+        if (OpenXrSubmitReprojectionData) BeginProjectionEye(xr, eye);
         var (width, height) = xr.EyeExtent(eye);
         _targets.EndPass(Commands);
         _targets.EndRendering(Commands);
@@ -155,7 +153,10 @@ public sealed unsafe partial class VulkanDevice
         directEye = eye;
     }
 
-    internal void CaptureOpenXrWorldDepth(int sourceId, float near, float far)
+    internal bool WantsProjectionDepth(int eye) => OpenXrSubmitReprojectionData && eye == directEye && eye >= 0 &&
+        OpenXr is { ShouldRender: true } xr && (xr is SimulatedXrRuntime || xr.DepthImage(eye).Handle != 0);
+
+    internal void CaptureOpenXrWorldDepth(int sourceId, float near, float far, int motion = 0)
     {
         if (!OpenXrSubmitReprojectionData || directEye < 0 || OpenXr is not { ShouldRender: true } xr) return;
         int eye = directEye;
@@ -190,6 +191,7 @@ public sealed unsafe partial class VulkanDevice
         _textures.Require(_barriers, Commands, destination, ResourceUsage.DepthWrite);
         _barriers.Flush(Commands);
         xr.Depth.Record(eye, xr.SessionGeneration, near, far);
+        if (xr.NeedsMotion) xrMotion[eye].Scene = motion;
     }
 
     private void EndOpenXrEye()

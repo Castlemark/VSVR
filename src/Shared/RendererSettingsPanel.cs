@@ -319,12 +319,14 @@ internal sealed class RendererSettingsPanel
                 }, StockButtonBounds("Image settings", columnX, y), key: "vulkanstory-open-image");
                 y += 52;
                 Section("Headset");
-                Switch("Enable VR (restart)", "OpenXr",
+                Text("Restart the game to apply these three settings.", "vulkanstory-vr-restart");
+                Switch("Enable VR", "OpenXr",
                     "Render in your OpenXR headset. Connect the headset before restarting the game.");
-                Switch("Submit reprojection data (restart)", "OpenXrSubmitReprojectionData",
-                    "Send depth, player movement and motion vectors when supported. The VR runtime controls frame rate and Motion Smoothing.");
-                Switch("Foveated rendering (restart)", "OpenXrFoveation",
+                Switch("Submit reprojection data", "OpenXrSubmitReprojectionData",
+                    "Helps keep the world stable between frames by sending depth and movement data when supported. May increase GPU usage. Does not change frame rate settings.");
+                Switch("Foveated rendering", "OpenXrFoveation",
                     "Shade less detail away from where you look. Uses the center of each eye view when eye tracking is unavailable.");
+                Section("Live adjustments");
                 Switch("Reduce peripheral god-ray samples", "OpenXrFoveatedGodRays",
                     "Use fewer god-ray samples in the outer foveation ring. Applies immediately while foveation is active.");
                 Section("World map");
@@ -507,14 +509,16 @@ internal sealed class RendererSettingsPanel
             bool value = draft[key]?.GetValue<bool>() ?? false;
             Label(label, CairoFont.WhiteSmallishText(), ElementBounds.Fixed(columnX, y, labelWidth, labelHeight))
                 .AddSwitch(next => { if (Editable()) { draft[key] = next; Preview(); } }, ElementBounds.Fixed(columnX + controlOffset, controlY, 35, 26), key);
-            Hint(key, tooltip);
+            Hint(key, tooltip, includeSwitch: true);
             initialize.Add(() => composer.GetSwitch(key).SetValue(value)); NextRow();
         }
-        void Hint(string key, string? tooltip)
+        void Hint(string key, string? tooltip, bool includeSwitch = false)
         {
             if (tooltip == null) return;
+            double w = includeSwitch ? Math.Max(labelWidth, controlOffset + 35) : labelWidth;
+            double h = includeSwitch ? Math.Max(lastLabelHeight, controlY - y + 26) : lastLabelHeight;
             var hover = new GuiElementHoverText(composer.Api, tooltip, CairoFont.WhiteSmallText(), 250,
-                ElementBounds.Fixed(columnX, y, labelWidth, lastLabelHeight));
+                ElementBounds.Fixed(columnX, y, w, h));
             composer.AddInteractiveElement(hover, key + "-hint");
             hover.InsideClipBounds = hoverClip;
         }

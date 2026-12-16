@@ -15,16 +15,10 @@ public sealed unsafe partial class VulkanDevice
     }
 
     private readonly EyeMotion[] xrMotion = [new(), new()];
-    private readonly Dictionary<ulong, VulkanTexture> openXrMotionImages = [];
     private int xrMotionProgram;
     private bool reportedMotionFailure;
 
-    internal void CaptureOpenXrMotion(int eye, int scene, bool motionValid)
-    {
-        if (eye < 0 || eye != directEye || OpenXr is not OpenXrRuntime xr || xr.MotionImage(eye).Handle == 0) return;
-        xrMotion[eye].Scene = motionValid && xr.Depth.Valid(eye, xr.SessionGeneration) &&
-            IsEyeMotionSource(eye, scene) ? scene : 0;
-    }
+    internal void InvalidateOpenXrMotion(int eye) => xrMotion[eye].Scene = 0;
 
     private bool IsEyeMotionSource(int eye, int scene) =>
         (uint)eye < 2 && _textures.Get(scene) is { Format: Format.R16G16B16A16Sfloat,
@@ -49,24 +43,11 @@ public sealed unsafe partial class VulkanDevice
                 if (ConvertOpenXrMotion(eye, state.Scene, depth.Depth, state.PreviousDepth,
                     depth.HasPanels ? depth.ReciprocalDistance : 0, state.Output))
                 {
-                    var image = xr.MotionImage(eye);
-                    if (!openXrMotionImages.TryGetValue(image.Handle, out var target))
-                    {
-                        target = new VulkanTexture(_context)
-                        {
-                            BorrowedImage = true, Image = image, Width = source.Width, Height = source.Height,
-                            Format = Format.R16G16B16A16Sfloat, Aspect = ImageAspectFlags.ColorBit,
-                            Layers = 1, MipLevels = 1,
-                            Usage = ImageUsageFlags.TransferDstBit | ImageUsageFlags.ColorAttachmentBit
-                        };
-                        openXrMotionImages.Add(image.Handle, target);
-                    }
-                    target.Sync.Reset(PipelineStageFlags2.AllCommandsBit);
-                    CopyMotionSurface(_textures.Get(state.Output)!, target, ResourceUsage.ColorWrite);
+                    CopyToProjectionImage(_textures.Get(state.Output)!, xr.MotionImage(eye));
                     xr.Depth.RecordMotion(eye);
                 }
             }
-            CopyMotionSurface(source, _textures.Get(state.PreviousDepth)!, ResourceUsage.DepthWrite);
+            CopyProjectionSurface(source, _textures.Get(state.PreviousDepth)!, ResourceUsage.DepthWrite);
             state.Frame = LatencyFrameId;
             state.Generation = xr.SessionGeneration;
         }
@@ -79,7 +60,25 @@ public sealed unsafe partial class VulkanDevice
         }
     }
 
-    private void CopyMotionSurface(VulkanTexture source, VulkanTexture target, ResourceUsage final)
+    private void CopyToProjectionImage(VulkanTexture source, Image image)
+    {
+        bool depth = source.Aspect == ImageAspectFlags.DepthBit;
+        if (!reprojectionImages.TryGetValue(image.Handle, out var target))
+        {
+            target = new VulkanTexture(_context)
+            {
+                BorrowedImage = true, Image = image, Width = source.Width, Height = source.Height,
+                Format = source.Format, Aspect = source.Aspect, Layers = 1, MipLevels = 1,
+                Usage = ImageUsageFlags.TransferDstBit | (depth ? ImageUsageFlags.DepthStencilAttachmentBit :
+                    ImageUsageFlags.ColorAttachmentBit)
+            };
+            reprojectionImages.Add(image.Handle, target);
+        }
+        target.Sync.Reset(PipelineStageFlags2.AllCommandsBit);
+        CopyProjectionSurface(source, target, depth ? ResourceUsage.DepthWrite : ResourceUsage.ColorWrite);
+    }
+
+    private void CopyProjectionSurface(VulkanTexture source, VulkanTexture target, ResourceUsage final)
     {
         _textures.Require(_barriers, Commands, source, ResourceUsage.TransferSrc);
         _textures.Require(_barriers, Commands, target, ResourceUsage.TransferDst);

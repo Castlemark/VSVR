@@ -272,6 +272,7 @@ internal sealed partial class GameRenderSession
                 stereoPairMotionValid &= motionValid;
                 if (composition?.Holding != true)
                 {
+                    if (!motionValid && Device.OpenXr!.NeedsMotion) Device.InvalidateOpenXrMotion(eye);
                     if (eye == 0 && !MenuPanels.TryPrepareMapElevation(mapHeightCapture)) return false;
                     if (eye == 0 && drawDesktopMirror && !MenuPanels.HasWorldPanel)
                         dialogMirror = DrawWorldDialogMirror([]);
@@ -399,9 +400,9 @@ internal sealed partial class GameRenderSession
     {
         if (OpenXrEye >= 0 && eyeCameraApplied)
         {
-            if (Temporal.State.ResetReason is EnumTemporalResetReason.Teleport or
-                EnumTemporalResetReason.Dimension or EnumTemporalResetReason.WorldLoad)
-                Device.OpenXr!.Depth.Movement.Rebase();
+            if (Device.OpenXr!.NeedsMovement && Temporal.State.ResetReason is
+                EnumTemporalResetReason.Teleport or EnumTemporalResetReason.Dimension or EnumTemporalResetReason.WorldLoad)
+                Device.OpenXr.Depth.ResetHistory();
             stereoWorldRenderedThisFrame = eyeSceneComposed = true;
         }
     }
@@ -417,13 +418,15 @@ internal sealed partial class GameRenderSession
             Device.BeginOpenXrEye(OpenXrEye);
         }
         if (!Graphics.BlitPrimaryToDefault() || OpenXrEye < 0 || !eyeSceneComposed) return;
-        if (direct && Device.OpenXrSubmitReprojectionData)
+        if (direct && Device.WantsProjectionDepth(OpenXrEye))
         {
-            Device.CaptureOpenXrWorldDepth(Graphics.WorldDepthForPresentation, worldClip.Near, worldClip.Far);
-            int slot = Graphics.FrameState.MotionAttachment;
-            int motion = PrimaryTarget is { } primary && (uint)slot < (uint)primary.ColorTextureIds.Length
-                ? primary.ColorTextureIds[slot] : 0;
-            Device.CaptureOpenXrMotion(OpenXrEye, motion, motion > 0 && StereoEyeMotionValid());
+            int motion = 0;
+            if (Device.OpenXr!.NeedsMotion && PrimaryTarget is { } primary)
+            {
+                int slot = Graphics.FrameState.MotionAttachment;
+                if ((uint)slot < (uint)primary.ColorTextureIds.Length) motion = primary.ColorTextureIds[slot];
+            }
+            Device.CaptureOpenXrWorldDepth(Graphics.WorldDepthForPresentation, worldClip.Near, worldClip.Far, motion);
         }
         eyeSceneBlitted = true;
         worldEyeObserver?.BeforeStockUi();
@@ -444,8 +447,9 @@ internal sealed partial class GameRenderSession
             (centreEyeX, centreEyeY, centreEyeZ) = (camera.CameraEyePos.X, camera.CameraEyePos.Y, camera.CameraEyePos.Z);
             UpdateEyeRotation(xr.LocalToAnchorRotation, left.Orientation, right.Orientation);
             // The game anchor and body basis precede both tracked orientation and IPD.
-            xr.Depth.Movement.Record(centreEyeX, centreEyeY, centreEyeZ, eyeToGameRotation,
-                TemporalFrameState.TeleportThresholdBlocks);
+            if (xr.NeedsMovement)
+                xr.Depth.Movement.Record(centreEyeX, centreEyeY, centreEyeZ, eyeToGameRotation,
+                    TemporalFrameState.TeleportThresholdBlocks);
             rightRaster = null;
         }
 

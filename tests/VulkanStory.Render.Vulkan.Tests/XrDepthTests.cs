@@ -17,6 +17,49 @@ public sealed unsafe class XrDepthTests
     private readonly Swapchain[] chains =
         [new() { Handle = 10 }, new() { Handle = 11 }, new() { Handle = 20 }, new() { Handle = 21 }];
     private readonly (int, int)[] sizes = [(800, 600), (900, 720)];
+    private static readonly XrReprojection DepthOnly = new(true, false, false, false);
+    private static readonly XrReprojection Valve = DepthOnly with { Valve = true };
+    private XrProjection Projection(long time, uint generation = 1, bool visible = true) =>
+        new(generation, visible, new Space { Handle = 12 }, time, views, sizes, chains);
+    private Swapchain[] VectorChains() => [.. chains, new() { Handle = 30 }, new() { Handle = 31 }];
+
+    [Fact]
+    public void NegotiationCanRetainVectorsWhenValveOrDepthIsRefused()
+    {
+        var all = new XrReprojection(true, true, true, true);
+        var candidates = all.Candidates().ToArray();
+        Assert.Equal(all, candidates[0]);
+        Assert.Equal(all with { Fb = false }, candidates.First(c => !c.Fb));
+        Assert.Equal(all with { Valve = false }, candidates.First(c => !c.Valve));
+        Assert.Contains(new XrReprojection(false, false, false, true), candidates);
+        Assert.Equal(default, candidates[^1]);
+        Assert.Equal(candidates.Length, candidates.Distinct().Count());
+    }
+
+    [Fact]
+    public void SubmissionStatusReflectsFailuresAndDiscardBreaksHistory()
+    {
+        var frame = new XrDepthFrame();
+        void Record()
+        {
+            frame.Record(0, 1, .1f, 100);
+            frame.Record(1, 1, .1f, 100);
+        }
+        Record();
+        frame.Submit(Projection(1), Valve, _ => Result.Success, default, (_, _) => Result.ErrorRuntimeFailure);
+        Assert.Equal(ReprojectionPath.Depth, frame.LastSubmission);
+        Assert.True(frame.PreviousStereoDepth);
+        frame.Discard();
+        Assert.False(frame.PreviousStereoDepth);
+        Assert.Null(frame.LastSubmission);
+        Record();
+        frame.Submit(Projection(2), DepthOnly, _ => Result.ErrorRuntimeFailure);
+        Assert.Null(frame.LastSubmission);
+        Assert.False(frame.PreviousStereoDepth);
+        Record();
+        frame.Submit(Projection(3), default, _ => Result.Success);
+        Assert.Equal(ReprojectionPath.ColorOnly, frame.LastSubmission);
+    }
 
     [Theory]
     [InlineData(true, true)]
@@ -26,7 +69,7 @@ public sealed unsafe class XrDepthTests
     public void PreferredVectorsCarryStereoDepthAndAppMovementInsteadOfValve(bool extEnabled, bool khr)
     {
         var frame = new XrDepthFrame();
-        Swapchain[] pair = [.. chains, new() { Handle = 30 }, new() { Handle = 31 }];
+        var pair = VectorChains();
         views[1].Pose.Position.X = .03f;
         long time = 42;
         Posef Submit(double x, float yaw)
@@ -40,7 +83,7 @@ public sealed unsafe class XrDepthTests
             }
             Posef delta = default;
             int ends = 0;
-            frame.Submit(1, true, new Space { Handle = 12 }, time, views, sizes, pair, end =>
+            frame.Submit(Projection(time) with { Chains = pair }, new(khr, khr, extEnabled, true), end =>
             {
                 ends++;
                 Assert.Equal(time, end->DisplayTime);
@@ -99,7 +142,8 @@ public sealed unsafe class XrDepthTests
                     else Assert.Equal(delta, movement);
                 }
                 return Result.Success;
-            }, default, (_, _) => throw new InvalidOperationException(), extEnabled, true, khr);
+            }, default, (_, _) => throw new InvalidOperationException());
+            Assert.Equal(extEnabled ? ReprojectionPath.FrameSynthesis : ReprojectionPath.SpaceWarp, frame.LastSubmission);
             Assert.Equal(1, ends);
             return delta;
         }
@@ -119,7 +163,7 @@ public sealed unsafe class XrDepthTests
     public void MissingHistoryFallsBackForBothEyesAndNeverReusesEarlierVectors()
     {
         var frame = new XrDepthFrame();
-        Swapchain[] pair = [.. chains, new() { Handle = 30 }, new() { Handle = 31 }];
+        var pair = VectorChains();
         long time = 500;
         void Submit(bool ext, bool fb, bool rightValid, int expected)
         {
@@ -130,7 +174,7 @@ public sealed unsafe class XrDepthTests
             frame.Record(1, 1, .1f, 100);
             frame.RecordMotion(0);
             if (rightValid) frame.RecordMotion(1);
-            frame.Submit(1, true, new Space { Handle = 12 }, time, views, sizes, pair, end =>
+            frame.Submit(Projection(time) with { Chains = pair }, new(true, true, ext, fb), end =>
             {
                 Assert.False(ended);
                 ended = true;
@@ -153,7 +197,7 @@ public sealed unsafe class XrDepthTests
                 Assert.Equal(new Posef { Position = new() { X = 1 }, Orientation = new() { W = 1 } }, info->Delta);
                 valve++;
                 return Result.Success;
-            }, ext, fb);
+            });
             Assert.True(ended);
         }
         Submit(true, true, true, 1000211000);
@@ -173,7 +217,7 @@ public sealed unsafe class XrDepthTests
                 Quaternion.CreateFromAxisAngle(Vector3.UnitY, yaw), 8);
             depth.Record(0, 1, .1f, 100);
             Posef delta = default;
-            depth.Submit(1, true, default, 1, views, sizes, chains, _ => Result.Success, default,
+            depth.Submit(Projection(1), Valve, _ => Result.Success, default,
                 (_, info) => { delta = info->Delta; return Result.Success; });
             return delta;
         }
@@ -202,7 +246,7 @@ public sealed unsafe class XrDepthTests
             if (x.HasValue) depth.Movement.Record(x.Value, 0, 0, Quaternion.Identity, 8);
             depth.Record(0, generation, .1f, 100);
             float? movement = null;
-            depth.Submit(generation, visible, default, 1, views, sizes, chains, _ => Result.Success,
+            depth.Submit(Projection(1, generation, visible), Valve, _ => Result.Success,
                 default, (_, info) =>
                 {
                     Assert.Equal(1f, info->Delta.Orientation.W);
@@ -241,7 +285,7 @@ public sealed unsafe class XrDepthTests
         {
             calls = 0;
             if (valid) for (int eye = 0; eye < 2; eye++) depth.Record(eye, 1, .1f, 100);
-            depth.Submit(1, visible, new Space { Handle = 12 }, 42, views, sizes, chains, end =>
+            depth.Submit(Projection(42, visible: visible), supported ? Valve : DepthOnly, end =>
             {
                 Assert.Equal(visible && valid && supported ? 1 : 0, calls);
                 Assert.Equal(calls == 1 ? Result.Success : (Result?)null, depth.ValveResult);
@@ -381,7 +425,7 @@ public sealed unsafe class XrDepthTests
         var depth = new XrDepthFrame();
         void Capture(bool visible, bool left, bool right)
         {
-            depth.Submit(2, visible, default, 1, views, sizes, chains, end =>
+            depth.Submit(Projection(1, 2, visible), DepthOnly, end =>
             {
                 Assert.Equal(visible ? 1u : 0u, end->LayerCount);
                 if (visible)
@@ -419,7 +463,7 @@ public sealed unsafe class XrDepthTests
         var depth = new XrDepthFrame();
         depth.Record(0, 1, .1f, 100);
         depth.Record(1, 1, .2f, 300);
-        Assert.Equal(Result.Success, depth.Submit(1, true, default, 1234, views, sizes, chains, end =>
+        Assert.Equal(Result.Success, depth.Submit(Projection(1234), DepthOnly, end =>
         {
             Assert.Equal(1234L, end->DisplayTime);
             Assert.Equal(1u, end->LayerCount);

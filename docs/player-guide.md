@@ -133,9 +133,11 @@ World generation and chunk meshing use the game's CPU paths. Singleplayer worldg
 can use per-pass workers with column leases and parallel Terrain columns with
 independent workspaces, controlled by the Performance page.
 
-**Enable VR (restart)** on the VulkanStory **VR** tab enables headset stereo after restarting with a
+**Enable VR** on the VulkanStory **VR** tab enables headset stereo after restarting with a
 connected runtime. World rendering replays for each eye while shared world updates
 advance once per frame. Built-in TAA uses a separate history for each eye.
+**Submit reprojection data** optionally sends supported depth, player movement
+and motion vectors after restart. It does not change SteamVR's frame rate settings.
 Choose DLSS, FSR 3.1, FSR 4 or XeSS and quality under **Image** for both
 desktop and VR. If unavailable, both eyes use native resolution without changing
 your choice. Frame generation and vendor latency pacing stay off in VR. The stock HUD
