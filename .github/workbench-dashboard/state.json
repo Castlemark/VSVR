@@ -1,7 +1,7 @@
 {
   "format": "workbench-dashboard",
   "version": 2,
-  "revision": 333,
+  "revision": 334,
   "items": [
     {
       "id": "project-5e0353d34fd2c58755ee1e4a4f8b4ba2",
@@ -676,6 +676,18 @@
       "sessionId": "c4e580c6-a85f-4fc8-8f47-d9d0bf21cd52",
       "trackerFolder": ".scratch/improve-reprojection",
       "completionSummary": ".scratch/improve-reprojection/issues/workflow-completion-summary.md"
+    },
+    {
+      "id": "c5ea43ad-bd46-49ac-b528-818d8f975022",
+      "workflow": "feature",
+      "title": "V1 locomotion and tracking",
+      "updatedAt": "2026-12-16T21:13:34.273Z",
+      "context": "\nSupport standing room-scale and joystick locomotion together, physical crouch and button sneak, physical facing, and remappable snap or smooth turning. [Locomotion decision](../.scratch/v1-gameplay-ui/issues/03-locomotion-and-tracking.md). Read the wayfinder workflow map and related documentation to get a better picture of what's done, and what the scope for the current workflow is\n\n",
+      "currentStepId": "shape",
+      "history": [],
+      "status": "ready",
+      "messageId": null,
+      "error": null
     }
   ]
 }
