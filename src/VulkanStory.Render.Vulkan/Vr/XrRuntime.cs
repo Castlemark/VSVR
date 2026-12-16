@@ -149,7 +149,11 @@ internal abstract unsafe class XrRuntime : IDisposable
     internal readonly record struct HandTracking(string? Profile, TrackedPose Aim, TrackedPose Grip,
         float? Trigger, bool? Bumper, float? Scroll);
     internal readonly record struct TrackingFrame(long DisplayTime, uint SessionGeneration, ulong LocalSpace,
-        bool Focused, TrackedPose Head, HandTracking Left, HandTracking Right, XrGripPose? PointerAim, uint InputRevision);
+        bool Focused, TrackedPose Head, HandTracking Left, HandTracking Right, XrGripPose? PointerAim, uint InputRevision,
+        bool RightPrimaryHand = false)
+    {
+        internal HandTracking PrimaryHand => RightPrimaryHand ? Right : Left;
+    }
     internal TrackingFrame Tracking { get; private protected set; }
     internal virtual (XrMenuControllerModel? Left, XrMenuControllerModel? Right) SampleMenuControllers() => default;
     internal const float MenuPanelRadius = 2f;

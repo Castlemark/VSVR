@@ -59,8 +59,9 @@ internal sealed partial class GameInputBridge
         var previous = Tracking;
         Tracking = frame;
         ObserveMenuXrFocus(frame.Focused);
-        if (!canPoint || !frame.Focused || frame.PointerAim == null || frame.Left.Profile == null ||
-            frame.Left.Profile != previous.Left.Profile || frame.SessionGeneration != previous.SessionGeneration ||
+        if (!canPoint || !frame.Focused || frame.PointerAim == null || frame.PrimaryHand.Profile == null ||
+            frame.RightPrimaryHand != previous.RightPrimaryHand || frame.PrimaryHand.Profile != previous.PrimaryHand.Profile ||
+            frame.SessionGeneration != previous.SessionGeneration ||
             frame.LocalSpace != previous.LocalSpace || frame.InputRevision != previous.InputRevision)
         {
             CancelMenuPress();

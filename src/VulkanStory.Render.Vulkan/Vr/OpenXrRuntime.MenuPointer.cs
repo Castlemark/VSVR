@@ -169,6 +169,9 @@ internal sealed unsafe partial class OpenXrRuntime
         return count != 0 && GazeCallSucceeded(api.SyncAction(session, &sync));
     }
 
+    internal bool PointWithRightHand { get; set; }
+    private bool sampledRightHand;
+
     private void SampleTracking()
     {
         var head = LocateTrackedSpace(headSpace);
@@ -176,11 +179,13 @@ internal sealed unsafe partial class OpenXrRuntime
         var left = active ? ReadHand(leftHandPath, leftAim, leftGripSpace) : default;
         var right = active ? ReadHand(rightHandPath, rightAim, rightGripSpace) : default;
         if (terminal || lossPending) return;
-        if (sampledRevision != inputRevision) menuTracking.ResetAim();
+        if (sampledRevision != inputRevision || sampledRightHand != PointWithRightHand) menuTracking.ResetAim();
         sampledRevision = inputRevision;
-        Tracking = new(displayTime, SessionGeneration, (ulong)space.Handle, MenuInputFocused, head, left, right, null, inputRevision);
+        sampledRightHand = PointWithRightHand;
+        Tracking = new(displayTime, SessionGeneration, (ulong)space.Handle, MenuInputFocused, head, left, right, null,
+            inputRevision, sampledRightHand);
         if (active)
-            Tracking = Tracking with { PointerAim = menuTracking.Pointer(FrameElapsedSeconds, left.Profile).Aim };
+            Tracking = Tracking with { PointerAim = menuTracking.Pointer(FrameElapsedSeconds, Tracking.PrimaryHand.Profile).Aim };
     }
 
     internal override (XrMenuControllerModel? Left, XrMenuControllerModel? Right) SampleMenuControllers() =>
@@ -189,7 +194,7 @@ internal sealed unsafe partial class OpenXrRuntime
 
     private MenuPointerSample ReadMenuPointer()
     {
-        var hand = Tracking.Left;
+        var hand = Tracking.PrimaryHand;
         return new(hand.Aim.FullyTracked, hand.Trigger, hand.Bumper, hand.Scroll);
     }
 

@@ -340,6 +340,8 @@ internal sealed class RendererSettingsPanel
                     "Use a 192 x 192 terrain mesh instead of 96 x 96. This does not change the height texture resolution.");
                 SecondColumn();
                 Section("Panels and controls");
+                Switch("Use right hand as Primary Hand", "VrRightPrimaryHand",
+                    "Off: left hand. On: right hand. Changes pointing and aiming without swapping button or stick assignments.");
                 Switch("Show VR crosshair", "VrShowCrosshair",
                     "Show the crosshair at your gameplay aim point in VR. Does not change Aim Prompts or the block outline.");
                 Slider("HUD distance", "VrHudDistanceCm", " cm",

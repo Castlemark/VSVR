@@ -306,6 +306,8 @@ internal sealed partial class GameRenderSession : IDisposable
         }
         // Limiting occurs before collecting input, alongside vendor sleep.
         // The original applies frame sleep in every VSync mode except "VSync only".
+        if (Device.OpenXr is OpenXrRuntime runtime)
+            runtime.PointWithRightHand = services.RendererSettings.Settings.VrRightPrimaryHand;
         Device.BeginOpenXrFrame(); // Pace first; collect SDL input after the XR wait.
         if (Device.OpenXr is OpenXrRuntime xr)
             Input.Input.ObserveTracking(xr.Tracking, xr.ShouldRender && xr.MenuInputFocused);
@@ -445,6 +447,7 @@ internal sealed partial class GameRenderSession : IDisposable
             VrControlDepth = next.VrControlDepth,
             VrMapRelief = next.VrMapRelief,
             VrHighResolutionMapMesh = next.VrHighResolutionMapMesh,
+            VrRightPrimaryHand = next.VrRightPrimaryHand,
             VrShowCrosshair = next.VrShowCrosshair,
             VrMotionPrediction = next.VrMotionPrediction,
             VrPanelThicknessCm = next.VrPanelThicknessCm,
