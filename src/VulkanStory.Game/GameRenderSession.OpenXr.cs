@@ -478,7 +478,10 @@ internal sealed partial class GameRenderSession
             else if (active && xr is OpenXrRuntime)
             {
                 // Stock LocalEyePos eases down on sneak, even without a tracked position.
-                centreEyeY = player.CameraPos.Y + player.Properties.EyeHeight;
+                var held = room.EyeOffset;
+                centreEyeX = player.CameraPos.X + held.X;
+                centreEyeY = player.CameraPos.Y + player.Properties.EyeHeight + held.Y;
+                centreEyeZ = player.CameraPos.Z + held.Z;
             }
 
             if (client.IsSingleplayer && player.Alive && player.MountedOn == null && camera.UpdateCameraPos)

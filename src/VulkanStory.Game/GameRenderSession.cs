@@ -330,6 +330,7 @@ internal sealed partial class GameRenderSession : IDisposable
     private void ResolveXrInput()
     {
         if (Device.OpenXr is not OpenXrRuntime xr) return;
+        SetTrackingBlackout(!xr.Tracking.CanLook);
         var preferences = services.RendererSettings.Settings;
         Input.Input.ResolveFrame(xr.Tracking with { RightPrimaryHand = preferences.VrRightPrimaryHand },
             xr.ShouldRender && xr.MenuInputFocused, preferences.VrControllerLayouts, xr.FrameElapsedSeconds,

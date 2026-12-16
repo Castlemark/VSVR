@@ -39,6 +39,7 @@ internal sealed unsafe partial class OpenXrRuntime : XrRuntime
     private Quaternion panelHeading;
     private VulkanContext? context;
     private readonly View[] views = new View[2];
+    private Vector3 eyeCentre, headToRightEye;
     private readonly ViewConfigurationView[] configuration = new ViewConfigurationView[2];
     private readonly (int Width, int Height)[] eyeExtents = new (int, int)[2];
     private readonly Swapchain[] swapchains = new Swapchain[XrSlot.Count];
@@ -531,6 +532,8 @@ internal sealed unsafe partial class OpenXrRuntime : XrRuntime
                 if (lossPending) { StopForLoss("session loss pending"); return; }
                 Running = true;
                 SessionGeneration++;
+                eyeCentre = default;
+                headToRightEye = new(.032f, 0, 0);
                 Depth.Discard();
                 previousDisplayTime = 0;
             }
@@ -620,6 +623,7 @@ internal sealed unsafe partial class OpenXrRuntime : XrRuntime
         while (localChanges.TryPeek(out var pose, out var change) && change.Time <= displayTime)
         {
             localChanges.Dequeue();
+            eyeCentre = default;
             inputRevision++;
             Depth.ResetHistory();
             LocalToAnchorTranslation += Vector3.Transform(pose.Translation, LocalToAnchorRotation);
@@ -639,11 +643,12 @@ internal sealed unsafe partial class OpenXrRuntime : XrRuntime
         if (Lost(result)) return;
         Check(result, "xrLocateViews");
         if (lossPending) return;
-        const ViewStateFlags valid = ViewStateFlags.OrientationValidBit | ViewStateFlags.PositionValidBit;
-        // Offsets require both valid positions, not necessarily actively tracked
-        // positions. Keep the per-session heading when a frame has no usable pair.
-        if (count != 2 || (viewState.ViewStateFlags & valid) != valid)
-        { FrameStatus = "Eye tracking is not valid; submitting no scene layer."; return; }
+        if (count != 2 || !PrepareEyePoses(viewState.ViewStateFlags))
+        {
+            Tracking = Tracking with { Head = Tracking.Head with { Orientation = null, OrientationTracked = false } };
+            FrameStatus = "Eye orientation unavailable; submitting no scene layer.";
+            return;
+        }
         try
         {
             for (int eye = 0; eye < 2; eye++)
@@ -677,6 +682,44 @@ internal sealed unsafe partial class OpenXrRuntime : XrRuntime
         if (terminal || lossPending) return;
         ShouldRender = true;
         FrameStatus = "Eye images acquired and ready.";
+    }
+
+    private bool PrepareEyePoses(ViewStateFlags flags)
+    {
+        if ((flags & ViewStateFlags.OrientationValidBit) == 0 ||
+            !TryGetUnitRotation(views[0].Pose.Orientation, out var left) ||
+            !TryGetUnitRotation(views[1].Pose.Orientation, out var right)) return false;
+
+        // A valid inferred pose can still be submitted, but cannot drive travel.
+        var head = Tracking.Head;
+        bool positions = (flags & ViewStateFlags.PositionValidBit) != 0 &&
+            float.IsFinite(Eye(0).Position.LengthSquared()) && float.IsFinite(Eye(1).Position.LengthSquared());
+        Tracking = Tracking with { Head = head with
+        {
+            OrientationTracked = head.OrientationTracked && (flags & ViewStateFlags.OrientationTrackedBit) != 0,
+            PositionTracked = head.PositionTracked && positions && (flags & ViewStateFlags.PositionTrackedBit) != 0
+        } };
+
+        var rotation = Quaternion.Slerp(left, right, .5f);
+        if (positions)
+        {
+            var a = Eye(0).Position;
+            var b = Eye(1).Position;
+            eyeCentre = (a + b) * .5f;
+            headToRightEye = Vector3.Transform((b - a) * .5f, Quaternion.Conjugate(rotation));
+        }
+        else
+        {
+            // Rotation-only rendering: rotate the last stereo separation, never
+            // feed reconstructed eye positions back into the physical sample.
+            var radius = Vector3.Transform(headToRightEye, rotation);
+            for (int eye = 0; eye < 2; eye++)
+            {
+                var p = eyeCentre + (eye == 0 ? -radius : radius);
+                views[eye].Pose.Position = new() { X = p.X, Y = p.Y, Z = p.Z };
+            }
+        }
+        return true;
     }
 
     private bool AcquireImage(int slot)

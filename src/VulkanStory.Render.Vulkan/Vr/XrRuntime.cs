@@ -165,6 +165,7 @@ internal abstract unsafe class XrRuntime : IDisposable
         bool Focused, TrackedPose Head, HandTracking Left, HandTracking Right, uint InputRevision,
         bool RightPrimaryHand = false)
     {
+        internal bool CanLook => Head.OrientationTracked && Head.Orientation != null;
         internal HandTracking PrimaryHand => RightPrimaryHand ? Right : Left;
     }
     internal TrackingFrame Tracking { get; private protected set; }

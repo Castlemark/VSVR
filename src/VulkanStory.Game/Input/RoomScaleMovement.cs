@@ -14,6 +14,7 @@ internal sealed partial class RoomScaleMovement
     private EntityPos? body;
     private uint generation;
     private bool tracking;
+    private bool climbing, replantAfterClimb;
     private Vector3 eyeOrigin, pivotOrigin, lastTravel;
     private Quaternion anchorToWorld;
     private float allowance;
@@ -24,6 +25,13 @@ internal sealed partial class RoomScaleMovement
     internal Vector3 PivotOffset { get; private set; }
     internal double CameraPhase { get; set; } = 1;
 
+    internal void SuspendTracking()
+    {
+        tracking = false;
+        lastTravel = PivotOffset = default;
+        ResetTurn();
+    }
+
     internal bool Observe(EntityPos? position, XrRuntime.TrackingFrame frame, Quaternion localToAnchor,
         Vector3 translation, Quaternion localToWorld, float leanMetres)
     {
@@ -31,13 +39,13 @@ internal sealed partial class RoomScaleMovement
         {
             body = position;
             generation = frame.SessionGeneration;
+            climbing = replantAfterClimb = false;
             tracking = false;
             EyeOffset = PivotOffset = lastTravel = default;
         }
         if (position == null || !frame.Focused || frame.Head.FullyTracked is not { } head)
         {
-            tracking = false;
-            ResetTurn();
+            SuspendTracking();
             return false;
         }
 
@@ -48,17 +56,28 @@ internal sealed partial class RoomScaleMovement
         Pivot = Vector3.Transform(localPivot, localToAnchor) + translation;
         anchorToWorld = Quaternion.Concatenate(Quaternion.Inverse(localToAnchor), localToWorld);
         // Only raw LOCAL motion counts, never turns, anchor corrections or accepted travel.
-        allowance = walk.Observe(localPivot, frame.DisplayTime, frame.LocalSpace, !tracking) ? 0 : leanMetres;
-        if (!tracking)
+        bool replant = !tracking || replantAfterClimb;
+        allowance = walk.Observe(localPivot, frame.DisplayTime, frame.LocalSpace, replant) ? 0 : leanMetres;
+        if (replant)
         {
             ResetTurn();
             lastTravel = default;
-            eyeOrigin = eye;
+            // Recovery holds the view relative to the moving player. Dismount
+            // discards horizontal ladder displacement even if both coincide.
+            if (!tracking)
+                eyeOrigin = eye - Vector3.Transform(EyeOffset, Quaternion.Inverse(anchorToWorld));
+            if (replantAfterClimb)
+            {
+                eyeOrigin.X = eye.X;
+                eyeOrigin.Z = eye.Z;
+            }
             pivotOrigin = Pivot;
             tracking = true;
+            replantAfterClimb = false;
         }
         EyeOffset = Vector3.Transform(eye - eyeOrigin, anchorToWorld);
-        ObserveTurn();
+        if (climbing) ResetTurn();
+        else ObserveTurn();
         PivotOffset = Vector3.Transform(Pivot - pivotOrigin, anchorToWorld);
         return true;
     }
@@ -67,10 +86,18 @@ internal sealed partial class RoomScaleMovement
     // room and turn travel at that same phase, never stick travel.
     internal Vector3 ViewOffset => EyeOffset + pendingTurn + lastTravel * (float)(1 - CameraPhase);
 
-    internal Vector3 BeginTick(EntityPos position)
+    internal Vector3 BeginTick(EntityPos position, bool isClimbing)
     {
-        if (!tracking || !ReferenceEquals(position, body)) return default;
+        if (!ReferenceEquals(position, body)) return default;
         lastTravel = default;
+        // Several physics ticks can precede the first pose after dismount.
+        if (climbing && !isClimbing) replantAfterClimb = true;
+        climbing = isClimbing;
+        if (!tracking || climbing || replantAfterClimb)
+        {
+            ResetTurn();
+            return default;
+        }
         Vector3 lean = PivotOffset;
         lean.Y = 0;
         float length = lean.Length();

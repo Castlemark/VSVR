@@ -27,15 +27,14 @@ internal static class RoomScaleCollision
         if (__3 || __instance is not EntityBehaviorPlayerPhysics || !(__2 > 0) ||
             __instance.entity.World.Side != EnumAppSide.Client ||
             !OpenXrFramePolicy.TryEyeSession(out var session) || session.OpenXrEye != 0) return;
-        // Physics can run before the camera observes this frame's tracking loss.
+        // Record ladder transitions even when tracking cannot drive travel.
         var input = session.Input.Input;
         var frame = input.Frame.Tracking;
-        if (!frame.Focused || frame.Head.FullyTracked == null) return;
         var room = input.RoomScale;
-        var physical = room.BeginTick(__0);
+        var physical = room.BeginTick(__0, __1.IsClimbing);
+        if (!frame.Focused || frame.Head.FullyTracked == null) return;
         var turn = room.ConsumeTurn(__0);
         var request = physical + turn;
-        if (__1.IsClimbing) return;
         if (request == Vector3.Zero)
         {
             if (turn != Vector3.Zero) room.AcceptBodyTravel(default, turn, physical);
