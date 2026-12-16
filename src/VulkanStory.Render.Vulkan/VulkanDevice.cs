@@ -1648,6 +1648,8 @@ public sealed unsafe partial class VulkanDevice : IDisposable, ILatencyStageList
         openXrColorViews.Clear();
         foreach (var depth in openXrDepthImages.Values) depth.Dispose();
         openXrDepthImages.Clear();
+        foreach (var motion in openXrMotionImages.Values) motion.Dispose();
+        openXrMotionImages.Clear();
         OpenXr?.Dispose(); OpenXr = null;
         DisposeAuxiliaryTargets();
 

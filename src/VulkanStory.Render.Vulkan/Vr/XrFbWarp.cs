@@ -2,7 +2,7 @@ using Silk.NET.OpenXR;
 
 namespace VulkanStory.Render.Vulkan.Vr;
 
-// The address of this value is chained directly after the eye's KHR depth.
+// Chained directly to the projection view; FB carries its own depth.
 internal unsafe struct XrFbWarp
 {
     internal CompositionLayerSpaceWarpInfoFB Info;
