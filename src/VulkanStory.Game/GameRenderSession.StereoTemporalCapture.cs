@@ -12,7 +12,7 @@ internal sealed partial class GameRenderSession
         Environment.GetEnvironmentVariable("VULKANSTORY_STEREO_TEMPORAL_CAPTURE") == "1";
     private static readonly string? stereoTemporalFault = StereoTemporalCaptureEnabled
         ? Environment.GetEnvironmentVariable("VULKANSTORY_STEREO_TEMPORAL_FAULT") : null;
-    // Explicit opt-in only. Saved desktop settings never activate a stereo SDK.
+    // Explicit trial overrides take precedence without modifying the saved choice.
     private static readonly string? requestedProvider = Environment.GetEnvironmentVariable("VULKANSTORY_STEREO_SR_TRIAL");
     private static readonly string RequestedStereoQuality =
         Environment.GetEnvironmentVariable("VULKANSTORY_STEREO_SR_QUALITY") ?? "quality";
@@ -34,7 +34,7 @@ internal sealed partial class GameRenderSession
 
     internal static bool SimulatedUiComparison(XrRuntime? runtime) =>
         runtime is SimulatedXrRuntime && (ProbeQuality != null ||
-            (StereoTemporalCaptureEnabled && RequestedStereoProvider != null && stereoTemporalFault == null));
+            (StereoTemporalCaptureEnabled && stereoTemporalFault == null));
 
     private void ApplySimulatedTargets(XrRuntime xr)
     {
@@ -168,7 +168,9 @@ internal sealed partial class GameRenderSession
                 throw new InvalidOperationException("Stereo comparison inventory did not open.");
         }
         stereoTemporalCaptureThisPair = StereoTemporalCaptureEnabled && diagnosticWorldReady &&
-            (RequestedStereoProvider == null || stereoProviderAttempted) && composition?.Holding != true &&
+            (stereoAttempt != null || (RequestedStereoProvider == null &&
+                (stereoTemporalFault != null || services.RendererSettings.Settings.Upscaler == "off"))) &&
+            composition?.Holding != true &&
             stereoTemporalProbePair < StereoTemporalProbeLimit && xr is SimulatedXrRuntime;
         if (!stereoTemporalCaptureThisPair) return;
         desktopGenerationBefore = services.RendererSettings.Settings.FrameGeneration;

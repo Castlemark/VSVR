@@ -339,7 +339,7 @@ def check_vendor(directory, provider, quality, failure, layout=None):
                   d["Quality"] == quality and d["eye"] == i and d["Output"] != d["composite"]
                   and (d["RenderWidth"], d["RenderHeight"]) == source == sources[i]
                   and (d["DisplayWidth"], d["DisplayHeight"]) == output
-                  and all(a < b for a, b in zip(source, output))
+                  and (source == output if quality == "dlaa" else all(a < b for a, b in zip(source, output)))
                   and d["Reset"] == (n in (0, 3, 6)), f"{prefix}: incorrect eye {i} dispatch")
             if i:
                 left = pair["eyes"][0]

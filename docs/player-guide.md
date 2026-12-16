@@ -136,8 +136,9 @@ independent workspaces, controlled by the Performance page.
 **Enable VR (restart)** on the VulkanStory **VR** tab enables headset stereo after restarting with a
 connected runtime. World rendering replays for each eye while shared world updates
 advance once per frame. Built-in TAA uses a separate history for each eye.
-Temporal upscaling, frame generation and vendor latency
-pacing stay off in stereo; saved desktop settings are retained. The stock HUD
+Choose DLSS, FSR 3.1, FSR 4 or XeSS and quality under **Image** for both
+desktop and VR. If unavailable, both eyes use native resolution without changing
+your choice. Frame generation and vendor latency pacing stay off in VR. The stock HUD
 appears in the headset. Main menus, world selection, and loading screens use a
 curved stereo headset panel. The tracked left controller can point and click in
 supported menus, including Back to Game and Save & Leave in Pause. Use the

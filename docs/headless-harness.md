@@ -292,8 +292,9 @@ mirror captures do not provide right-eye visual evidence. PNG/PPM files contain 
 desktop mirror; stats and scenario `renderWidth`/`renderHeight` describe the
 mirrored eye's render target, while `displayWidth`/`displayHeight` describe the
 mirror window. Scene draw counters
-include both eye passes. Stereo uses raster rendering with desktop temporal
-providers, frame generation and vendor latency pacing inactive. The game's `MaxFps`/`FrameSleep` frame
+include both eye passes. Stereo uses the saved provider and quality unless
+overridden by a trial or simulated fault. Frame generation and vendor latency
+pacing remain inactive. The game's `MaxFps`/`FrameSleep` frame
 cap is not applied while XR is running; the hidden harness's 33ms throttle remains.
 
 #### Per-eye TAA capture

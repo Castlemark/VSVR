@@ -47,11 +47,7 @@ internal sealed partial class GameRenderSession
     private bool stereoPairTaaDeclined;
     private bool stereoPairMotionValid, stereoSubmittedMotionValid;
     private bool? stereoSubmittedTaa;
-    private readonly record struct StereoSelection(string Provider, string Quality, string Selected, string? Unavailable)
-    {
-        internal string? DeclineReason => Provider == "off" || Selected != "off" ? null : Unavailable == null
-            ? "not verified for VR" : $"not verified for VR; {Unavailable}";
-    }
+    private readonly record struct StereoSelection(string Provider, string Quality, string Selected, string? DeclineReason);
     private StereoSelection stereoSelection;
     private bool nativeRecoveryPending;
     private int? failedEye, failedWidth, failedHeight;
@@ -65,17 +61,17 @@ internal sealed partial class GameRenderSession
             stereoSelection = new(desktop.Upscaler, desktop.UpscalerQuality, provider.Provider, null);
             return;
         }
-        // Device availability is diagnostic only. No provider has passed stereo
-        // validation; retain the renderer's native gate without planning a desktop context.
+        string attempted = stereoAttempt?.Provider ?? RequestedStereoProvider ?? desktop.Upscaler;
         string? unavailable = ProbeStereoProviderUnavailable ? "simulated provider unavailable" :
-            desktop.Upscaler == "off" ? null : upscalers!.Unavailable(desktop.Upscaler);
+            attempted == "off" || simulatedQuality != null ? null :
+            stereoProviderDecline ?? upscalers!.Unavailable(attempted) ?? "stereo post-processing not ready";
         string selected = simulatedQuality != null ? "simulated" : "off";
         var next = new StereoSelection(desktop.Upscaler, desktop.UpscalerQuality, selected, unavailable);
         if (next == stereoSelection) return;
         stereoSelection = next;
         if (next.DeclineReason is { } reason)
             platform.Logger.Notification("VulkanStory: stereo upscaler {0} / {1} declined: {2}; rendering both eyes natively.",
-                next.Provider, next.Quality, reason);
+                attempted, stereoAttempt?.Quality ?? (RequestedStereoProvider == null ? next.Quality : RequestedStereoQuality), reason);
     }
 
     private void BeginStereoTemporalPair(XrRuntime xr, ClientMain client, float delta)

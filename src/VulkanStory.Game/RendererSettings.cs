@@ -274,7 +274,7 @@ internal sealed class RendererSettingsState : IUpscalerRuntimeState
     private readonly object gate = new();
     private float activeRenderScale, activeLodBias;
     internal bool TaaDisabled { get; private set; }
-    // Vendor upscalers are not qualified for stereo. Never route VR through the desktop context.
+    // The desktop controller must stay off in XR. The stereo pair owns both SDK views.
     internal bool StereoRendering { get; set; }
     internal bool SimulatedStereoUpscalerRequest { get; set; }
     internal float EffectiveRasterScale => StereoRendering ? 1f : Settings.RenderScale;

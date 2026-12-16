@@ -6,6 +6,42 @@ namespace VulkanStory.Game.Tests;
 
 public sealed class StereoWorkspaceTests
 {
+    [Fact]
+    public void StereoDiagnosticsKeepTheSavedRequestAndIsolateSimulatedFaults()
+    {
+        var settings = new RendererSettings { Upscaler = "dlss", UpscalerQuality = "balanced" };
+        GameRenderSession.StereoRequest? Select(string? trial, string? fault) =>
+            GameRenderSession.StereoRequest.Select(settings, (1440, 1600), (1536, 1472), trial, "performance", fault);
+        Assert.Null(Select(null, "simulated-native"));
+        Assert.Null(Select(null, "upscaler-unavailable"));
+        Assert.True(Select("xess", null) is { Provider: "xess", Quality: "performance" });
+        Assert.True(Select(null, "vendor-right-failure") is { Provider: "dlss", Quality: "balanced" });
+        Assert.False(StereoUpscalerPair.Qualified("unknown"));
+    }
+
+    [Theory]
+    [InlineData("dlss")]
+    [InlineData("fsr3")]
+    [InlineData("fsr4")]
+    [InlineData("xess")]
+    public void StereoFollowsImageQualityWithoutActivatingDesktopProvider(string provider)
+    {
+        var state = new RendererSettingsState(new() { Upscaler = provider, FrameGeneration = "fsr3" })
+            { StereoRendering = true };
+        foreach (var (quality, _) in VulkanStory.Settings.RendererChoices.Get("UpscalerQuality", provider == "xess"))
+        {
+            state.Apply(state.Settings with { UpscalerQuality = quality });
+            var plan = GameRenderSession.StereoRequest.Select(state.Settings, (1440, 1600), (1536, 1472), null, "quality", null);
+            Assert.True(plan.HasValue);
+            Assert.Equal((provider, quality), (plan.Value.Provider, plan.Value.Quality));
+            Assert.True(StereoUpscalerPair.Qualified(plan.Value.Provider));
+            Assert.Equal("off", state.EffectiveUpscaler);
+            Assert.Equal("fsr3", state.Settings.FrameGeneration);
+        }
+        state.Apply(state.Settings with { Upscaler = "off" });
+        Assert.Null(GameRenderSession.StereoRequest.Select(state.Settings, (1440, 1600), (1536, 1472), null, "quality", null));
+    }
+
     // Model an allocator with tightly packed images at a 1024-square eye size.
     private const ulong MiB = 1024 * 1024;
     private static ulong Image(int width, int height, Format format, int layers) =>

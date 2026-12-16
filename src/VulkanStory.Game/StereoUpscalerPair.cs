@@ -7,6 +7,8 @@ namespace VulkanStory.Game;
 /// <summary>Owns two independent views of one negotiated provider on the Vulkan initialization thread.</summary>
 internal sealed class StereoUpscalerPair : IDisposable
 {
+    internal static bool Qualified(string provider) => provider is "dlss" or "fsr3" or "fsr4" or "xess";
+
     private readonly IUpscalerBackend[] eyes;
     private readonly UpscalerPlan[] plans = new UpscalerPlan[2];
 
@@ -37,7 +39,7 @@ internal sealed class StereoUpscalerPair : IDisposable
         (int Width, int Height) left, (int Width, int Height) right, string quality,
         float lodBiasOffset, Action<string> log, out string? error)
     {
-        error = registry.Unavailable(provider);
+        error = Qualified(provider) ? registry.Unavailable(provider) : "not verified for VR";
         if (error != null) return null;
         // The backend silently maps unknown tokens to Quality.
         if (!RendererChoices.Contains("UpscalerQuality", quality, xess: provider == "xess"))
@@ -61,9 +63,11 @@ internal sealed class StereoUpscalerPair : IDisposable
                     error = $"{provider} eye {eye}: {backend.Unavailable ?? "context or sizing refused"}";
                     return null;
                 }
-                if (plan.RenderWidth >= size.Width || plan.RenderHeight >= size.Height)
+                if (quality == "dlaa"
+                    ? (plan.RenderWidth, plan.RenderHeight) != size
+                    : plan.RenderWidth >= size.Width || plan.RenderHeight >= size.Height)
                 {
-                    error = $"{provider} eye {eye}: {quality} did not reduce both dimensions";
+                    error = $"{provider} eye {eye}: unexpected {quality} dimensions {plan.RenderWidth}x{plan.RenderHeight}";
                     return null;
                 }
                 pair.plans[eye] = plan;

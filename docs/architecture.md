@@ -491,9 +491,10 @@ motion/depth guide and bound history to the current raster footprint. At matchin
 eye and output dimensions, sharpening writes directly to the presentation target
 after late overlays. Scaled presentation keeps separate filtering. The
 eight jitter phases do not require eight stored samples. Only desktop uses
-the finite-window sample banks and separate cache passes. Normal VR uses native
-rendering until a provider passes headset qualification. Controlled validation
-can run a specific provider without editing the desktop choice. Frame generation
+the finite-window sample banks and separate cache passes. Normal VR uses the
+Image provider and quality through a separate stereo pair, not the desktop
+context. DLSS SR, FSR 3.1, FSR 4 and XeSS passed headset qualification. A failed
+plan stays native until the request, world readiness or eye sizes change. Frame generation
 and vendor latency pacing stay inactive. VR requires Vulkan Multiview and `drawIndirectFirstInstance`.
 For native and reconstructed eyes, stock depth-writing terrain pools (including cutouts, topsoil, liquid
 depth and liquid motion) draw into two layers with separate visibility.

@@ -4,14 +4,16 @@
 
 **Blocked by:** 02
 
-**Status:** claimed
+**Status:** resolved
 
 - [x] Demonstrate independent DLSS contexts and Eye Temporal State across frames, or document the blocker and keep DLSS disabled.
 - [x] If supported, compare DLSS against native in disposable world save on a real OpenXR headset. Confirm active DLSS and reduced Internal Eye Sizes, not fallback.
-- [ ] Check eye order, depth and trails during head turns and movement past nearby objects; open menus to check sharpness. Reject cross-eye images, unstable depth or distracting trails.
+- [x] Check eye order, depth and trails during head turns and movement past nearby objects; open menus to check sharpness. Reject cross-eye images, unstable depth or distracting trails.
 - [x] Record verdict, reasons, quality, GPU, headset/runtime and comparable frame times where measurable. Missing headset evidence cannot count as a pass.
 
 ## Comments
+
+**Qualified.** The player confirmed all four providers look good on the headset following the sky and cloud corrections. This supersedes the earlier failed verdicts. Timings below are from earlier runs, not the final visual check.
 
 **Cloud correction, not headset approval.** The equal-size raster switched transparency textures by eye even though both eyes used the same transparent framebuffer. Keep its attached accumulation and reveal textures with that framebuffer; keep SDK targets independent. Simulated DLSS Balanced at noon reproduced black clouds before reconstruction in 29–30% of the left sky and none of the right. After correction, all six samples had zero black sky pixels (`artifacts/runs/cloud-noon1` and `cloud-noon2`, `--clouds`). Weather differed between runs.
 

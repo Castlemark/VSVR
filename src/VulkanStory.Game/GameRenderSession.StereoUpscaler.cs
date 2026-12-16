@@ -2,7 +2,19 @@ namespace VulkanStory.Game;
 
 internal sealed partial class GameRenderSession
 {
-    private bool stereoProviderAttempted;
+    internal readonly record struct StereoRequest(string Provider, string Quality, float Bias, string Preset,
+        (int Width, int Height) Left, (int Width, int Height) Right)
+    {
+        internal static StereoRequest? Select(RendererSettings settings, (int Width, int Height) left,
+            (int Width, int Height) right, string? trial, string trialQuality, string? fault)
+        {
+            if (fault is not (null or "vendor-right-failure")) return null;
+            string provider = trial ?? settings.Upscaler;
+            return provider == "off" ? null : new(provider, trial == null ? settings.UpscalerQuality : trialQuality,
+                settings.UpscalerLodBiasOffset, provider == "dlss" ? settings.DlssPreset : "default", left, right);
+        }
+    }
+    private StereoRequest? stereoAttempt;
     private bool awaitingInitialMotion;
     private string? stereoProviderDecline;
     private int providerPairs, providerWarmupFailures;
@@ -11,45 +23,53 @@ internal sealed partial class GameRenderSession
     private void ApplyStereoTargets()
     {
         if (Device.OpenXr is not { } xr) return;
-        if (RequestedStereoProvider is not { } provider)
-        {
-            ApplySimulatedTargets(xr);
-            return;
-        }
-
+        var settings = services.RendererSettings.Settings;
         bool ready = diagnosticWorldReady && platform.DoPostProcessingEffects &&
             GameFramebufferBindings.OffscreenEnabled(platform);
-        if (Graphics.StereoUpscaler is { } active)
+        StereoRequest? request = ready ? StereoRequest.Select(settings, xr.EyeExtent(0), xr.EyeExtent(1),
+            RequestedStereoProvider, RequestedStereoQuality, stereoTemporalFault) : null;
+        var active = Graphics.StereoUpscaler;
+        if (request == stereoAttempt && active?.Failure == null)
         {
-            if (active.Failure == null && ready &&
-                xr.EyeExtent(0) == (active.Plan(0).DisplayWidth, active.Plan(0).DisplayHeight) &&
-                xr.EyeExtent(1) == (active.Plan(1).DisplayWidth, active.Plan(1).DisplayHeight)) return;
-            platform.Logger.Warning("VulkanStory: ending stereo {0}: {1}; restoring native targets.",
-                active.Provider, active.Failure ?? "world or target configuration changed");
+            if (request == null) ApplySimulatedTargets(xr);
+            return;
+        }
+        // Latch a failed plan until a real change, rather than reinitializing on every frame.
+        stereoProviderDecline = active?.Failure;
+        if (active != null)
+        {
             Graphics.StereoUpscaler = null;
-            stereoProviderDecline = active.Failure ?? "world or target configuration changed";
             active.Dispose();
+            if (stereoProviderDecline != null)
+                platform.Logger.Warning("VulkanStory: ending stereo {0}: {1}; restoring native targets.",
+                    active.Provider, stereoProviderDecline);
         }
-        else
+        if (request != stereoAttempt)
         {
-            if (stereoProviderAttempted || !ready) return;
-            stereoProviderAttempted = true;
-            string? error;
-            try
-            {
-                Graphics.StereoUpscaler = StereoUpscalerPair.TryOpen(Device, upscalers!, provider,
-                    xr.EyeExtent(0), xr.EyeExtent(1), RequestedStereoQuality, services.RendererSettings.LodBiasOffset,
-                    message => platform.Logger.Notification("{0}", message), out error);
-            }
-            catch (Exception failure) { error = failure.Message; }
-            if (Graphics.StereoUpscaler == null)
-            {
-                stereoProviderDecline = error ?? "initialization declined";
-                platform.Logger.Warning("VulkanStory: stereo {0} declined: {1}; keeping native targets.", provider, error);
-                return;
-            }
+            stereoAttempt = request;
+            stereoProviderDecline = null;
+            providerPairs = providerWarmupFailures = 0;
+            if (request is { } next) OpenStereoTargets(next);
         }
-        platform.RebuildFrameBuffers();
+        if (active != null || Graphics.StereoUpscaler != null)
+        {
+            if (rebuildTargetsPending && TerrainShadersReady()) return;
+            platform.RebuildFrameBuffers();
+        }
+    }
+
+    private void OpenStereoTargets(StereoRequest next)
+    {
+        try
+        {
+            Graphics.StereoUpscaler = StereoUpscalerPair.TryOpen(Device, upscalers!, next.Provider,
+                next.Left, next.Right, next.Quality, next.Bias,
+                message => platform.Logger.Notification("{0}", message), out stereoProviderDecline);
+        }
+        catch (Exception failure) { stereoProviderDecline = failure.Message; }
+        if (Graphics.StereoUpscaler == null)
+            platform.Logger.Warning("VulkanStory: stereo {0} declined: {1}; keeping native targets.",
+                next.Provider, stereoProviderDecline ??= "initialization declined");
     }
 
     private void DispatchStereoUpscaler(StereoUpscalerPair provider)

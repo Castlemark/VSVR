@@ -161,7 +161,8 @@ are applied from the first frame whose predicted display time reaches the
 change time, even across a gap in tracking. The correction affects the game
 camera and eye separation; the compositor receives the
 original runtime poses. Late pose sampling remains planned. Stereo supports native TAA
-and FXAA. Unqualified temporal upscalers run only in controlled validation.
+and FXAA. Qualified upscalers follow the saved Image choice, with separate
+contexts per eye. Native AA runs at the Recommended Eye Size.
 Frame generation and vendor latency pacing remain inactive in VR.
 
 Native TAA reconstructs the world before stock UI, HUD and Dialog Workspace

@@ -7,6 +7,7 @@ Current release: [v0.1.5](https://github.com/KillerPixelCrew/VulkanStory/release
 - Vulkan renderer, SDL3 window and input
 - TAA, render scale, SSAO / GTAO
 - Upscaling: DLSS, FSR 3.1, FSR 4 (INT8 path on NVIDIA and Intel), XeSS
+- OpenXR follows the Image upscaler and quality settings with independent per-eye histories, full-resolution UI and native fallback for both eyes.
 - Stable geometry boundaries against sky and clouds with TAA and upscaling
 - Frame generation: DLSS-G (up to 6×), FSR 3 FG, XeSS-FG
 - Low latency: Reflex / PC Latency, Anti-Lag, XeLL
@@ -68,7 +69,6 @@ Current release: [v0.1.5](https://github.com/KillerPixelCrew/VulkanStory/release
 
 ## Known defects
 
-- **VR temporal upscaling:** With DLSS Balanced, clouds appear black in the left eye and normal in the right. Earlier headset runs showed dark, doubled rectangles above the horizon with DLSS SR, FSR 3.1, FSR 4 and XeSS but not native rendering. All four remain disabled for normal VR.
 
 - **Third-party shader conflict:** With PrismForge 0.1.0 and Simple Water Tweaks 1.3.0 together, RainReflections rejects PrismForge's replacement `final.fsh` and disables its effect. PrismForge's HDR code targets game 1.22.5 and does not apply on 1.22.7.
 
@@ -81,7 +81,7 @@ Current release: [v0.1.5](https://github.com/KillerPixelCrew/VulkanStory/release
 
 ## Planned
 
-The existing OpenXR stereo path uses runtime-sized eye swapchains on the renderer's Vulkan device, tracked eye views, runtime FOVs and predicted frame timing. A running real OpenXR session skips primary desktop presentation. Compatible world draws use Multiview even with unequal eye sizes. Shared world updates advance once per frame and occlusion and built-in TAA histories stay separate per eye. Eligible shadow cascades are shared. Enable OpenXR on the VulkanStory **VR** tab and restart with the headset connected. Temporal upscaling, frame generation and vendor latency pacing stay off; saved desktop requests are retained.
+The existing OpenXR stereo path uses runtime-sized eye swapchains on the renderer's Vulkan device, tracked eye views, runtime FOVs and predicted frame timing. A running real OpenXR session skips primary desktop presentation. Compatible world draws use Multiview even with unequal eye sizes. Shared world updates advance once per frame and occlusion and built-in TAA histories stay separate per eye. Eligible shadow cascades are shared. Enable OpenXR on the VulkanStory **VR** tab and restart with the headset connected. Frame generation and vendor latency pacing stay off; saved desktop requests are retained.
 
 **VR-01: OpenXR VR** includes the sequential V1 single-player gameplay and UI items and the additional VR work below. See the [Wayfinder map](../.scratch/v1-gameplay-ui/map.md) for the agreed scope and decisions. Mod-added gameplay actions, seated play, teleport and multiplayer are outside this V1 route.
 

@@ -22,7 +22,8 @@ internal sealed partial class GameRenderSession
         foreach (var (provider, _) in RendererChoices.Get("Upscaler"))
             if (provider != "off")
             {
-                string? reason = services.RendererSettings.StereoRendering ? "Not verified for VR" : upscalers?.Unavailable(provider);
+                string? reason = services.RendererSettings.StereoRendering && !StereoUpscalerPair.Qualified(provider)
+                    ? "Not verified for VR" : upscalers?.Unavailable(provider);
                 if (reason != null) unavailable["Upscaler." + provider] = reason;
             }
         foreach (var (provider, _) in RendererChoices.Get("FrameGeneration"))
@@ -77,16 +78,13 @@ internal sealed partial class GameRenderSession
         bool allocated = Device.OpenXr != null && PrimaryTarget != null && Graphics.EyePlan(0).Raster.Width > 0 &&
             Graphics.EyePlan(1).Raster.Width > 0;
         bool submitted = stereoSubmittedTaa.HasValue;
-        var controlled = Graphics.StereoUpscaler;
-        string provider = submitted ? controlled?.Provider ?? stereoSelection.Selected ?? "off" : "off";
-        string? requested = controlled?.Provider ?? RequestedStereoProvider;
-        string? reason = controlled == null && requested != null && stereoProviderAttempted
-            ? $"Controlled {requested}: {stereoProviderDecline ?? "unavailable"}"
-            : !submitted ? controlled?.Failure ?? failureReason :
-                controlled != null ? null : stereoSelection.DeclineReason;
+        string provider = submitted ? stereoSelection.Selected ?? "off" : "off";
+        string? requested = RequestedStereoProvider;
+        string? reason = !submitted ? failureReason ?? stereoProviderDecline :
+            stereoProviderDecline ?? stereoSelection.DeclineReason;
         return new(settings.Upscaler, settings.UpscalerQuality, preset, provider,
-            provider == "off" ? null : controlled?.Quality ?? stereoPlan.SimulatedQuality,
-            reason, true, submitted, requested, requested == null ? null : controlled?.Quality ?? RequestedStereoQuality,
+            provider == "off" ? null : stereoPlan.Provider?.Quality ?? stereoPlan.SimulatedQuality,
+            reason, true, submitted, requested, requested == null ? null : RequestedStereoQuality,
             null, allocated ? Eye(0) : null, allocated ? Eye(1) : null,
             stereoSubmittedTaa == true, stereoSubmittedMotionValid, submittedStereoHistory != null);
     }

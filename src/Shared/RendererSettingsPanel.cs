@@ -275,7 +275,7 @@ internal sealed class RendererSettingsPanel
                 columnWidth = width;
                 Section("Last rendered frame");
                 LiveImageSummary(false);
-                Text("Quality sets the internal resolution. Render scale applies on desktop with upscaling off. VR keeps the desktop request; unverified providers stay off outside controlled trials.",
+                Text("Quality sets the internal resolution. Render scale applies on desktop with upscaling off. VR uses the same upscaler and quality, or native resolution if unavailable.",
                     "vulkanstory-image-quality-help");
                 break;
             case "Generation":
