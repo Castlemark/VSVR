@@ -22,7 +22,7 @@ internal sealed partial class VrMenuPanels
 
     private GameInputBridge.MenuRay? UpdateMenuPointer(GameInputBridge.MenuTarget target,
         (Vector3 Position, Quaternion Orientation)? aim, VrMenuPanelGeometry panel, float? trigger,
-        bool? bumper = null, float? scroll = null, float delta = 0, GameInputBridge.CommonActions? mapped = null)
+        bool? bumper = null, float? scroll = null, float delta = 0, GameInputBridge.PointerInput? mapped = null)
     {
         // Dispatch against the last presented pose; the current pose is built after stock input.
         var raised = target.World == null ? frontEndRaised : worldRaised;

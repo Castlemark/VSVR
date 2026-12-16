@@ -260,7 +260,6 @@ internal sealed partial class GameRenderSession : IDisposable
                 frameGeneration!.Generate(Graphics, platform.FrameBuffers, Temporal.Snapshot(), hold);
             ObserveCompositionReadiness(pipelineSkipsAtStart);
             bool injectedFirstWorldDrop = DropFirstStereoWorldSubmission(hold);
-            if (Device.OpenXr is OpenXrRuntime) Input.Input.FinishTracking();
             Device.Present(preserveMirrorAspect: letterboxOpenXrDesktopMirror, mirrorTexture: openXrMirrorTexture);
             bool worldSubmitted = worldPairComposedThisFrame && Device.OpenXr?.WorldSubmittedThisFrame == true;
             if (worldSubmitted) frontEndPanelRetained = false;
@@ -308,12 +307,6 @@ internal sealed partial class GameRenderSession : IDisposable
         // Limiting occurs before collecting input, alongside vendor sleep.
         // The original applies frame sleep in every VSync mode except "VSync only".
         Device.BeginOpenXrFrame(); // Pace first; collect SDL input after the XR wait.
-        if (Device.OpenXr is OpenXrRuntime xr)
-        {
-            var preferences = services.RendererSettings.Settings;
-            Input.Input.ObserveTracking(xr.Tracking with { RightPrimaryHand = preferences.VrRightPrimaryHand },
-                xr.ShouldRender && xr.MenuInputFocused, preferences.VrControllerLayouts, xr.FrameElapsedSeconds);
-        }
         if (!OpenXrRunning && settings.FrameSleep && !Device.VendorLatencyOwnsFrameCap &&
             settings.MaxFps > 10 && settings.MaxFps < MenuSettingsConsumerPatches.UnlimitedMaxFps)
         {
@@ -333,6 +326,15 @@ internal sealed partial class GameRenderSession : IDisposable
         // IME/controller setup then precedes the Anti-Lag input-start marker.
         Device.MarkLatency(inputFrameId, LatencyMarker.SimulationStart);
     }
+    // SDL, gamepads and touch can change the owner after the XR wait. Sample it before stock simulation.
+    private void ResolveXrInput()
+    {
+        if (Device.OpenXr is not OpenXrRuntime xr) return;
+        var preferences = services.RendererSettings.Settings;
+        Input.Input.ResolveFrame(xr.Tracking with { RightPrimaryHand = preferences.VrRightPrimaryHand },
+            xr.ShouldRender && xr.MenuInputFocused, preferences.VrControllerLayouts, xr.FrameElapsedSeconds);
+    }
+
     private void RequestProviderTargetRebuild()
     {
         RequireOwner();

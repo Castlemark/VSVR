@@ -14,22 +14,23 @@ internal sealed partial class GameInputBridge
         private readonly bool[] reset = new bool[VrCommands.All.Length];
         private readonly List<(VrCommand Command, ActionPhase Reason)> cancelled = [];
         private readonly TrackedAction<float>[] physical = new TrackedAction<float>[VrControls.All.Length];
-        private readonly bool[] latched = new bool[VrCommands.All.Length];
+        private readonly VrControl[] modifiers = new VrControl[VrControls.All.Length];
+        private readonly VrControl[] owners = new VrControl[VrControls.All.Length];
+        private VrControl suppressed;
         private VrLayouts? layouts;
-        private MenuTarget? target;
-        private bool gameplay, initialized;
+        private Ownership ownership;
+        private bool initialized;
         private XrRuntime.TrackingFrame last;
 
         internal VrDevice Device { get; private set; }
-        internal CommonActions Actions { get; } = new();
+        internal ActionBuffer Actions { get; } = new();
         internal VrControl Pressed { get; private set; }
 
         private static int Slot(VrControl control) => BitOperations.TrailingZeroCount((uint)control);
 
-        internal void Resolve(XrRuntime.TrackingFrame frame, VrLayouts? settings, MenuTarget? owner,
-            bool playing, bool captureChanged)
+        internal void Resolve(XrRuntime.TrackingFrame frame, VrLayouts? settings, Ownership owner)
         {
-            bool interrupted = !initialized || captureChanged || owner != target || playing != gameplay ||
+            bool interrupted = !initialized || owner != ownership ||
                 last.SessionGeneration != frame.SessionGeneration || last.LocalSpace != frame.LocalSpace ||
                 last.InputRevision != frame.InputRevision || last.Focused != frame.Focused;
             var left = frame.Focused ? frame.Left : default;
@@ -58,8 +59,7 @@ internal sealed partial class GameInputBridge
                 state = Button(state, value, interrupted || (onLeft ? leftChanged : rightChanged));
                 if (state.Active) Pressed |= control;
             }
-            var profile = right.Profile ?? left.Profile;
-            var device = new VrDevice(profile, available, left.Profile != profile ? left.Profile : null,
+            var device = new VrDevice(left.Profile, right.Profile, available,
                 frame.RightPrimaryHand, (left.Scroll != null ? VrControl.LeftStick : 0) |
                 (right.Scroll != null ? VrControl.RightStick : 0));
             foreach (var item in cancelled) Actions.Disable(item.Command, item.Reason);
@@ -68,16 +68,13 @@ internal sealed partial class GameInputBridge
             {
                 Device = device;
                 layouts = settings;
-                target = owner;
-                gameplay = playing;
+                ownership = owner;
                 Compile(interrupted, leftChanged, rightChanged);
             }
             initialized = true;
             last = frame;
 
-            // Chords come first. Multiple held modifiers for one button are ambiguous: suppress
-            // that press rather than choosing a command by catalogue order.
-            VrControl claimed = 0;
+            ResolvePresses();
             foreach (var binding in active)
             {
                 var (command, source, modifier) = binding;
@@ -93,53 +90,57 @@ internal sealed partial class GameInputBridge
                 }
                 else
                 {
-                    var button = physical[Slot(source)];
-                    if (modifier == 0) value = (claimed & source) != 0 ? null : button.Value;
-                    else
-                    {
-                        var held = physical[Slot(modifier)];
-                        if (reset[i] || !held.Active || !button.Active) latched[i] = false;
-                        if (!reset[i] && button.Phase == ActionPhase.Pressed && held.Active)
-                        {
-                            claimed |= source;
-                            if (held.Phase == ActionPhase.Pressed) claimed |= modifier;
-                            latched[i] = !Ambiguous(binding);
-                        }
-
-                        value = button.Value == null || held.Value == null ? null : latched[i] ? button.Value : 0f;
-                    }
+                    int slot = Slot(source);
+                    var button = physical[slot];
+                    value = button.Value == null ? null :
+                        owners[slot] == modifier && (suppressed & source) == 0 ? button.Value : 0f;
                 }
                 Actions.Sample(command, reset[i], value, axis);
                 reset[i] = false;
             }
         }
 
-        private bool Ambiguous(Binding candidate)
+        private void ResolvePresses()
         {
-            foreach (var other in active)
+            // A source has one owner until release. A released modifier cannot promote a plain press.
+            suppressed &= Pressed;
+            VrControl fresh = 0;
+            foreach (var source in VrControls.All)
             {
-                if (other.Modifier == 0) break;
-                if (other == candidate || !physical[Slot(other.Modifier)].Active) continue;
-                if (other.Source == candidate.Source || other.Source == candidate.Modifier &&
-                    physical[Slot(other.Source)].Phase == ActionPhase.Pressed) return true;
+                if (source.IsStick()) continue;
+                int slot = Slot(source);
+                if (!physical[slot].Active) owners[slot] = 0;
+                else if (physical[slot].Phase == ActionPhase.Pressed)
+                    fresh |= source;
+                else if (owners[slot] != 0 && (owners[slot] & modifiers[slot] & Pressed) == 0)
+                    suppressed |= source;
             }
-            return false;
+            for (var remaining = fresh; remaining != 0; remaining &= (VrControl)((int)remaining - 1))
+            {
+                int slot = Slot(remaining);
+                var matches = modifiers[slot] & Pressed;
+                suppressed |= matches & fresh;
+                if (BitOperations.PopCount((uint)matches) > 1) suppressed |= (VrControl)(1 << slot);
+                owners[slot] = matches;
+            }
         }
 
         private void Compile(bool interrupted, bool leftChanged, bool rightChanged)
         {
             active.Clear();
+            Array.Clear(modifiers);
             foreach (var command in VrCommands.All)
             {
                 int i = command.Index;
                 var saved = VrLayouts.Resolve(layouts, Device, command);
                 var source = saved?.Source ?? VrControl.None;
-                if (saved is not { } binding || !(command.Ui ? target != null : gameplay) ||
+                bool enabled = ownership.Context == (command.Ui ? InputContext.Menu : InputContext.Gameplay);
+                if (saved is not { } binding || !enabled ||
                     !command.Accepts(source) || !binding.Available(Device.ForSource(source).ForCommand(command)))
                 {
                     var reason = saved == null ? ActionPhase.Unbound :
-                        !(command.Ui ? target != null : gameplay) ? ActionPhase.InactiveContext : ActionPhase.Unavailable;
-                    if (command.Stick ? Actions.Axis(command).Active : Actions[command].Active)
+                        !enabled ? ActionPhase.InactiveContext : ActionPhase.Unavailable;
+                    if (command.Stick ? Actions.Current.Axis(command).Active : Actions.Current[command].Active)
                         cancelled.Add((command, reason));
                     Actions.Disable(command, reason);
                     previous[i] = default;
@@ -148,8 +149,8 @@ internal sealed partial class GameInputBridge
                 var entry = new Binding(command, source, binding.ModifierSource);
                 reset[i] = interrupted || previous[i] != entry || Changed(source) || Changed(entry.Modifier);
                 previous[i] = entry;
-                if (entry.Modifier == 0) active.Add(entry);
-                else active.Insert(0, entry);
+                modifiers[Slot(source)] |= entry.Modifier;
+                active.Add(entry);
             }
             bool Changed(VrControl key) => key != 0 && (key.IsLeft() ? leftChanged : rightChanged);
         }

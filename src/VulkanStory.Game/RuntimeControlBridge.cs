@@ -24,16 +24,23 @@ internal sealed class RuntimeControlBridge
     internal void Install(ProcessRuntime runtime)
     {
         Register(RuntimeControl.ReadSettings, runtime.ReadSettings);
-        Register(RuntimeControl.VrDevice, () => runtime.IsActive
-            ? JsonSerializer.Serialize(runtime.Session.Input.Input.LayoutDevice) : "{}");
-        Register(RuntimeControl.VrPressedControls, () => runtime.IsActive ? (int)runtime.Session.Input.Input.PollBinding() : 0);
-        Register(RuntimeControl.VrBindingRow, (owner, key, glyph) =>
+        Register(RuntimeControl.VrDevice, () =>
+        {
+            if (!runtime.IsActive) return default;
+            var device = runtime.Session.Input.Input.Frame.Device;
+            return (device.LeftProfile, device.RightProfile, (int)device.Available, (int)device.ScrollAxes);
+        });
+        Register(RuntimeControl.VrPressedControls, token =>
+        {
+            if (!runtime.IsActive) return null;
+            var frame = runtime.Session.Input.Input.Frame;
+            return ReferenceEquals(token, frame.Capture) ? (int)frame.Captured : null;
+        });
+        Register(RuntimeControl.VrBindingRow, VrControlLift.RememberRow);
+        Register(RuntimeControl.VrGlyph, (owner, glyph, x, y) =>
         {
             var composer = (GuiComposer)owner;
-            var widget = composer.GetButton(key);
-            VrControlLift.RememberRow(widget, key);
-            if (glyph.Length == 0) return;
-            var bounds = ElementBounds.Fixed(widget.Bounds.fixedX - 38, widget.Bounds.fixedY + 7, 30, 30);
+            var bounds = ElementBounds.Fixed(x, y, 30, 30);
             composer.AddStaticCustomDraw(bounds, (ctx, _, area) => Input.ControllerGlyphs.Draw(ctx, composer.Api, area, glyph));
         });
         Register(RuntimeControl.SettingsAvailability, () => runtime.IsActive ? runtime.Session.SettingsAvailability : "{}");

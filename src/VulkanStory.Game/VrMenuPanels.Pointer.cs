@@ -13,12 +13,9 @@ internal sealed partial class VrMenuPanels
     private int menuPointerMesh, menuPointerMarkerMesh, menuPointerTexture;
     private void SampleMenuPointer(GameInputBridge.MenuTarget target, VrMenuPanelGeometry panel, float delta = 0)
     {
-        var actions = input.CapturingBinding ? null : input.Actions;
-        var scroll = actions?.Axis(VrCommands.Scroll) ?? default;
-        menuRay = UpdateMenuPointer(target, input.PointerAim is { } pose ? (pose.Position, pose.Orientation) : null,
-            panel, input.Tracking.PrimaryHand.TriggerOrSelect,
-            scroll: scroll.Phase == GameInputBridge.ActionPhase.Cancelled ? null : scroll.Value?.Y,
-            delta: delta, mapped: actions);
+        var pointer = input.Frame.Pointer;
+        menuRay = UpdateMenuPointer(target, pointer.Aim is { } pose ? (pose.Position, pose.Orientation) : null,
+            panel, pointer.Trigger, scroll: pointer.Scroll.Value?.Y, delta: delta, mapped: pointer);
     }
 
     private int BuildMenuPointerSurfaces(Span<VulkanDevice.MenuSurface> surfaces, VrMenuPanelGeometry geometry,

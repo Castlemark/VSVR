@@ -3,47 +3,42 @@ namespace VulkanStory.Settings;
 internal enum VrCategory { Movement, World, Inventory, Hotbar, Interface, Menus, Editing, Creative, Advanced }
 
 internal sealed record VrCommand(string Id, string Label, bool Stick = false, string Context = "Gameplay",
-    string? Hotkey = null)
+    string? Hotkey = null, VrControl Standard = 0, VrControl Alternate = 0)
 {
     internal bool Ui => Context == VrCommands.UiContext;
     internal bool Accepts(VrControl source) => source != VrControl.None && Stick == source.IsStick();
-    internal int Index { get; set; }
-    internal VrCategory Category { get; set; }
+    internal int Index { get; private set; } = -1;
+    internal int AxisIndex { get; private set; } = -1;
+    internal VrCategory Category { get; private set; }
+
+    internal void Register(int index, VrCategory category, int axisIndex)
+    {
+        if (Index >= 0) throw new InvalidOperationException($"Duplicate command: {Id}");
+        (Index, Category) = (index, category);
+        AxisIndex = axisIndex;
+    }
 
     internal VrBinding? Default(VrDevice device)
     {
         var supported = VrControls.Supported(device.Profile ?? "");
         if (supported == VrControl.None) supported = device.Available;
-        var source = Id switch
-        {
-            "Movement" => VrControl.LeftStick,
-            "Turning" => VrControl.RightStick,
-            "PrimaryWorld" => VrControl.RightTrigger,
-            "SecondaryWorld" => VrControl.LeftTrigger,
-            "SecondaryClick" => VrControl.LeftBumper,
-            "Scroll" => VrControl.LeftStick,
-            "Jump" => VrControl.RightA,
-            "Sneak" => VrControl.RightB,
-            "Sprint" => (supported & VrControl.RightX) != 0 ? VrControl.RightX : VrControl.LeftX,
-            "Inventory" => (supported & VrControl.RightY) != 0 ? VrControl.RightY : VrControl.LeftY,
-            _ => VrControl.None
-        };
-        if (Id is "SecondaryClick" or "Scroll") supported |= device.ForCommand(this).Available;
+        if (Ui) supported |= device.ForCommand(this).Available;
+        var source = (supported & Standard) != 0 ? Standard : Alternate;
         return (supported & source) != 0 ? new VrBinding(source.ToString()) : null;
     }
 }
 
 internal static class VrCommands
 {
-    internal static readonly VrCommand Movement = new("Movement", "Movement", true);
-    internal static readonly VrCommand Turning = new("Turning", "Turning", true);
+    internal static readonly VrCommand Movement = new("Movement", "Movement", true, Standard: VrControl.LeftStick);
+    internal static readonly VrCommand Turning = new("Turning", "Turning", true, Standard: VrControl.RightStick);
     // Preserve the original layout keys even where they differ from the stock hotkey codes.
-    internal static readonly VrCommand PrimaryWorld = new("PrimaryWorld", "Primary world action", Hotkey: "primarymouse");
-    internal static readonly VrCommand SecondaryWorld = new("SecondaryWorld", "Secondary world action", Hotkey: "secondarymouse");
-    internal static readonly VrCommand Jump = new("Jump", "Jump", Hotkey: "jump");
-    internal static readonly VrCommand Sneak = new("Sneak", "Sneak", Hotkey: "sneak");
-    internal static readonly VrCommand Sprint = new("Sprint", "Sprint", Hotkey: "sprint");
-    internal static readonly VrCommand Inventory = new("Inventory", "Inventory", Hotkey: "inventorydialog");
+    internal static readonly VrCommand PrimaryWorld = new("PrimaryWorld", "Primary world action", Hotkey: "primarymouse", Standard: VrControl.RightTrigger);
+    internal static readonly VrCommand SecondaryWorld = new("SecondaryWorld", "Secondary world action", Hotkey: "secondarymouse", Standard: VrControl.LeftTrigger);
+    internal static readonly VrCommand Jump = new("Jump", "Jump", Hotkey: "jump", Standard: VrControl.RightA);
+    internal static readonly VrCommand Sneak = new("Sneak", "Sneak", Hotkey: "sneak", Standard: VrControl.RightB);
+    internal static readonly VrCommand Sprint = new("Sprint", "Sprint", Hotkey: "sprint", Standard: VrControl.RightX, Alternate: VrControl.LeftX);
+    internal static readonly VrCommand Inventory = new("Inventory", "Inventory", Hotkey: "inventorydialog", Standard: VrControl.RightY, Alternate: VrControl.LeftY);
 
     internal const string UiContext = "UI";
     private static VrCommand Key(string code, string label) => new(code, label, Hotkey: code);
@@ -51,15 +46,17 @@ internal static class VrCommands
         new(id, label, stick, UiContext, hotkey);
 
     // 1.22.7 HotkeyManager defaults, inventory and bundled game systems, plus direct input commands.
-    internal static readonly VrCommand Scroll = Ui("Scroll", "Scroll", true);
+    internal static readonly VrCommand Scroll = Ui("Scroll", "Scroll", true) with { Standard = VrControl.LeftStick };
     internal static readonly VrCommand PrimaryClick = Ui("PrimaryClick", "Primary click");
-    internal static readonly VrCommand SecondaryClick = Ui("SecondaryClick", "Secondary click");
+    internal static readonly VrCommand SecondaryClick = Ui("SecondaryClick", "Secondary click") with { Standard = VrControl.LeftBumper };
     internal static readonly VrCommand[] Common =
         [Movement, Turning, Jump, Sneak, Sprint, Inventory, PrimaryWorld, SecondaryWorld, PrimaryClick, SecondaryClick, Scroll];
 
+    private static int nextIndex;
+    internal static int AxisCount { get; private set; }
     private static VrCommand[] Group(VrCategory category, params VrCommand[] commands)
     {
-        foreach (var command in commands) command.Category = category;
+        foreach (var command in commands) command.Register(nextIndex++, category, command.Stick ? AxisCount++ : -1);
         return commands;
     }
 
@@ -124,8 +121,4 @@ internal static class VrCommands
         Key("recomposeallguis", "Recompose dialogs"), Key("cycledialogoutlines", "Cycle dialog outlines"))
     ];
 
-    static VrCommands()
-    {
-        for (int i = 0; i < All.Length; i++) All[i].Index = i;
-    }
 }

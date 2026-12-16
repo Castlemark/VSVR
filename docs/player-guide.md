@@ -148,8 +148,10 @@ hand's trigger (or select button) always clicks. Other assignments stay on their
 physical controllers. If tracking drops mid-drag, release and press again.
 
 Open **VR → Controller Layouts** and pick a controller and category. Select the
-assignment next to an action. Choose an optional modifier and a control, or use
-**Press a control** with a connected controller. Use the list for the pointing
+assignment next to an action. An asterisk marks a custom binding. In the editor,
+choose **Press a control**, release held controls and follow the prompt, or pick
+a control and optional modifier from the lists. Check which action would lose
+its binding before confirming a replacement. Use the list for the pointing
 trigger, which stays available for menu clicks. **Apply** previews a binding.
 **Clear** leaves it unbound; **Restore default** returns to the standard layout
 for that action. Confirm any replacement, then **Save** to keep your changes

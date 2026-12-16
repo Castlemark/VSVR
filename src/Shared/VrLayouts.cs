@@ -1,13 +1,16 @@
 namespace VulkanStory.Settings;
 
-internal readonly record struct VrDevice(string? Profile, VrControl Available, string? OtherProfile = null,
+internal readonly record struct VrDevice(string? LeftProfile, string? RightProfile, VrControl Available,
     bool RightPrimaryHand = false, VrControl ScrollAxes = VrControl.None)
 {
+    internal string? Profile => RightProfile ?? LeftProfile;
+    internal bool Has(string profile) => profile == LeftProfile || profile == RightProfile;
+
     internal VrDevice ForProfile(string profile)
     {
-        if (OtherProfile == null) return this;
-        var side = profile == OtherProfile ? VrControls.Left : ~VrControls.Left;
-        return new(profile, Available & side, RightPrimaryHand: RightPrimaryHand, ScrollAxes: ScrollAxes & side);
+        if (LeftProfile == RightProfile) return this;
+        var side = profile == LeftProfile ? VrControls.Left : ~VrControls.Left;
+        return new(profile, profile, Available & side, RightPrimaryHand, ScrollAxes & side);
     }
 
     internal VrDevice ForCommand(VrCommand command)
@@ -16,8 +19,8 @@ internal readonly record struct VrDevice(string? Profile, VrControl Available, s
         return this with { Available = (Available | (command == VrCommands.Scroll ? ScrollAxes : 0)) & ~Reserved };
     }
 
-    internal VrDevice ForSource(VrControl source) => OtherProfile is { } left && source.IsLeft()
-        ? ForProfile(left) : Profile == null ? this : ForProfile(Profile);
+    internal VrDevice ForSource(VrControl source) =>
+        (source.IsLeft() ? LeftProfile : RightProfile) is { } profile ? ForProfile(profile) : default;
 
     internal VrControl Reserved => RightPrimaryHand ? VrControl.RightTrigger | VrControl.RightSelect :
         VrControl.LeftTrigger | VrControl.LeftSelect;
@@ -46,7 +49,7 @@ internal sealed class VrLayouts : Dictionary<string, Dictionary<string, VrBindin
     internal static VrBinding? Resolve(VrLayouts? layouts, VrDevice device, VrCommand command)
     {
         if (device.Profile == null) return null;
-        if (device.OtherProfile is { } left)
+        if (device.LeftProfile is { } left && device.RightProfile != null && left != device.RightProfile)
         {
             var rightDevice = device.ForProfile(device.Profile);
             var leftDevice = device.ForProfile(left);

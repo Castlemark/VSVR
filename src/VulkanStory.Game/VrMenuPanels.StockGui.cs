@@ -47,7 +47,6 @@ internal sealed partial class VrMenuPanels
         frontEndGeometry = layout.Place(ResolveAnchor(layout, ref screenAnchor), extent);
         if (!GameInputBridge.AllowsMenuPointer(screen) || !Xr.ShouldRender)
         {
-            input.ResolveActions(null);
             EndPointer(enteringGameplay: false);
             return;
         }
@@ -63,7 +62,6 @@ internal sealed partial class VrMenuPanels
         {
             frontEndRaised = null;
         }
-        input.ResolveActions(target);
         if (!TrySampleControlDepthScenario(screen, target, frontEndGeometry))
             SampleMenuPointer(target, frontEndGeometry, delta);
         // Stock callbacks can replace the screen during pointer dispatch.
@@ -240,7 +238,6 @@ internal sealed partial class VrMenuPanels
         workspace.UpdateExtent();
         if (manager == null)
         {
-            input.ResolveActions(null);
             EndPointer(enteringGameplay: true);
             return;
         }
@@ -250,13 +247,7 @@ internal sealed partial class VrMenuPanels
         ArrangeWorldDialogs(modalChanged ? 0 : DialogWorkspaceHarness.Enabled ? .05f : delta);
         SyncWorldPointerLayout();
         var pointerTarget = new GameInputBridge.MenuTarget(workspace, null, World: target);
-        bool pending = target.HasUncapturedDialog();
-        if (workspace.ViewGeometry == null)
-        {
-            EndPointer(enteringGameplay: true);
-            input.ResolveActions(null, gameplay: !pending && target.ModalDialog == null);
-        }
-        else input.ResolveActions(pending ? null : pointerTarget);
+        if (workspace.ViewGeometry == null) EndPointer(enteringGameplay: true);
         if (workspace.ViewGeometry is { } geometry)
         {
             uint revision = workspace.LayoutRevision;

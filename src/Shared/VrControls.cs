@@ -45,6 +45,12 @@ internal static class VrControls
 
     internal static bool IsLeft(this VrControl control) => (control & Left) != 0;
     internal static bool IsStick(this VrControl control) => (control & Sticks) != 0;
+    internal static string Glyph(this VrControl control) => control switch
+    {
+        VrControl.RightA => "A", VrControl.RightB => "B",
+        VrControl.LeftX or VrControl.RightX => "X", VrControl.LeftY or VrControl.RightY => "Y",
+        _ => ""
+    };
     internal static string Label(this VrControl control) => control.ToString()
         .Replace("Left", "Left ").Replace("Right", "Right ");
 }

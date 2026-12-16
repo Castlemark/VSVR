@@ -33,6 +33,7 @@ internal sealed record GamePlatformCallbacks(
     /// <summary>Runs when the owned window regains input focus, so controller state can resynchronize.</summary>
     internal Action? ControllerFocusGained { get; init; }
     internal Action? ManagedWindowBeginInput { get; init; }
+    internal Action? ResolveXrInput { get; init; }
     internal System.Func<SdlInputEvent, bool>? ManagedWindowInput { get; init; }
 }
 
@@ -236,6 +237,7 @@ internal sealed class GamePlatformAdapter : IDisposable
             SyncText();
             // Active requires all startup, window and graphics groups installed.
             RequireActive();
+            callbacks.ResolveXrInput?.Invoke();
             bindings!.RenderFrame();
             performance?.EndFrame();
         }

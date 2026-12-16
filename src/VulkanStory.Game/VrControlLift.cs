@@ -31,11 +31,17 @@ internal sealed class VrControlLift
         }
 
         if (float.IsFinite(delta)) elapsed += Math.Clamp(delta, 0, .1f);
-        float duration = target == VrControlDepth.Hover ? .28f : .10f;
+        bool assignment = control is string;
+        float duration = assignment ? target switch
+        {
+            VrControlDepth.Hover => .16f,
+            VrControlDepth.Pressed => .07f,
+            _ => .12f
+        } : target == VrControlDepth.Hover ? .28f : .10f;
         elapsed = Math.Min(elapsed, duration);
         float t = elapsed / duration;
         if (t == 1) return current = targetWeight;
-        float eased = t == 0 ? 0 : target == VrControlDepth.Hover
+        float eased = t == 0 ? 0 : !assignment && target == VrControlDepth.Hover
             ? 1 + MathF.Pow(2, -10 * t) * MathF.Sin((t * 10 - .75f) * (2 * MathF.PI / 3))
             : 1 - MathF.Pow(1 - t, 3);
         current = from + (targetWeight - from) * eased;

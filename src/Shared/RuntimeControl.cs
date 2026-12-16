@@ -18,9 +18,11 @@ internal static class RuntimeControl
     internal static readonly Key<string> Status = new(nameof(Status));
     internal static readonly Key<Func<string>> ReadSettings = new(nameof(ReadSettings));
     internal static readonly Key<Func<string>> SettingsAvailability = new(nameof(SettingsAvailability));
-    internal static readonly Key<Func<string>> VrDevice = new(nameof(VrDevice));
-    internal static readonly Key<Func<int>> VrPressedControls = new(nameof(VrPressedControls));
-    internal static readonly Key<Action<object, string, string>> VrBindingRow = new(nameof(VrBindingRow));
+    internal static readonly Key<Func<(string? Left, string? Right, int Controls, int Scroll)>> VrDevice = new(nameof(VrDevice));
+    internal static readonly Key<object> VrCapture = new(nameof(VrCapture));
+    internal static readonly Key<Func<object, int?>> VrPressedControls = new(nameof(VrPressedControls));
+    internal static readonly Key<Action<object, string>> VrBindingRow = new(nameof(VrBindingRow));
+    internal static readonly Key<Action<object, string, double, double>> VrGlyph = new(nameof(VrGlyph));
     internal static readonly Key<Func<string, string>> PerformanceCapture = new(nameof(PerformanceCapture));
     internal static readonly Key<Func<string>> FpsText = new(nameof(FpsText));
     internal static readonly Key<Func<bool>> ShowFpsCounter = new(nameof(ShowFpsCounter));

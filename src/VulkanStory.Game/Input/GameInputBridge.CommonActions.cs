@@ -1,4 +1,6 @@
 using System.Numerics;
+using Vintagestory.Client;
+using Vintagestory.Client.NoObf;
 using VulkanStory.Render.Vulkan.Vr;
 using VulkanStory.Settings;
 
@@ -28,12 +30,10 @@ internal sealed partial class GameInputBridge
     private static TrackedAction<float> Button(TrackedAction<float> state, float? value, bool reset = false) =>
         state.Next(value, reset, value >= .6f, value <= .4f);
 
-    internal sealed class CommonActions
+    internal readonly struct CommonActions(TrackedAction<float>[] buttons, TrackedAction<Vector2>[] sticks)
     {
-        private readonly TrackedAction<float>[] buttons = new TrackedAction<float>[VrCommands.All.Length];
-        private readonly TrackedAction<Vector2>[] sticks = new TrackedAction<Vector2>[VrCommands.All.Length];
         internal TrackedAction<float> this[VrCommand command] => buttons[command.Index];
-        internal TrackedAction<Vector2> Axis(VrCommand command) => sticks[command.Index];
+        internal TrackedAction<Vector2> Axis(VrCommand command) => sticks[command.AxisIndex];
         internal TrackedAction<Vector2> Movement => Axis(VrCommands.Movement);
         internal TrackedAction<Vector2> Turning => Axis(VrCommands.Turning);
         internal TrackedAction<float> PrimaryWorld => this[VrCommands.PrimaryWorld];
@@ -42,57 +42,86 @@ internal sealed partial class GameInputBridge
         internal TrackedAction<float> Sneak => this[VrCommands.Sneak];
         internal TrackedAction<float> Sprint => this[VrCommands.Sprint];
         internal TrackedAction<float> Inventory => this[VrCommands.Inventory];
+    }
+
+    private sealed class ActionBuffer
+    {
+        private TrackedAction<float>[] buttons = new TrackedAction<float>[VrCommands.All.Length];
+        private TrackedAction<Vector2>[] sticks = new TrackedAction<Vector2>[VrCommands.AxisCount];
+        internal CommonActions Current => new(buttons, sticks);
+        private bool sharedButtons, sharedSticks;
+
+        internal CommonActions Publish()
+        {
+            sharedButtons = sharedSticks = true;
+            return Current;
+        }
+
+        // Only the first change after publication needs a private copy.
+        private static void Set<T>(ref TrackedAction<T>[] values, ref bool shared, int index,
+            TrackedAction<T> next) where T : struct
+        {
+            if (values[index] == next) return;
+            if (shared) values = [.. values];
+            shared = false;
+            values[index] = next;
+        }
 
         internal void Disable(VrCommand command, ActionPhase reason)
         {
-            int i = command.Index;
-            if (command.Stick) sticks[i] = sticks[i].Next(null, true, false, false, reason);
-            else buttons[i] = buttons[i].Next(null, true, false, false, reason);
+            if (command.Stick) Set(ref sticks, ref sharedSticks, command.AxisIndex,
+                Current.Axis(command).Next(null, true, false, false, reason));
+            else Set(ref buttons, ref sharedButtons, command.Index, Current[command].Next(null, true, false, false, reason));
         }
 
         internal void Sample(VrCommand command, bool reset, float? value, Vector2? axis)
         {
-            int i = command.Index;
-            if (!command.Stick) buttons[i] = Button(buttons[i], value, reset);
+            if (!command.Stick) Set(ref buttons, ref sharedButtons, command.Index, Button(Current[command], value, reset));
             else
             {
                 var stick = axis.GetValueOrDefault();
                 bool scroll = command == VrCommands.Scroll;
                 float magnitude = scroll ? Math.Abs(stick.Y) : stick.LengthSquared();
-                sticks[i] = sticks[i].Next(axis, reset, magnitude >= (scroll ? .5f : .2f * .2f),
-                    magnitude <= (scroll ? .25f : .15f * .15f));
+                Set(ref sticks, ref sharedSticks, command.AxisIndex,
+                    Current.Axis(command).Next(axis, reset, magnitude >= (scroll ? .5f : .2f * .2f),
+                        magnitude <= (scroll ? .25f : .15f * .15f)));
             }
         }
     }
 
-    internal CommonActions Actions => resolver.Actions;
-    internal VrDevice LayoutDevice => resolver.Device;
-    private bool captureRequested;
-    internal bool CapturingBinding { get; private set; }
-    internal VrControl PollBinding()
-    {
-        // Lease one frame. Closing the settings host cannot leave input captured.
-        captureRequested = true;
-        return resolver.Pressed;
-    }
+    internal enum InputContext { Inactive, Gameplay, Menu, BindingCapture }
+    internal readonly record struct Ownership(InputContext Context, object? Owner, object? Content = null);
+    internal readonly record struct InputFrame(Ownership Owner, XrRuntime.TrackingFrame Tracking,
+        CommonActions Actions, VrDevice Device, object? Capture, VrControl Captured, PointerInput Pointer);
+    internal InputFrame Frame { get; private set; }
+    internal CommonActions Actions => Frame.Actions;
     private readonly InputResolver resolver = new();
-    private bool awaitingContext;
-    private VrLayouts? currentLayouts;
+    private GameGuiBindings? xrGui;
 
-    // The stock GUI determines ownership after the XR wait. No screen callback means a loading frame.
-    internal void FinishTracking()
+    private Ownership CurrentOwner(bool capturing)
     {
-        if (!awaitingContext) return;
-        ResolveActions(null);
-        EndMenuPointer();
+        var gui = xrGui ??= new();
+        if (gui.CurrentScreen is not { } screen || screen is GuiScreenLoadingGame) return default;
+        var menu = capturing ? InputContext.BindingCapture : InputContext.Menu;
+        if (screen is not GuiScreenRunningGame running) return new(menu, screen, screen.ElementComposer);
+        if (gui.RunningGame(running) is not { api: not null } client) return default;
+        if (MenuGuiPointer.WorldTarget.InputOwner(client) is { } dialog) return new(menu, client, dialog);
+        return client.IsPaused || client.EntityPlayer == null ? default : new(InputContext.Gameplay, client);
     }
 
-    internal void ResolveActions(MenuTarget? target, bool gameplay = false)
+    internal void ResolveFrame(XrRuntime.TrackingFrame tracking, bool canPoint, VrLayouts? layouts, float? elapsed)
     {
-        if (!awaitingContext) return;
-        awaitingContext = false;
-        CapturingBinding = captureRequested && target != null;
-        captureRequested = false;
-        resolver.Resolve(Tracking, currentLayouts, target, gameplay, menuTarget != target);
+        var capture = RuntimeControl.VrCapture.Read();
+        var owner = tracking.Focused ? CurrentOwner(capture != null) : default;
+        bool pointing = owner.Context is InputContext.Menu or InputContext.BindingCapture;
+        if (!pointing || owner.Owner != Frame.Owner.Owner) EndMenuPointer(owner.Context == InputContext.Gameplay);
+        else if (owner != Frame.Owner) CancelMenuPress();
+        ObserveTracking(tracking, pointing && canPoint, elapsed);
+        resolver.Resolve(tracking, layouts, owner);
+        var actions = resolver.Actions.Publish();
+        if (owner.Context != InputContext.BindingCapture) capture = null;
+        var pointer = new PointerInput(pointerAim, tracking.PrimaryHand.TriggerOrSelect,
+            actions[VrCommands.PrimaryClick], actions[VrCommands.SecondaryClick], actions.Axis(VrCommands.Scroll));
+        Frame = new(owner, tracking, actions, resolver.Device, capture, resolver.Pressed, pointer);
     }
 }

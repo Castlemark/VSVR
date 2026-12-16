@@ -49,7 +49,8 @@ internal sealed partial class GameInputBridge
     private bool traditionalCursor;
     private TrackedAction<float> reservedClick, simulatedSecondary, scrollInput;
     private XrRuntime.XrGripPose? pointerAim;
-    internal XrRuntime.XrGripPose? PointerAim => pointerAim;
+    internal readonly record struct PointerInput(XrRuntime.XrGripPose? Aim, float? Trigger,
+        TrackedAction<float> Primary, TrackedAction<float> Secondary, TrackedAction<Vector2> Scroll);
     private enum PointerSource { Reserved, Mapped, Secondary }
     private PointerSource pressSource;
     private bool? menuXrFocused;
@@ -58,16 +59,10 @@ internal sealed partial class GameInputBridge
     private Vector3? lastPanelHit, takeoverHit;
     private object? resumeMenuPointerScreen;
 
-    internal XrRuntime.TrackingFrame Tracking { get; private set; }
-
-    internal void ObserveTracking(XrRuntime.TrackingFrame frame, bool canPoint, VrLayouts? layouts, float? elapsed)
+    private void ObserveTracking(XrRuntime.TrackingFrame frame, bool canPoint, float? elapsed)
     {
-        var previous = Tracking;
-        Tracking = frame;
-        currentLayouts = layouts;
-        awaitingContext = true;
+        var previous = Frame.Tracking;
         ObserveMenuXrFocus(frame.Focused);
-        if (!canPoint) ResolveActions(null);
         var aim = canPoint && frame.Focused && frame.PrimaryHand.Profile != null ? frame.PrimaryHand.Aim.FullyTracked : null;
         if (aim == null ||
             frame.RightPrimaryHand != previous.RightPrimaryHand || frame.PrimaryHand.Profile != previous.PrimaryHand.Profile ||
@@ -117,7 +112,7 @@ internal sealed partial class GameInputBridge
     internal MenuRay? UpdateMenuPointer(MenuTarget target, (Vector3 Position, Quaternion Orientation)? aim,
         VrMenuPanelGeometry panel, float? leftTrigger, bool? bumper = null, float? scroll = null, float delta = 0,
         RaisedMenuProbe? probe = null, System.Func<GuiElementSlider, Vector3, Vector3, float?>? sliderProbe = null,
-        CommonActions? mapped = null)
+        PointerInput? mapped = null)
     {
         flatDragPoint = null;
         if (menuTarget != target)
@@ -151,8 +146,8 @@ internal sealed partial class GameInputBridge
 
         reservedClick = Button(reservedClick, leftTrigger);
         if (mapped == null) simulatedSecondary = Button(simulatedSecondary, bumper == null ? null : bumper.Value ? 1f : 0f);
-        var primary = mapped?[VrCommands.PrimaryClick] ?? default;
-        var secondary = mapped?[VrCommands.SecondaryClick] ?? simulatedSecondary;
+        var primary = mapped?.Primary ?? default;
+        var secondary = mapped?.Secondary ?? simulatedSecondary;
         bool reservedPress = reservedClick.Phase == ActionPhase.Pressed;
         bool mappedPress = primary.Phase == ActionPhase.Pressed;
         bool secondaryPress = secondary.Phase == ActionPhase.Pressed;

@@ -175,6 +175,7 @@ internal sealed partial class GameRenderSession
             GamepadButton = (id, button, down) => controllers?.NoteGamepadButton(id, button, down),
             ControllerFocusGained = () => controllers?.ResyncButtons(),
             ManagedWindowBeginInput = () => ManagedWindowBridge.BeginInputFrame(this),
+            ResolveXrInput = ResolveXrInput,
             ManagedWindowInput = e => ManagedWindowBridge.DispatchSdlEvent(this, e),
         };
     }

@@ -120,6 +120,8 @@ internal static class MenuGuiPointer
             AccessTools.FieldRefAccess<ClientMain, List<GuiDialog>>("OpenedGuis");
         internal static GuiDialog? Modal(ClientMain client) =>
             OpenedDialogs(client).FirstOrDefault(dialog => dialog.CaptureAllInputs());
+        internal static GuiDialog? InputOwner(ClientMain client) =>
+            Modal(client) ?? OpenedDialogs(client).LastOrDefault(VrDialogWorkspace.Includes);
         internal GuiDialog? ModalDialog => Modal((ClientMain)Manager.World);
 
         internal bool HasUncapturedDialog()

@@ -34,6 +34,7 @@ internal sealed partial class RendererSettingsPanel
     private void SelectPage(int index)
     {
         if (index < 0 || index == page || controllerPending) return;
+        StopCapture();
         layout = null;
         page = index;
         refresh = true;
@@ -107,6 +108,7 @@ internal sealed partial class RendererSettingsPanel
     /// <returns>Null when no restoration is needed or restoration succeeded; otherwise the runtime callback's error.</returns>
     internal string? EndPreview()
     {
+        StopCapture();
         if (!previewApplied) return null;
         string? error = preview(committed);
         if (error == null) previewApplied = false;
