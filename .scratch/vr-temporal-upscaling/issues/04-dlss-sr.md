@@ -13,6 +13,10 @@
 
 ## Comments
 
+**Cloud correction, not headset approval.** The equal-size raster switched transparency textures by eye even though both eyes used the same transparent framebuffer. Keep its attached accumulation and reveal textures with that framebuffer; keep SDK targets independent. Simulated DLSS Balanced at noon reproduced black clouds before reconstruction in 29–30% of the left sky and none of the right. After correction, all six samples had zero black sky pixels (`artifacts/runs/cloud-noon1` and `cloud-noon2`, `--clouds`). Weather differed between runs.
+
+**Headset retest failed (`f8174a0`).** The player saw black clouds in the left eye and correct clouds in the right. This is not confirmation that the earlier horizon defect persisted or that other providers have the same cloud defect. SteamVR/OpenXR, RTX 4080, DLSS Balanced, 2032x2032 to 3504x3504 per eye, distinct DLSS handles, 4,299 submissions in 60 seconds. `artifacts/runs/xr-consolidated1-dlss` has timing and logs but no eye images. Keep DLSS disabled.
+
 **Shared sky correction (04–07), not headset approval.** Split workspaces inherited the preceding eye's liquid depth during the sky draw. With the current eye bound explicitly, simulated Balanced captures for all four providers matched the correct eye on >99.7% of distinguishable dark sky pixels (DLSS previously <1%). The daylight clear-depth defect went from 29 pixels to zero at the reproduced heading. See `artifacts/runs/sky-angle-dlss` and `sky-bound-{dlss,fsr3,fsr4,xess,off}`. The replay used headset views but not the exact original game heading. Retest the horizon, stereo motion and menus on the headset before qualification.
 
 Capture-free simulated 3504x3504 comparison (`sky-perf-{off,balanced,performance}`): median GPU spans 8.71/12.47/14.16 ms across 50 interior intervals. DLSS reconstruction alone took 4.52/6.49 ms for Balanced/Performance. Native used multiview terrain; split workspaces replayed terrain per eye. These measurements do not isolate headset pacing or explain the SDK's internal model choice.

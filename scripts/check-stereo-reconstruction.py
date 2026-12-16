@@ -384,6 +384,23 @@ def raw_attachment(folder, name, channels):
     return data.reshape(size, size, channels)
 
 
+def check_daylight_clouds(directory):
+    """Upward daylight fixture: opaque clouds in both eyes, no terrain in the upper sky."""
+    for n in (1, 2, 3):
+        prefix = directory / f"stereo-temporal-{n:04}"
+        pair = json.loads(prefix.with_suffix(".json").read_text(encoding="utf-8-sig"))
+        check(pair["submitted"], f"{prefix}: missing submitted cloud pair")
+        for i, eye in enumerate(pair["eyes"]):
+            folder = Path(f"{prefix}-eye{i}-inputs")
+            color = pfm(folder / "0-Primary-color-rgba16f.pfm", extent(eye), 3)
+            sky = color[::-1][:int(len(color) * .47)]
+            black = (sky.max(axis=2) < .03).mean()
+            bright = (sky.min(axis=2) > .3).mean()
+            print(f"{folder}: black {black:.2%}, bright {bright:.2%}")
+            check(black < .01, f"{folder}: black clouds before reconstruction")
+            check(bright > .02, f"{folder}: insufficient daylight cloud cover")
+
+
 def check_liquid(directory):
     """Dark sky silhouettes must follow this eye's liquid depth, not the other layer."""
     for n in range(3):
@@ -438,12 +455,18 @@ if __name__ == "__main__":
     parser.add_argument("--no-write", action="store_true", help="do not save UI comparisons")
     parser.add_argument("--layout", choices=["equal", "asymmetric"], help="require standard SDK eye sizes")
     parser.add_argument("--liquid", action="store_true", help="check 0-eye0 through 2-eye1 sky/water dumps")
+    parser.add_argument("--clouds", action="store_true", help="check upward daylight vendor capture with visible clouds")
     parser.add_argument("native", type=Path)
     parser.add_argument("test", type=Path, nargs="?")
     parser.add_argument("quality", choices=["quality", "performance"], nargs="?")
     args = parser.parse_args()
     if (args.layout or args.failure) and not args.vendor:
         parser.error("--layout and --failure require --vendor")
+    if args.clouds:
+        if args.liquid or args.vendor or args.test:
+            parser.error("--clouds takes one daylight capture directory")
+        check_daylight_clouds(args.native)
+        parser.exit()
     if args.liquid:
         if args.vendor or args.test:
             parser.error("--liquid takes one raw capture directory and no vendor")

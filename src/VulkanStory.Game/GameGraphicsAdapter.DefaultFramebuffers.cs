@@ -206,7 +206,8 @@ internal sealed partial class GameGraphicsAdapter
         if (xrWorkspaceCount == 1 && leftStereoFramebuffers is { Count: > 0 } shared)
         {
             RequireDevice().SelectPrimaryEye(shared[0].FboId, shared[(int)EnumFrameBuffer.Transparent].FboId, eye);
-            rightStereoTargetsActive = eye == 1 && StereoUpscaler != null;
+            // Both layers use one transparent framebuffer and its attached OIT images.
+            // Only split workspaces switch target sets; SDK images are selected by eye.
             AllocatedUpscalerPlan = StereoUpscaler?.Plan(eye);
             return;
         }

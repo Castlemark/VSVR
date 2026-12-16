@@ -404,6 +404,12 @@ python scripts\check-stereo-reconstruction.py --vendor fsr4 NATIVE_DIRECTORY TRI
 python scripts\check-stereo-reconstruction.py --vendor fsr4 --failure FAILURE_DIRECTORY
 ```
 
+For a separate upward-facing daylight capture with bright clouds and no
+foreground in the upper 47% of each eye, run
+`python scripts\check-stereo-reconstruction.py --clouds TRIAL_DIRECTORY`.
+This checks the primary color before reconstruction on pairs 1–3. Do not use
+night, clear-sky or obstructed views as a cloud regression fixture.
+
 For the second run only, keep the trial selected and set
 `VULKANSTORY_STEREO_TEMPORAL_FAULT=vendor-right-failure`. The second eye is
 rejected after SDK dispatch on attempt 1. The next pair must be native.
