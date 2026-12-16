@@ -8,6 +8,13 @@ This context covers rendering Vintage Story in a headset and judging whether the
 The rate at which fresh stereo game frames are presented to the headset, excluding repeated, reprojected, or generated frames used in place of a fresh frame.
 _Avoid_: Headset FPS, submission rate
 
+**Half-Rate Rendering**:
+A mode targeting one fresh stereo game frame for every two refreshes of the headset at its active refresh rate. The target does not imply that Motion Smoothing is active.
+_Avoid_: 60 FPS mode
+
+**Motion Smoothing**:
+The headset runtime's synthesis of intermediate frames to represent motion between fresh stereo game frames. Correcting the view for a newer head pose alone is not Motion Smoothing.
+
 **Recommended Eye Size**:
 The render dimensions recommended by the active XR runtime for an individual eye, as distinct from physical panel size or streamed video size.
 _Avoid_: Advertised resolution, headset resolution
