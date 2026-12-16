@@ -12,7 +12,7 @@ Official client installation used for runtimeconfig/deps/game assemblies; defaul
 .PARAMETER SourceDataDirectory
 User data root supplying clientsettings.json and the named save; defaults to APPDATA/VintagestoryData.
 .PARAMETER World
-Existing save basename without .vcdbs or directory components; defaults to foggy village story.
+Existing save basename without .vcdbs or directory components; defaults to disposable world save.
 .PARAMETER Commands
 Optional command file forwarded to the child after resolving its path.
 .PARAMETER Frames
@@ -88,7 +88,7 @@ param(
     [Parameter(Mandatory)][string]$OutputDirectory,
     [string]$GameDirectory = "$env:APPDATA/Vintagestory",
     [string]$SourceDataDirectory = "$env:APPDATA/VintagestoryData",
-    [string]$World = 'foggy village story',
+    [string]$World = 'disposable world save',
     [string]$Commands,
     [string]$Frames,
     [ValidateRange(1,100000)][int]$Count = 3,
