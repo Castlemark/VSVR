@@ -6,7 +6,7 @@ namespace VulkanStory.Game.Input;
 
 internal sealed partial class GameInputBridge
 {
-    internal enum ActionPhase { Unbound, WaitingForRelease, Idle, Pressed, Held, Released, Cancelled }
+    internal enum ActionPhase { Unbound, Unavailable, InactiveContext, WaitingForRelease, Idle, Pressed, Held, Released, Cancelled }
 
     internal readonly record struct TrackedAction<T>(ActionPhase Phase, T? Value) where T : struct
     {
@@ -26,41 +26,64 @@ internal sealed partial class GameInputBridge
         }
     }
 
-    internal readonly record struct CommonActions(
-        TrackedAction<Vector2> Movement, TrackedAction<Vector2> Turning,
-        TrackedAction<float> PrimaryWorld, TrackedAction<float> SecondaryWorld,
-        TrackedAction<bool> Jump, TrackedAction<bool> Sneak, TrackedAction<bool> Sprint, TrackedAction<bool> Inventory);
+    internal sealed class CommonActions
+    {
+        private readonly Dictionary<string, TrackedAction<Vector2>> sticks = new();
+        private readonly Dictionary<string, TrackedAction<float>> buttons = new();
 
-    internal CommonActions Actions { get; private set; }
+        internal IReadOnlyDictionary<string, TrackedAction<Vector2>> Sticks => sticks;
+        internal IReadOnlyDictionary<string, TrackedAction<float>> Buttons => buttons;
+        internal TrackedAction<Vector2> Movement => sticks.GetValueOrDefault(VrCommands.Movement.Id);
+        internal TrackedAction<Vector2> Turning => sticks.GetValueOrDefault(VrCommands.Turning.Id);
+        internal TrackedAction<float> PrimaryWorld => buttons.GetValueOrDefault(VrCommands.PrimaryWorld.Id);
+        internal TrackedAction<float> SecondaryWorld => buttons.GetValueOrDefault(VrCommands.SecondaryWorld.Id);
+        internal TrackedAction<bool> Jump => Digital(VrCommands.Jump);
+        internal TrackedAction<bool> Sneak => Digital(VrCommands.Sneak);
+        internal TrackedAction<bool> Sprint => Digital(VrCommands.Sprint);
+        internal TrackedAction<bool> Inventory => Digital(VrCommands.Inventory);
+
+        private TrackedAction<bool> Digital(VrCommand command)
+        {
+            var action = buttons.GetValueOrDefault(command.Id);
+            return new(action.Phase, action.Value == null ? null : action.Active);
+        }
+
+        internal void Observe(VrCommand command, bool inContext, bool bound, bool reset,
+            float? value, Vector2? stick)
+        {
+            var missing = !bound ? ActionPhase.Unbound :
+                !inContext ? ActionPhase.InactiveContext : ActionPhase.Unavailable;
+            if (command.Stick)
+            {
+                if (!inContext) stick = null;
+                float magnitude = stick.GetValueOrDefault().LengthSquared();
+                var next = sticks.GetValueOrDefault(command.Id).Next(stick, reset,
+                    magnitude >= .2f * .2f, magnitude <= .15f * .15f);
+                sticks[command.Id] = next.Phase == ActionPhase.Unbound ? new(missing, null) : next;
+            }
+            else
+            {
+                if (!inContext) value = null;
+                var next = buttons.GetValueOrDefault(command.Id).Next(value, reset, value >= .6f, value <= .4f);
+                buttons[command.Id] = next.Phase == ActionPhase.Unbound ? new(missing, null) : next;
+            }
+        }
+
+    }
+
+    internal CommonActions Actions { get; } = new();
+    private MenuTarget? previousActionTarget;
 
     private void ObserveCommonActions(XrRuntime.TrackingFrame previous, XrRuntime.TrackingFrame frame, VrLayouts? layouts)
     {
         var sources = ReadSources(previous, frame, layouts);
-        Actions = new(
-            Stick(Actions.Movement, sources[VrCommands.Movement]),
-            Stick(Actions.Turning, sources[VrCommands.Turning]),
-            Trigger(Actions.PrimaryWorld, sources[VrCommands.PrimaryWorld]),
-            Trigger(Actions.SecondaryWorld, sources[VrCommands.SecondaryWorld]),
-            Button(Actions.Jump, sources[VrCommands.Jump]),
-            Button(Actions.Sneak, sources[VrCommands.Sneak]),
-            Button(Actions.Sprint, sources[VrCommands.Sprint]),
-            Button(Actions.Inventory, sources[VrCommands.Inventory]));
-
-        static TrackedAction<bool> Button(TrackedAction<bool> action, ActionSource source)
+        bool targetChanged = previousActionTarget != menuTarget;
+        previousActionTarget = menuTarget;
+        foreach (var (command, source) in sources)
         {
-            float? value = source.Value;
-            bool down = value >= .6f || (action.Active && value > .4f);
-            return action.Next(value == null ? null : down, source.Reset, down, value <= .4f);
-        }
-
-        static TrackedAction<float> Trigger(TrackedAction<float> action, ActionSource source) =>
-            action.Next(source.Value, source.Reset, source.Value >= .6f, source.Value <= .4f);
-
-        static TrackedAction<Vector2> Stick(TrackedAction<Vector2> action, ActionSource source)
-        {
-            var value = source.Stick;
-            float magnitude = value.GetValueOrDefault().LengthSquared();
-            return action.Next(value, source.Reset, magnitude >= .2f * .2f, magnitude <= .15f * .15f);
+            bool inContext = (command.Context == VrCommands.UiContext) == (menuTarget != null);
+            Actions.Observe(command, inContext, source.Binding != null, source.Reset || targetChanged,
+                source.Value, source.Stick);
         }
     }
 }
