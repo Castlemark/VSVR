@@ -7,6 +7,7 @@ namespace VulkanStory.Render.Vulkan;
 public sealed unsafe partial class VulkanDevice
 {
     internal bool OpenXrEnabled { get; set; }
+    internal bool OpenXrHalfRate { get; set; }
     internal bool OpenXrFoveationEnabled { get; set; }
     internal bool OpenXrSimulated { get; set; }
     internal (int Width, int Height) OpenXrSimulatedEyeSize { get; set; }
@@ -14,7 +15,8 @@ public sealed unsafe partial class VulkanDevice
     internal XrRuntime? OpenXr { get; private set; }
     internal bool SuppressOpenXrDesktopMirror => OpenXr is OpenXrRuntime { Running: true };
     internal bool OpenXrDesktopMirrorBypassedThisFrame { get; private set; }
-    internal string OpenXrStatus => OpenXr is { } xr ? xr.Status + " " + xr.FrameStatus : openXrRefusal ?? "OpenXR disabled.";
+    internal string OpenXrStatus => OpenXr is { } xr ? xr.Status + " " + xr.FrameStatus +
+        (xr is OpenXrRuntime real ? "\n" + real.PacingStatus : "") : openXrRefusal ?? "OpenXR disabled.";
     private string? openXrRefusal;
     private (int Framebuffer, int Color, int Depth) openXrAlternateDefault;
     private (int Framebuffer, int Color, int Depth) openXrMenuDefault;
@@ -41,7 +43,7 @@ public sealed unsafe partial class VulkanDevice
             return;
         }
         if (headless) return;
-        try { OpenXr = OpenXrRuntime.Create(); }
+        try { OpenXr = OpenXrRuntime.Create(OpenXrHalfRate); }
         catch (Exception error)
         {
             openXrRefusal = "OpenXR unavailable: " + error.Message;

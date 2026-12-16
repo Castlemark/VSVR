@@ -11,6 +11,7 @@ internal sealed record RendererSettings
     public bool Enabled { get; init; } = true;
     /// <summary>Creates an OpenXR stereo session on the next launch. The first VR path uses ordinary raster rendering.</summary>
     public bool OpenXr { get; init; }
+    public bool OpenXrHalfRate { get; init; }
     public bool VrControlDepth { get; init; }
     public bool VrMapRelief { get; init; } = true;
     public bool VrHighResolutionMapMesh { get; init; }
@@ -278,7 +279,14 @@ internal sealed class RendererSettingsState : IUpscalerRuntimeState
     internal bool StereoRendering { get; set; }
     internal bool SimulatedStereoUpscalerRequest { get; set; }
     internal float EffectiveRasterScale => StereoRendering ? 1f : Settings.RenderScale;
-    internal RendererSettingsState(RendererSettings settings) => this.settings = settings.Normalize();
+    internal RendererSettingsState(RendererSettings settings)
+    {
+        this.settings = settings.Normalize();
+        ActiveHalfRate = this.settings.OpenXrHalfRate;
+    }
+    internal bool ActiveHalfRate { get; }
+    internal string PacingNotice => Settings.OpenXrHalfRate == ActiveHalfRate ? "" :
+        ActiveHalfRate ? "\nNative after restart." : "\nHalf-Rate Rendering after restart.";
     internal RendererSettings Settings => Volatile.Read(ref settings);
     internal void Apply(RendererSettings value) => Volatile.Write(ref settings, value.Normalize());
     internal string EffectiveUpscaler
