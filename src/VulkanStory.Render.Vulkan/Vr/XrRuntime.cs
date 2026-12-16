@@ -147,7 +147,8 @@ internal abstract unsafe class XrRuntime : IDisposable
 
     // Null controls are unavailable, distinct from neutral values.
     internal readonly record struct HandTracking(string? Profile, TrackedPose Aim, TrackedPose Grip,
-        float? Trigger, bool? Bumper, float? Scroll);
+        float? Trigger, bool? Bumper, float? Scroll, bool? Select = null, Vector2? Stick = null,
+        bool? A = null, bool? B = null, bool? X = null, bool? Y = null);
     internal readonly record struct TrackingFrame(long DisplayTime, uint SessionGeneration, ulong LocalSpace,
         bool Focused, TrackedPose Head, HandTracking Left, HandTracking Right, XrGripPose? PointerAim, uint InputRevision);
     internal TrackingFrame Tracking { get; private protected set; }

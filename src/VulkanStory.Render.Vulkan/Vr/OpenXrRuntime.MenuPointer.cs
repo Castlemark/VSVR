@@ -7,11 +7,13 @@ namespace VulkanStory.Render.Vulkan.Vr;
 internal sealed unsafe partial class OpenXrRuntime
 {
     private const string FrameControllerExtension = "XR_VALVE_frame_controller_interaction";
-    private const string FrameControllerProfile = "/interaction_profiles/valve/frame_controller_valve";
+    internal const string FrameControllerProfile = "/interaction_profiles/valve/frame_controller_valve";
+    private const string SimpleControllerProfile = "/interaction_profiles/khr/simple_controller";
     private bool frameControllerEnabled, menuActionsAttached;
     private ActionSet menuActionSet;
     private XrAction aimAction, gripAction;
     private XrAction triggerAction, bumperAction, scrollAction;
+    private XrAction selectAction, stickXAction, aAction, bAction, xAction, yAction;
     private Space leftAim, rightAim, leftGripSpace, rightGripSpace, headSpace;
     private readonly MenuTracking menuTracking;
     private ulong leftHandPath, rightHandPath;
@@ -63,19 +65,23 @@ internal sealed unsafe partial class OpenXrRuntime
             aimAction = CreateOptionalMenuAction(ActionType.PoseInput, "left_aim_pose"u8, "Hand aim"u8);
             gripAction = CreateOptionalMenuAction(ActionType.PoseInput, "controller_model_pose"u8, "Hand grip"u8);
             triggerAction = CreateOptionalMenuAction(ActionType.FloatInput, "left_menu_trigger"u8, "Hand trigger"u8);
+            selectAction = CreateOptionalMenuAction(ActionType.BooleanInput, "hand_select"u8, "Hand select"u8);
+            stickXAction = CreateOptionalMenuAction(ActionType.FloatInput, "stick_x"u8, "Stick horizontal"u8);
+            scrollAction = CreateOptionalMenuAction(ActionType.FloatInput, "left_menu_scroll"u8, "Hand scroll"u8);
+            aAction = CreateOptionalMenuAction(ActionType.BooleanInput, "face_a"u8, "Button A"u8);
+            bAction = CreateOptionalMenuAction(ActionType.BooleanInput, "face_b"u8, "Button B"u8);
+            xAction = CreateOptionalMenuAction(ActionType.BooleanInput, "face_x"u8, "Button X"u8);
+            yAction = CreateOptionalMenuAction(ActionType.BooleanInput, "face_y"u8, "Button Y"u8);
             menuModelExtensionsEnabled = menuModelExtensionsEnabled && !terminal && !lossPending && LoadMenuModelFunctions();
             if (frameControllerEnabled)
-            {
                 bumperAction = CreateOptionalMenuAction(ActionType.BooleanInput, "left_menu_bumper"u8, "Hand bumper"u8);
-                scrollAction = CreateOptionalMenuAction(ActionType.FloatInput, "left_menu_scroll"u8, "Hand scroll"u8);
-            }
         }
 
         if (terminal || lossPending) return false;
         if (frameControllerEnabled) SuggestMenuBindings(FrameControllerProfile);
         // SteamVR can remap Touch defaults to Steam Frame when the Valve profile is unavailable.
         if (!terminal && !lossPending) SuggestMenuBindings("/interaction_profiles/oculus/touch_controller");
-        if (!terminal && !lossPending) SuggestMenuBindings("/interaction_profiles/khr/simple_controller");
+        if (!terminal && !lossPending) SuggestMenuBindings(SimpleControllerProfile);
         leftAim = CreateHandSpace(aimAction, leftHandPath);
         rightAim = CreateHandSpace(aimAction, rightHandPath);
         leftGripSpace = CreateHandSpace(gripAction, leftHandPath);
@@ -112,37 +118,55 @@ internal sealed unsafe partial class OpenXrRuntime
         ulong profile;
         if (!GazeCallSucceeded(api.StringToPath(instance, profileName, &profile))) return;
         profileNames[profile] = profileName;
-        var bindings = stackalloc ActionSuggestedBinding[10];
+        var bindings = stackalloc ActionSuggestedBinding[16];
         uint count = 0;
         void Bind(XrAction action, string component)
         {
-            if (action.Handle == 0) return;
-            foreach (string side in new[] { "left", "right" })
-            {
-                ulong path;
-                if (!terminal && !lossPending &&
-                    GazeCallSucceeded(api.StringToPath(instance, $"/user/hand/{side}/input/{component}", &path)))
-                    bindings[count++] = new() { Action = action, Binding = path };
-            }
+            BindHand(action, "left", component);
+            BindHand(action, "right", component);
+        }
+        void BindHand(XrAction action, string side, string component)
+        {
+            ulong path;
+            if (action.Handle != 0 && !terminal && !lossPending &&
+                GazeCallSucceeded(api.StringToPath(instance, $"/user/hand/{side}/input/{component}", &path)))
+                bindings[count++] = new() { Action = action, Binding = path };
         }
         Bind(aimAction, "aim/pose");
-        if (profileName != "/interaction_profiles/khr/simple_controller")
+        if (profileName == SimpleControllerProfile)
+            Bind(selectAction, "select/click");
+        else
             Bind(triggerAction, "trigger/value");
         uint pointerBindingCount = count;
         Bind(gripAction, "grip/pose");
         uint legacyBindingCount = count;
         if (profileName == FrameControllerProfile)
-        {
             Bind(bumperAction, "bumper/click");
+        if (profileName != SimpleControllerProfile)
             Bind(scrollAction, "thumbstick/y");
+        uint menuBindingCount = count;
+        if (profileName != SimpleControllerProfile)
+        {
+            Bind(stickXAction, "thumbstick/x");
+            BindHand(aAction, "right", "a/click");
+            BindHand(bAction, "right", "b/click");
+            string xyHand = profileName == FrameControllerProfile ? "right" : "left";
+            BindHand(xAction, xyHand, "x/click");
+            BindHand(yAction, xyHand, "y/click");
         }
         if (terminal || lossPending || count == 0) return;
         var info = new InteractionProfileSuggestedBinding { Type = StructureType.InteractionProfileSuggestedBinding,
             InteractionProfile = profile, CountSuggestedBindings = count, SuggestedBindings = bindings };
         Result result = api.SuggestInteractionProfileBinding(instance, &info);
-        if (!GazeCallSucceeded(result) && !terminal && !lossPending && count != legacyBindingCount)
+        if (!GazeCallSucceeded(result) && !terminal && !lossPending && menuBindingCount != 0 && count != menuBindingCount)
         {
-            Console.WriteLine("[VulkanStory] Steam Frame bumper/scroll bindings not accepted: " + result);
+            Console.WriteLine("[VulkanStory] OpenXR common controls unavailable for " + profileName + ": " + result);
+            info.CountSuggestedBindings = menuBindingCount;
+            result = api.SuggestInteractionProfileBinding(instance, &info);
+        }
+        if (!GazeCallSucceeded(result) && !terminal && !lossPending && legacyBindingCount != 0 && menuBindingCount != legacyBindingCount)
+        {
+            Console.WriteLine("[VulkanStory] OpenXR bumper/scroll bindings unavailable for " + profileName + ": " + result);
             info.CountSuggestedBindings = legacyBindingCount;
             result = api.SuggestInteractionProfileBinding(instance, &info);
         }
@@ -213,17 +237,22 @@ internal sealed unsafe partial class OpenXrRuntime
         var aimPose = LocateHandPose(aimAction, hand, aim);
         var gripPose = LocateHandPose(gripAction, hand, grip);
         float? trigger = ReadMenuAxis(triggerAction, hand);
-        bool? bumper = null;
-        if (MenuInputFocused && bumperAction.Handle != 0)
-        {
-            var get = new ActionStateGetInfo { Type = StructureType.ActionStateGetInfo,
-                Action = bumperAction, SubactionPath = hand };
-            var state = new ActionStateBoolean { Type = StructureType.ActionStateBoolean };
-            if (GazeCallSucceeded(api.GetActionStateBoolean(session, &get, &state)) && state.IsActive != 0)
-                bumper = state.CurrentState != 0;
-        }
+        float? horizontal = ReadMenuAxis(stickXAction, hand);
         float? scroll = ReadMenuAxis(scrollAction, hand);
-        return new(profile, aimPose, gripPose, trigger, bumper, scroll);
+        Vector2? stick = horizontal is { } x && scroll is { } y ? new Vector2(x, y) : null;
+        return new(profile, aimPose, gripPose, trigger, ReadButton(bumperAction, hand), scroll,
+            ReadButton(selectAction, hand), stick, ReadButton(aAction, hand), ReadButton(bAction, hand),
+            ReadButton(xAction, hand), ReadButton(yAction, hand));
+    }
+
+    private bool? ReadButton(XrAction action, ulong hand)
+    {
+        if (!MenuInputFocused || action.Handle == 0) return null;
+        var get = new ActionStateGetInfo { Type = StructureType.ActionStateGetInfo,
+            Action = action, SubactionPath = hand };
+        var state = new ActionStateBoolean { Type = StructureType.ActionStateBoolean };
+        return GazeCallSucceeded(api.GetActionStateBoolean(session, &get, &state)) && state.IsActive != 0
+            ? state.CurrentState != 0 : null;
     }
 
     private float? ReadMenuAxis(XrAction action, ulong hand)
