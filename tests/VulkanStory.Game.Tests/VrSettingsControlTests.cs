@@ -10,6 +10,26 @@ namespace VulkanStory.Game.Tests;
 
 public sealed class VrSettingsControlTests
 {
+    [Fact]
+    public void HalfRateChangesRequireRestartInBothDirectionsAndPreserveGraphics()
+    {
+        var native = RendererSettingsStore.Read("""{"OpenXr":true,"Taa":true,"OpenXrFoveation":false}""");
+        var state = new RendererSettingsState(native);
+        Assert.False(state.ActiveHalfRate);
+        foreach (bool enabled in new[] { true, false })
+        {
+            var json = System.Text.Json.JsonSerializer.Serialize(
+                state.Settings with { OpenXrHalfRate = enabled }, RendererSettingsStore.Json);
+            state.Apply(RendererSettingsStore.Read(json));
+            Assert.Equal(native with { OpenXrHalfRate = enabled }, state.Settings);
+            Assert.NotEqual(enabled, state.ActiveHalfRate);
+            Assert.Contains("restart", state.PacingNotice);
+            state = new RendererSettingsState(RendererSettingsStore.Read(json));
+            Assert.Equal(enabled, state.ActiveHalfRate);
+            Assert.Empty(state.PacingNotice);
+        }
+    }
+
     [Theory]
     [InlineData("{}", false)]
     [InlineData("{\"VrShowCrosshair\":true}", true)]

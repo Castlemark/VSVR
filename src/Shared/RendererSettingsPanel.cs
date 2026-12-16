@@ -321,6 +321,8 @@ internal sealed class RendererSettingsPanel
                 Section("Headset");
                 Switch("Enable VR (restart)", "OpenXr",
                     "Render in your OpenXR headset. Connect the headset before restarting the game.");
+                Switch("Half-Rate Rendering (restart)", "OpenXrHalfRate",
+                    "Off: Native. On: request 120 Hz and target half the active refresh. Check Status. In SteamVR set per-game Frame Limit / Throttling Behavior and Motion Smoothing separately where available.");
                 Switch("Foveated rendering (restart)", "OpenXrFoveation",
                     "Shade less detail away from where you look. Uses the center of each eye view when eye tracking is unavailable.");
                 Switch("Reduce peripheral god-ray samples", "OpenXrFoveatedGodRays",
