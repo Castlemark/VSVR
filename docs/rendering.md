@@ -161,7 +161,8 @@ are applied from the first frame whose predicted display time reaches the
 change time, even across a gap in tracking. The correction affects the game
 camera and eye separation; the compositor receives the
 original runtime poses. Late pose sampling remains planned. Stereo supports native TAA
-and FXAA. Temporal upscaling, frame generation and vendor latency pacing remain inactive.
+and FXAA. Unqualified temporal upscalers run only in controlled validation.
+Frame generation and vendor latency pacing remain inactive in VR.
 
 Native TAA reconstructs the world before stock UI, HUD and Dialog Workspace
 composition. Both eyes use one eight-sample jitter phase sequence; each applies
@@ -307,7 +308,10 @@ keeps purpose/type pool policy, staging behavior, provider headroom and heap
 budget checks. Common frame targets, desktop TAA sample banks and possible GTAO
 workspace reserve capacity before competing geometry allocations grow. For XR,
 reserve each distinct raster target set before allocating either; equal eye
-extents share one set and are counted once. With XR TAA, reserve primary motion,
+extents share one set and are counted once. For vendor reconstruction reserve
+the HDR primary, motion and full-size composite plus each eye's prepared motion
+and output. Only a layered primary needs standalone SDK color and depth copies.
+With XR TAA, reserve primary motion,
 quad motion with depth and sharpen once per raster set, but two history targets
 per eye. Drop temporal estimates and credits together on stereo fallback that
 disables TAA allocations. Sum the outstanding estimates after

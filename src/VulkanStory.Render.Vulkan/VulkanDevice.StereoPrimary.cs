@@ -17,7 +17,10 @@ public sealed unsafe partial class VulkanDevice
     {
         if (splitPrimary != null && splitLeft?.DepthTextureId == id)
         {
-            PublishSplitPrimary(1);
+            // The right workspace is not active yet. Only the occlusion hierarchy
+            // needs this snapshot; the right clear publishes the complete scene
+            // (including any intervening paired bodies) before right-eye replay.
+            ExtractStereoEye(primaryBoth, splitPrimary.Id, 1, depthOnly: true);
             return StereoOcclusion(1).Capture(splitPrimary.DepthTextureId, camera);
         }
         if (_textures.Get(id) is not { StereoPrimary: true, SamplingLayer: 0 } depth) return false;

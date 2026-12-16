@@ -61,11 +61,12 @@ internal sealed partial class GameGraphicsAdapter
     /// reprojection. Camera fallback keeps alpha zero: it cannot certify object
     /// transform/animation history for geometry owned by an arbitrary mod.
     /// </summary>
-    internal bool PrepareSdkMotion(in GameTemporalFrame frame, IReadOnlyList<FrameBufferRef> targets)
+    internal bool PrepareSdkMotion(in GameTemporalFrame frame, IReadOnlyList<FrameBufferRef> targets,
+        FrameBufferRef? eyeMotion = null)
     {
         var renderer = RequireDevice();
         FrameBufferRef? primary = NativePostTarget(targets, PrimaryIndex);
-        FrameBufferRef? output = NativePostTarget(targets, SdkMotionIndex);
+        FrameBufferRef? output = eyeMotion ?? NativePostTarget(targets, SdkMotionIndex);
         int motion = FrameState.MotionAttachment;
         string? refusal = frame.FrameId != renderer.LatencyFrameId ? "SDK motion frame identity mismatch" :
             !frame.HasCamera || !frame.MotionValid ? "SDK motion camera or scene producers unavailable" :

@@ -6,6 +6,7 @@ namespace VulkanStory.Settings;
 internal sealed class SettingsScrollContent : GuiElement
 {
     internal GuiComposer Content { get; }
+    internal List<GuiElementDropDown> Choices { get; } = [];
     private readonly ElementBounds body;
     private bool disposed;
 
@@ -18,6 +19,23 @@ internal sealed class SettingsScrollContent : GuiElement
 
     internal void SetHeight(double height) => body.fixedHeight = Math.Max(1, height);
 
+    internal readonly record struct Focus(int Outer, int? Inner)
+    {
+        internal static Focus? Capture(GuiComposer? composer)
+        {
+            if (composer?.CurrentTabIndexElement is not { HasFocus: true } focused) return null;
+            return new(focused.TabIndex, (focused as SettingsScrollContent)?.Content.CurrentTabIndexElement?.TabIndex);
+        }
+
+        internal void Restore(GuiComposer composer, SettingsScrollContent viewport)
+        {
+            if (Outer < 0 || Outer > composer.MaxTabIndex) return;
+            composer.FocusElement(Outer);
+            if (viewport.HasFocus && Inner is int index && index >= 0 && index <= viewport.Content.MaxTabIndex)
+                viewport.Content.FocusElement(index);
+        }
+    }
+
     internal void ScrollTo(float value)
     {
         body.fixedY = -value;
@@ -28,10 +46,8 @@ internal sealed class SettingsScrollContent : GuiElement
     public override bool Focusable => true;
     private bool PopupContains(int x, int y)
     {
-        foreach (string key in new[] { "Upscaler", "UpscalerQuality", "DlssPreset", "FrameGeneration",
-            "FrameGenerationMultiplier", "LowLatencyMode", "AmbientOcclusion", "AmbientOcclusionPreset", "WorldgenWorkers" })
-            if (Content.GetElement(key) is GuiElementDropDown dropdown && dropdown.listMenu.IsOpened &&
-                dropdown.IsPositionInside(x, y)) return true;
+        foreach (var dropdown in Choices)
+            if (dropdown.listMenu.IsOpened && dropdown.IsPositionInside(x, y)) return true;
         return false;
     }
 

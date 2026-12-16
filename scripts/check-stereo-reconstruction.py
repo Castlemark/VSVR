@@ -5,8 +5,12 @@ Stand still with HUD visible; inventory opens automatically after 0007.json. Wai
 for panel-eye1-after.png. Inspect comparison PNGs at 100% for sharp hotbar,
 panel text and ray/marker (native left, simulated right).
 python scripts/check-stereo-reconstruction.py NATIVE TEST quality
+Add --no-write to check UI overlap without replacing comparison PNGs.
 For upscaler-right-failure, wait for stereo-temporal-0012.json (no inventory).
 Run python scripts/check-stereo-reconstruction.py RECOVERY
+For read-only SDK checks use --vendor dlss --mode balanced --layout asymmetric RUN
+(or --layout equal; add --failure for vendor-right-failure).
+For separate square sky/water dumps use --liquid RUN (three numbered eye pairs).
 Requires Pillow and numpy. Not vendor qualification.
 """
 import argparse
@@ -97,14 +101,18 @@ def check_run(directory, mode):
             check(pair["submitted"] == (not sr) and not pair["reusable"] and
                   pair["renderedEyes"] == (0 if sr else 2), f"{prefix}: unsafe warmup")
             warmup_recovery = sr and pair["failureReason"] == "resolve unavailable"
+            check(not sr or (warmup_recovery and pair["failedEye"] == 0 and
+                             (pair["failedWidth"], pair["failedHeight"]) == internal[0]),
+                  f"{prefix}: unexpected warmup failure")
             continue
         if warmup_recovery and n == 1:
-            check(pair["submitted"] and pair["renderedEyes"] == 2 and pair["selectedUpscaler"] == "off"
+            check(pair["submitted"] and pair["reusable"] and pair["selectedTaa"]
+                  and pair["renderedEyes"] == 2 and pair["selectedUpscaler"] == "off"
                   and all(not eye["upscaled"] and eye["resolve"]["resetHistory"] and
                           (eye["internalWidth"], eye["internalHeight"]) == sizes[i]
                           for i, eye in enumerate(pair["eyes"])), f"{prefix}: expected native recovery")
             continue
-        check(pair["submitted"] == (n != 5) and pair["renderedEyes"] == 2 and
+        check(pair["submitted"] == pair["reusable"] == (n != 5) and pair["renderedEyes"] == 2 and
               pair["selectedUpscaler"] == ("simulated" if sr else "off") and
               pair["probeQuality"] == mode, f"{prefix}: incorrect selection or submission")
         left, right = pair["eyes"]
@@ -213,8 +221,47 @@ def check_recovery(directory):
         last = pair
 
 
-def check_vendor(directory, provider, quality, failure):
-    shared = False
+def extent(eye):
+    return eye["internalWidth"], eye["internalHeight"]
+
+
+def check_sdk_samples(directory, prefix, eyes):
+    guides = []
+    for i, eye in enumerate(eyes):
+        folder = Path(f"{prefix}-eye{i}-inputs")
+        source = extent(eye)
+        output = eye["Width"], eye["Height"]
+        motion = pfm(folder / "2-SDK-motion-rgba16f.pfm", source, 3)
+        depth = pfm(folder / "0-Primary-depth-depth.pfm", source, 1)
+        result = pfm(folder / "1-History-color-rgba16f.pfm", output, 3)
+        check(np.ptp(depth) > 0 and np.count_nonzero(abs(motion[..., :2]) > .01) > 100,
+              f"{folder}: missing depth or motion")
+        # Compare the same normalized locations even when raster extents differ.
+        x, y = [((np.arange(256) + .5) * size / 256).astype(int) for size in source]
+        guides.append((depth[y[:, None], x], motion[y[:, None], x, :2] / source))
+        with Image.open(directory / f"hud-eye{i}-before.png") as image:
+            check(image.size == output, f"{folder}: wrong presented size")
+            edges = np.diff(np.asarray(image.convert("L"), dtype=float))
+        check(np.corrcoef(edges.ravel(), np.diff(result[::-1].mean(axis=2)).ravel())[0, 1] > .7,
+              f"{folder}: presented scene does not match SDK output")
+        # Read each Primary at its own extent. Map both references to this
+        # eye's grid before differencing; never stretch the PFM reader's shape.
+        reduced = Image.fromarray(result.mean(axis=2)).resize(source, Image.Resampling.BILINEAR)
+        resolved = np.diff(np.asarray(reduced)).ravel()
+        scores = []
+        for j in (i, 1 - i):
+            raw = Path(f"{prefix}-eye{j}-inputs") / "0-Primary-color-rgba16f.pfm"
+            primary = pfm(raw, extent(eyes[j]), 3).mean(axis=2)
+            reference = Image.fromarray(primary).resize(source, Image.Resampling.BILINEAR)
+            scores.append(np.corrcoef(resolved, np.diff(np.asarray(reference)).ravel())[0, 1])
+        check(scores[0] > scores[1] + .05, f"{folder}: ambiguous or wrong source eye: {scores}")
+    for name, left, right in zip(("depth", "motion"), *guides):
+        check(not np.array_equal(left, right), f"{prefix}: identical SDK {name}")
+
+
+def check_vendor(directory, provider, quality, failure, layout=None):
+    shared = 0
+    previous = None
     dlss_handles = {}
     fences = {}
     slots = {}
@@ -224,6 +271,22 @@ def check_vendor(directory, provider, quality, failure):
         pair = json.loads(prefix.with_suffix(".json").read_text(encoding="utf-8-sig"))
         rejected = failure and n == 1
         native = failure and n > 1
+        if n == 0:
+            outputs = [(eye["Width"], eye["Height"]) for eye in pair["eyes"]]
+            sources = [extent(eye) for eye in pair["eyes"]]
+            for (w, h), (width, height) in zip(sources, outputs):
+                check(min(w, h) > 0 and abs(w * height - h * width) <= max(width, height),
+                      f"{prefix}: distorted internal eye {w}x{h} -> {width}x{height}")
+            if layout:
+                right = (1536, 1472) if layout == "asymmetric" else (1440, 1600)
+                check(outputs == [(1440, 1600), right], f"{prefix}: expected {layout} capture")
+            for a, b, w, h in zip(*sources, *outputs):
+                check(abs(a * h - b * w) <= max(w, h) and (a == b) == (w == h),
+                      f"{prefix}: inconsistent eye scaling {sources} -> {outputs}")
+        check(pair["injectedCut"] == (n == 3) and pair["injectedDrop"] == (n == 5)
+              and pair["injectedUpscalerFailure"] == rejected and pair["reusable"] == pair["submitted"]
+              and pair["selectedTaa"] == native and pair["probeQuality"] == ("native" if native else quality),
+              f"{prefix}: unexpected fault, history or mode")
         check(pair["worldAdvances"] == 1 and pair["submitted"] == (not rejected and n != 5)
               and pair["renderedEyes"] == (1 if rejected else 2)
               and pair["selectedUpscaler"] == ("off" if native else provider),
@@ -235,31 +298,56 @@ def check_vendor(directory, provider, quality, failure):
               f"{prefix}: desktop selection changed or frame generation active")
         if rejected:
             check(pair["failedEye"] == 1 and pair["eyes"][1] is None and not pair["reusable"]
+                  and (pair["failedWidth"], pair["failedHeight"]) == sources[1]
                   and "injected" in pair["failureReason"], f"{prefix}: wrong failure")
+        else:
+            left, right = pair["eyes"]
+            check(left["displayTime"] == right["displayTime"] and left["worldPlayer"]
+                  and left["worldPlayer"] == right["worldPlayer"], f"{prefix}: inconsistent views")
+            # Only the explicit right-eye rejection, dropped submission (5)
+            # and native fallback are exempt. SDK resets still draw terrain.
+            if not native and pair["submitted"]:
+                check(right.get("consumedStereoTerrain") is True, f"{prefix}: SDK terrain replay")
+                shared += 1
+            if native:
+                a, b = left["resolve"], right["resolve"]
+                check(a and b and a["frameId"] == b["frameId"] and
+                      a["currentProjection"] != b["currentProjection"], f"{prefix}: invalid recovery views")
+                textures = [t for r in (a, b) for key in ("readTextures", "writeTextures") for t in r[key]]
+                check(len(set(textures)) == 12, f"{prefix}: aliased native recovery histories")
         for i in range(pair["renderedEyes"]):
             eye = pair["eyes"][i]
             output = eye["recommendedWidth"], eye["recommendedHeight"]
-            source = eye["internalWidth"], eye["internalHeight"]
+            source = extent(eye)
             with Image.open(f"{prefix}-eye{i}.png") as image:
-                check(image.size == output == (eye["Width"], eye["Height"]) and
+                check(image.size == output == outputs[i] == (eye["Width"], eye["Height"]) and
                       np.asarray(image.convert("L")).std() > 1, f"{prefix}: invalid eye {i}")
             d = eye["dispatch"]
             if native:
-                check(d is None and not eye["upscaled"] and source == output, f"{prefix}: not native")
+                r = eye["resolve"]
+                check(d is None and not eye["upscaled"] and source == output and eye["motionValid"]
+                      and eye["taa"] and r["reconstruction"] == "stereo-accumulator"
+                      and (r["width"], r["height"]) == output and r["resetHistory"] == (n in (2, 3, 6)),
+                      f"{prefix}: unsafe native recovery eye {i}")
+                if not r["resetHistory"]:
+                    old = previous[i]["resolve"]
+                    check(r["readTextures"] == old["writeTextures"] and
+                          r["previousProjection"] == old["currentProjection"], f"{prefix}: lost native history")
                 continue
             check(eye["upscaled"] and eye["motionValid"] and d["Provider"] == provider and
                   d["Quality"] == quality and d["eye"] == i and d["Output"] != d["composite"]
-                  and (d["RenderWidth"], d["RenderHeight"]) == source
+                  and (d["RenderWidth"], d["RenderHeight"]) == source == sources[i]
                   and (d["DisplayWidth"], d["DisplayHeight"]) == output
                   and all(a < b for a, b in zip(source, output))
                   and d["Reset"] == (n in (0, 3, 6)), f"{prefix}: incorrect eye {i} dispatch")
             if i:
                 left = pair["eyes"][0]
-                shared |= pair["submitted"] and eye.get("consumedStereoTerrain", False)
-                check(all(left["dispatch"][key] != d[key] for key in ("Color", "Depth", "Motion", "Output")),
+                images = [dispatch[key] for dispatch in (left["dispatch"], d)
+                          for key in ("Color", "Depth", "Motion", "Output")]
+                check(all(images) and len(set(images)) == 8,
                       f"{prefix}: SDK images must be independent")
-                check(left["displayTime"] == eye["displayTime"] and left["worldPlayer"] == eye["worldPlayer"]
-                      and left["dispatch"]["FrameId"] == d["FrameId"], f"{prefix}: inconsistent views")
+                check(all(left["dispatch"][key] == d[key] for key in
+                          ("FrameId", "stereoPhase", "JitterX", "JitterY")), f"{prefix}: inconsistent dispatch")
             if provider == "dlss":
                 handle = d["dlssFeature"]
                 check(handle and handle == dlss_handles.setdefault(i, handle)
@@ -274,35 +362,55 @@ def check_vendor(directory, provider, quality, failure):
                       f"{prefix}: incorrect shared fence reuse")
                 slots[key] = sync["Done"]
                 last_done[i] = sync["Done"]
-            if n == 2:
-                folder = Path(f"{prefix}-eye{i}-inputs")
-                motion = pfm(folder / "2-SDK-motion-rgba16f.pfm", source, 3)
-                depth = pfm(folder / "0-Primary-depth-depth.pfm", source, 1)
-                result = pfm(folder / "1-History-color-rgba16f.pfm", output, 3)
-                check(np.ptp(depth) > 0 and np.count_nonzero(abs(motion[..., :2]) > .01) > 100,
-                      f"{folder}: missing depth or motion")
-                with Image.open(directory / f"hud-eye{i}-before.png") as image:
-                    edges = np.diff(np.asarray(image.convert("L"), dtype=float))
-                check(np.corrcoef(edges.ravel(), np.diff(result[::-1].mean(axis=2)).ravel())[0, 1] > .7,
-                      f"{folder}: presented scene does not match SDK output")
-                # Compare to the original world inputs, not just the SDK result:
-                # a copied or swapped eye could otherwise agree at both stages.
-                if pair["eyes"][0]["Width"] == pair["eyes"][1]["Width"] and \
-                        pair["eyes"][0]["Height"] == pair["eyes"][1]["Height"]:
-                    reduced = Image.fromarray(result.mean(axis=2)).resize(source, Image.Resampling.BILINEAR)
-                    resolved = np.diff(np.asarray(reduced)).ravel()
-                    scores = []
-                    for j in (i, 1 - i):
-                        raw = Path(f"{prefix}-eye{j}-inputs") / "0-Primary-color-rgba16f.pfm"
-                        primary = pfm(raw, source, 3).mean(axis=2)
-                        scores.append(np.corrcoef(resolved, np.diff(primary).ravel())[0, 1])
-                    check(scores[0] > scores[1] + .05, f"{folder}: ambiguous or wrong source eye: {scores}")
-    check(shared, f"{directory}: no submitted SDK pair consumed multiview terrain and liquid depth")
+        if n == 2 and not native:
+            check_sdk_samples(directory, prefix, pair["eyes"])
+        previous = pair["eyes"]
+    check(shared == (1 if failure else 7), f"{directory}: incomplete SDK terrain coverage")
+    print(f"{directory}: shared terrain on {shared} submitted SDK pairs; {sources} -> {outputs}")
     if provider == "fsr4" and not failure:
         check(len(set(fences.values())) == 2 and len(slots) == 6, "FSR 4 rings not independent")
 
 
-def compare_ui(native, test):
+def raw_attachment(folder, name, channels):
+    files = list(folder.glob(f"{name}-*"))
+    check(len(files) == 1, f"{folder}: expected one {name} attachment")
+    path = files[0]
+    size = int(path.stem.split("-", 1)[1])
+    check(size > 0 and (path.suffix == ".f32" or (name == "sky" and path.suffix == ".u8")),
+          f"{path}: unsupported attachment")
+    data = np.memmap(path, mode="r", dtype="<f4" if path.suffix == ".f32" else "u1")
+    check(data.size == size * size * channels and np.isfinite(data).all(), f"{path}: invalid samples")
+    return data.reshape(size, size, channels)
+
+
+def check_liquid(directory):
+    """Dark sky silhouettes must follow this eye's liquid depth, not the other layer."""
+    for n in range(3):
+        folders = [directory / f"{n}-eye{i}" for i in range(2)]
+        water = [raw_attachment(folder, "water", 1)[..., 0] for folder in folders]
+        for i, folder in enumerate(folders):
+            sky = raw_attachment(folder, "sky", 4)
+            scale = 255 if sky.dtype == np.uint8 else 1
+            dark = (sky[..., 2] < .42 * scale) & (sky[..., 0] < .33 * scale)
+            masks = []
+            for depth in water:
+                t = ((np.arange(len(sky)) + .5) * len(depth) / len(sky)).astype(int)
+                wet = depth[t[:, None], t] < 1
+                # Allow the measured vertical sky sampling offset without wrapping.
+                mask = wet.copy()
+                for shift in (3, 6):
+                    mask[:-shift] |= wet[shift:]
+                masks.append(mask)
+            own, other = masks[i], masks[1 - i]
+            same = np.count_nonzero(dark & own & ~other)
+            wrong = np.count_nonzero(dark & other & ~own)
+            total = same + wrong
+            check(total > 200, f"{folder}: inconclusive liquid disparity ({total} pixels)")
+            print(f"{folder}: same-eye liquid coverage {same}/{total} = {same / total:.4f}")
+            check(same / total > .95, f"{folder}: sky not aligned to own liquid depth")
+
+
+def compare_ui(native, test, write=True):
     for i, size in enumerate(((1440, 1600), (1536, 1472))):
         for layer in ("hud", "panel"):
             comparison = Image.new("RGB", (2 * size[0], size[1]))
@@ -317,7 +425,8 @@ def compare_ui(native, test):
             overlap = (masks[0] & masks[1]).sum()
             check(overlap > 500 and overlap > .4 * max(m.sum() for m in masks),
                   f"{layer} eye {i}: missing or displaced UI")
-            comparison.save(test / f"compare-{layer}-eye{i}.png")
+            if write:
+                comparison.save(test / f"compare-{layer}-eye{i}.png")
 
 
 if __name__ == "__main__":
@@ -325,14 +434,24 @@ if __name__ == "__main__":
     parser.add_argument("--vendor", choices=["dlss", "fsr3", "fsr4", "xess"])
     parser.add_argument("--mode", default="quality")
     parser.add_argument("--failure", action="store_true")
+    parser.add_argument("--no-write", action="store_true", help="do not save UI comparisons")
+    parser.add_argument("--layout", choices=["equal", "asymmetric"], help="require standard SDK eye sizes")
+    parser.add_argument("--liquid", action="store_true", help="check 0-eye0 through 2-eye1 sky/water dumps")
     parser.add_argument("native", type=Path)
     parser.add_argument("test", type=Path, nargs="?")
     parser.add_argument("quality", choices=["quality", "performance"], nargs="?")
     args = parser.parse_args()
+    if (args.layout or args.failure) and not args.vendor:
+        parser.error("--layout and --failure require --vendor")
+    if args.liquid:
+        if args.vendor or args.test:
+            parser.error("--liquid takes one raw capture directory and no vendor")
+        check_liquid(args.native)
+        parser.exit()
     if args.vendor:
-        check_vendor(args.test or args.native, args.vendor, args.mode, args.failure)
+        check_vendor(args.test or args.native, args.vendor, args.mode, args.failure, args.layout)
         if args.test and not args.failure:
-            compare_ui(args.native, args.test)
+            compare_ui(args.native, args.test, not args.no_write)
         print("Vendor stereo harness passed; headset qualification still required.")
         parser.exit()
     if not args.test:
@@ -342,5 +461,5 @@ if __name__ == "__main__":
         parser.error("Specify quality or performance for UI comparison.")
     check_run(args.native, "native")
     check_run(args.test, args.quality)
-    compare_ui(args.native, args.test)
-    print("Stereo capture checks passed. Inspect compare-*.png for UI sharpness and pointer placement.")
+    compare_ui(args.native, args.test, not args.no_write)
+    print("Stereo capture checks passed. Inspect UI sharpness and pointer placement manually.")

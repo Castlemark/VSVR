@@ -1,6 +1,5 @@
-using Vintagestory.Client.NoObf;
-using Vintagestory.GameContent;
 using Vintagestory.Client;
+using Vintagestory.Client.NoObf;
 using VulkanStory.Render.Vulkan.Vr;
 
 namespace VulkanStory.Game;
@@ -35,8 +34,17 @@ internal sealed partial class GameRenderSession
     private StereoContinuity? submittedStereoHistory, currentStereoPair, stereoTaaRetryPair;
     private int stereoPhase, stereoRenderedEyes;
     private int stereoTaaRetryDelay, stereoTaaSpatialPairsRemaining;
-    private float stereoPairDelta;
-    private bool stereoPairTaa, stereoHistoryReusable, stereoPairTaaDeclined;
+    private readonly record struct StereoPlan(StereoUpscalerPair? Provider, string? SimulatedQuality,
+        bool Taa, bool Reuse, float Delta)
+    {
+        internal bool Temporal => Taa || Provider != null;
+        internal bool Reconstruct => Provider != null || SimulatedQuality != null;
+        internal int Phases => Provider?.Phases ?? 8;
+    }
+    private StereoPlan stereoPlan;
+    private bool StereoTemporalActive => stereoPlan.Temporal;
+    private bool stereoHistoryReusable => stereoPlan.Reuse;
+    private bool stereoPairTaaDeclined;
     private bool stereoPairMotionValid, stereoSubmittedMotionValid;
     private bool? stereoSubmittedTaa;
     private readonly record struct StereoSelection(string Provider, string Quality, string Selected, string? Unavailable)
@@ -49,28 +57,19 @@ internal sealed partial class GameRenderSession
     private int? failedEye, failedWidth, failedHeight;
     private string? failureReason;
 
-    private void ApplyStereoRecoveryTargets()
-    {
-        if (Device.OpenXr is not SimulatedXrRuntime || InitialStereoQuality == null) return;
-        string? quality = nativeRecoveryPending ? null : RequestedProbeQuality;
-        if (Graphics.StereoReconstructionQuality == quality) return;
-        Graphics.StereoReconstructionQuality = quality;
-        platform.RebuildFrameBuffers();
-    }
-
-    private void SelectStereoUpscaler(RendererSettingsState settings)
+    private void SelectStereoUpscaler(RendererSettingsState settings, StereoUpscalerPair? provider, string? simulatedQuality)
     {
         var desktop = settings.Settings;
-        if (Graphics.StereoTrial is { } trial)
+        if (provider != null)
         {
-            stereoSelection = new(desktop.Upscaler, desktop.UpscalerQuality, trial.Provider, null);
+            stereoSelection = new(desktop.Upscaler, desktop.UpscalerQuality, provider.Provider, null);
             return;
         }
         // Device availability is diagnostic only. No provider has passed stereo
         // validation; retain the renderer's native gate without planning a desktop context.
         string? unavailable = ProbeStereoProviderUnavailable ? "simulated provider unavailable" :
             desktop.Upscaler == "off" ? null : upscalers!.Unavailable(desktop.Upscaler);
-        string selected = Graphics.StereoReconstructionQuality != null ? "simulated" : settings.EffectiveUpscaler;
+        string selected = simulatedQuality != null ? "simulated" : "off";
         var next = new StereoSelection(desktop.Upscaler, desktop.UpscalerQuality, selected, unavailable);
         if (next == stereoSelection) return;
         stereoSelection = next;
@@ -83,35 +82,28 @@ internal sealed partial class GameRenderSession
     {
         failedEye = failedWidth = failedHeight = null;
         failureReason = null;
-        if (Graphics.StereoTrial != null) Array.Clear(trialEyes);
-        BeginStereoTemporalCapture(xr);
-        if (SimulatedUiComparison(xr) && stereoTemporalProbePair == StereoTemporalProbeLimit && !comparisonOpened)
-        {
-            comparisonOpened = true;
-            scenarioGui ??= new();
-            var inventory = scenarioGui.LoadedGuis(client)!.OfType<GuiDialogInventory>().Single();
-            if (!inventory.IsOpened() && !inventory.TryOpen())
-                throw new InvalidOperationException("Stereo comparison inventory did not open.");
-        }
+        BeginStereoTemporalCapture(xr, client);
         var settings = services.RendererSettings;
-        SelectStereoUpscaler(settings);
+        var provider = Graphics.StereoUpscaler;
+        string? simulatedQuality = provider == null ? Graphics.StereoReconstructionQuality : null;
+        SelectStereoUpscaler(settings, provider, simulatedQuality);
         stereoPairMotionValid = true;
         stereoPairTaaDeclined = false;
         var camera = client.MainCamera;
         currentStereoPair = new(xr, xr.SessionGeneration, client, client.EntityPlayer?.Pos.Dimension ?? 0,
             camera.ZNear, camera.ZFar, camera.Fov, EyeProjection.Read(xr, 0), EyeProjection.Read(xr, 1),
-            Temporal.StereoResetRevision, stereoSelection.Selected, Graphics.StereoTrial?.Quality ?? Graphics.StereoReconstructionQuality);
-        bool taaRequested = (stereoSelection.Selected is "off" or "simulated") && settings.EffectiveTaa &&
+            Temporal.StereoResetRevision, stereoSelection.Selected, provider?.Quality ?? simulatedQuality);
+        bool taaRequested = provider == null && settings.EffectiveTaa &&
             platform.DoPostProcessingEffects && GameFramebufferBindings.OffscreenEnabled(platform);
         if (!taaRequested || stereoTaaRetryPair?.Compatible(currentStereoPair) != true)
             ClearStereoTaaBackoff();
         bool waitingToRetry = stereoTaaSpatialPairsRemaining > 0;
         if (waitingToRetry) stereoTaaSpatialPairsRemaining--;
-        stereoPairTaa = taaRequested && !waitingToRetry &&
+        bool taa = taaRequested && !waitingToRetry &&
             !ProbeDeniesStereoTaaPreparation && Graphics.PrepareStereoTaa();
-        stereoPairDelta = delta;
-        stereoHistoryReusable = StereoTemporalActive && submittedStereoHistory?.Compatible(currentStereoPair) == true;
-        if (stereoHistoryReusable) stereoPhase = (stereoPhase + 1) % (Graphics.StereoTrial?.Phases ?? 8);
+        bool reuse = (provider != null || taa) && submittedStereoHistory?.Compatible(currentStereoPair) == true;
+        stereoPlan = new(provider, simulatedQuality, taa, reuse, delta);
+        if (reuse) stereoPhase = (stereoPhase + 1) % stereoPlan.Phases;
         else
         {
             stereoPhase = 0;
@@ -120,45 +112,80 @@ internal sealed partial class GameRenderSession
         }
     }
 
+    private void BeginStereoEye(int eye)
+    {
+        Temporal.SelectStereoEye(eye, stereoPlan.Temporal, stereoPhase, stereoPlan.Delta, stereoPlan.Phases);
+        if (stereoPlan.Provider != null) Graphics.ResetFsr3InputPublication();
+        Graphics.SelectStereoTaaEye(eye);
+        Graphics.SceneNoHudCaptured = Graphics.UpscaledThisFrame = Graphics.UpscaledCompositeReady = false;
+        Graphics.TaaResolvedThisFrame = Graphics.GodRaysInScene = false;
+    }
+
+    private void ReconstructStereoEye()
+    {
+        if (OpenXrEye < 0 || currentStereoPair == null) return;
+        if (stereoPlan.Provider is { } provider) DispatchStereoUpscaler(provider);
+        else if (stereoPlan.Taa && !ProbeDeclinesStereoTaaResolve())
+            Graphics.RenderTaaResolve(Temporal, StereoTemporalProbeActive, ProbeRejectsStereoUpscalerEye());
+    }
+
     private bool AcceptStereoEyeReconstruction()
     {
-        if (Graphics.StereoTrial is { } trial)
-            return AcceptTrialEye(trial);
-        if (stereoSelection.Selected == "simulated" && (!Graphics.UpscaledThisFrame || !Graphics.UpscaledCompositeReady ||
-            (stereoHistoryReusable && !Graphics.TaaReadHistoryThisFrame)))
+        var provider = stereoPlan.Provider;
+        string? error = provider?.Failure;
+        if (stereoPlan.Reconstruct)
         {
-            failedEye = OpenXrEye;
-            failedWidth = PrimaryTarget?.Width;
-            failedHeight = PrimaryTarget?.Height;
-            failureReason = !stereoPairTaa ? "resolve unavailable" : !Graphics.UpscaledThisFrame ? Graphics.TaaReadiness :
-                !Graphics.UpscaledCompositeReady ? "composite unavailable" : "history interrupted";
-            platform.Logger.Warning("VulkanStory: stereo reconstruction failed for eye {0}: {1}; dropping pair, next pair native.",
-                OpenXrEye, failureReason);
-            nativeRecoveryPending = true;
-            return false;
+            if (!StereoTemporalActive) error ??= "resolve unavailable";
+            if (!Graphics.UpscaledThisFrame)
+                error ??= failureReason ?? (provider == null ? Graphics.TaaReadiness : "incomplete SDK dispatch");
+            if (!Graphics.UpscaledCompositeReady) error ??= "composite unavailable";
         }
-        if (stereoPairTaa && !Graphics.TaaResolvedThisFrame)
+        if (stereoPlan.Taa && !Graphics.TaaResolvedThisFrame)
         {
-            // This eye already rasterized with jitter. Do not mix it with a
-            // reconstructed eye or replay/advance the world again.
-            stereoPairTaaDeclined = eyeSceneComposed;
-            return false;
+            stereoPairTaaDeclined = !stereoPlan.Reconstruct && eyeSceneComposed;
+            error ??= Graphics.TaaReadiness;
         }
-        if (stereoPairTaa && stereoHistoryReusable && !Graphics.TaaReadHistoryThisFrame)
-            return false; // A cut discovered after Begin: restart both at phase zero.
+        if (stereoPlan.Taa && stereoPlan.Reuse && !Graphics.TaaReadHistoryThisFrame)
+            error ??= "history interrupted";
+        if (StereoTemporalActive && currentStereoPair?.ResetRevision != Temporal.StereoResetRevision)
+            error ??= "late history reset";
+        if (error == null) return true;
 
-        return true;
+        // Never replay a jittered eye. Withhold both and recover between frames.
+        failedEye = OpenXrEye;
+        failedWidth = PrimaryTarget?.Width;
+        failedHeight = PrimaryTarget?.Height;
+        failureReason = error;
+        if (provider != null)
+        {
+            // Allow bounded first-eye motion pipeline warmup, never retry SDK failures.
+            if (providerPairs > 0 || OpenXrEye == 1 || ++providerWarmupFailures >= 8)
+                provider.Failure ??= error;
+        }
+        else if (stereoPlan.Reconstruct) nativeRecoveryPending = true;
+        if (stereoPlan.Reconstruct)
+            platform.Logger.Warning("VulkanStory: stereo {0} rejected eye {1}: {2}; withholding pair.",
+                stereoSelection.Selected, failedEye, error);
+        return false;
     }
 
     private void FinishStereoTemporalPair(bool submitted)
     {
-        if (submitted && stereoSelection.Selected == "off") nativeRecoveryPending = false;
-        stereoSubmittedTaa = submitted ? stereoPairTaa : null;
-        stereoSubmittedMotionValid = submitted && stereoRenderedEyes == 2 && stereoPairMotionValid;
-        bool reusable = submitted && StereoTemporalActive && stereoRenderedEyes == 2 &&
+        bool complete = submitted && currentStereoPair != null && stereoRenderedEyes == 2;
+        if (complete && !stereoPlan.Reconstruct) nativeRecoveryPending = false;
+        stereoSubmittedTaa = complete ? stereoPlan.Taa : null;
+        stereoSubmittedMotionValid = complete && stereoPairMotionValid;
+        bool reusable = complete && StereoTemporalActive &&
             currentStereoPair?.ResetRevision == Temporal.StereoResetRevision;
-        if (Graphics.StereoTrial is { } trial && currentStereoPair != null)
-            ReportTrialPair(trial, submitted, reusable);
+        if (stereoPlan.Provider is { } provider && currentStereoPair != null)
+        {
+            if (complete)
+            {
+                providerWarmupFailures = 0;
+                providerPairs++;
+            }
+            ReportProviderPair(provider, complete, reusable);
+        }
         submittedStereoHistory = reusable ? currentStereoPair : null;
         if (!reusable) Graphics.ResetStereoTaaHistory();
         if (reusable) ClearStereoTaaBackoff();

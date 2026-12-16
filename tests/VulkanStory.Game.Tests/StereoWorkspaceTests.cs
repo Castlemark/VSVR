@@ -25,8 +25,27 @@ public sealed class StereoWorkspaceTests
         ulong spatial = workspace.Reserve(oit: true);
         workspace.Plan(1024, 1024, ssao: false, stereoEyes: 2, taa: true, Image);
 
-        // Four 16 MiB histories, 8 MiB primary motion, 12 MiB quad motion and 8 MiB sharpen.
-        Assert.Equal(92 * MiB, workspace.Reserve(oit: true) - spatial);
+        // Four 16 MiB histories, two motion layers, 12 MiB quad motion and 8 MiB sharpen.
+        Assert.Equal(100 * MiB, workspace.Reserve(oit: true) - spatial);
+    }
+
+    [Fact]
+    public void SharedSdkWorkspaceKeepsBothOutputsAndDropsTheirCreditsOnNativeFallback()
+    {
+        var workspace = new GameGraphicsAdapter.FrameWorkspace();
+        workspace.Plan(1024, 1024, false, 2, false, Image);
+        ulong native = workspace.Reserve(false);
+        workspace.Plan(1024, 1024, false, 2, false, Image, (2048, 2048));
+        // HDR upgrade and motion (24), quad motion (12), composite (32),
+        // two independent color/depth, prepared motion and output sets (52 each).
+        Assert.Equal(native + 172 * MiB, workspace.Reserve(false));
+        var left = new GameGraphicsAdapter.EyeTargets(null, new() { ColorTextureIds = [1] }, new() { ColorTextureIds = [2] });
+        var right = new GameGraphicsAdapter.EyeTargets(null, new() { ColorTextureIds = [3] }, new() { ColorTextureIds = [4] });
+        workspace.CreditTargets([], [], -1, id => (id % 2 == 0 ? 32UL : 8UL) * MiB, first: left, second: right);
+        Assert.Equal(native + 92 * MiB, workspace.Reserve(false));
+        workspace.Plan(1024, 1024, false, 2, false, Image);
+        workspace.CreditTargets([], [], -1, _ => throw new InvalidOperationException(), first: left, second: right);
+        Assert.Equal(native, workspace.Reserve(false));
     }
 
     [Fact]
@@ -37,18 +56,18 @@ public sealed class StereoWorkspaceTests
         left.Plan(1024, 1024, false, 2, true, Image);
         left.Plan(1024, 1024, false, 1, true, Image);
         right.Plan(512, 1024, false, 1, true, Image);
-        // Spatial images consume 26.25 MiB per megapixel, without OIT.
-        Assert.Equal(86 * MiB + MiB / 4, left.Reserve(false));
-        Assert.Equal(43 * MiB + MiB / 8, right.Reserve(false));
+        // Liquid depth is layered even with split primary targets.
+        Assert.Equal(86 * MiB + MiB / 2, left.Reserve(false));
+        Assert.Equal(43 * MiB + MiB / 4, right.Reserve(false));
 
         var targets = new FrameBufferRef[28];
         targets[(int)EnumFrameBuffer.Primary] = new() { ColorTextureIds = [1, 0, 2] };
         targets[GameGraphicsAdapter.QuadMotionIndex] = new() { ColorTextureIds = [3], DepthTextureId = 4 };
         right.CreditTargets(targets, [], -1, id => id is 1 or 4 ? 2 * MiB : 4 * MiB);
-        Assert.Equal(31 * MiB + MiB / 8, right.Reserve(false));
+        Assert.Equal(31 * MiB + MiB / 4, right.Reserve(false));
         right.Plan(512, 1024, false, 1, false, Image);
         right.CreditTargets(targets, [], -1, id => id is 1 or 4 ? 2 * MiB : 4 * MiB);
-        Assert.Equal(11 * MiB + MiB / 8, right.Reserve(false));
+        Assert.Equal(11 * MiB + MiB / 4, right.Reserve(false));
     }
 
     [Fact]

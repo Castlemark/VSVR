@@ -286,6 +286,7 @@ internal sealed class OptionsSettingsOwner
         string key = cachePrefix + ++composition;
         var manager = Manager(owner);
         float savedOffset = scrollOffset;
+        var focus = panel?.CurrentPageName == composedPage ? SettingsScrollContent.Focus.Capture(current) : null;
         float requestedOffset = panel?.CurrentPageName == composedPage ? savedOffset : 0;
         string? oldKey = null;
         try
@@ -360,7 +361,7 @@ internal sealed class OptionsSettingsOwner
                 .AddInteractiveElement(body, "vulkanstory-content");
             Action initialize = panel!.AddContent(body.Content, contentWidth, out double contentHeight,
                 canInteract: LiveComposition, includeFooter: false, includePages: false, twoColumns: true, hoverClip: clip,
-                showSaveHint: false);
+                showSaveHint: false, viewport: body);
             body.SetHeight(contentHeight);
             panel.AddFooter(replacement, contentWidth, height - 48, LiveComposition, showSaveHint: true);
             foreach (var _ in layout.Containers) replacement.EndChildElements();
@@ -376,6 +377,7 @@ internal sealed class OptionsSettingsOwner
                 requestedOffset = (float)errorY;
             scrollbar.CurrentYPosition = Math.Clamp(requestedOffset, 0, (float)Math.Max(0, contentHeight - visibleHeight));
             scrollbar.TriggerChanged();
+            focus?.Restore(replacement, body);
             // Publish a complete replacement with fresh bounds and cache name.
             Load.Invoke(owner, [replacement]);
             if (composite.TryGetTarget(out var target)) Composer.SetValue(target, replacement);

@@ -140,6 +140,8 @@ internal sealed partial class GameGraphicsAdapter
             renderer.ReleaseOpaqueViews();
             var other = ReferenceEquals(buffers, leftStereoFramebuffers) ? rightStereoFramebuffers : leftStereoFramebuffers;
             leftStereoFramebuffers = rightStereoFramebuffers = null;
+            Array.Clear(reconstructionTargets);
+            reconstructedColor = 0;
             DisposeFramebuffers(other);
         }
         // Validate the whole list before deleting any resource.

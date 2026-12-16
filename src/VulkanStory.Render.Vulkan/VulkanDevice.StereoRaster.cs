@@ -8,6 +8,7 @@ public sealed unsafe partial class VulkanDevice
 {
     private VulkanFramebuffer? splitPrimary, splitLiquid;
     private VulkanFramebuffer? splitLeft, splitLeftLiquid;
+    private long eyeExtractCopies, eyeExtractBytes;
 
     internal void SelectSplitRaster(int left, int right, int waterLeft, int waterRight)
     {
@@ -33,7 +34,7 @@ public sealed unsafe partial class VulkanDevice
     }
 
     // Copy the active rectangle, never the padding or a filtered depth sample.
-    internal void ExtractStereoEye(int source, int destination, int eye)
+    internal void ExtractStereoEye(int source, int destination, int eye, bool depthOnly = false)
     {
         var src = _targets.Get(source) ?? throw new InvalidOperationException("Missing stereo raster");
         var dst = _targets.Get(destination) ?? throw new InvalidOperationException("Missing eye target");
@@ -41,7 +42,8 @@ public sealed unsafe partial class VulkanDevice
         var cmd = Commands;
         _targets.FlushAllPendingClears(cmd);
         _targets.EndRendering(cmd);
-        for (int i = -1; i < dst.Color.Length; i++)
+        int colors = depthOnly ? 0 : dst.Color.Length;
+        for (int i = -1; i < colors; i++)
         {
             int id = i < 0 ? dst.DepthTextureId : dst.Color[i].TextureId;
             if (id == 0) continue;
@@ -61,6 +63,11 @@ public sealed unsafe partial class VulkanDevice
             };
             _context.Api.CmdCopyImage(cmd, from.Image, ImageLayout.TransferSrcOptimal,
                 to.Image, ImageLayout.TransferDstOptimal, 1, &copy);
+            if (Vr.XrRuntime.ProfileTimedRun)
+            {
+                eyeExtractCopies++;
+                eyeExtractBytes += (long)to.Width * to.Height * BytesPerPixel(to.Format);
+            }
         }
     }
 

@@ -38,13 +38,14 @@ internal sealed class RendererSettingsDialog : GuiDialog
     private void CloseTitle() => TryClose();
     private void ComposePanel()
     {
+        var focus = composedPage == panel.CurrentPageName ? SettingsScrollContent.Focus.Capture(SingleComposer) : null;
+        float requestedOffset = composedPage == panel.CurrentPageName ? scrollOffset : 0;
         ClearComposers();
         geometry = (capi.Render.FrameWidth, capi.Render.FrameHeight, RuntimeEnv.GUIScale);
         double scale = Math.Max(.1, RuntimeEnv.GUIScale), padding = GuiStyle.ElementToDialogPadding;
         double width = Math.Max(180, Math.Min(580, capi.Render.FrameWidth / scale - 2 * padding - 20));
         double height = Math.Max(128, Math.Min(620, capi.Render.FrameHeight / scale - 2 * padding - 30));
         double contentWidth = width - 25, visibleHeight = height - 102;
-        if (composedPage != panel.CurrentPageName) scrollOffset = 0;
         composedPage = panel.CurrentPageName;
         var background = ElementBounds.Fixed(0, 0, width, height).WithFixedPadding(padding);
         GuiComposer? composer = null;
@@ -64,14 +65,15 @@ internal sealed class RendererSettingsDialog : GuiDialog
         }, ElementBounds.Fixed(width - 20, 42, 20, visibleHeight), "vulkanstory-scroll")
             .AddInteractiveElement(body, "vulkanstory-content");
         Action initialize = panel.AddContent(body.Content, contentWidth, out double contentHeight,
-            canInteract: Live, includeFooter: false, includePages: false, hoverClip: clip);
+            canInteract: Live, includeFooter: false, includePages: false, hoverClip: clip, viewport: body);
         body.SetHeight(contentHeight);
         panel.AddFooter(composer, contentWidth, height - 48, Live);
         SingleComposer = composer.EndChildElements().Compose();
         initialize();
         var scrollbar = composer.GetScrollbar("vulkanstory-scroll");
         scrollbar.SetHeights((float)visibleHeight, (float)Math.Max(visibleHeight, contentHeight));
-        scrollbar.CurrentYPosition = Math.Clamp(scrollOffset, 0, (float)Math.Max(0, contentHeight - visibleHeight));
+        scrollbar.CurrentYPosition = Math.Clamp(requestedOffset, 0, (float)Math.Max(0, contentHeight - visibleHeight));
         scrollbar.TriggerChanged();
+        focus?.Restore(composer, body);
     }
 }

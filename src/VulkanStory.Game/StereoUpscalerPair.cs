@@ -4,13 +4,13 @@ using VulkanStory.Settings;
 
 namespace VulkanStory.Game;
 
-/// <summary>Controlled SR trial only. Keep both eyes on the Vulkan initialization thread.</summary>
-internal sealed class StereoProviderTrial : IDisposable
+/// <summary>Owns two independent views of one negotiated provider on the Vulkan initialization thread.</summary>
+internal sealed class StereoUpscalerPair : IDisposable
 {
     private readonly IUpscalerBackend[] eyes;
     private readonly UpscalerPlan[] plans = new UpscalerPlan[2];
 
-    private StereoProviderTrial(RuntimeUpscalers registry, string provider, Action<string> log)
+    private StereoUpscalerPair(RuntimeUpscalers registry, string provider, Action<string> log)
     {
         IUpscalerBackend Create() => provider switch
         {
@@ -33,7 +33,7 @@ internal sealed class StereoProviderTrial : IDisposable
     internal long? DlssFeature(int eye) => (eyes[eye] as DlssBackend)?.FeatureHandle.ToInt64();
 
     /// <summary>Open one fixed pair after device negotiation; replace it when either extent or quality changes.</summary>
-    internal static StereoProviderTrial? TryOpen(VulkanDevice device, RuntimeUpscalers registry, string provider,
+    internal static StereoUpscalerPair? TryOpen(VulkanDevice device, RuntimeUpscalers registry, string provider,
         (int Width, int Height) left, (int Width, int Height) right, string quality,
         float lodBiasOffset, Action<string> log, out string? error)
     {
@@ -47,7 +47,7 @@ internal sealed class StereoProviderTrial : IDisposable
         }
 
         device.UpscalerHandles(out nint instance, out nint physical, out nint logical);
-        var pair = new StereoProviderTrial(registry, provider, log);
+        var pair = new StereoUpscalerPair(registry, provider, log);
         bool opened = false;
         try
         {
@@ -67,7 +67,7 @@ internal sealed class StereoProviderTrial : IDisposable
                     return null;
                 }
                 pair.plans[eye] = plan;
-                log($"Stereo trial {provider}/{quality} eye={eye} plan={plan.RenderWidth}x{plan.RenderHeight} -> {size.Width}x{size.Height}");
+                log($"Stereo {provider}/{quality} eye={eye} plan={plan.RenderWidth}x{plan.RenderHeight} -> {size.Width}x{size.Height}");
             }
             opened = true;
             return pair;

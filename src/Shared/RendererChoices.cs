@@ -1,5 +1,58 @@
 namespace VulkanStory.Settings;
 
+internal sealed record ImageSize(int Width, int Height, int OutputWidth, int OutputHeight)
+{
+    public override string ToString() => $"{Width}x{Height} -> {OutputWidth}x{OutputHeight}";
+}
+
+// Linked into both assemblies. Only its JSON representation crosses the runtime bridge.
+internal sealed record ImageStatus(string Requested, string Quality, string? Preset,
+    string Effective, string? EffectiveQuality, string? Reason, bool Stereo, bool Submitted,
+    string? ControlledProvider, string? ControlledQuality, ImageSize? Desktop, ImageSize? Left, ImageSize? Right,
+    bool Taa, bool MotionValid, bool HistoryReusable)
+{
+    private string Reconstruction() => !Submitted ? "no world pair submitted" :
+        Effective != "off" ? Selection(Effective, EffectiveQuality) : Taa ? "built-in TAA" : "spatial";
+
+    private static string Selection(string provider, string? quality)
+    {
+        string name = RendererChoices.Get("Upscaler").FirstOrDefault(item => item.Value == provider).Label ?? provider;
+        if (provider == "off" || quality == null) return name;
+        string mode = RendererChoices.Get("UpscalerQuality", provider == "xess")
+            .FirstOrDefault(item => item.Value == quality).Label ?? quality;
+        return $"{name} / {mode}";
+    }
+
+    internal string Summary(bool vr)
+    {
+        string request = "Requested: " + Selection(Requested, Quality);
+        if (vr && !Stereo) return request + "\nVR inactive";
+        string mode = ControlledProvider != null && Effective == ControlledProvider ? "Controlled" : Stereo ? "VR" : "Desktop";
+        string result = request + $"\n{mode}: " + (Submitted ? Reconstruction() : "no world pair");
+        if (Stereo && Left != null && Right != null) result += $"\nL  {Left}\nR  {Right}";
+        else if (Desktop != null) result += "\n" + Desktop;
+        if (Reason != null)
+            result += "\n" + (Reason.Length > 48 ? Reason[..45] + "..." : Reason).ReplaceLineEndings(" ");
+        return result;
+    }
+
+    internal string Diagnostics()
+    {
+        string text = $"Upscaler requested: {Requested} / {Quality}" +
+            (Preset == null ? "" : "; model preset: " + Preset.ToUpperInvariant()) +
+            "; evaluated: " + Effective + (EffectiveQuality == null ? "" : " / " + EffectiveQuality);
+        if (ControlledProvider != null) text += "\nControlled trial requested: " + Selection(ControlledProvider, ControlledQuality);
+        if (Reason != null) text += "\nReconstruction reason: " + Reason;
+        if (Stereo)
+            text += "\nVR reconstruction: " + Reconstruction() +
+                (Left == null ? "\nEye targets not allocated" : $"\nLeft eye: {Left}\nRight eye: {Right}") +
+                "\nStereo history: " + (HistoryReusable ? "reusable" : "not reusable");
+        else text += "\nRender resolution: " + (Desktop?.ToString() ?? "targets not allocated");
+        return text + "\nTAA resolve: " + (Taa ? "completed" : "off") + "; motion: " +
+            (MotionValid ? "current" : "unavailable");
+    }
+}
+
 /// <summary>Inclusive bounds of one numeric renderer setting, its nonfinite fallback, and its slider step/scale in the settings panel.</summary>
 internal readonly record struct RendererRange(float Min, float Max, float Fallback, int Step, float Scale)
 {

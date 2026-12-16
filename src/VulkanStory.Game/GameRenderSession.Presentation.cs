@@ -9,17 +9,20 @@ namespace VulkanStory.Game;
 internal sealed partial class GameRenderSession
 {
     private string presentation = "Waiting for the first Vulkan frame.";
+    private ImageStatus? imageStatus;
+    internal string ImageStatusJson => JsonSerializer.Serialize(Volatile.Read(ref imageStatus));
     private long nextPresentationPublish;
     private string settingsAvailability = "{}";
     private bool? xessRuntimesInstalled;
     internal string SettingsAvailability => Volatile.Read(ref settingsAvailability);
     private void PublishSettingsAvailability()
     {
-        var unavailable = new Dictionary<string, string>();
+        // An empty object is reserved for an inactive renderer, not an all-supported device.
+        var unavailable = new Dictionary<string, string> { ["Ready"] = "true" };
         foreach (var (provider, _) in RendererChoices.Get("Upscaler"))
             if (provider != "off")
             {
-                string? reason = services.RendererSettings.StereoRendering ? "Unavailable in VR" : upscalers?.Unavailable(provider);
+                string? reason = services.RendererSettings.StereoRendering ? "Not verified for VR" : upscalers?.Unavailable(provider);
                 if (reason != null) unavailable["Upscaler." + provider] = reason;
             }
         foreach (var (provider, _) in RendererChoices.Get("FrameGeneration"))
@@ -49,6 +52,44 @@ internal sealed partial class GameRenderSession
     /// <summary>Primary scene framebuffer when allocated and not disposed; otherwise null.</summary>
     private FrameBufferRef? PrimaryTarget => platform.FrameBuffers is { Count: > 0 } targets &&
         targets[0] is { Disposed: false } target ? target : null;
+
+    private ImageStatus CaptureImageStatus(RendererSettings settings)
+    {
+        string? preset = settings.Upscaler == "dlss" ? settings.DlssPreset : null;
+        if (!services.RendererSettings.StereoRendering)
+        {
+            string effective = Graphics.UpscaledThisFrame ? services.RendererSettings.EffectiveUpscaler : "off";
+            string? refusal = settings.Upscaler == "off" || effective != "off" ? null :
+                upscalers?.Unavailable(settings.Upscaler) ?? "Not evaluated this frame";
+            ImageSize? size = Graphics.AllocatedUpscalerPlan is { } plan
+                ? new(plan.RenderWidth, plan.RenderHeight, plan.DisplayWidth, plan.DisplayHeight)
+                : PrimaryTarget is { } primary ? new(primary.Width, primary.Height, RenderExtent.Width, RenderExtent.Height) : null;
+            return new(settings.Upscaler, settings.UpscalerQuality, preset, effective,
+                effective == "off" ? null : settings.UpscalerQuality, refusal, false, true, null, null, size, null, null,
+                Graphics.TaaResolvedThisFrame, Temporal.Snapshot().MotionValid, Graphics.TaaHistoryValid);
+        }
+
+        ImageSize Eye(int eye)
+        {
+            var plan = Graphics.EyePlan(eye);
+            return new(plan.Raster.Width, plan.Raster.Height, plan.Display.Width, plan.Display.Height);
+        }
+        bool allocated = Device.OpenXr != null && PrimaryTarget != null && Graphics.EyePlan(0).Raster.Width > 0 &&
+            Graphics.EyePlan(1).Raster.Width > 0;
+        bool submitted = stereoSubmittedTaa.HasValue;
+        var controlled = Graphics.StereoUpscaler;
+        string provider = submitted ? controlled?.Provider ?? stereoSelection.Selected ?? "off" : "off";
+        string? requested = controlled?.Provider ?? RequestedStereoProvider;
+        string? reason = controlled == null && requested != null && stereoProviderAttempted
+            ? $"Controlled {requested} unavailable"
+            : !submitted ? controlled?.Failure ?? failureReason :
+                controlled != null ? null : stereoSelection.DeclineReason;
+        return new(settings.Upscaler, settings.UpscalerQuality, preset, provider,
+            provider == "off" ? null : controlled?.Quality ?? stereoPlan.SimulatedQuality,
+            reason, true, submitted, requested, requested == null ? null : controlled?.Quality ?? RequestedStereoQuality,
+            null, allocated ? Eye(0) : null, allocated ? Eye(1) : null,
+            stereoSubmittedTaa == true, stereoSubmittedMotionValid, submittedStereoHistory != null);
+    }
     /// <summary>Publishes last-frame requested/effective provider, motion, AO and controller status for the ordinary settings UI.</summary>
     /// <remarks>Ordinary play publishes about four times per second. Harness and runtime-diagnostic runs keep per-frame text for evidence.</remarks>
     private void PublishPresentation()
@@ -62,35 +103,15 @@ internal sealed partial class GameRenderSession
             nextPresentationPublish = now + Stopwatch.Frequency / 4;
         }
         RendererSettings settings = services.RendererSettings.Settings;
-        bool stereo = services.RendererSettings.StereoRendering;
         PublishSettingsAvailability();
-        string sr = Graphics.StereoTrial is { } trial
-            ? stereoSubmittedTaa.HasValue ? trial.Provider : "off"
-            : Graphics.UpscaledThisFrame ? services.RendererSettings.EffectiveUpscaler : "off";
+        var image = CaptureImageStatus(settings);
         string fg = frameGeneration!.EffectiveProvider + ": " + frameGeneration.PreparationStatus;
-        bool taaResolved = stereo ? stereoSubmittedTaa == true : Graphics.TaaResolvedThisFrame;
-        bool motionValid = stereo ? stereoSubmittedMotionValid : Temporal.Snapshot().MotionValid;
-        FrameBufferRef? primary = PrimaryTarget;
-        var display = RenderExtent;
-        string text = "Last rendered frame\n" +
-            "Upscaler requested: " + settings.Upscaler + " / " + settings.UpscalerQuality +
-                (settings.Upscaler == "dlss" ? "; model preset: " + settings.DlssPreset.ToUpperInvariant() : "") + "; evaluated: " + sr + "\n" +
-            "Render resolution: " + (Graphics.AllocatedUpscalerPlan is { } plan
-                ? plan.RenderWidth + "x" + plan.RenderHeight + " -> " + plan.DisplayWidth + "x" + plan.DisplayHeight
-                : primary != null ? primary.Width + "x" + primary.Height + " -> " + display.Width + "x" + display.Height
-                    : "targets not allocated; output " + display.Width + "x" + display.Height) + "\n" +
+        string text = "Last rendered frame\n" + image.Diagnostics() + "\n" +
             "Frame generation requested: " + settings.FrameGeneration + "; " + fg + "\n" +
             "Low latency requested: " + settings.LowLatencyMode +
                 (Device.XessRequiresLowLatency ? "; XeLL On (required by XeSS-FG presenter)" : "") + "\n" +
-            "TAA resolve: " + (taaResolved ? "completed" : "off") + "; motion: " +
-            (motionValid ? "current" : "unavailable") + "\n" +
             "AO: " + (Graphics.AmbientOcclusionShadersUseGtao ? "GTAO" : "SSAO / off") + "\n" +
             "Controller: " + (settings.ControllerEnabled ? controllers?.Status ?? "not initialized" : "disabled");
-        if (settings.Upscaler != "off")
-        {
-            string? refusal = stereo ? "Unavailable in VR" : upscalers?.Unavailable(settings.Upscaler);
-            if (refusal != null) text += "\nUpscaler unavailable: " + refusal;
-        }
         if (settings.FrameGeneration != "off")
         {
             uint configured = frameGeneration.ConfiguredGeneratedFrames;
@@ -111,22 +132,13 @@ internal sealed partial class GameRenderSession
                     "; minimum dimension: " + state.MinimumSize +
                     "; VSync: " + (state.VsyncSupport == 1 ? "supported" : state.VsyncSupport == 0 ? "unsupported" : "unknown");
         }
-        if (Device.OpenXrEnabled)
-        {
-            string reconstruction = stereoSubmittedTaa switch
-            {
-                true => "built-in TAA",
-                false => "spatial",
-                null => "no world pair submitted"
-            };
-            text += "\n" + Device.OpenXrStatus + "\nVR reconstruction: " +
-                (Graphics.StereoTrial == null ? reconstruction + "; vendor upscalers inactive." :
-                    "controlled trial: " + sr + " / " + Graphics.StereoTrial.Quality);
-        }
+        if (Device.OpenXrEnabled) text += "\n" + Device.OpenXrStatus;
+        Volatile.Write(ref imageStatus, image);
         Volatile.Write(ref presentation, text);
     }
     private void ClearPresentation()
     {
+        Volatile.Write(ref imageStatus, null);
         Volatile.Write(ref presentation, "No active world output. Frame generation is off.");
         nextPresentationPublish = 0; // The next rendered frame republishes, as before throttling.
     }

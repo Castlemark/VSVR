@@ -31,6 +31,12 @@ internal sealed class RendererSettingsPanel
     internal double? ErrorContentY { get; private set; }
     private long nextStatusRefresh;
     private Action? refreshImageStatus;
+    private void SelectPage(int index)
+    {
+        if (index < 0 || index == page || controllerPending) return;
+        page = index;
+        refresh = true;
+    }
     private string availabilityJson = "{}";
     private Dictionary<string, string> unavailable = new();
     private bool availabilityReady;
@@ -41,7 +47,7 @@ internal sealed class RendererSettingsPanel
         if (json == availabilityJson) return;
         availabilityJson = json;
         unavailable = JsonSerializer.Deserialize<Dictionary<string, string>>(json) ?? new();
-        refresh = true;
+        if (CurrentPageName is "Image" or "Generation") refresh = true;
     }
     /// <summary>Creates an editable JSON draft and retains the initial committed state for Cancel restoration.</summary>
     /// <param name="json">Current renderer settings serialized as a JSON object.</param>
@@ -69,7 +75,7 @@ internal sealed class RendererSettingsPanel
         {
             nextStatusRefresh = Environment.TickCount64 + 1000;
             ReadAvailability();
-            if (page == 0 && !value && !refresh) refreshImageStatus?.Invoke();
+            if (!value && !refresh) refreshImageStatus?.Invoke();
             value |= refresh; refresh = false;
             if (PageNames[page] == "Status") return true;
         }
@@ -183,8 +189,7 @@ internal sealed class RendererSettingsPanel
                     return;
                 }
                 composer.GetToggleButton("vulkanstory-page-" + pages[page]).SetValue(false);
-                page = selected;
-                refresh = true;
+                SelectPage(selected);
             }, bounds, key);
             composer.GetToggleButton(key).SetValue(page == selected);
             x += bounds.fixedWidth + gap;
@@ -199,8 +204,7 @@ internal sealed class RendererSettingsPanel
         {
             if (!selected || canInteract?.Invoke() == false || controllerPending) return;
             int index = Array.IndexOf(PageNames, value);
-            if (index < 0) return;
-            page = index; refresh = true;
+            SelectPage(index);
         }, ElementBounds.Fixed(0, 0, width, 28), "vulkanstory-pages");
     }
     /// <summary>Adds the selected page to a composer under construction and reports its content extent.</summary>
@@ -214,16 +218,18 @@ internal sealed class RendererSettingsPanel
     /// <param name="twoColumns">Whether the host can use a two-column layout when wide enough.</param>
     /// <param name="hoverClip">The scroll viewport that limits tooltip activation.</param>
     /// <param name="showSaveHint">Whether to include the ordinary Save/Cancel note in the body.</param>
+    /// <param name="viewport">Receives the actual popup controls for hit testing outside the clip.</param>
     /// <returns>Widget initialization callback to invoke after the host composer has been composed.</returns>
     internal Action AddContent(GuiComposer composer, double width, out double height, bool embedded = true,
         Func<bool>? canInteract = null, bool includeFooter = true, bool includePages = true, bool twoColumns = false,
-        ElementBounds? hoverClip = null, bool showSaveHint = true)
+        ElementBounds? hoverClip = null, bool showSaveHint = true, SettingsScrollContent? viewport = null)
     {
         bool Live() => canInteract?.Invoke() != false;
         bool initializing = true;
         bool Editable() => Live() && !controllerPending && !initializing;
         var initialize = new List<Action>();
         ReadAvailability();
+        refresh = false;
         refreshImageStatus = null;
         ErrorContentY = null;
         double y = includePages ? AddPageNavigation(composer, width, canInteract: canInteract) : 0;
@@ -243,36 +249,33 @@ internal sealed class RendererSettingsPanel
         int textSequence = 0;
         void DefinedChoice(string label, string key)
         {
-            var values = RendererChoices.Get(key, xess: key == "UpscalerQuality");
+            var values = RendererChoices.Get(key, xess: draft["Upscaler"]?.GetValue<string>() == "xess");
             Choice(label, key, values.Select(item => item.Value).ToArray(), values.Select(item => item.Label).ToArray());
         }
         switch (CurrentPageName)
         {
             case "Image":
+                string provider = draft["Upscaler"]?.GetValue<string>() ?? "off";
+                Section("Reconstruction");
                 DefinedChoice("Upscaler", "Upscaler");
-                DefinedChoice("Quality", "UpscalerQuality");
-                if (draft["Upscaler"]?.GetValue<string>() == "dlss") DefinedChoice("DLSS preset", "DlssPreset");
-                Slider("Render scale (%)", "RenderScale");
+                ImageRow(() =>
+                {
+                    if (provider == "off") Slider("Render scale (%)", "RenderScale");
+                    else DefinedChoice("Quality", "UpscalerQuality");
+                });
+                ImageRow(() => { if (provider == "dlss") DefinedChoice("DLSS preset", "DlssPreset"); });
                 SecondColumn();
+                Section("Anti-aliasing and detail");
                 Switch("Temporal anti-aliasing", "Taa");
                 Slider("TAA sharpness (%)", "TaaSharpness");
                 Slider("TAA mip bias", "TaaMipBias");
-                Slider("Upscaler mip adjustment (%)", "UpscalerLodBiasOffset");
-                const string imageStatusKey = "vulkanstory-image-status";
-                string ImageStatus() => RuntimeControl.Presentation.Read() is { } read
-                    ? string.Join("\n", read().Split('\n').Where(line =>
-                        line.StartsWith("Upscaler", StringComparison.Ordinal) || line.StartsWith("Render resolution:", StringComparison.Ordinal))) +
-                        "\n" + (RuntimeControl.FpsText.Read() is { } fps ? fps() : "FPS unavailable")
-                    : "Renderer runtime is unavailable.";
-                Text(ImageStatus(), imageStatusKey);
-                double composedStatusHeight = lastLabelHeight;
-                refreshImageStatus = () =>
-                {
-                    var statusText = composer.GetDynamicText(imageStatusKey);
-                    statusText.SetNewText(ImageStatus());
-                    if (statusText.Bounds.fixedHeight != composedStatusHeight) refresh = true;
-                };
-                Text("Quality controls the selected upscaler's internal resolution. Render scale applies when the upscaler is Off. FPS gains can be limited by VSync, a frame cap or the CPU.",
+                ImageRow(() => { if (provider != "off") Slider("Mip adjustment (%)", "UpscalerLodBiasOffset"); });
+                y = Math.Max(y, leftBottom);
+                columnX = 0;
+                columnWidth = width;
+                Section("Last rendered frame");
+                LiveImageSummary(false);
+                Text("Quality sets the internal resolution. Render scale applies on desktop with upscaling off. VR keeps the desktop request; unverified providers stay off outside controlled trials.",
                     "vulkanstory-image-quality-help");
                 break;
             case "Generation":
@@ -307,6 +310,14 @@ internal sealed class RendererSettingsPanel
                 y += 52;
                 break;
             case "VR":
+                Section("VR reconstruction");
+                LiveImageSummary(true);
+                composer.AddButton("Image settings", () =>
+                {
+                    if (Editable()) SelectPage(Array.IndexOf(PageNames, "Image"));
+                    return true;
+                }, StockButtonBounds("Image settings", columnX, y), key: "vulkanstory-open-image");
+                y += 52;
                 Section("Headset");
                 Switch("Enable VR (restart)", "OpenXr",
                     "Render in your OpenXR headset. Connect the headset before restarting the game.");
@@ -422,6 +433,34 @@ internal sealed class RendererSettingsPanel
             leftBottom = y;
             columnX = columnWidth + columnGap;
             y = top;
+        }
+        void ImageRow(Action compose)
+        {
+            double start = y;
+            compose();
+            y = Math.Max(y, start + (stacked ? 72 : Math.Max(rowHeight, labelWidth < 170 ? 60 : 42)));
+        }
+        void LiveImageSummary(bool vr)
+        {
+            string Read()
+            {
+                if (RuntimeControl.ImageStatus.Read() is not { } read) return "Renderer runtime is unavailable.";
+                var status = JsonSerializer.Deserialize<ImageStatus>(read());
+                return status?.Summary(vr) ?? (availabilityReady ? "Waiting for world output." : "Renderer inactive.");
+            }
+            string current = Read();
+            string key = vr ? "vulkanstory-vr-status" : "vulkanstory-image-status";
+            var bounds = ElementBounds.Fixed(columnX, y, columnWidth, columnWidth < 340 ? 172 : 124);
+            var label = new GuiElementDynamicText(composer.Api, current, CairoFont.WhiteSmallText(), bounds);
+            composer.AddInteractiveElement(label, key);
+            y += bounds.fixedHeight + 8;
+            refreshImageStatus = () =>
+            {
+                string next = Read();
+                if (current == next) return;
+                label.SetNewText(next, false, true, false);
+                current = next;
+            };
         }
         void Text(string label, string? elementKey = null, double gap = 8)
         {
@@ -546,12 +585,13 @@ internal sealed class RendererSettingsPanel
                         !RendererChoices.Contains("UpscalerQuality", quality))
                         draft["UpscalerQuality"] = "quality";
                     Preview();
-                    refresh = true;
+                    if (key is "Upscaler" or "FrameGeneration") refresh = true;
                 },
                     ElementBounds.Fixed(columnX + controlOffset, controlY, controlWidth, 28), Editable);
             composer.AddInteractiveElement(dropdown, key);
+            viewport?.Choices.Add(dropdown);
             NextRow();
-            if (Refusal(Current()) is string reason) Text(label + ": " + reason);
+            if (CurrentPageName != "Image" && Refusal(Current()) is string reason) Text(label + ": " + reason);
         }
     }
     /// <summary>Adds guarded Cancel and Save buttons; Save is disabled while a controller transition is pending.</summary>

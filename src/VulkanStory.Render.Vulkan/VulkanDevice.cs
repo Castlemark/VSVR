@@ -1034,6 +1034,11 @@ public sealed unsafe partial class VulkanDevice : IDisposable, ILatencyStageList
                     if (OpenXr != null && Vr.XrRuntime.ProfileTimedRun)
                         sample += $" sample_end_ticks={System.Diagnostics.Stopwatch.GetTimestamp()}";
                 }
+                if (OpenXr != null && Vr.XrRuntime.ProfileTimedRun)
+                {
+                    sample += $"\nxr_eye_extract copies={eyeExtractCopies} bytes={eyeExtractBytes}";
+                    eyeExtractCopies = eyeExtractBytes = 0;
+                }
                 System.IO.File.AppendAllText(StatsLogPath, sample + "\n");
             }
             catch (Exception error) when (error is System.IO.IOException or UnauthorizedAccessException)

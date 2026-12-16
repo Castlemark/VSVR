@@ -21,14 +21,22 @@ internal sealed partial class GameGraphicsAdapter
     internal const int SceneNoHudIndex = 23, UiTargetIndex = 24, GeneratedFrameIndex = 25;
     internal const int SdkMotionIndex = 26;
     internal const int QuadMotionIndex = 27;
-    internal const int StereoSdkOutputIndex = 28;
-    internal const int StereoSdkInputIndex = 29;
-    private const int AlternateSdkInput = 30, AlternateSdkMotion = 31, AlternateSdkOutput = 32;
-    internal StereoProviderTrial? StereoTrial { get; set; }
+    internal StereoUpscalerPair? StereoUpscaler { get; set; }
+    internal sealed record EyeTargets(FrameBufferRef? Input, FrameBufferRef Motion, FrameBufferRef Output);
+    private readonly EyeTargets?[] reconstructionTargets = new EyeTargets?[2];
+    private int reconstructedColor;
+
+    internal EyeTargets ReconstructionTargets(int eye) => reconstructionTargets[eye] ??
+        throw new InvalidOperationException($"Missing reconstruction targets for XR eye {eye}.");
+
+    internal void PublishReconstructedEye(EyeTargets targets)
+    {
+        reconstructedColor = targets.Output.ColorTextureIds[0];
+        UpscaledThisFrame = true;
+    }
     private const int GlR32f = 0x822E;
     private List<FrameBufferRef>? allocatedFramebuffers;
     private List<FrameBufferRef>? leftStereoFramebuffers, rightStereoFramebuffers;
-    internal FrameBufferRef RightRasterTarget => (rightStereoFramebuffers ?? leftStereoFramebuffers!)[0];
     private readonly FrameBufferRef?[] sharedRasterRightHistory = new FrameBufferRef?[2];
     private bool rightStereoTargetsActive;
     private int leftStereoMotion = -1, rightStereoMotion = -1;
@@ -74,7 +82,7 @@ internal sealed partial class GameGraphicsAdapter
     }
     private void DisableUpscaler(string reason)
     {
-        if (StereoTrial is { } trial)
+        if (StereoUpscaler is { } trial)
         {
             trial.Failure ??= reason;
             return;
@@ -198,18 +206,13 @@ internal sealed partial class GameGraphicsAdapter
         if (xrWorkspaceCount == 1 && leftStereoFramebuffers is { Count: > 0 } shared)
         {
             RequireDevice().SelectPrimaryEye(shared[0].FboId, shared[(int)EnumFrameBuffer.Transparent].FboId, eye);
-            if (shared.Count > AlternateSdkOutput && rightStereoTargetsActive != (eye == 1))
-            {
-                rightStereoTargetsActive = eye == 1;
-                (shared[StereoSdkInputIndex], shared[AlternateSdkInput]) = (shared[AlternateSdkInput], shared[StereoSdkInputIndex]);
-                (shared[SdkMotionIndex], shared[AlternateSdkMotion]) = (shared[AlternateSdkMotion], shared[SdkMotionIndex]);
-                (shared[StereoSdkOutputIndex], shared[AlternateSdkOutput]) = (shared[AlternateSdkOutput], shared[StereoSdkOutputIndex]);
-                AllocatedUpscalerPlan = StereoTrial?.Plan(eye);
-            }
+            rightStereoTargetsActive = eye == 1 && StereoUpscaler != null;
+            AllocatedUpscalerPlan = StereoUpscaler?.Plan(eye);
             return;
         }
         if (eye == 0 && leftStereoFramebuffers is { } left && rightStereoFramebuffers is { } other)
-            RequireDevice().SelectSplitRaster(left[0].FboId, other[0].FboId, left[5].FboId, other[5].FboId);
+            RequireDevice().SelectSplitRaster(left[PrimaryIndex].FboId, other[PrimaryIndex].FboId,
+                left[(int)EnumFrameBuffer.LiquidDepth].FboId, other[(int)EnumFrameBuffer.LiquidDepth].FboId);
         bool right = eye == 1 && rightStereoFramebuffers != null;
         if (right == rightStereoTargetsActive) return;
         rightStereoTargetsActive = right;
@@ -226,7 +229,7 @@ internal sealed partial class GameGraphicsAdapter
         allocatedFramebuffers = targets;
         bool right = ReferenceEquals(targets, rightStereoFramebuffers);
         PublishMotionAttachment(right ? rightStereoMotion : leftStereoMotion);
-        AllocatedUpscalerPlan = StereoTrial?.Plan(right ? 1 : 0);
+        AllocatedUpscalerPlan = StereoUpscaler?.Plan(right ? 1 : 0);
         AdoptTaaTargets(targets, !taaDisabled);
         sceneNoHudIndex = targets[SceneNoHudIndex] == null ? -1 : SceneNoHudIndex;
         uiTargetIndex = targets[UiTargetIndex] == null ? -1 : UiTargetIndex;
@@ -277,21 +280,13 @@ internal sealed partial class GameGraphicsAdapter
         int shadowMapQuality = settings.ShadowMapQuality;
         if (!alternate) allocatedFramebuffers = list;
         bool upscaling = false;
-        if (xr && StereoTrial is { } trial)
+        int eye = alternate ? 1 : 0;
+        bool simulated = xr && StereoUpscaler == null && StereoReconstructionQuality != null;
+        if (xr)
         {
-            var plan = trial.Plan(alternate ? 1 : 0);
-            AllocatedUpscalerPlan = plan;
-            width = plan.RenderWidth;
-            height = plan.RenderHeight;
-            upscaling = true;
-            list.Add(null!); // StereoSdkOutputIndex, never the final composition destination.
-        }
-        bool simulated = xr && StereoReconstructionQuality != null;
-        if (simulated)
-        {
-            int Reduced(int size) => Math.Max(1, StereoReconstructionQuality == "quality" ? (size * 2 + 1) / 3 : size / 2);
-            width = Reduced(displayWidth);
-            height = Reduced(displayHeight);
+            (width, height) = EyePlan(eye).Raster;
+            AllocatedUpscalerPlan = StereoUpscaler?.Plan(eye);
+            upscaling = StereoUpscaler != null;
         }
         if (!xr && TryPlanUpscale(displayWidth, displayHeight, out int plannedWidth, out int plannedHeight))
         {
@@ -542,16 +537,20 @@ internal sealed partial class GameGraphicsAdapter
             {
                 if (xr)
                 {
-                    list[StereoSdkOutputIndex] = CreateOwnedTarget(displayWidth, displayHeight,
-                        withDepth: false, storage: true);
-                    if (sharedStereo)
+                    // Register every image for normal workspace retirement, but never
+                    // use its position in the disposal list to select an eye.
+                    FrameBufferRef Own(FrameBufferRef target)
                     {
-                        // External SDKs take complete 2D images, not a selected view of an array.
-                        list.Add(CreateOwnedTarget(width, height, withDepth: true, storage: true));
-                        list.Add(CreateOwnedTarget(width, height, withDepth: true, storage: true));
-                        list.Add(CreateSdkMotionTarget(width, height));
-                        list.Add(CreateOwnedTarget(displayWidth, displayHeight, withDepth: false, storage: true));
+                        list.Add(target);
+                        return target;
                     }
+                    EyeTargets AllocateEye(FrameBufferRef motion) => new(
+                        sharedStereo ? Own(CreateOwnedTarget(width, height, withDepth: true, storage: true)) : null,
+                        motion, Own(CreateOwnedTarget(displayWidth, displayHeight, withDepth: false, storage: true)));
+                    if (list[SdkMotionIndex] is not { } prepared)
+                        throw new InvalidOperationException("Missing SDK motion target.");
+                    reconstructionTargets[eye] = AllocateEye(prepared);
+                    if (sharedStereo) reconstructionTargets[1] = AllocateEye(Own(CreateSdkMotionTarget(width, height)));
                 }
                 list[UpscaledSceneIndex] = CreateOwnedTarget(displayWidth, displayHeight,
                     withDepth: true, storage: !xr);
@@ -563,7 +562,8 @@ internal sealed partial class GameGraphicsAdapter
             }
         }
 
-        list[5] = CreateDepthTarget(width / 4, height / 4, stereoLiquid: xr);
+        var (liquidWidth, liquidHeight) = xr ? EyePlan(eye).Liquid : (width / 4, height / 4);
+        list[(int)EnumFrameBuffer.LiquidDepth] = CreateDepthTarget(liquidWidth, liquidHeight, stereoLiquid: xr);
 
         // Both shadow slots always hold a FrameBufferRef, exactly as the GL path
         // does: vanilla constructs the objects unconditionally and only allocates

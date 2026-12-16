@@ -7,9 +7,7 @@
     mat4 rightPrevProjection;
     vec2 rightJitterPx;
 #endif
-#define EYE_VALUE(leftValue, rightValue) (gl_ViewIndex == 0 ? (leftValue) : (rightValue))
-#define EYE_SIZE EYE_VALUE(stereoRaster.xy, stereoRaster.zw)
-#define EYE_REGION(sizes) gl_Position.xy += (gl_Position.xy + gl_Position.ww) * (EYE_VALUE((sizes).xy, (sizes).zw) / max((sizes).xy, (sizes).zw) - 1.0)
+#include "stereo-region.glsl"
 #else
 #define EYE_VALUE(leftValue, rightValue) (leftValue)
 #define EYE_REGION(sizes)

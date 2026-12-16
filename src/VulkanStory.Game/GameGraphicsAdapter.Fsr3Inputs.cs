@@ -5,7 +5,7 @@ namespace VulkanStory.Game;
 
 internal sealed partial class GameGraphicsAdapter
 {
-    internal bool UsesFsr3Inputs => StereoTrial?.Provider == "fsr3" || postSettings?.EffectiveUpscaler == "fsr3";
+    internal bool UsesFsr3Inputs => StereoUpscaler?.Provider == "fsr3" || postSettings?.EffectiveUpscaler == "fsr3";
     internal bool Fsr3HasComposition { get; private set; }
     internal TextureCaptureData? Fsr3MaterialMotionCapture { get; private set; }
     internal ulong Fsr3MaterialMotionCaptureFrameId { get; private set; }
@@ -30,9 +30,9 @@ internal sealed partial class GameGraphicsAdapter
         var renderer = RequireDevice();
         var primary = FramebufferAt(EnumFrameBuffer.Primary);
         try { renderer.CaptureFsr3MaterialReactive(primary.ColorTextureIds[FrameState.MotionAttachment]); }
-        catch (Exception failure) when (StereoTrial != null)
+        catch (Exception failure) when (StereoUpscaler != null)
         {
-            StereoTrial.Failure = "material reactive capture: " + failure.Message;
+            StereoUpscaler.Failure = "material reactive capture: " + failure.Message;
             return;
         }
         Fsr3HasComposition = transparentRendered;

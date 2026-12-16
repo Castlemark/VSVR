@@ -24,6 +24,7 @@ internal sealed class RuntimeControlBridge
     {
         Register(RuntimeControl.ReadSettings, runtime.ReadSettings);
         Register(RuntimeControl.SettingsAvailability, () => runtime.IsActive ? runtime.Session.SettingsAvailability : "{}");
+        Register(RuntimeControl.ImageStatus, () => runtime.IsActive ? runtime.Session.ImageStatusJson : "null");
         Register(RuntimeControl.PerformanceCapture, Performance.PerformanceCaptureControl.Command);
         Register(RuntimeControl.FpsText, () => runtime.IsActive ? runtime.Session.FpsText : "Renderer inactive");
         Register(RuntimeControl.ShowFpsCounter, () => runtime.IsActive && runtime.Session.ShowFpsCounter);

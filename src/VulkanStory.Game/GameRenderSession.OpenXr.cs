@@ -219,13 +219,9 @@ internal sealed partial class GameRenderSession
                 Graphics.Stated.UiImageFramebuffer = 0;
                 Device.RedirectDefaultFramebuffer(0);
                 SelectEyeRasterTargets(eye);
-                Temporal.SelectStereoEye(eye, StereoTemporalActive, stereoPhase, stereoPairDelta, Graphics.StereoTrial?.Phases ?? 8);
-                if (Graphics.StereoTrial != null) Graphics.ResetFsr3InputPublication();
-                Graphics.SelectStereoTaaEye(eye);
+                BeginStereoEye(eye);
                 if (eye == 0 && !Window.RelativeMouseMode) ClearOpenXrScreen();
                 Device.SetXrFoveationEye(eye);
-                Graphics.SceneNoHudCaptured = Graphics.UpscaledThisFrame = Graphics.UpscaledCompositeReady = false;
-                Graphics.TaaResolvedThisFrame = Graphics.GodRaysInScene = false;
                 if (timedOpenXrValidation && XrRuntime.ProfileTimedRun)
                 {
                     long tested = Performance.PerformanceCounters.OcclusionTests;
@@ -301,10 +297,7 @@ internal sealed partial class GameRenderSession
                         minimap = MenuPanels.PrepareGameplayMinimap(view, layout, hudOpacity, eyeClient, mapHeightCapture,
                             observer?.Elevation);
                     }
-                    var comparison = ComparisonLayer(hasDialog, !dialogVisuals.Pointer.IsEmpty);
-                    if (StereoTemporalProbeActive && ReconstructionRecovery && stereoTemporalProbePair >= 2)
-                        CaptureComparison($"recovery-{stereoTemporalProbePair}", eye, "before");
-                    if (comparison != null) CaptureComparison(comparison, eye, "before");
+                    var comparison = BeginComparison(eye, hasDialog, !dialogVisuals.Pointer.IsEmpty);
                     var result = MenuPanels.ComposeWorldEye(eye, minimap, hud, chat, GameplayAimForEye(),
                         dialogVisuals, hasDialog, observer);
                     if (result != VrPanelComposer.WorldEyeResult.Composed)
@@ -559,7 +552,7 @@ internal sealed partial class GameRenderSession
         var origin = client.EntityPlayer.CameraPos;
         var phase = Temporal.State.JitterSequencePx;
         Vector2 jitter = StereoTemporalActive && Temporal.State.JitterActive ? new(phase.X, phase.Y) : default;
-        var raster = Graphics.RightRasterTarget;
+        var raster = Graphics.EyePlan(1).Raster;
         var key = new RightRaster(camera.ZNear, camera.ZFar, origin.X, origin.Y, origin.Z,
             raster.Width, raster.Height, jitter);
         if (rightRaster == key) return rightPosition;

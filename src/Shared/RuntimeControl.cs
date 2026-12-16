@@ -22,6 +22,7 @@ internal static class RuntimeControl
     internal static readonly Key<Func<string>> FpsText = new(nameof(FpsText));
     internal static readonly Key<Func<bool>> ShowFpsCounter = new(nameof(ShowFpsCounter));
     internal static readonly Key<Func<string>> Presentation = new(nameof(Presentation));
+    internal static readonly Key<Func<string>> ImageStatus = new(nameof(ImageStatus));
     internal static readonly Key<Func<string, string?>> ApplySettings = new(nameof(ApplySettings));
     internal static readonly Key<Func<string, string?>> PreviewSettings = new(nameof(PreviewSettings));
     internal static readonly Key<Func<string?>> ReloadSettings = new(nameof(ReloadSettings));

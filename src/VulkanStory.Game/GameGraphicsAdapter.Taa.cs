@@ -365,8 +365,8 @@ internal sealed partial class GameGraphicsAdapter
     {
         RequireDevice();
         if (TaaResolvedThisFrame) return taaResolvedColor;
-        int output = StereoTrial == null ? UpscaledSceneIndex : StereoSdkOutputIndex;
-        if (UpscaledThisFrame && NativePostTarget(platform!.FrameBuffers, output) is { } upscaled)
+        if (UpscaledThisFrame && StereoUpscaler != null) return reconstructedColor;
+        if (UpscaledThisFrame && NativePostTarget(platform!.FrameBuffers, UpscaledSceneIndex) is { } upscaled)
             return upscaled.ColorTextureIds[0];
         return FramebufferAt(EnumFrameBuffer.Primary).ColorTextureIds[0];
     }

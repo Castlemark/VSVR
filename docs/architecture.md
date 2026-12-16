@@ -491,9 +491,10 @@ motion/depth guide and bound history to the current raster footprint. At matchin
 eye and output dimensions, sharpening writes directly to the presentation target
 after late overlays. Scaled presentation keeps separate filtering. The
 eight jitter phases do not require eight stored samples. Only desktop uses
-the finite-window sample banks and separate cache passes. Vendor temporal upscaling, frame
-generation and vendor latency pacing stay inactive in stereo, retaining saved
-desktop settings. VR requires Vulkan Multiview and `drawIndirectFirstInstance`.
+the finite-window sample banks and separate cache passes. Normal VR uses native
+rendering until a provider passes headset qualification. Controlled validation
+can run a specific provider without editing the desktop choice. Frame generation
+and vendor latency pacing stay inactive. VR requires Vulkan Multiview and `drawIndirectFirstInstance`.
 For native and reconstructed eyes, stock depth-writing terrain pools (including cutouts, topsoil, liquid
 depth and liquid motion) draw into two layers with separate visibility.
 For ordinary stock pools, one traversal evaluates each part against both
@@ -516,7 +517,11 @@ jitter and motion use the unpadded sizes. Padded draws use full shading rate.
 
 Equal-size eyes share a two-layer primary framebuffer even during SDK trials.
 The SDK receives single-layer copies of color and depth, separate prepared motion
-and separate outputs. Its history never depends on a mutable array-layer selection.
+and separate outputs. Each eye retains named references for the lifetime of
+the framebuffer set; selecting a layer never swaps entries in the game's list.
+The per-eye display and raster sizes determine workspace sharing, jitter scale
+and liquid-depth dimensions. Only successful reconstruction publishes scene color;
+the full-size composition destination is distinct from the SDK output.
 Color, glow, optional
 G-buffer, motion and depth expose one layer to ordinary eye passes. Transparent
 rendering follows the same depth layer. A full primary clear can initialize
