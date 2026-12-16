@@ -26,8 +26,8 @@ public sealed class VrPanelCompositionTests
         Assert.True(device.Initialize(null, 80, 60, out string reason), reason);
         var composer = new VrPanelComposer(message => throw new Exception(message), device);
         var xr = device.OpenXr!;
-        int mesh = 0, texture = 0;
-        foreach (string stage in new[] { "Menu", "Loading", "HUD", "Dialog", "Pause", "Unmatched", "World" })
+        int mesh = 0, texture = 0, transparent = 0;
+        foreach (string stage in new[] { "Menu", "Loading", "HUD", "Dialog", "Pause", "Unmatched", "Overlay", "World" })
         {
             device.BeginOpenXrFrame();
             device.BeginFrame();
@@ -44,6 +44,11 @@ public sealed class VrPanelCompositionTests
                 int paint = device.CreateFramebuffer(1, 1);
                 device.AttachTexture(paint, VulkanStory.Contracts.FramebufferAttachment.ColorAttachment0, texture, 0);
                 device.ClearNativeColor(paint, 0, 1, 1, 1, 1);
+                transparent = device.CreateTexture2D(1, 1, VulkanStory.Contracts.TextureInternalFormat.Rgba8,
+                    VulkanStory.Contracts.TexturePixelFormat.Rgba, 0, false);
+                int empty = device.CreateFramebuffer(1, 1);
+                device.AttachTexture(empty, VulkanStory.Contracts.FramebufferAttachment.ColorAttachment0, transparent, 0);
+                device.ClearNativeColor(empty, 0, 0, 0, 0, 0);
             }
             bool menu = stage is "Menu" or "Loading";
             for (int eye = 0; eye < 2; eye++)
@@ -68,6 +73,9 @@ public sealed class VrPanelCompositionTests
                     device.AttachTexture(scene, VulkanStory.Contracts.FramebufferAttachment.DepthAttachment, source, 0);
                     device.ClearNativeDepth(scene, world);
                     device.CaptureOpenXrWorldDepth(source, .1f, 100);
+                    device.ClearNativeDepth(target, 1);
+                    var (width, height) = xr.EyeExtent(eye);
+                    Assert.True(device.TryComposeOpenXrUi(stage == "Overlay" ? texture : transparent, width, height));
                     if (stage != "World")
                     {
                         device.ClearNativeDepth(target, 1);
@@ -84,10 +92,10 @@ public sealed class VrPanelCompositionTests
                 Assert.True(device.TryFramebufferAttachment(device.SimulatedEyeFramebuffer(eye), 0x8D00,
                     out int depth, out _, out _));
                 var image = device.ReadTextureForParity(depth)!;
-                Assert.Equal(menu ? 1 : world, image.Floats![0], 5);
+                Assert.Equal(menu || stage == "Overlay" ? 1 : world, image.Floats![0], 5);
                 float expected = stage switch
                 {
-                    "Menu" or "Loading" => .950297f, "HUD" or "Unmatched" => .950951f,
+                    "Menu" or "Loading" => .950297f, "HUD" or "Unmatched" or "Overlay" => .950951f,
                     "Dialog" or "Pause" => .900901f, _ => world
                 };
                 Assert.Equal(expected, image.Floats![(image.Height / 2) * image.Width + image.Width / 2], 5);

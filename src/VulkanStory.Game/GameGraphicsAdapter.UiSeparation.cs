@@ -305,6 +305,7 @@ internal sealed partial class GameGraphicsAdapter
     internal void ComposeUiImage(int color, int width, int height)
     {
         var renderer = RequireDevice();
+        if (renderer.TryComposeOpenXrUi(color, width, height)) return;
         AttachmentBlend[] blend = [AttachmentBlend.For(true, RenderBlendMode.PremultipliedAlpha)];
         var pipeline = NativePipelineFor(nativeUiCompose, uiComposeProgram, NativeDefaultTarget, blend);
         try

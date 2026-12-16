@@ -8,5 +8,11 @@
 
 - [ ] With user authorization, compare both modes using the same scene, graphics and streaming settings. Record active refresh, available per-app controls, selected input path and measured game intervals against two refresh periods per fresh frame.
 - [ ] Check world and UI stability in the headset during movement, turns, teleports and panel transitions. Exercise refresh fallback and missing inputs where available. Exercise EXT or FB when supported and implemented; record untested paths explicitly.
-- [ ] Check host attribution and timing coverage. Report throttling, triggers, reprojections and drops separately. Only independent stream or headset evidence establishes wireless delivery.
-- [ ] Record measured mismatches as failures to meet the target and missing evidence as unverified. Do not count repeated, reprojected or synthesized substitutes toward V1 Native Cadence.
+- [x] Check host attribution and timing coverage. Report throttling, triggers, reprojections and drops separately. Only independent stream or headset evidence establishes wireless delivery.
+- [x] Record measured mismatches as failures to meet the target and missing evidence as unverified. Do not count repeated, reprojected or synthesized substitutes toward V1 Native Cadence.
+
+## Comments
+
+At 120 Hz with unchanged SteamVR controls, Native submitted 5,328 stereo frames in 60 seconds (88.8 FPS). The initial Half-Rate run submitted 5,283 color-only frames. The fullscreen stock UI draw invalidated both eyes' world depth. After pairing stock UI color and depth, all 5,225 measured submissions included both eyes' depth and a successful Valve call (87.08 FPS, mean 11.48 ms, p95 14.93 ms). The 60 FPS pacing target failed.
+
+The host observer attributed 5,222 records to the fixed run with no index gaps; it reported smoothing unsupported and disabled, zero triggers, throttling, generic reprojections and drops. This does not verify wireless delivery or headset synthesis. The baseline predates the fix; the setup match is unverified. Per-app control availability, visual stability, fallback refresh and live EXT/FB paths remain unverified. Local evidence: `artifacts/runs/reprojection-ui1-comparison.json` and the corresponding `reprojection-7b4b8f9-native` and `reprojection-ui1-half` run directories.

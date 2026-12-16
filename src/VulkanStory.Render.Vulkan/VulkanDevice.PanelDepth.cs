@@ -18,7 +18,62 @@ public sealed unsafe partial class VulkanDevice
     }
 
     private readonly PanelDepth[] panelDepth = [new(), new()];
-    private int panelDepthProgram, menuDepthProgram;
+    private int panelDepthProgram, menuDepthProgram, stockUiDepthProgram;
+
+    internal bool TryComposeOpenXrUi(int color, int width, int height)
+    {
+        int eye = directEye;
+        if (!OpenXrHalfRate || eye < 0 || _defaultRedirect != 0 || OpenXr is not { } xr ||
+            _defaultFramebuffer != openXrEyes[eye].Framebuffer) return false;
+        int target = PanelTarget(xr, eye);
+        if (target == 0) return false;
+        try
+        {
+            if (stockUiDepthProgram == 0)
+            {
+                var vertex = new ShaderStageDefinition { Type = ShaderStageType.VertexShader, Code = """
+                    #version 330 core
+                    out vec2 uv;
+                    void main() {
+                        uv = vec2(float((gl_VertexID & 1) << 1), float(gl_VertexID & 2));
+                        gl_Position = vec4(2.0 * uv - 1.0, 0.0, 1.0);
+                    }
+                    """ };
+                // Stock screen-space artwork has zero disparity. Transparent pixels keep
+                // scene depth; the later stereo HUD overwrites only its own coverage.
+                var fragment = new ShaderStageDefinition { Type = ShaderStageType.FragmentShader, Code = """
+                    #version 330 core
+                    uniform sampler2D uiTex;
+                    uniform float inverseFar;
+                    in vec2 uv;
+                    layout(location=0) out vec4 artwork;
+                    layout(location=1) out float visibleDistance;
+                    void main() {
+                        artwork = texture(uiTex, uv);
+                        if (artwork.a == 0.0 && all(equal(artwork.rgb, vec3(0.0)))) discard;
+                        visibleDistance = inverseFar;
+                    }
+                    """ };
+                if (!CompileShader(vertex) || !CompileShader(fragment)) return false;
+                stockUiDepthProgram = LinkProgram(new ShaderProgramDefinition("xr-stock-ui-depth", vertex, fragment, null, null));
+                if (stockUiDepthProgram == 0) return false;
+            }
+            var pipeline = RequestNativePipeline(new NativePipelineDescription
+            {
+                ProgramId = stockUiDepthProgram, Targets = NativeTargetFormats(target, 3)!,
+                Blend = [AttachmentBlend.For(true, RenderBlendMode.PremultipliedAlpha), AttachmentBlend.Default],
+                DepthTest = false, DepthWrite = false, Cull = CullModeFlags.None
+            }, out _);
+            if (pipeline == null) return false;
+            WriteNative(pipeline, pipeline.Uniform("inverseFar"), 1f / panelDepth[eye].Far);
+            return BeginNativePass(new NativePassDescription
+            {
+                Name = "XR/StockUI", FramebufferId = target, ColorSlots = 3,
+                Reads = [color], ViewportWidth = width, ViewportHeight = height
+            }) && DrawNativeFullscreen(pipeline, [new NativeTexture(pipeline.Sampler("uiTex"), color)], requirePipeline: true);
+        }
+        finally { EndNativePass(); }
+    }
 
     private bool PrepareProjectionDepth(XrRuntime xr, int eye, float near, float far)
     {
