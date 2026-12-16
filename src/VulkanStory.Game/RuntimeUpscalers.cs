@@ -40,6 +40,7 @@ internal sealed class RuntimeUpscalers(RendererSettingsState state, string dataP
         session.BringUp(instance, physical, logical);
     }
     internal string? Unavailable(string provider) => session.Unavailable(provider);
+    internal DlssBackend CreateDlssView() => session.CreateDlssView();
     internal UpscalerPlan? Plan(int width, int height) => session.Plan(width, height);
     internal void Disable(string reason) => session.Disable(reason);
     internal void ApplySettings()

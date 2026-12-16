@@ -4,7 +4,7 @@
 
 **Blocked by:** 02
 
-**Status:** resolved
+**Status:** claimed
 
 - [x] Demonstrate independent DLSS contexts and Eye Temporal State across frames, or document the blocker and keep DLSS disabled.
 - [ ] If supported, compare DLSS against native in disposable world save on a real OpenXR headset. Confirm active DLSS and reduced Internal Eye Sizes, not fallback.
@@ -13,8 +13,8 @@
 
 ## Comments
 
-**Blocked at the pinned provider, not a demonstrated NGX limitation. Keep DLSS SR disabled for VR.** In ReScaleFrame `3e3a7de7`, `runtime/managed/ReScaleFrame.Vulkan/Upscale/UpscalerSession.cs:42-43` registers one DLSS host. `IUpscalerBackend.cs:90-104` routes each evaluation through that host's `EnsureFeature` and `Evaluate`. `DlssUpscaler.cs:349-396` reuses its single `_feature` for matching settings (both eyes would share history) or retires it on a mismatch (alternating unequal sizes would lose history). Separate input textures do not fix either case.
+**Stereo harness passed; normal VR remains disabled pending headset qualification.** This supersedes the source-only blocker at ReScaleFrame `3e3a7de7`: a single retained feature would share history for identical plans or discard history on alternate sizes. The local patch lends one initialized NGX session to two views with independent features and parameter blocks.
 
-`runtime/vulkan/ngx/vulkanstory_ngx.c:460-483` passes individual handles through to NGX. A second standalone host is not a second eye context: `Ngx/NgxLifetime.cs:134-136` refuses a second initialization, and `DlssUpscaler.cs:259-269` describes session adoption as a test seam. The provider needs two independently retained features under one device lifetime, with both retired before shutdown. Verify distinct live handles even for identical plans: DLSS `37495948`, `include/nvsdk_ngx_vk.h:529-532` documents **conditional** `FeatureAlreadyExists`, not a confirmed DLSS failure.
+On RTX 4080, both Quality eyes used 960x1067 to 1440x1600 with distinct stable NGX handles. Asymmetric 1440x1600 and 1536x1472 outputs passed Quality, Balanced, Performance and Ultra Performance. The checker verified per-eye vendor output, resets and Quality HUD/panel composition against simulated-native. Rejection after right-eye dispatch dropped the pair and recovered to native. Each DLSS run logged one successful NGX shutdown. Desktop upscaling and frame generation stayed off.
 
-Source review only. No active DLSS pair, quality mode, GPU, headset/runtime, visual comparison or frame timings verified.
+Evidence: `artifacts/runs/sr-dlss-{equal,quality,balanced,performance,ultraperformance,failure,ui-native}` on the disposable save. Over 60 seconds the matched native and Quality captures averaged 80.12 and 76.93 stereo submissions/s respectively (12.48 and 13.00 ms per submission, not GPU or headset frame times). No real OpenXR headset run yet.

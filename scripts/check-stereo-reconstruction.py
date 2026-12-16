@@ -206,6 +206,7 @@ def check_recovery(directory):
 
 
 def check_vendor(directory, provider, quality, failure):
+    dlss_handles = {}
     fences = {}
     slots = {}
     last_done = [0, 0]
@@ -247,6 +248,11 @@ def check_vendor(directory, provider, quality, failure):
                 left = pair["eyes"][0]
                 check(left["displayTime"] == eye["displayTime"] and left["worldPlayer"] == eye["worldPlayer"]
                       and left["dispatch"]["FrameId"] == d["FrameId"], f"{prefix}: inconsistent views")
+            if provider == "dlss":
+                handle = d["dlssFeature"]
+                check(handle and handle == dlss_handles.setdefault(i, handle)
+                      and handle != dlss_handles.get(1 - i),
+                      f"{prefix}: missing, shared or replaced DLSS feature")
             if provider == "fsr4":
                 sync = d["exchange"]
                 key = i, sync["Slot"]
@@ -303,7 +309,7 @@ def compare_ui(native, test):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--vendor", choices=["fsr3", "fsr4", "xess"])
+    parser.add_argument("--vendor", choices=["dlss", "fsr3", "fsr4", "xess"])
     parser.add_argument("--mode", default="quality")
     parser.add_argument("--failure", action="store_true")
     parser.add_argument("native", type=Path)

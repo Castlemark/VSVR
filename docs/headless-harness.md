@@ -386,7 +386,7 @@ Optional faults use the same simulated-client seam. Set
   rather than the held presentation image.
 
 For controlled vendor comparisons only, set `VULKANSTORY_STEREO_SR_TRIAL` to
-`fsr3`, `fsr4` or `xess` for one process with no temporal fault. Quality defaults
+`dlss`, `fsr3`, `fsr4` or `xess` for one process with no temporal fault. Quality defaults
 to `quality` (`VULKANSTORY_STEREO_SR_QUALITY`). Check that both eyes actually
 submitted reduced plans in the client log. Use the simulated capture variables
 above for diagnosis only. For real OpenXR, omit all simulated capture variables

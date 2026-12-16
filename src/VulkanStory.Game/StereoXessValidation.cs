@@ -10,16 +10,19 @@ internal sealed class StereoProviderTrial : IDisposable
     private readonly IUpscalerBackend[] eyes;
     private readonly UpscalerPlan[] plans = new UpscalerPlan[2];
 
-    private StereoProviderTrial(string provider, Action<string> log)
+    private StereoProviderTrial(RuntimeUpscalers registry, string provider, Action<string> log)
     {
         IUpscalerBackend Create() => provider switch
         {
+            "dlss" => registry.CreateDlssView(),
             "xess" => new XessBackend(log),
             "fsr3" => new Fsr3Backend(log),
             "fsr4" => new Fsr4Backend(log),
             _ => throw new ArgumentOutOfRangeException(nameof(provider))
         };
-        eyes = [Create(), Create()];
+        var first = Create();
+        try { eyes = [first, Create()]; }
+        catch { first.Dispose(); throw; }
     }
 
     internal string Provider => eyes[0].Id;
@@ -27,6 +30,7 @@ internal sealed class StereoProviderTrial : IDisposable
     internal int Phases => TemporalMath.JitterPhaseCount(1f / Math.Min(plans[0].RenderScale, plans[1].RenderScale));
     internal string? Failure { get; set; }
     internal UpscalerPlan Plan(int eye) => plans[eye];
+    internal long? DlssFeature(int eye) => (eyes[eye] as DlssBackend)?.FeatureHandle.ToInt64();
 
     /// <summary>Open one fixed pair after device negotiation; replace it when either extent or quality changes.</summary>
     internal static StereoProviderTrial? TryOpen(VulkanDevice device, RuntimeUpscalers registry, string provider,
@@ -43,7 +47,7 @@ internal sealed class StereoProviderTrial : IDisposable
         }
 
         device.UpscalerHandles(out nint instance, out nint physical, out nint logical);
-        var pair = new StereoProviderTrial(provider, log);
+        var pair = new StereoProviderTrial(registry, provider, log);
         bool opened = false;
         try
         {

@@ -6,7 +6,7 @@ internal sealed partial class GameRenderSession
     private static readonly string? requestedTrial = Environment.GetEnvironmentVariable("VULKANSTORY_STEREO_SR_TRIAL");
     private static string? TrialProvider => (stereoTemporalFault == null ||
         (HeadlessHarnessOptions.Stereo && stereoTemporalFault == "vendor-right-failure")) &&
-        requestedTrial is "xess" or "fsr3" or "fsr4" ? requestedTrial : null;
+        requestedTrial is "dlss" or "xess" or "fsr3" or "fsr4" ? requestedTrial : null;
     private bool trialAttempted;
     private int trialPairs, trialWarmupFailures;
     private readonly object?[] trialEyes = new object?[2];
@@ -122,6 +122,7 @@ internal sealed partial class GameRenderSession
                     constants.Reset, constants.JitterX, constants.JitterY, constants.FovRadians,
                     frame.Color, frame.Depth, frame.MaterialMotionSource, frame.Motion, frame.Output,
                     frame.Composition, composite = composite.ColorTextureIds[0],
+                    dlssFeature = trial.DlssFeature(eye),
                     exchange = trial.Provider == "fsr4" ? Device.StereoFsr4Exchange : null
                 };
         }
