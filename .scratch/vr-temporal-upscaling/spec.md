@@ -1,6 +1,6 @@
 # VR temporal upscaling
 
-Status: ready-for-agent
+Status: resolved
 
 ## Problem Statement
 
@@ -47,4 +47,4 @@ VR-specific settings, per-mode approval, automatic provider substitution, upscal
 
 ## Further Notes
 
-No provider is qualified yet. Verify context ownership and synchronization separately, particularly FSR 4's Vulkan/DX12 resource sharing. If none pass, keep all disabled and treat release as blocked.
+DLSS Super Resolution, FSR 3.1, FSR 4 and XeSS passed provider qualification. [Saved-settings verification](issues/08-verified-providers.md) covers all supported modes, including Native AA at the Recommended Eye Size. Qualification does not guarantee a speed gain or availability on every device.
