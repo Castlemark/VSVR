@@ -10,10 +10,10 @@ internal sealed partial class VrMenuPanels
 {
     private GameInputBridge.MenuRay? menuRay;
     private int menuPointerMesh, menuPointerMarkerMesh, menuPointerTexture;
-    private void SampleMenuPointer(GameInputBridge.MenuTarget target, VrMenuPanelGeometry panel, XrRuntime xr, float delta = 0)
+    private void SampleMenuPointer(GameInputBridge.MenuTarget target, VrMenuPanelGeometry panel, float delta = 0)
     {
-        var sample = xr.SampleMenuPointer();
-        menuRay = UpdateMenuPointer(target, sample.Aim is { } pose ? (pose.Position, pose.Orientation) : null,
+        var sample = input.Tracking.Left;
+        menuRay = UpdateMenuPointer(target, sample.Profile != null && input.Tracking.PointerAim is { } pose ? (pose.Position, pose.Orientation) : null,
             panel, sample.Trigger, sample.Bumper, sample.Scroll, delta);
     }
 

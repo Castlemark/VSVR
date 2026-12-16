@@ -4,7 +4,7 @@
 
 **Blocked by:** None (can start immediately)
 
-**Status:** ready-for-agent
+**Status:** resolved
 
 - [ ] Reuse OpenXR and controller-pose sampling. The game input bridge receives one coherent sample per frame with time, reference space, headset pose, both hands' aim and grip poses, active profiles and available controls.
 - [ ] Position and orientation report validity and tracking independently. Losing one pose never substitutes stale data or suppresses unrelated valid input.

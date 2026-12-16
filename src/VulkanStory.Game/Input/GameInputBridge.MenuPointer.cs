@@ -2,6 +2,7 @@ using System.Numerics;
 using Vintagestory.API.Client;
 using Vintagestory.API.Common;
 using Vintagestory.Client;
+using VulkanStory.Render.Vulkan.Vr;
 
 namespace VulkanStory.Game.Input;
 
@@ -50,6 +51,23 @@ internal sealed partial class GameInputBridge
     private float scrollRepeat;
     private Vector3? lastPanelHit, takeoverHit;
     private object? resumeMenuPointerScreen;
+
+    internal XrRuntime.TrackingFrame Tracking { get; private set; }
+
+    internal void ObserveTracking(XrRuntime.TrackingFrame frame, bool canPoint)
+    {
+        var previous = Tracking;
+        Tracking = frame;
+        ObserveMenuXrFocus(frame.Focused);
+        if (!canPoint || !frame.Focused || frame.PointerAim == null || frame.Left.Profile == null ||
+            frame.Left.Profile != previous.Left.Profile || frame.SessionGeneration != previous.SessionGeneration ||
+            frame.LocalSpace != previous.LocalSpace || frame.InputRevision != previous.InputRevision)
+        {
+            CancelMenuPress();
+            MoveMenuHover(null);
+            lastPanelHit = takeoverHit = null;
+        }
+    }
 
     internal static bool AllowsMenuPointer(object screen) =>
         screen is not (GuiScreenLoadingGame or GuiScreenRunningGame);

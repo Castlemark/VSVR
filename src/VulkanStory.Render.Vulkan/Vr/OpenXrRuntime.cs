@@ -72,7 +72,7 @@ internal sealed unsafe partial class OpenXrRuntime : XrRuntime
         this.api = api;
         submit = EndFrameNative;
         depthRequested = submitReprojectionData;
-        menuTracking = new(() => SyncInputActions(includeMenu: true),
+        menuTracking = new(SyncInputActions,
             ReadMenuPointer, RefreshMenuModels, ReadMenuController);
     }
 
@@ -309,6 +309,10 @@ internal sealed unsafe partial class OpenXrRuntime : XrRuntime
         Space local;
         Check(api.CreateReferenceSpace(session, &reference, &local), "xrCreateReferenceSpace");
         space = local;
+        reference.ReferenceSpaceType = ReferenceSpaceType.View;
+        Space head;
+        Check(api.CreateReferenceSpace(session, &reference, &head), "xrCreateReferenceSpace (view)");
+        headSpace = head;
         CreateSwapchains();
         Status = RuntimeName + ": session created; waiting for headset readiness.";
         AttachInputActions();
@@ -499,10 +503,10 @@ internal sealed unsafe partial class OpenXrRuntime : XrRuntime
             {
                 var referenceChange = (EventDataReferenceSpaceChangePending*)&buffer;
                 if (referenceChange->Session.Handle == session.Handle &&
-                    referenceChange->ReferenceSpaceType == ReferenceSpaceType.Local && referenceChange->PoseValid != 0)
+                    referenceChange->ReferenceSpaceType == ReferenceSpaceType.Local)
                 {
-                    var orientation = referenceChange->PoseInPreviousSpace.Orientation;
-                    var position = referenceChange->PoseInPreviousSpace.Position;
+                    var orientation = referenceChange->PoseValid != 0 ? referenceChange->PoseInPreviousSpace.Orientation : new Quaternionf { W = 1 };
+                    var position = referenceChange->PoseValid != 0 ? referenceChange->PoseInPreviousSpace.Position : default;
                     localChanges.Enqueue((new(orientation.X, orientation.Y, orientation.Z, orientation.W),
                         new(position.X, position.Y, position.Z)),
                         (referenceChange->ChangeTime, localChangeOrder++));
@@ -514,6 +518,7 @@ internal sealed unsafe partial class OpenXrRuntime : XrRuntime
             if (buffer.Type != StructureType.EventDataSessionStateChanged) continue;
             var change = (EventDataSessionStateChanged*)&buffer;
             if (change->Session.Handle != session.Handle) continue;
+            if (state == SessionState.Focused && change->State != state) inputRevision++;
             state = change->State;
             if (state != SessionState.Focused) leftGaze = rightGaze = null;
             if (state == SessionState.Ready && !Running)
@@ -558,6 +563,7 @@ internal sealed unsafe partial class OpenXrRuntime : XrRuntime
         gazeDirection = null;
         gazeOrigin = null;
         menuTracking.ClearFrame();
+        Tracking = default;
         var pacing = Pacing;
         if (pacing is not null)
             pacing.Sample = new() { SubmitReprojectionData = depthRequested };
@@ -614,11 +620,14 @@ internal sealed unsafe partial class OpenXrRuntime : XrRuntime
         while (localChanges.TryPeek(out var pose, out var change) && change.Time <= displayTime)
         {
             localChanges.Dequeue();
+            inputRevision++;
             Depth.ResetHistory();
             LocalToAnchorTranslation += Vector3.Transform(pose.Translation, LocalToAnchorRotation);
             LocalToAnchorRotation = Quaternion.Normalize(Quaternion.Concatenate(pose.Rotation, LocalToAnchorRotation));
             panelAnchored = false;
         }
+        SampleTracking();
+        if (terminal || lossPending) return;
         if (frame.ShouldRender == 0) { FrameStatus = "Runtime requests no rendering."; return; }
         for (int eye = 0; eye < 2; eye++) views[eye] = new View { Type = StructureType.View };
         var locate = new ViewLocateInfo { Type = StructureType.ViewLocateInfo,
@@ -686,10 +695,12 @@ internal sealed unsafe partial class OpenXrRuntime : XrRuntime
         return !lossPending && WaitForImage(slot) && !lossPending;
     }
 
+    private uint inputRevision, sampledRevision;
+
     private void SampleEyeGaze()
     {
         if (!gazeActionsAttached || state != SessionState.Focused) return;
-        if (!SyncInputActions(includeMenu: false)) return;
+        if (!menuTracking.Sync()) return;
         var get = new ActionStateGetInfo { Type = StructureType.ActionStateGetInfo, Action = gazeAction };
         var pose = new ActionStatePose { Type = StructureType.ActionStatePose };
         if (!GazeCallSucceeded(api.GetActionStatePose(session, &get, &pose)) || pose.IsActive == 0) return;
@@ -979,7 +990,7 @@ internal sealed unsafe partial class OpenXrRuntime : XrRuntime
         DestroySwapchains();
         Array.Clear(eyeExtents);
         DestroyMenuModels();
-        DestroyMenuAimSpace();
+        DestroyTrackingSpaces();
         if (gazeSpace.Handle != 0) { CheckDestroy(api.DestroySpace(gazeSpace), "xrDestroySpace"); gazeSpace = default; }
         if (space.Handle != 0) { CheckDestroy(api.DestroySpace(space), "xrDestroySpace"); space = default; }
         if (session.Handle != 0) { CheckDestroy(api.DestroySession(session), "xrDestroySession"); session = default; }

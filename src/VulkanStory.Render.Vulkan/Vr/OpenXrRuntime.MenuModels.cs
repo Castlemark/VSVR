@@ -4,7 +4,6 @@ using System.Diagnostics;
 using System.Numerics;
 using System.Runtime.InteropServices;
 using System.Text;
-using XrAction = Silk.NET.OpenXR.Action;
 
 namespace VulkanStory.Render.Vulkan.Vr;
 
@@ -17,8 +16,6 @@ internal sealed unsafe partial class OpenXrRuntime
     private bool menuBatteryEnabled;
     private ulong frameControllerProfilePath;
     private bool menuModelExtensionsEnabled;
-    private XrAction menuModelAction;
-    private ulong rightHandPath;
     private readonly MenuModel?[] menuModels = new MenuModel?[2];
     private readonly ulong[] failedMenuModelIds = new ulong[16];
     private int failedMenuModelCount;
@@ -63,7 +60,7 @@ internal sealed unsafe partial class OpenXrRuntime
         return GazeCallSucceeded(api.GetInstanceProcAddr(instance, name, &function)) ? (nint)function.Handle : 0;
     }
 
-    private void CreateMenuModelAction(ActionSet set)
+    private bool LoadMenuModelFunctions()
     {
         enumerateMenuModels = (delegate* unmanaged<Session, InteractionRenderModelIdsEnumerateInfoEXT*, uint, uint*, ulong*, Result>)MenuModelProc("xrEnumerateInteractionRenderModelIdsEXT");
         createMenuModel = (delegate* unmanaged<Session, RenderModelCreateInfoEXT*, RenderModelEXT*, Result>)MenuModelProc("xrCreateRenderModelEXT");
@@ -76,34 +73,21 @@ internal sealed unsafe partial class OpenXrRuntime
         destroyMenuModelAsset = (delegate* unmanaged<RenderModelAssetEXT, Result>)MenuModelProc("xrDestroyRenderModelAssetEXT");
         menuModelAssetProperties = (delegate* unmanaged<RenderModelAssetEXT, RenderModelAssetPropertiesGetInfoEXT*, RenderModelAssetPropertiesEXT*, Result>)MenuModelProc("xrGetRenderModelAssetPropertiesEXT");
         menuModelState = (delegate* unmanaged<RenderModelEXT, RenderModelStateGetInfoEXT*, RenderModelStateEXT*, Result>)MenuModelProc("xrGetRenderModelStateEXT");
-        ulong right;
         if (enumerateMenuModels == null || createMenuModel == null || destroyMenuModel == null ||
             menuModelPath == null || menuModelProperties == null || createMenuModelSpace == null ||
             createMenuModelAsset == null || menuModelAssetData == null || destroyMenuModelAsset == null ||
-            menuModelAssetProperties == null || menuModelState == null ||
-            !GazeCallSucceeded(api.StringToPath(instance, "/user/hand/right", &right)))
+            menuModelAssetProperties == null || menuModelState == null)
         {
             Console.WriteLine("[VulkanStory] OpenXR controller model functions are unavailable.");
-            return;
+            return false;
         }
-        rightHandPath = right;
-
-        ulong* paths = stackalloc ulong[2] { leftHandPath, rightHandPath };
-        var info = new ActionCreateInfo { Type = StructureType.ActionCreateInfo,
-            ActionType = ActionType.PoseInput, CountSubactionPaths = 2, SubactionPaths = paths };
-        "controller_model_pose"u8.CopyTo(new Span<byte>(info.ActionName, 64));
-        "Controller model pose"u8.CopyTo(new Span<byte>(info.LocalizedActionName, 128));
-        XrAction action;
-        if (GazeCallSucceeded(api.CreateAction(set, &info, &action)))
-            menuModelAction = action;
-        else
-            Console.WriteLine("[VulkanStory] OpenXR controller model action could not be created.");
+        return true;
     }
 
     private XrMenuControllerModel? ReadMenuController(int hand)
     {
         if (!ShouldRender || terminal || lossPending || state != SessionState.Focused ||
-            menuModels[hand] is not { } model || LocateMenuSpace(model.Space) is not { } pose)
+            menuModels[hand] is not { } model || LocateTrackedSpace(model.Space).FullyTracked is not { } pose)
             return null;
         if (model.NodeStates.Length != 0)
         {

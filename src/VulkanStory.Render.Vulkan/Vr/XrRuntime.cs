@@ -138,7 +138,19 @@ internal abstract unsafe class XrRuntime : IDisposable
     }
     protected void ClearProjection() => leftEye = rightEye = Projection.None;
     internal readonly record struct MenuPointerSample(XrGripPose? Aim, float? Trigger, bool? Bumper = null, float? Scroll = null);
-    internal virtual MenuPointerSample SampleMenuPointer() => default;
+    internal readonly record struct TrackedPose(Vector3? Position, Quaternion? Orientation,
+        bool PositionTracked, bool OrientationTracked)
+    {
+        internal XrGripPose? FullyTracked => PositionTracked && OrientationTracked &&
+            Position is { } p && Orientation is { } q ? new(p, q) : null;
+    }
+
+    // Null controls are unavailable, distinct from neutral values.
+    internal readonly record struct HandTracking(string? Profile, TrackedPose Aim, TrackedPose Grip,
+        float? Trigger, bool? Bumper, float? Scroll);
+    internal readonly record struct TrackingFrame(long DisplayTime, uint SessionGeneration, ulong LocalSpace,
+        bool Focused, TrackedPose Head, HandTracking Left, HandTracking Right, XrGripPose? PointerAim, uint InputRevision);
+    internal TrackingFrame Tracking { get; private protected set; }
     internal virtual (XrMenuControllerModel? Left, XrMenuControllerModel? Right) SampleMenuControllers() => default;
     internal const float MenuPanelRadius = 2f;
     internal const float MenuPanelArcWidth = 2.5f;

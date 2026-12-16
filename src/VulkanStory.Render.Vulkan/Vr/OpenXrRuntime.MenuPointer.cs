@@ -10,11 +10,12 @@ internal sealed unsafe partial class OpenXrRuntime
     private const string FrameControllerProfile = "/interaction_profiles/valve/frame_controller_valve";
     private bool frameControllerEnabled, menuActionsAttached;
     private ActionSet menuActionSet;
-    private XrAction aimAction;
-    private XrAction leftTriggerAction, leftBumperAction, leftScrollAction;
-    private Space aimSpace;
+    private XrAction aimAction, gripAction;
+    private XrAction triggerAction, bumperAction, scrollAction;
+    private Space leftAim, rightAim, leftGripSpace, rightGripSpace, headSpace;
     private readonly MenuTracking menuTracking;
-    private ulong leftHandPath;
+    private ulong leftHandPath, rightHandPath;
+    private readonly Dictionary<ulong, string> profileNames = new();
     internal bool MenuInputFocused => Running && !terminal && !lossPending && state == SessionState.Focused;
 
     private void AttachInputActions()
@@ -48,6 +49,8 @@ internal sealed unsafe partial class OpenXrRuntime
         ulong path;
         if (!GazeCallSucceeded(api.StringToPath(instance, "/user/hand/left", &path))) return false;
         leftHandPath = path;
+        if (!GazeCallSucceeded(api.StringToPath(instance, "/user/hand/right", &path))) return false;
+        rightHandPath = path;
         {
             var setInfo = new ActionSetCreateInfo { Type = StructureType.ActionSetCreateInfo };
             // Preserve the action set identifier used by existing SteamVR bindings.
@@ -57,53 +60,47 @@ internal sealed unsafe partial class OpenXrRuntime
             Result result = api.CreateActionSet(instance, &setInfo, &set);
             if (result is Result.Success or Result.SessionLossPending) menuActionSet = set;
             if (!GazeCallSucceeded(result)) return false;
-            var actionInfo = new ActionCreateInfo { Type = StructureType.ActionCreateInfo,
-                ActionType = ActionType.PoseInput, CountSubactionPaths = 1, SubactionPaths = &path };
-            XrAction action;
-            "left_aim_pose"u8.CopyTo(new Span<byte>(actionInfo.ActionName, 64));
-            "Left menu aim"u8.CopyTo(new Span<byte>(actionInfo.LocalizedActionName, 128));
-            if (!GazeCallSucceeded(api.CreateAction(set, &actionInfo, &action))) return false;
-            aimAction = action;
-            if (!terminal && !lossPending)
-            {
-                actionInfo = new ActionCreateInfo { Type = StructureType.ActionCreateInfo,
-                    ActionType = ActionType.FloatInput, CountSubactionPaths = 1, SubactionPaths = &path };
-                "left_menu_trigger"u8.CopyTo(new Span<byte>(actionInfo.ActionName, 64));
-                "Left menu trigger"u8.CopyTo(new Span<byte>(actionInfo.LocalizedActionName, 128));
-                if (GazeCallSucceeded(api.CreateAction(set, &actionInfo, &action))) leftTriggerAction = action;
-            }
-            if (menuModelExtensionsEnabled && !terminal && !lossPending)
-                CreateMenuModelAction(set);
+            aimAction = CreateOptionalMenuAction(ActionType.PoseInput, "left_aim_pose"u8, "Hand aim"u8);
+            gripAction = CreateOptionalMenuAction(ActionType.PoseInput, "controller_model_pose"u8, "Hand grip"u8);
+            triggerAction = CreateOptionalMenuAction(ActionType.FloatInput, "left_menu_trigger"u8, "Hand trigger"u8);
+            menuModelExtensionsEnabled = menuModelExtensionsEnabled && !terminal && !lossPending && LoadMenuModelFunctions();
             if (frameControllerEnabled)
             {
-                leftBumperAction = CreateOptionalMenuAction(ActionType.BooleanInput, "left_menu_bumper"u8, "Left menu bumper"u8);
-                leftScrollAction = CreateOptionalMenuAction(ActionType.FloatInput, "left_menu_scroll"u8, "Left menu scroll"u8);
+                bumperAction = CreateOptionalMenuAction(ActionType.BooleanInput, "left_menu_bumper"u8, "Hand bumper"u8);
+                scrollAction = CreateOptionalMenuAction(ActionType.FloatInput, "left_menu_scroll"u8, "Hand scroll"u8);
             }
         }
 
+        if (terminal || lossPending) return false;
         if (frameControllerEnabled) SuggestMenuBindings(FrameControllerProfile);
         // SteamVR can remap Touch defaults to Steam Frame when the Valve profile is unavailable.
         if (!terminal && !lossPending) SuggestMenuBindings("/interaction_profiles/oculus/touch_controller");
         if (!terminal && !lossPending) SuggestMenuBindings("/interaction_profiles/khr/simple_controller");
-        if (aimAction.Handle != 0 && !terminal && !lossPending)
-        {
-            var info = new ActionSpaceCreateInfo { Type = StructureType.ActionSpaceCreateInfo,
-                Action = aimAction, SubactionPath = leftHandPath,
-                PoseInActionSpace = new Posef { Orientation = new Quaternionf { W = 1 } } };
-            Space created;
-            Result result = api.CreateActionSpace(session, &info, &created);
-            if (result is Result.Success or Result.SessionLossPending) aimSpace = created;
-            GazeCallSucceeded(result);
-        }
-        return !terminal && !lossPending && aimSpace.Handle != 0;
+        leftAim = CreateHandSpace(aimAction, leftHandPath);
+        rightAim = CreateHandSpace(aimAction, rightHandPath);
+        leftGripSpace = CreateHandSpace(gripAction, leftHandPath);
+        rightGripSpace = CreateHandSpace(gripAction, rightHandPath);
+        return !terminal && !lossPending;
+    }
+
+    private Space CreateHandSpace(XrAction action, ulong hand)
+    {
+        if (action.Handle == 0 || terminal || lossPending) return default;
+        var info = new ActionSpaceCreateInfo { Type = StructureType.ActionSpaceCreateInfo,
+            Action = action, SubactionPath = hand,
+            PoseInActionSpace = new Posef { Orientation = new Quaternionf { W = 1 } } };
+        Space created;
+        Result result = api.CreateActionSpace(session, &info, &created);
+        GazeCallSucceeded(result);
+        return result is Result.Success or Result.SessionLossPending ? created : default;
     }
 
     private XrAction CreateOptionalMenuAction(ActionType type, ReadOnlySpan<byte> name, ReadOnlySpan<byte> label)
     {
         if (terminal || lossPending) return default;
-        ulong path = leftHandPath;
+        ulong* paths = stackalloc ulong[2] { leftHandPath, rightHandPath };
         var info = new ActionCreateInfo { Type = StructureType.ActionCreateInfo,
-            ActionType = type, CountSubactionPaths = 1, SubactionPaths = &path };
+            ActionType = type, CountSubactionPaths = 2, SubactionPaths = paths };
         name.CopyTo(new Span<byte>(info.ActionName, 64));
         label.CopyTo(new Span<byte>(info.LocalizedActionName, 128));
         XrAction action;
@@ -112,37 +109,34 @@ internal sealed unsafe partial class OpenXrRuntime
 
     private void SuggestMenuBindings(string profileName)
     {
-        ulong profile, aim;
-        if (!GazeCallSucceeded(api.StringToPath(instance, profileName, &profile)) ||
-            !GazeCallSucceeded(api.StringToPath(instance, "/user/hand/left/input/aim/pose", &aim))) return;
-        var bindings = stackalloc ActionSuggestedBinding[6];
-        bindings[0] = new() { Action = aimAction, Binding = aim };
-        uint count = 1;
-        ulong trigger;
-        if (leftTriggerAction.Handle != 0 && profileName != "/interaction_profiles/khr/simple_controller" &&
-            GazeCallSucceeded(api.StringToPath(instance, "/user/hand/left/input/trigger/value", &trigger)))
-            bindings[count++] = new() { Action = leftTriggerAction, Binding = trigger };
-        uint pointerBindingCount = count;
-        ulong leftGrip, rightGrip;
-        if (menuModelAction.Handle != 0 &&
-            GazeCallSucceeded(api.StringToPath(instance, "/user/hand/left/input/grip/pose", &leftGrip)) &&
-            GazeCallSucceeded(api.StringToPath(instance, "/user/hand/right/input/grip/pose", &rightGrip)))
+        ulong profile;
+        if (!GazeCallSucceeded(api.StringToPath(instance, profileName, &profile))) return;
+        profileNames[profile] = profileName;
+        var bindings = stackalloc ActionSuggestedBinding[10];
+        uint count = 0;
+        void Bind(XrAction action, string component)
         {
-            bindings[count++] = new() { Action = menuModelAction, Binding = leftGrip };
-            bindings[count++] = new() { Action = menuModelAction, Binding = rightGrip };
+            if (action.Handle == 0) return;
+            foreach (string side in new[] { "left", "right" })
+            {
+                ulong path;
+                if (!terminal && !lossPending &&
+                    GazeCallSucceeded(api.StringToPath(instance, $"/user/hand/{side}/input/{component}", &path)))
+                    bindings[count++] = new() { Action = action, Binding = path };
+            }
         }
+        Bind(aimAction, "aim/pose");
+        if (profileName != "/interaction_profiles/khr/simple_controller")
+            Bind(triggerAction, "trigger/value");
+        uint pointerBindingCount = count;
+        Bind(gripAction, "grip/pose");
         uint legacyBindingCount = count;
         if (profileName == FrameControllerProfile)
         {
-            ulong path;
-            if (!terminal && !lossPending && leftBumperAction.Handle != 0 &&
-                GazeCallSucceeded(api.StringToPath(instance, "/user/hand/left/input/bumper/click", &path)))
-                bindings[count++] = new() { Action = leftBumperAction, Binding = path };
-            if (!terminal && !lossPending && leftScrollAction.Handle != 0 &&
-                GazeCallSucceeded(api.StringToPath(instance, "/user/hand/left/input/thumbstick/y", &path)))
-                bindings[count++] = new() { Action = leftScrollAction, Binding = path };
+            Bind(bumperAction, "bumper/click");
+            Bind(scrollAction, "thumbstick/y");
         }
-        if (terminal || lossPending) return;
+        if (terminal || lossPending || count == 0) return;
         var info = new InteractionProfileSuggestedBinding { Type = StructureType.InteractionProfileSuggestedBinding,
             InteractionProfile = profile, CountSuggestedBindings = count, SuggestedBindings = bindings };
         Result result = api.SuggestInteractionProfileBinding(instance, &info);
@@ -152,9 +146,9 @@ internal sealed unsafe partial class OpenXrRuntime
             info.CountSuggestedBindings = legacyBindingCount;
             result = api.SuggestInteractionProfileBinding(instance, &info);
         }
-        if (!GazeCallSucceeded(result) && !terminal && !lossPending && legacyBindingCount != pointerBindingCount)
+        if (!GazeCallSucceeded(result) && !terminal && !lossPending && pointerBindingCount != 0 && legacyBindingCount != pointerBindingCount)
         {
-            Console.WriteLine("[VulkanStory] OpenXR controller model bindings unavailable for " + profileName + ": " + result);
+            Console.WriteLine("[VulkanStory] OpenXR grip bindings unavailable for " + profileName + ": " + result);
             info.CountSuggestedBindings = pointerBindingCount;
             result = api.SuggestInteractionProfileBinding(instance, &info);
         }
@@ -164,47 +158,79 @@ internal sealed unsafe partial class OpenXrRuntime
             Console.WriteLine("[VulkanStory] Steam Frame menu pointer bindings not accepted: " + result);
     }
 
-    private bool SyncInputActions(bool includeMenu)
+    private bool SyncInputActions()
     {
         var sets = stackalloc ActiveActionSet[2];
         uint count = 0;
         if (gazeActionsAttached) sets[count++] = new() { ActionSet = gazeActionSet };
-        if (includeMenu && menuActionsAttached) sets[count++] = new() { ActionSet = menuActionSet };
+        if (menuActionsAttached) sets[count++] = new() { ActionSet = menuActionSet };
         var sync = new ActionsSyncInfo { Type = StructureType.ActionsSyncInfo, CountActiveActionSets = count,
             ActiveActionSets = sets };
         return count != 0 && GazeCallSucceeded(api.SyncAction(session, &sync));
     }
 
-    internal override MenuPointerSample SampleMenuPointer() =>
-        ShouldRender && menuActionsAttached && MenuInputFocused ? menuTracking.Pointer(FrameElapsedSeconds) : default;
+    private void SampleTracking()
+    {
+        var head = LocateTrackedSpace(headSpace);
+        bool active = MenuInputFocused && menuTracking.Sync() && menuActionsAttached;
+        var left = active ? ReadHand(leftHandPath, leftAim, leftGripSpace) : default;
+        var right = active ? ReadHand(rightHandPath, rightAim, rightGripSpace) : default;
+        if (terminal || lossPending) return;
+        if (sampledRevision != inputRevision) menuTracking.ResetAim();
+        sampledRevision = inputRevision;
+        Tracking = new(displayTime, SessionGeneration, (ulong)space.Handle, MenuInputFocused, head, left, right, null, inputRevision);
+        if (active)
+            Tracking = Tracking with { PointerAim = menuTracking.Pointer(FrameElapsedSeconds, left.Profile).Aim };
+    }
 
     internal override (XrMenuControllerModel? Left, XrMenuControllerModel? Right) SampleMenuControllers() =>
-        ShouldRender && menuActionsAttached && MenuInputFocused && menuModelAction.Handle != 0
+        ShouldRender && menuActionsAttached && MenuInputFocused && menuModelExtensionsEnabled && gripAction.Handle != 0
             ? menuTracking.Controllers() : default;
 
     private MenuPointerSample ReadMenuPointer()
     {
-        var aim = LocateMenuAim();
-        if (!MenuInputFocused || aim == null) return default;
-        float? trigger = ReadMenuAxis(leftTriggerAction);
+        var hand = Tracking.Left;
+        return new(hand.Aim.FullyTracked, hand.Trigger, hand.Bumper, hand.Scroll);
+    }
+
+    private string? ReadProfile(ulong hand)
+    {
+        var state = new InteractionProfileState { Type = StructureType.InteractionProfileState };
+        if (!MenuInputFocused || !GazeCallSucceeded(api.GetCurrentInteractionProfile(session, hand, &state)) ||
+            state.InteractionProfile == 0) return null;
+        ulong path = state.InteractionProfile;
+        if (profileNames.TryGetValue(path, out var name)) return name;
+        byte* buffer = stackalloc byte[256]; // XR_MAX_PATH_LENGTH
+        uint length;
+        if (!GazeCallSucceeded(api.PathToString(instance, path, 256, &length, buffer)) ||
+            length is < 2 or > 256) return null;
+        return profileNames[path] = System.Text.Encoding.UTF8.GetString(buffer, (int)length - 1);
+    }
+
+    private HandTracking ReadHand(ulong hand, Space aim, Space grip)
+    {
+        var profile = ReadProfile(hand);
+        var aimPose = LocateHandPose(aimAction, hand, aim);
+        var gripPose = LocateHandPose(gripAction, hand, grip);
+        float? trigger = ReadMenuAxis(triggerAction, hand);
         bool? bumper = null;
-        if (MenuInputFocused && leftBumperAction.Handle != 0)
+        if (MenuInputFocused && bumperAction.Handle != 0)
         {
             var get = new ActionStateGetInfo { Type = StructureType.ActionStateGetInfo,
-                Action = leftBumperAction, SubactionPath = leftHandPath };
+                Action = bumperAction, SubactionPath = hand };
             var state = new ActionStateBoolean { Type = StructureType.ActionStateBoolean };
             if (GazeCallSucceeded(api.GetActionStateBoolean(session, &get, &state)) && state.IsActive != 0)
                 bumper = state.CurrentState != 0;
         }
-        float? scroll = ReadMenuAxis(leftScrollAction);
-        return MenuInputFocused ? new(aim, trigger, bumper, scroll) : default;
+        float? scroll = ReadMenuAxis(scrollAction, hand);
+        return new(profile, aimPose, gripPose, trigger, bumper, scroll);
     }
 
-    private float? ReadMenuAxis(XrAction action)
+    private float? ReadMenuAxis(XrAction action, ulong hand)
     {
         if (!MenuInputFocused || action.Handle == 0) return null;
         var get = new ActionStateGetInfo { Type = StructureType.ActionStateGetInfo,
-            Action = action, SubactionPath = leftHandPath };
+            Action = action, SubactionPath = hand };
         var state = new ActionStateFloat { Type = StructureType.ActionStateFloat };
         bool valid = GazeCallSucceeded(api.GetActionStateFloat(session, &get, &state)) &&
             state.IsActive != 0 && float.IsFinite(state.CurrentState);
@@ -220,16 +246,21 @@ internal sealed unsafe partial class OpenXrRuntime
         private bool? synced;
         private bool pointerSampled, modelsSampled, modelsDirty = true;
         private MenuPointerSample pointer;
+        internal void ResetAim() => previousAim = null;
         private XrGripPose? previousAim;
+        private string? previousProfile;
         private (XrMenuControllerModel? Left, XrMenuControllerModel? Right) controllers;
 
-        internal MenuPointerSample Pointer(float? elapsed = null)
+        internal bool Sync() => synced ??= sync();
+
+        internal MenuPointerSample Pointer(float? elapsed = null, string? profile = null)
         {
-            if (!pointerSampled && (synced ??= sync()))
+            if (!pointerSampled && Sync())
             {
                 pointer = readPointer();
-                if (previousAim is { } previous && pointer.Aim is { } aim && elapsed is > 0 and < .1f)
+                if (profile == previousProfile && previousAim is { } previous && pointer.Aim is { } aim && elapsed is > 0 and < .1f)
                     pointer = pointer with { Aim = SmoothAim(previous, aim, elapsed.Value) };
+                previousProfile = profile;
                 pointerSampled = true;
             }
             return pointer;
@@ -250,7 +281,7 @@ internal sealed unsafe partial class OpenXrRuntime
 
         internal (XrMenuControllerModel? Left, XrMenuControllerModel? Right) Controllers()
         {
-            if (!modelsSampled && (synced ??= sync()))
+            if (!modelsSampled && Sync())
             {
                 if (modelsDirty)
                 {
@@ -279,31 +310,43 @@ internal sealed unsafe partial class OpenXrRuntime
         }
     }
 
-    private XrGripPose? LocateMenuAim()
+    private TrackedPose LocateHandPose(XrAction action, ulong hand, Space trackedSpace)
     {
-        if (terminal || lossPending || aimSpace.Handle == 0) return null;
-        var get = new ActionStateGetInfo { Type = StructureType.ActionStateGetInfo, Action = aimAction,
-            SubactionPath = leftHandPath };
+        if (!MenuInputFocused || trackedSpace.Handle == 0) return default;
+        var get = new ActionStateGetInfo { Type = StructureType.ActionStateGetInfo, Action = action,
+            SubactionPath = hand };
         var pose = new ActionStatePose { Type = StructureType.ActionStatePose };
-        if (!GazeCallSucceeded(api.GetActionStatePose(session, &get, &pose)) || pose.IsActive == 0) return null;
-        return LocateMenuSpace(aimSpace);
+        if (!GazeCallSucceeded(api.GetActionStatePose(session, &get, &pose)) || pose.IsActive == 0) return default;
+        return LocateTrackedSpace(trackedSpace);
     }
 
-    private XrGripPose? LocateMenuSpace(Space trackedSpace)
+    private TrackedPose LocateTrackedSpace(Space trackedSpace)
     {
+        if (terminal || lossPending || trackedSpace.Handle == 0) return default;
         var location = new SpaceLocation { Type = StructureType.SpaceLocation };
-        if (!GazeCallSucceeded(api.LocateSpace(trackedSpace, space, displayTime, &location))) return null;
-        const SpaceLocationFlags tracked = SpaceLocationFlags.OrientationValidBit | SpaceLocationFlags.OrientationTrackedBit |
-            SpaceLocationFlags.PositionValidBit | SpaceLocationFlags.PositionTrackedBit;
+        if (!GazeCallSucceeded(api.LocateSpace(trackedSpace, space, displayTime, &location))) return default;
+        var flags = location.LocationFlags;
         var p = location.Pose.Position;
-        if ((location.LocationFlags & tracked) != tracked || !float.IsFinite(p.X) || !float.IsFinite(p.Y) ||
-            !float.IsFinite(p.Z) || !TryGetUnitRotation(location.Pose.Orientation, out var rotation)) return null;
-        return new(new Vector3(p.X, p.Y, p.Z), rotation);
+        Vector3? position = (flags & SpaceLocationFlags.PositionValidBit) != 0 &&
+            float.IsFinite(p.X) && float.IsFinite(p.Y) && float.IsFinite(p.Z) ? new Vector3(p.X, p.Y, p.Z) : null;
+        Quaternion? orientation = (flags & SpaceLocationFlags.OrientationValidBit) != 0 &&
+            TryGetUnitRotation(location.Pose.Orientation, out var rotation) ? rotation : null;
+        return new(position, orientation, (flags & SpaceLocationFlags.PositionTrackedBit) != 0,
+            (flags & SpaceLocationFlags.OrientationTrackedBit) != 0);
     }
 
-    private void DestroyMenuAimSpace()
+    private void DestroyTrackingSpaces()
     {
-        if (aimSpace.Handle != 0) CheckDestroy(api.DestroySpace(aimSpace), "xrDestroySpace (menu aim)");
-        aimSpace = default;
+        Destroy(ref leftAim);
+        Destroy(ref rightAim);
+        Destroy(ref leftGripSpace);
+        Destroy(ref rightGripSpace);
+        Destroy(ref headSpace);
+
+        void Destroy(ref Space tracked)
+        {
+            if (tracked.Handle != 0) CheckDestroy(api.DestroySpace(tracked), "xrDestroySpace (tracking)");
+            tracked = default;
+        }
     }
 }

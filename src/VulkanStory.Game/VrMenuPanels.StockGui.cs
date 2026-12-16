@@ -63,7 +63,7 @@ internal sealed partial class VrMenuPanels
             frontEndRaised = null;
         }
         if (!TrySampleControlDepthScenario(screen, target, frontEndGeometry))
-            SampleMenuPointer(target, frontEndGeometry, Xr);
+            SampleMenuPointer(target, frontEndGeometry);
         // Stock callbacks can replace the screen during pointer dispatch.
         if (!ReferenceEquals(screen, depthGui.CurrentScreenOf(screen.ScreenManager)))
             (depthPrimary, depthSecondary) = (null, null);
@@ -253,7 +253,7 @@ internal sealed partial class VrMenuPanels
             try
             {
                 if (!TrySamplePauseSliderHarness(manager, geometry) && !TrySampleWorkspaceClickForHarness(manager, geometry))
-                    SampleMenuPointer(new(workspace, null, World: target), geometry, Xr, delta);
+                    SampleMenuPointer(new(workspace, null, World: target), geometry, delta);
             }
             finally { samplingWorldPointer = false; }
             if (manager.World is not ClientMain { disposed: false, exitToMainMenu: false, exitToDisconnectScreen: false })

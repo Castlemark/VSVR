@@ -297,8 +297,6 @@ internal sealed partial class GameRenderSession : IDisposable
         // A failed/unavailable FG provider no longer forces low latency On.
         Device.LatencySelection = services.RendererSettings.EffectiveLatencySelection(frameGeneration!.Unavailable);
         Device.OpenXr?.PollEvents(); // Handle session transitions only between XR frames.
-        if (Device.OpenXr is OpenXrRuntime xr)
-            Input.Input.ObserveMenuXrFocus(xr.MenuInputFocused);
         GameFrameSettings settings = CaptureFrameSettings();
         int frameCap = !OpenXrRunning && float.IsFinite(settings.MaxFps) && settings.MaxFps > 0 ? (int)settings.MaxFps : 0;
         if (appliedFrameCap != frameCap || appliedLatency != Device.LatencySelection)
@@ -309,6 +307,8 @@ internal sealed partial class GameRenderSession : IDisposable
         // Limiting occurs before collecting input, alongside vendor sleep.
         // The original applies frame sleep in every VSync mode except "VSync only".
         Device.BeginOpenXrFrame(); // Pace first; collect SDL input after the XR wait.
+        if (Device.OpenXr is OpenXrRuntime xr)
+            Input.Input.ObserveTracking(xr.Tracking, xr.ShouldRender && xr.MenuInputFocused);
         if (!OpenXrRunning && settings.FrameSleep && !Device.VendorLatencyOwnsFrameCap &&
             settings.MaxFps > 10 && settings.MaxFps < MenuSettingsConsumerPatches.UnlimitedMaxFps)
         {
