@@ -11,6 +11,7 @@ internal sealed partial class RendererSettingsPanel
     private VrDevice activeDevice;
     private string? selectedProfile;
     private VrCommand? editing;
+    private VrControl? layoutModifier;
     private VrBinding? pendingBinding;
     private int actionPage;
     private string? deviceError;
@@ -20,6 +21,7 @@ internal sealed partial class RendererSettingsPanel
         layoutOpen = true;
         selectedProfile = null;
         editing = null;
+        layoutModifier = null;
         pendingBinding = null;
         actionPage = 0;
         ReadVrDevice();
@@ -42,6 +44,7 @@ internal sealed partial class RendererSettingsPanel
         if (next == activeDevice && error == deviceError) return;
         if (selectedProfile == null && activeDevice.Profile != next.Profile) editing = null;
         activeDevice = next;
+        layoutModifier = null;
         deviceError = error;
         pendingBinding = null;
         refresh = true;
@@ -109,7 +112,7 @@ internal sealed partial class RendererSettingsPanel
             foreach (var item in VrCommands.All.Skip(actionPage * pageSize).Take(pageSize))
             {
                 double start = getY();
-                Buttons(("Edit", () => editing = item));
+                Buttons(("Edit", () => { editing = item; layoutModifier = null; }));
                 double end = getY();
                 double offset = StockButtonBounds("Edit", 0, 0).fixedWidth + 12;
                 if (width > offset + 180) setY(start + 6);
@@ -131,10 +134,23 @@ internal sealed partial class RendererSettingsPanel
         }
         Buttons(("Back", () => editing = null), ("Clear", () => Apply(null, false)));
         var choices = new List<(string, Action)>();
-        foreach (var source in Enum.GetValues<VrControl>())
+        var controls = Enum.GetValues<VrControl>().Where(source => (device.Available & source) != 0).ToArray();
+        if (layoutModifier == VrControl.None)
         {
-            if (!command.Accepts(source) || (device.Available & source) == 0) continue;
-            var binding = new VrBinding(source.ToString());
+            text("Choose a button to hold:");
+            choices.Add(("No modifier", () => layoutModifier = null));
+            foreach (var modifier in controls.Where(VrBinding.IsButton))
+                if (controls.Any(source => source != modifier && VrBinding.IsButton(source) && command.Accepts(source)))
+                    choices.Add((new VrBinding(modifier.ToString()).Label, () => layoutModifier = modifier));
+            Buttons(choices.ToArray());
+            return;
+        }
+        if (controls.Count(VrBinding.IsButton) > 1 && controls.Any(source => VrBinding.IsButton(source) && command.Accepts(source)))
+            Buttons((layoutModifier == null ? "Add modifier" : "Change modifier", () => layoutModifier = VrControl.None));
+        foreach (var source in controls)
+        {
+            var binding = new VrBinding(source.ToString(), layoutModifier?.ToString());
+            if (!command.Accepts(source) || !binding.Available(device)) continue;
             choices.Add((binding.Label, () => Apply(binding, false)));
         }
         text(choices.Count == 0 ? "No compatible controls available." : "Choose a control:");
@@ -145,7 +161,7 @@ internal sealed partial class RendererSettingsPanel
             var current = VrLayouts.Resolve(layouts, device, item);
             var standard = item.Default(device);
             string label = current?.Label ?? "Unbound";
-            if (current is { } assigned && (device.Available & assigned.Source) == 0) label += " (unavailable)";
+            if (current is { } assigned && !assigned.Available(device)) label += " (unavailable)";
             if (current == null && layouts.GetValueOrDefault(profile)?.ContainsKey(item.Id) == true)
                 label += " (cleared)";
             if (current == null && standard == null) return label;
