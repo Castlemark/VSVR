@@ -9,8 +9,10 @@ internal sealed partial class GameInputBridge
     internal VrDevice LayoutDevice { get; private set; }
     private VrLayouts? previousLayouts;
     private readonly record struct ActionSource(VrBinding? Binding, VrControl Control, bool Reset,
-        float? Value, Vector2? Stick);
+        float? Value, Vector2? Stick, VrControl Modifier, TrackedAction<float> ButtonState,
+        TrackedAction<float> ModifierState, bool Combined);
     private readonly Dictionary<VrCommand, ActionSource> actionSources = new();
+    private readonly HashSet<(string Context, VrControl Control)> claimedButtons = new();
 
     private Dictionary<VrCommand, ActionSource> ReadSources(XrRuntime.TrackingFrame previous,
         XrRuntime.TrackingFrame frame, VrLayouts? layouts)
@@ -36,7 +38,7 @@ internal sealed partial class GameInputBridge
         var device = new VrDevice(profile, available, left.Profile != profile ? left.Profile : null);
         bool refresh = LayoutDevice != device || previousLayouts != layouts;
         bool reset = previous.SessionGeneration != frame.SessionGeneration || previous.LocalSpace != frame.LocalSpace ||
-            previous.InputRevision != frame.InputRevision;
+            previous.InputRevision != frame.InputRevision || previous.RightPrimaryHand != frame.RightPrimaryHand;
         LayoutDevice = device;
         previousLayouts = layouts;
 
@@ -48,30 +50,66 @@ internal sealed partial class GameInputBridge
             if (frame.RightPrimaryHand) right = right with { Trigger = null, Select = null };
             else left = left with { Trigger = null, Select = null };
         }
+        claimedButtons.Clear();
         foreach (var command in VrCommands.All)
         {
             if (!actionSources.TryGetValue(command, out var old)) refresh = true;
             var binding = refresh ? VrLayouts.Resolve(layouts, device, command) : old.Binding;
             var control = refresh ? binding?.Source ?? VrControl.None : old.Control;
-            if (!command.Accepts(control)) control = VrControl.None;
-            bool leftSide = (control & VrDevice.Left) != 0;
-            bool changed = reset || binding != old.Binding || (leftSide
-                ? previous.Left.Profile != frame.Left.Profile : previous.Right.Profile != frame.Right.Profile);
-            float? value = control switch
-            {
-                VrControl.LeftTrigger => left.Trigger, VrControl.RightTrigger => right.Trigger,
-                VrControl.LeftSelect => Digital(left.Select), VrControl.RightSelect => Digital(right.Select),
-                VrControl.LeftBumper => Digital(left.Bumper), VrControl.RightBumper => Digital(right.Bumper),
-                VrControl.RightA => Digital(right.A), VrControl.RightB => Digital(right.B),
-                VrControl.LeftX => Digital(left.X), VrControl.LeftY => Digital(left.Y),
-                VrControl.RightX => Digital(right.X), VrControl.RightY => Digital(right.Y),
-                _ => null
-            };
+            var modifier = refresh ? binding?.ModifierSource ?? VrControl.None : old.Modifier;
+            if (refresh && (!command.Accepts(control) || (binding is { Modifier: not null } pair && !pair.Available(device))))
+                control = VrControl.None;
+            bool changed = reset || binding != old.Binding || ProfileChanged(control) || ProfileChanged(modifier);
+            float? value = ReadButton(control);
             Vector2? stick = control == VrControl.LeftStick ? left.Stick :
                 control == VrControl.RightStick ? right.Stick : null;
-            actionSources[command] = new(binding, control, changed, value, stick);
+            TrackedAction<float> buttonState = default, modifierState = default;
+            bool combined = false;
+            if (modifier != VrControl.None)
+            {
+                buttonState = Advance(old.ButtonState, value, changed);
+                modifierState = Advance(old.ModifierState, ReadButton(modifier), changed);
+                // Only the button's down edge can start a combination, including two edges in one sample.
+                combined = old.Combined && buttonState.Active && modifierState.Active;
+                if (buttonState.Phase == ActionPhase.Pressed && modifierState.Active &&
+                    claimedButtons.Add((command.Context, control)))
+                {
+                    combined = true;
+                    if (modifierState.Phase == ActionPhase.Pressed) claimedButtons.Add((command.Context, modifier));
+                }
+                if (value == null || modifierState.Value == null) value = null;
+                else if (!combined) value = 0f;
+            }
+            actionSources[command] = new(binding, control, changed, value, stick, modifier,
+                buttonState, modifierState, combined);
+        }
+        // Resolve all combinations before exposing plain presses, independent of command list order.
+        // A missing sample disarms the plain action until its own button returns to neutral.
+        if (claimedButtons.Count != 0)
+        {
+            foreach (var command in VrCommands.All)
+            {
+                var source = actionSources[command];
+                if (source.Modifier == VrControl.None && claimedButtons.Contains((command.Context, source.Control)))
+                    actionSources[command] = source with { Value = null };
+            }
         }
         return actionSources;
+
+        bool ProfileChanged(VrControl source) => source != VrControl.None && ((source & VrDevice.Left) != 0
+            ? previous.Left.Profile != frame.Left.Profile : previous.Right.Profile != frame.Right.Profile);
+        static TrackedAction<float> Advance(TrackedAction<float> old, float? value, bool changed) =>
+            old.Next(value, changed, value >= .6f, value <= .4f);
+        float? ReadButton(VrControl control) => control switch
+        {
+            VrControl.LeftTrigger => left.Trigger, VrControl.RightTrigger => right.Trigger,
+            VrControl.LeftSelect => Digital(left.Select), VrControl.RightSelect => Digital(right.Select),
+            VrControl.LeftBumper => Digital(left.Bumper), VrControl.RightBumper => Digital(right.Bumper),
+            VrControl.RightA => Digital(right.A), VrControl.RightB => Digital(right.B),
+            VrControl.LeftX => Digital(left.X), VrControl.LeftY => Digital(left.Y),
+            VrControl.RightX => Digital(right.X), VrControl.RightY => Digital(right.Y),
+            _ => null
+        };
 
         void Include(VrControl control, bool present) { if (present) available |= control; }
         bool Tracked(XrRuntime.HandTracking hand) => frame.Focused && hand.Profile != null &&

@@ -43,12 +43,22 @@ internal readonly record struct VrDevice(string? Profile, VrControl Available, s
     };
 }
 
-internal readonly record struct VrBinding(string Control)
+internal readonly record struct VrBinding(string Control, string? Modifier = null)
 {
-    internal VrControl Source => Enum.TryParse<VrControl>(Control, out var value) && Enum.IsDefined(value)
+    private static VrControl Parse(string? name) => Enum.TryParse<VrControl>(name, out var value) && Enum.IsDefined(value)
         ? value : VrControl.None;
 
-    internal string Label => Control?.Replace("Left", "Left ").Replace("Right", "Right ") ?? "Unknown";
+    internal VrControl Source => Parse(Control);
+    internal VrControl ModifierSource => Parse(Modifier);
+    internal static bool IsButton(VrControl control) =>
+        control is not (VrControl.None or VrControl.LeftStick or VrControl.RightStick);
+
+    internal bool Available(VrDevice device) => (device.Available & Source) != 0 &&
+        (Modifier == null || (IsButton(Source) && IsButton(ModifierSource) && Source != ModifierSource &&
+            (device.Available & ModifierSource) != 0));
+
+    private static string Describe(string? name) => name?.Replace("Left", "Left ").Replace("Right", "Right ") ?? "Unknown";
+    internal string Label => Modifier == null ? Describe(Control) : $"{Describe(Modifier)} + {Describe(Control)}";
 }
 
 // Absence inherits the profile default. An explicit null suppresses it even after reload.
@@ -76,7 +86,7 @@ internal sealed class VrLayouts : Dictionary<string, Dictionary<string, VrBindin
     internal void Assign(VrDevice device, VrCommand command, VrBinding? binding, bool replace)
     {
         if (device.Profile == null) throw new ArgumentException("Choose a controller type.");
-        if (binding is { } value && (!command.Accepts(value.Source) || (device.Available & value.Source) == 0))
+        if (binding is { } value && (!command.Accepts(value.Source) || !value.Available(device)))
             throw new ArgumentException("That control is unavailable. Choose another control.");
         var conflicts = Conflicts(device, command, binding);
         if (conflicts.Length != 0 && !replace) throw new ArgumentException("Confirm replacement first.");
