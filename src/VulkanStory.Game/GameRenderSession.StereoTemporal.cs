@@ -82,6 +82,7 @@ internal sealed partial class GameRenderSession
     {
         failedEye = failedWidth = failedHeight = null;
         failureReason = null;
+        awaitingInitialMotion = false;
         BeginStereoTemporalCapture(xr, client);
         var settings = services.RendererSettings;
         var provider = Graphics.StereoUpscaler;
@@ -159,7 +160,7 @@ internal sealed partial class GameRenderSession
         if (provider != null)
         {
             // Allow bounded first-eye motion pipeline warmup, never retry SDK failures.
-            if (providerPairs > 0 || OpenXrEye == 1 || ++providerWarmupFailures >= 8)
+            if (!awaitingInitialMotion || providerPairs > 0 || OpenXrEye == 1 || ++providerWarmupFailures >= 8)
                 provider.Failure ??= error;
         }
         else if (stereoPlan.Reconstruct) nativeRecoveryPending = true;

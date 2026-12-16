@@ -3,6 +3,8 @@ namespace VulkanStory.Game;
 internal sealed partial class GameRenderSession
 {
     private bool stereoProviderAttempted;
+    private bool awaitingInitialMotion;
+    private string? stereoProviderDecline;
     private int providerPairs, providerWarmupFailures;
 
     // FSR4 retirement drains both queues. Only change plans between frames.
@@ -25,6 +27,7 @@ internal sealed partial class GameRenderSession
             platform.Logger.Warning("VulkanStory: ending stereo {0}: {1}; restoring native targets.",
                 active.Provider, active.Failure ?? "world or target configuration changed");
             Graphics.StereoUpscaler = null;
+            stereoProviderDecline = active.Failure ?? "world or target configuration changed";
             active.Dispose();
         }
         else
@@ -41,6 +44,7 @@ internal sealed partial class GameRenderSession
             catch (Exception failure) { error = failure.Message; }
             if (Graphics.StereoUpscaler == null)
             {
+                stereoProviderDecline = error ?? "initialization declined";
                 platform.Logger.Warning("VulkanStory: stereo {0} declined: {1}; keeping native targets.", provider, error);
                 return;
             }
@@ -55,6 +59,7 @@ internal sealed partial class GameRenderSession
         var temporal = Temporal.Snapshot();
         if (!temporal.MotionValid || !temporal.HasCamera || temporal.FrameId != Device.LatencyFrameId)
         {
+            awaitingInitialMotion = temporal.FrameId == Device.LatencyFrameId && !temporal.MotionValid;
             failureReason = Temporal.MotionReadiness;
             return;
         }

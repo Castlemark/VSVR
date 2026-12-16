@@ -238,7 +238,8 @@ def check_sdk_samples(directory, prefix, eyes):
               f"{folder}: missing depth or motion")
         # Compare the same normalized locations even when raster extents differ.
         x, y = [((np.arange(256) + .5) * size / 256).astype(int) for size in source]
-        guides.append((depth[y[:, None], x], motion[y[:, None], x, :2] / source))
+        vectors = motion[y[:, None], x, :2]
+        guides.append((depth[y[:, None], x], vectors, vectors / source))
         with Image.open(directory / f"hud-eye{i}-before.png") as image:
             check(image.size == output, f"{folder}: wrong presented size")
             edges = np.diff(np.asarray(image.convert("L"), dtype=float))
@@ -255,7 +256,7 @@ def check_sdk_samples(directory, prefix, eyes):
             reference = Image.fromarray(primary).resize(source, Image.Resampling.BILINEAR)
             scores.append(np.corrcoef(resolved, np.diff(np.asarray(reference)).ravel())[0, 1])
         check(scores[0] > scores[1] + .05, f"{folder}: ambiguous or wrong source eye: {scores}")
-    for name, left, right in zip(("depth", "motion"), *guides):
+    for name, left, right in zip(("depth", "pixel motion", "normalized motion"), *guides):
         check(not np.array_equal(left, right), f"{prefix}: identical SDK {name}")
 
 

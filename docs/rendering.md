@@ -182,9 +182,10 @@ and the XR runtime accepts the world projection at end-frame. This confirms
 submission, not delivery to the headset. A missing eye, suppressed frame or
 failed resolve invalidates the pair. A world, session, mode, camera cut or
 incompatible projection/extent change restarts both at phase zero; ordinary
-tracking motion does not. If a jittered eye cannot resolve, that pair is
-discarded and the next pair renders without temporal reconstruction before
-retrying TAA. If TAA isn't requested or can't be prepared for both eyes, both
+tracking motion does not. If a native TAA eye cannot resolve, that pair is
+discarded and the next pair renders spatially before retrying TAA. A failed
+upscaler instead restores native dimensions for both eyes, with fresh native
+TAA history if available. If TAA isn't requested or can't be prepared for both eyes, both
 use non-temporal rendering.
 
 ### VR V1 Medium Quality Profile

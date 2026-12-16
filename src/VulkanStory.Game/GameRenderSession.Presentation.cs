@@ -81,7 +81,7 @@ internal sealed partial class GameRenderSession
         string provider = submitted ? controlled?.Provider ?? stereoSelection.Selected ?? "off" : "off";
         string? requested = controlled?.Provider ?? RequestedStereoProvider;
         string? reason = controlled == null && requested != null && stereoProviderAttempted
-            ? $"Controlled {requested} unavailable"
+            ? $"Controlled {requested}: {stereoProviderDecline ?? "unavailable"}"
             : !submitted ? controlled?.Failure ?? failureReason :
                 controlled != null ? null : stereoSelection.DeclineReason;
         return new(settings.Upscaler, settings.UpscalerQuality, preset, provider,

@@ -12,7 +12,8 @@ internal sealed record ImageStatus(string Requested, string Quality, string? Pre
     bool Taa, bool MotionValid, bool HistoryReusable)
 {
     private string Reconstruction() => !Submitted ? "no world pair submitted" :
-        Effective != "off" ? Selection(Effective, EffectiveQuality) : Taa ? "built-in TAA" : "spatial";
+        Effective != "off" ? Selection(Effective, EffectiveQuality) :
+        Stereo ? (Taa ? "Native (TAA)" : "Native (spatial)") : Taa ? "built-in TAA" : "spatial";
 
     private static string Selection(string provider, string? quality)
     {
@@ -29,7 +30,8 @@ internal sealed record ImageStatus(string Requested, string Quality, string? Pre
         if (vr && !Stereo) return request + "\nVR inactive";
         string mode = ControlledProvider != null && Effective == ControlledProvider ? "Controlled" : Stereo ? "VR" : "Desktop";
         string result = request + $"\n{mode}: " + (Submitted ? Reconstruction() : "no world pair");
-        if (Stereo && Left != null && Right != null) result += $"\nL  {Left}\nR  {Right}";
+        if (Stereo && Left != null && Right != null)
+            result += Left == Right ? $"\nBoth eyes: {Left}" : $"\nL  {Left}\nR  {Right}";
         else if (Desktop != null) result += "\n" + Desktop;
         if (Reason != null)
             result += "\n" + (Reason.Length > 48 ? Reason[..45] + "..." : Reason).ReplaceLineEndings(" ");
