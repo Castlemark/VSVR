@@ -4,10 +4,11 @@
 
 **Blocked by:** 02, 04, 05
 
-**Status:** claimed
+**Status:** resolved
 
-- [ ] With user authorization, compare both settings using the same build, scene, launch method, graphics, runtime controls and streaming settings. Record actual per-eye inputs and movement results.
-- [ ] Check world and UI stability in the headset during movement, turns, teleports and panel transitions. Exercise missing inputs and EXT or FB when available; record untested paths explicitly.
+**Acceptance:** User approved the deployed build `0f3d833` on 2026-12-16. The user reported that reprojection appeared to be working. This is subjective acceptance, not confirmation of headset-side Motion Smoothing.
+
+- [x] Accept the user's assessment in place of a matched final-build comparison and full movement and panel checklist. Neither was independently verified. The tested PC runtime advertised neither EXT frame synthesis nor FB space warp, so neither path was exercised live.
 - [x] Check host attribution and timing coverage. Report throttling, triggers, reprojections and drops separately. Only independent stream or headset evidence establishes wireless delivery.
 - [x] Mark missing evidence unverified. Do not count repeated, reprojected or synthesized substitutes toward V1 Native Cadence.
 
