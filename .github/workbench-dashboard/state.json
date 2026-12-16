@@ -1,7 +1,7 @@
 {
   "format": "workbench-dashboard",
   "version": 2,
-  "revision": 283,
+  "revision": 307,
   "items": [
     {
       "id": "project-5e0353d34fd2c58755ee1e4a4f8b4ba2",
@@ -573,13 +573,61 @@
       "id": "b75b28df-7ef6-4874-b698-a9e1a4fbe6f0",
       "workflow": "feature",
       "title": "Improve reprojection",
-      "updatedAt": "2026-12-16T16:04:21.434Z",
+      "updatedAt": "2026-12-16T19:07:59.118Z",
       "context": "\nOffer an optional mode targeting 60 fresh stereo frames per second at 120 Hz on Steam Frame streamed wirelessly from Windows SteamVR. Keep native rendering as the default. Reprojected frames do not count toward the [V1 Native Cadence target](vulkanstory-vr-v1-spec.md).\n\n- Submit per-eye depth through `XR_KHR_composition_layer_depth`, matching each final color view's image rectangle and array index.\n- Pair depth with `XR_VALVE_app_space_delta_pose` when available. Call `xrSetAppSpaceDeltaPoseVALVE` once between `xrWaitFrame` and `xrEndFrame` using the first projection layer's space and the frame's display time. Report the current app space relative to the previous one (`inverse(previous) * current`). Include locomotion and smooth or snap turns, exclude tracked head motion and use identity for teleports. See [Valve's reprojection guide](https://partner.steamgames.com/doc/steamhardware/steamframe/reprojection) and [Unity reference implementation](https://github.com/ValveSoftware/Unity/commit/f72d988f4e2bfac4f9b8a7ef16ce3edba02a6a42).\n- Request 120 Hz through `XR_FB_display_refresh_rate` when available and use SteamVR's half-rate pacing where supported. Report active refresh rate, game frame times and actual motion smoothing separately where observable. A 60 FPS cap alone cannot force SteamVR to synthesize frames.\n- Reuse per-eye motion vectors only when the connected PC runtime supports `XR_EXT_frame_synthesis` (preferred) or `XR_FB_space_warp`. Submit player movement through that extension instead of making a separate Valve delta-pose call. The tested Windows SteamVR runtime advertised the Valve extension but neither motion-vector extension.\n\n",
-      "currentStepId": "shape",
-      "history": [],
+      "currentStepId": null,
+      "history": [
+        {
+          "stepId": "shape",
+          "nextStepId": "spec",
+          "confirmedAt": "2026-12-16T16:18:53.013Z",
+          "notes": "# Improve reprojection — agreed shaping\n\n## Product decisions\n- Optional Half-Rate Rendering on the existing VR settings tab, persisted and restart-required. Native remains default.\n- Target wireless Steam Frame from Windows SteamVR. Request 120 Hz via XR_FB_display_refresh_rate when available. Target half the actual refresh rate (60/120, 45/90, 36/72), superseding a fixed 60 FPS target.\n- SteamVR owns pacing and Motion Smoothing. No custom limiter or automatic modification of SteamVR settings. Provide manual guidance where needed.\n- If actual pacing misses the target, continue submitting valid reprojection inputs and explicitly report the mismatch.\n- Cover the entire VR session, including gameplay, HUD, dialogs, front end and loading. Depth should represent visible surfaces; omit invalid inputs rather than supply misleading geometry.\n\n## Reprojection contract\n- XR_KHR_composition_layer_depth per eye, matching final color rectangle and array index.\n- Pair with XR_VALVE_app_space_delta_pose where available. Call xrSetAppSpaceDeltaPoseVALVE once between xrWaitFrame and xrEndFrame using first projection layer space and frame display time. Delta inverse(previous) * current. Include locomotion and smooth/snap turns; exclude tracked head motion; identity for teleports.\n- Prefer XR_EXT_frame_synthesis, then XR_FB_space_warp when supported, reusing per-eye motion vectors. Submit movement through the selected extension instead of a separate Valve delta call.\n- Tested Windows runtime advertised Valve but neither motion-vector extension.\n\n## Validation\nInclude SteamVR telemetry collection. Separate active refresh, fresh game frame timing, throttling, generic reprojections, drops and actual Motion Smoothing triggers. Require measured evidence where available; mark unavailable results unverified.\n\nProposed external OpenVR background observer: validate scene PID, collect compositor timing records, deduplicate frames and inspect VRCompositor_ReprojectionMotion (0x08). The trigger is not a synthetic display-frame count. Verify observer applicability to streamed OpenXR before trusting results.\n\nCompare native and half-rate on wireless hardware. Exercise refresh fallback, movement, teleport, UI depth and invalid input handling. Never infer wireless delivery from host timings alone. Synthesized frames remain excluded from V1 Native Cadence.\n\n## Open technical questions\n- Availability of SteamVR per-application throttling on wireless Windows streaming.\n- Whether host telemetry reliably attributes OpenXR smoothing events and what headset delivery evidence is accessible.\n- No hardware validation performed during shaping.\n\n## References\n- GLOSSARY.md\n- .scratch/improve-reprojection/pacing-research.md — primary sources, pacing controls, telemetry semantics and limitations\n- docs/vulkanstory-vr-v1-spec.md\n- https://partner.steamgames.com/doc/steamhardware/steamframe/reprojection\n- https://github.com/ValveSoftware/Unity/commit/f72d988f4e2bfac4f9b8a7ef16ce3edba02a6a42\n\n## Local commits on reprojection\n- 57e3ba2387edc2ec4cad1b3a7ea14da6c56f3fb1 — glossary\n- d1fde09c0afe73aa4d038d2a3d24169456eec21d — pacing research\n- 10ec3ef42f815d7f123baa2cc14bc1c9d32788ae — telemetry research\n\nDashboard excluded. No implementation, spec or tickets created. No push."
+        },
+        {
+          "stepId": "spec",
+          "nextStepId": "tickets",
+          "confirmedAt": "2026-12-16T16:20:52.004Z",
+          "notes": "# Improve reprojection — approved specification\n\nThe user approved the complete specification and testing approach.\n\n- Spec: .scratch/improve-reprojection/spec.md\n- Status: ready-for-agent\n- Research: .scratch/improve-reprojection/pacing-research.md\n- Domain vocabulary: GLOSSARY.md\n- Baseline: docs/vulkanstory-vr-v1-spec.md\n\n## Decisions\n\nNative remains default. Half-Rate Rendering is persisted, restart-required and targets half confirmed refresh, superseding a fixed 60 FPS target. Request 120 Hz where supported.\n\nSteamVR owns pacing and Motion Smoothing. Preserve valid reprojection inputs despite pacing mismatches. Cover all VR views, including UI and loading. Omit invalid inputs rather than submit misleading depth.\n\nFollow the spec's extension priority, movement contract, fallback behavior and telemetry requirements. No game-side limiter, automatic SteamVR settings changes, duplicate movement submission or changes to V1 Native Cadence.\n\n## Approved testing approach\n\nReuse settings, panel composition and simulated XR tests. Capture actual OpenXR submission contracts separately. Test reporting with known telemetry samples and perform matched wireless hardware comparisons.\n\nThe separate OpenVR background observer remains a proposed collection mechanism. Verify process attribution and distinguish smoothing triggers from synthesized display frames. Wireless throttling availability, observer reliability and headset delivery evidence remain open technical questions. No hardware results claimed.\n\n## Commit\n\nBranch: reprojection\nSHA: 976d3e6ede1460d48336073ad23f9897c5a59456\n\nOnly the approved spec was committed. Dashboard excluded. No implementation, tickets, push or PR."
+        },
+        {
+          "stepId": "tickets",
+          "nextStepId": "implement-spec",
+          "confirmedAt": "2026-12-16T16:22:45.407Z",
+          "notes": "# Improve reprojection — approved tickets\n\nAll eight tickets were approved with their dependency edges and published individually under issues/. Each has acceptance criteria and ready-for-agent status.\n\nReferences:\n- spec.md — approved scope and testing decisions\n- pacing-research.md — SteamVR capabilities and telemetry limitations\n- issues/01 through issues/08 — implementation tickets\n- Root GLOSSARY.md — domain terminology\n\nStart with 01 (Half-Rate Rendering and pacing) or 02 (SteamVR telemetry). Both are independent.\n\nDependencies: 03 requires 01; 04 and 05 require 03; 06 and 07 require 04; 08 requires 02, 04 and 05.\n\nWireless comparison intentionally does not depend on motion-vector extensions absent from the tested runtime. Exercise them when supported and implemented.\n\nPreserve Native as default, runtime-controlled pacing, valid per-eye reprojection inputs and honest telemetry reporting. Wireless throttling and observer attribution remain hardware-dependent. Hardware validation requires user authorization.\n\nLocal commit on reprojection:\nb901312e5cf429b51319bfae8ac1d424a5be41ac\n\nOnly eight ticket files committed. Dashboard excluded. No implementation, hardware testing, push or PR."
+        },
+        {
+          "stepId": "implement-spec",
+          "nextStepId": "review",
+          "confirmedAt": "2026-12-16T19:02:10.467Z",
+          "notes": "## Improve reprojection — implementation complete\n\nAll eight tickets resolved. User approved the deployed build on 2026-12-16.\n\nThe revised scope supersedes Half-Rate Rendering with **Submit reprojection data**, disabled by default and restart-required. SteamVR independently controls refresh, pacing and Motion Smoothing.\n\nImplemented stereo depth, player movement, UI depth composition, EXT frame synthesis and FB space warp support with appropriate fallbacks.\n\n## Verification\n\n- 73 focused tests passed after the final scope revision.\n- Offline telemetry fixtures passed.\n- Hardware confirmed stereo depth and successful Valve movement submissions.\n- SteamVR manual throttling achieved 59.86 FPS through the correct Steam application profile.\n- User accepted visual behavior. Headset synthesis was not independently verified; live EXT/FB paths were unavailable.\n- V1 Native Cadence remains unchanged.\n\n## References\n\n- spec.md\n- issues/01 through issues/08\n- pacing-research.md\n- scripts\\dev\\steamvr\\README.md\n- artifacts\\runs — retained hardware evidence\n\n## Local commits\n\nBranch: reprojection\nDeployed build: 0f3d833a735f22592423866cf396836e903345d7\nUser acceptance: eb60c7eb0a9a45ee176260576e7cf93219f01b62\n\nAll temporary worktrees removed. Dashboard excluded. No push or PR."
+        },
+        {
+          "stepId": "review",
+          "nextStepId": "fix",
+          "confirmedAt": "2026-12-16T19:04:33.069Z",
+          "notes": "## Code review\n- Branch: reprojection\n- Fixed base: b901312e5cf429b51319bfae8ac1d424a5be41ac\n- Reviewed HEAD: 80ae30a9f9e59d9ebfdca99ad145b8685a77bf76\n- Standards: no blocking findings.\n- Spec: one blocking finding.\n\n## Required fix\nPrevent EXT/FB motion-vector submission when previous eye temporal history is incompatible or reset, including loading-to-gameplay transitions. Preserve valid depth and prime history for subsequent frames.\n\nInspect GameRenderSession.OpenXr.cs:271–275, GameRenderSession.StereoTemporal.cs:100–107,196–199, TemporalFrameState.cs:348–354 and VulkanDevice.OpenXrMotion.cs:37–52.\n\nVerify fallback on the reset frame and recovery on subsequent valid frames. Re-review against the original base, focusing on changes since 80ae30a.\n\n## Scope\nThe revised spec.md supersedes half-rate management. Preserve optional submission, native default, runtime-controlled pacing and extension priority. See issues/06-ext-frame-synthesis.md and issues/07-fb-space-warp.md.\n\nPrior additive UI discard concern resolved. Historical hardware acceptance remains recorded in issues/08-wireless-comparison.md. Live EXT/FB paths and headset synthesis remain unverified.\n\nRead-only review; no files changed or commit created. Dashboard excluded."
+        },
+        {
+          "stepId": "fix",
+          "nextStepId": "review",
+          "confirmedAt": "2026-12-16T19:06:21.525Z",
+          "notes": "## Review fix complete\n\nBranch: reprojection\nCommit: 796b53787ed3bc67f69cf083a1322798c2f843c2\nPrevious review: 80ae30a9f9e59d9ebfdca99ad145b8685a77bf76\nOriginal review base: b901312e5cf429b51319bfae8ac1d424a5be41ac\n\nCause: Current motion coverage did not establish previous eye history compatibility. Motion recorded after a reset could still select EXT or FB submission.\n\nFix: Connect stereo history reuse and temporal resets to XR motion eligibility. Require previous stereo depth when selecting vector paths. Preserve valid depth and independent Valve movement while rebuilding history.\n\nChanged:\n- GameRenderSession.OpenXr.cs\n- XrDepthFrame.cs\n- XrDepthTests.cs\n\nVerification: Both new submission regression cases failed before implementation. Afterward, 19 Vulkan and 58 game tests passed, including reset fallback and subsequent recovery. Live EXT/FB hardware remains unavailable.\n\nRe-review the fix against spec.md and tickets 06–07, retaining the original diff base. Revised submission-only scope remains unchanged.\n\nNo deployment, dashboard edits, push or PR."
+        },
+        {
+          "stepId": "review",
+          "nextStepId": null,
+          "confirmedAt": "2026-12-16T19:07:31.510Z",
+          "notes": "## Re-review complete\n\nBranch: reprojection\nOriginal base: b901312e5cf429b51319bfae8ac1d424a5be41ac\nPrevious review: 80ae30a9f9e59d9ebfdca99ad145b8685a77bf76\nReviewed HEAD: 796b53787ed3bc67f69cf083a1322798c2f843c2\n\nStandards: no blocking findings.\nSpec: no blocking findings.\n\nThe previous stale motion-vector finding is resolved. Invalid temporal history prevents EXT/FB submission while retaining valid depth and independent Valve movement. Subsequent compatible frames recover vector submission.\n\nThe fix step verified 19 Vulkan and 58 game tests. Live EXT/FB hardware and headset-side synthesis remain unverified.\n\nThe revised spec.md supersedes half-rate management. See issues/06-ext-frame-synthesis.md, issues/07-fb-space-warp.md and issues/08-wireless-comparison.md.\n\nReady for user acceptance. Installed build remains 80ae30a; the latest fix has not been deployed.\n\nRead-only re-review. No changes, new commit, dashboard edits or push."
+        }
+      ],
       "status": "ready",
       "messageId": null,
-      "error": null
+      "error": null,
+      "targetBranch": "main",
+      "workflowBranch": "reprojection",
+      "sessionId": "c4e580c6-a85f-4fc8-8f47-d9d0bf21cd52",
+      "trackerFolder": ".scratch/improve-reprojection",
+      "completionSummary": ".scratch/improve-reprojection/issues/workflow-completion-summary.md"
     }
   ]
 }
