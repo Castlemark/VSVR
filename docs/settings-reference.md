@@ -27,7 +27,7 @@ values to supported ranges, depending on the entry point.
 
 | Change | Takes effect |
 | --- | --- |
-| `Enabled`, `NativeShaders`, `Streamline`, `OpenXr`, `OpenXrHalfRate`, `OpenXrFoveation` | Next game launch |
+| `Enabled`, `NativeShaders`, `Streamline`, `OpenXr`, `OpenXrSubmitReprojectionData`, `OpenXrFoveation` | Next game launch |
 | `OpenXrFoveatedGodRays` | Live while OpenXR foveation is active |
 | VR crosshair and HUD position settings | Live in VR |
 | `ParallelChunkReads` | Next world load |
@@ -116,25 +116,11 @@ frame limiter use the player's saved setting.
 Headset loss or missing tracking submits no
 scene layer; runtime session exit returns to desktop presentation.
 
-**Half-Rate Rendering (restart)** on the **VR** tab requests 120 Hz through
-`XR_FB_display_refresh_rate` where available. The target follows the active
-refresh, not the request: 60 FPS at 120 Hz, 45 at 90 Hz or 36 at 72 Hz.
-Turn it off and restart for Native (default, no refresh request). Neither
-mode changes graphics settings, caps the game or skips alternate frames.
-
-In SteamVR's per-application video settings for Vintage Story, look for
-**Throttling Behavior** or **Frame Limit**. Where offered, select a fixed
-limit matching half the active refresh. **Motion Smoothing** is a separate
-control for synthesizing intermediate frames. Availability varies by runtime
-and connection. VulkanStory does not edit these preferences; undo any manual
-limit when comparing Native.
-
-Check **Status** for active mode, refresh, target, stereo game FPS and mean
-frame interval. The comparison uses the last 32 intervals between successful
-stereo projections, with a 5% tolerance. A refresh change starts a new window.
-Unknown refresh or an incomplete window means insufficient evidence. At 90 Hz,
-90 FPS against a 45 FPS target means **Half-rate not active**. An on-target
-average does not prove even spacing, Motion Smoothing or wireless delivery.
+**Submit reprojection data (restart)** on the **VR** tab sends valid per-eye
+depth, player movement and motion vectors where supported. It is off by default.
+The runtime controls refresh rate, throttling and Motion Smoothing independently.
+No frame limit is required. Existing `OpenXrHalfRate` preferences carry over
+to `OpenXrSubmitReprojectionData` on the next save.
 
 Foveation is on by default in OpenXR. To disable it, turn off **Foveated rendering**
 on the **VR** tab and restart the game. With OpenXR eye tracking,
@@ -240,7 +226,7 @@ choice and range definitions live in
 | --- | --- | --- | --- |
 | `Enabled` | bool | `true` | Whether early startup should create the Vulkan/SDL session; disabling takes effect at the next launch. |
 | `OpenXr` | bool | `false` | Enables the initial OpenXR headset stereo path on the next launch. |
-| `OpenXrHalfRate` | bool | `false` | Requests 120 Hz and targets half the confirmed headset refresh on the next launch. |
+| `OpenXrSubmitReprojectionData` | bool | `false` | Submit supported reprojection data from the next launch. |
 | `OpenXrFoveation` | bool | `true` | Enables OpenXR foveation on the next launch; uses fixed rings when eye tracking is unavailable. |
 | `OpenXrFoveatedGodRays` | bool | `true` | Reduces god-ray taps in the outer ring while OpenXR foveation is active. |
 | `VrMapRelief` | bool | `true` | Enables the 3D world map and elevation capture in OpenXR. |

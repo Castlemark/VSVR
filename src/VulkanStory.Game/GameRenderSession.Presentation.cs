@@ -130,7 +130,7 @@ internal sealed partial class GameRenderSession
                     "; minimum dimension: " + state.MinimumSize +
                     "; VSync: " + (state.VsyncSupport == 1 ? "supported" : state.VsyncSupport == 0 ? "unsupported" : "unknown");
         }
-        if (Device.OpenXrEnabled) text += "\n" + Device.OpenXrStatus + services.RendererSettings.PacingNotice;
+        if (Device.OpenXrEnabled) text += "\n" + Device.OpenXrStatus + services.RendererSettings.ReprojectionNotice;
         Volatile.Write(ref imageStatus, image);
         Volatile.Write(ref presentation, text);
     }

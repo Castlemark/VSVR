@@ -109,7 +109,7 @@ internal sealed partial class GameRenderSession : IDisposable
             session.ConfigureDevice();
             session.device.OpenXrEnabled = (services.RendererSettings.Settings.OpenXr && !HeadlessHarnessOptions.Enabled) || HeadlessHarnessOptions.Stereo;
             session.device.OpenXrFoveationEnabled = services.RendererSettings.Settings.OpenXrFoveation;
-            session.device.OpenXrHalfRate = services.RendererSettings.ActiveHalfRate;
+            session.device.OpenXrSubmitReprojectionData = services.RendererSettings.SubmitReprojectionDataAtStartup;
             session.device.OpenXrSimulated = HeadlessHarnessOptions.Stereo;
             session.device.OpenXrSimulatedEyeSize = HeadlessHarnessOptions.StereoEyeSize;
             session.device.OpenXrSimulatedRightEyeSize = HeadlessHarnessOptions.StereoRightEyeSize;
@@ -441,7 +441,7 @@ internal sealed partial class GameRenderSession : IDisposable
             GodRaysSampleCap = next.GodRaysSampleCap,
             Enabled = next.Enabled,
             OpenXr = next.OpenXr,
-            OpenXrHalfRate = next.OpenXrHalfRate,
+            OpenXrSubmitReprojectionData = next.OpenXrSubmitReprojectionData,
             VrControlDepth = next.VrControlDepth,
             VrMapRelief = next.VrMapRelief,
             VrHighResolutionMapMesh = next.VrHighResolutionMapMesh,

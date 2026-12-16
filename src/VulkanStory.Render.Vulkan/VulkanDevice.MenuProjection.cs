@@ -70,7 +70,7 @@ public sealed unsafe partial class VulkanDevice
         var xr = OpenXr!;
         var (width, height) = xr.EyeExtent(eye);
         int target = PassDeclaration.DefaultFramebuffer;
-        bool direct = OpenXrHalfRate && !mapDepthProbe && directEye == eye &&
+        bool direct = OpenXrSubmitReprojectionData && !mapDepthProbe && directEye == eye &&
             _defaultFramebuffer == openXrEyes[eye].Framebuffer && _defaultRedirect == 0;
         if (clear is { } color)
         {

@@ -8,7 +8,7 @@ namespace VulkanStory.Render.Vulkan;
 public sealed unsafe partial class VulkanDevice
 {
     internal bool OpenXrEnabled { get; set; }
-    internal bool OpenXrHalfRate { get; set; }
+    internal bool OpenXrSubmitReprojectionData { get; set; }
     internal bool OpenXrFoveationEnabled { get; set; }
     internal bool OpenXrSimulated { get; set; }
     internal (int Width, int Height) OpenXrSimulatedEyeSize { get; set; }
@@ -17,7 +17,7 @@ public sealed unsafe partial class VulkanDevice
     internal bool SuppressOpenXrDesktopMirror => OpenXr is OpenXrRuntime { Running: true };
     internal bool OpenXrDesktopMirrorBypassedThisFrame { get; private set; }
     internal string OpenXrStatus => OpenXr is { } xr ? xr.Status + " " + xr.FrameStatus +
-        (xr is OpenXrRuntime real ? "\n" + real.PacingStatus + real.DepthStatus : "") : openXrRefusal ?? "OpenXR disabled.";
+        (xr is OpenXrRuntime real ? real.DepthStatus : "") : openXrRefusal ?? "OpenXR disabled.";
     private string? openXrRefusal;
     private (int Framebuffer, int Color, int Depth) openXrAlternateDefault;
     private (int Framebuffer, int Color, int Depth) openXrMenuDefault;
@@ -47,7 +47,7 @@ public sealed unsafe partial class VulkanDevice
             return;
         }
         if (headless) return;
-        try { OpenXr = OpenXrRuntime.Create(OpenXrHalfRate); }
+        try { OpenXr = OpenXrRuntime.Create(OpenXrSubmitReprojectionData); }
         catch (Exception error)
         {
             openXrRefusal = "OpenXR unavailable: " + error.Message;
@@ -157,7 +157,7 @@ public sealed unsafe partial class VulkanDevice
 
     internal void CaptureOpenXrWorldDepth(int sourceId, float near, float far)
     {
-        if (!OpenXrHalfRate || directEye < 0 || OpenXr is not { ShouldRender: true } xr) return;
+        if (!OpenXrSubmitReprojectionData || directEye < 0 || OpenXr is not { ShouldRender: true } xr) return;
         int eye = directEye;
         xr.Depth.Invalidate(eye);
         if (!(near > 0 && far > near && float.IsFinite(far)) ||

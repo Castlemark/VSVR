@@ -41,7 +41,6 @@
     <Compile Include="Vr/XrCompositionException.cs" />
     <Compile Include="Vr/XrFramePacing.cs" />
     <Compile Include="Vr/OpenXrRuntime.cs" />
-    <Compile Include="Vr/StereoPacing.cs" />
     <Compile Include="Vr/XrDepthFrame.cs" />
     <Compile Include="Vr/XrFbWarp.cs" />
     <Compile Include="Vr/XrFrameSynthesis.cs" />

@@ -11,22 +11,32 @@ namespace VulkanStory.Game.Tests;
 public sealed class VrSettingsControlTests
 {
     [Fact]
-    public void HalfRateChangesRequireRestartInBothDirectionsAndPreserveGraphics()
+    public void PreviousOptInIsSavedUnderTheNewNameOnly()
+    {
+        var settings = RendererSettingsStore.Read("""{"OpenXrHalfRate":true}""");
+        Assert.True(settings.OpenXrSubmitReprojectionData);
+        var json = System.Text.Json.JsonSerializer.Serialize(settings, RendererSettingsStore.Json);
+        Assert.DoesNotContain("OpenXrHalfRate", json);
+        Assert.True(RendererSettingsStore.Read(json).OpenXrSubmitReprojectionData);
+    }
+
+    [Fact]
+    public void ReprojectionChangesRequireRestartInBothDirectionsAndPreserveGraphics()
     {
         var native = RendererSettingsStore.Read("""{"OpenXr":true,"Taa":true,"OpenXrFoveation":false}""");
         var state = new RendererSettingsState(native);
-        Assert.False(state.ActiveHalfRate);
+        Assert.False(state.SubmitReprojectionDataAtStartup);
         foreach (bool enabled in new[] { true, false })
         {
             var json = System.Text.Json.JsonSerializer.Serialize(
-                state.Settings with { OpenXrHalfRate = enabled }, RendererSettingsStore.Json);
+                state.Settings with { OpenXrSubmitReprojectionData = enabled }, RendererSettingsStore.Json);
             state.Apply(RendererSettingsStore.Read(json));
-            Assert.Equal(native with { OpenXrHalfRate = enabled }, state.Settings);
-            Assert.NotEqual(enabled, state.ActiveHalfRate);
-            Assert.Contains("restart", state.PacingNotice);
+            Assert.Equal(native with { OpenXrSubmitReprojectionData = enabled }, state.Settings);
+            Assert.NotEqual(enabled, state.SubmitReprojectionDataAtStartup);
+            Assert.Contains("restart", state.ReprojectionNotice);
             state = new RendererSettingsState(RendererSettingsStore.Read(json));
-            Assert.Equal(enabled, state.ActiveHalfRate);
-            Assert.Empty(state.PacingNotice);
+            Assert.Equal(enabled, state.SubmitReprojectionDataAtStartup);
+            Assert.Empty(state.ReprojectionNotice);
         }
     }
 

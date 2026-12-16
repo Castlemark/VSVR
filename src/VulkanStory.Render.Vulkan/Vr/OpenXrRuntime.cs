@@ -66,24 +66,16 @@ internal sealed unsafe partial class OpenXrRuntime : XrRuntime
     private readonly PriorityQueue<(Quaternion Rotation, Vector3 Translation), (long Time, long Order)> localChanges = new();
     private long localChangeOrder;
 
-    private const string RefreshExtension = "XR_FB_display_refresh_rate";
-    private readonly StereoPacing stereoPacing;
-    private delegate* unmanaged<Session, float*, Result> getRefresh;
-    private delegate* unmanaged<Session, float, Result> requestRefresh;
-    private long nextRefreshRead;
-    internal string PacingStatus => Running ? stereoPacing.Status : "Stereo pacing unavailable.";
-
-    private OpenXrRuntime(XR api, bool halfRate)
+    private OpenXrRuntime(XR api, bool submitReprojectionData)
     {
         this.api = api;
         submit = EndFrameNative;
-        depthRequested = halfRate;
-        stereoPacing = new(halfRate);
+        depthRequested = submitReprojectionData;
         menuTracking = new(() => SyncInputActions(includeMenu: true),
             ReadMenuPointer, RefreshMenuModels, ReadMenuController);
     }
 
-    internal static OpenXrRuntime Create(bool halfRate)
+    internal static OpenXrRuntime Create(bool submitReprojectionData)
     {
         // The game host does not probe VulkanStory's native package directory.
         XR api;
@@ -96,7 +88,7 @@ internal sealed unsafe partial class OpenXrRuntime : XrRuntime
             api = File.Exists(path) ? new XR(new DefaultNativeContext(path)) : XR.GetApi();
         }
         else api = XR.GetApi();
-        var runtime = new OpenXrRuntime(api, halfRate);
+        var runtime = new OpenXrRuntime(api, submitReprojectionData);
         try { runtime.CreateInstance(); return runtime; }
         catch { runtime.Dispose(); throw; }
     }
@@ -117,7 +109,6 @@ internal sealed unsafe partial class OpenXrRuntime : XrRuntime
         nint gazeName = 0;
         nint frameControllerName = 0;
         nint batteryName = 0;
-        nint refreshName = 0;
         nint depthName = 0;
         nint valveName = 0;
         nint synthesisName = 0, warpName = 0;
@@ -149,12 +140,6 @@ internal sealed unsafe partial class OpenXrRuntime : XrRuntime
             Encoding.UTF8.GetBytes("VulkanStory", new Span<byte>(info.ApplicationInfo.EngineName, 128));
             info.ApplicationInfo.ApiVersion = 1ul << 48; // OpenXR 1.0, including the Vulkan enable2 extension.
             Instance created;
-            bool refreshEnabled = api.IsInstanceExtensionPresent(null, RefreshExtension);
-            if (refreshEnabled)
-            {
-                refreshName = SilkMarshal.StringToPtr(RefreshExtension);
-                names[info.EnabledExtensionCount++] = (byte*)refreshName;
-            }
             depthEnabled = depthRequested && api.IsInstanceExtensionPresent(null, DepthExtension);
             if (depthEnabled)
             {
@@ -213,12 +198,6 @@ internal sealed unsafe partial class OpenXrRuntime : XrRuntime
                 result = CreateInstanceWithOptionalGaze(&info, gazeName, &created);
             }
             if (depthRequested && !NeedsDepth) DepthStatus = "\nDepth unavailable: " + DepthExtension;
-            if (refreshEnabled && (int)result < 0)
-            {
-                refreshEnabled = false;
-                info.EnabledExtensionCount = extensionCount;
-                result = CreateInstanceWithOptionalGaze(&info, gazeName, &created);
-            }
             if (menuBatteryEnabled && (int)result < 0)
             {
                 Console.WriteLine("[VulkanStory] OpenXR controller battery display disabled: " + result);
@@ -249,11 +228,6 @@ internal sealed unsafe partial class OpenXrRuntime : XrRuntime
             }
             if (depthEnabled && setDelta == null)
                 Console.WriteLine("[VulkanStory] OpenXR depth without Valve movement: " + ValveExtension + " unavailable.");
-            if (refreshEnabled)
-            {
-                getRefresh = (delegate* unmanaged<Session, float*, Result>)InstanceProc("xrGetDisplayRefreshRateFB");
-                requestRefresh = (delegate* unmanaged<Session, float, Result>)InstanceProc("xrRequestDisplayRefreshRateFB");
-            }
         }
         finally
         {
@@ -261,7 +235,6 @@ internal sealed unsafe partial class OpenXrRuntime : XrRuntime
             if (warpName != 0) SilkMarshal.Free(warpName);
             if (valveName != 0) SilkMarshal.Free(valveName);
             if (depthName != 0) SilkMarshal.Free(depthName);
-            if (refreshName != 0) SilkMarshal.Free(refreshName);
             if (batteryName != 0) SilkMarshal.Free(batteryName);
             if (frameControllerName != 0) SilkMarshal.Free(frameControllerName);
             if (gazeName != 0) SilkMarshal.Free(gazeName);
@@ -542,15 +515,6 @@ internal sealed unsafe partial class OpenXrRuntime : XrRuntime
         return api.GetInstanceProcAddr(instance, name, &function) == Result.Success ? (nint)function.Handle : 0;
     }
 
-    private void ReadActiveRefresh()
-    {
-        if (!Running || getRefresh == null || Environment.TickCount64 < nextRefreshRead) return;
-        nextRefreshRead = Environment.TickCount64 + 500;
-        float hz = 0;
-        Result result = getRefresh(session, &hz);
-        if (!Lost(result)) stereoPacing.ObserveRefresh(result == Result.Success ? hz : 0);
-    }
-
     internal override void PollEvents()
     {
         if (terminal || session.Handle == 0) return;
@@ -558,7 +522,7 @@ internal sealed unsafe partial class OpenXrRuntime : XrRuntime
         {
             var buffer = new EventDataBuffer { Type = StructureType.EventDataBuffer };
             Result result = api.PollEvent(instance, &buffer);
-            if (result == Result.EventUnavailable) { ReadActiveRefresh(); return; }
+            if (result == Result.EventUnavailable) return;
             if (Lost(result)) return;
             Check(result, "xrPollEvent");
             if (buffer.Type == StructureType.EventDataInstanceLossPending)
@@ -596,13 +560,6 @@ internal sealed unsafe partial class OpenXrRuntime : XrRuntime
                 Check(result, "xrBeginSession");
                 if (lossPending) { StopForLoss("session loss pending"); return; }
                 Running = true;
-                nextRefreshRead = 0;
-                stereoPacing.BeginSession(requestRefresh == null ? null : hz =>
-                {
-                    Result requested = requestRefresh(session, hz);
-                    return !Lost(requested) && requested == Result.Success;
-                });
-                if (terminal) return;
                 SessionGeneration++;
                 previousDisplayTime = 0;
             }
@@ -637,7 +594,7 @@ internal sealed unsafe partial class OpenXrRuntime : XrRuntime
         menuTracking.ClearFrame();
         var pacing = Pacing;
         if (pacing is not null)
-            pacing.Sample = new() { ActiveHz = stereoPacing.ActiveRefresh, HalfRate = depthRequested };
+            pacing.Sample = new() { SubmitReprojectionData = depthRequested };
         WorldSubmittedThisFrame = false;
         if (ProfileTimedRun)
         {
@@ -948,10 +905,6 @@ internal sealed unsafe partial class OpenXrRuntime : XrRuntime
         if (ProfileTimedRun) RecordCallTiming(XrProfileCall.xrEndFrame, endStart);
         if (!Lost(ended)) Check(ended, "xrEndFrame");
         if (lossPending && !terminal) StopForLoss("session loss pending");
-        if (!terminal && submitProjection && ended == Result.Success)
-            stereoPacing.Submitted(Stopwatch.GetTimestamp() * (1000d / Stopwatch.Frequency));
-        else
-            stereoPacing.ResetSamples();
         if (!terminal && submitWorld && ended == Result.Success)
         {
             panelAnchored = false;

@@ -23,7 +23,7 @@ public sealed unsafe partial class VulkanDevice
     internal bool TryComposeOpenXrUi(int color, int width, int height)
     {
         int eye = directEye;
-        if (!OpenXrHalfRate || eye < 0 || _defaultRedirect != 0 || OpenXr is not { } xr ||
+        if (!OpenXrSubmitReprojectionData || eye < 0 || _defaultRedirect != 0 || OpenXr is not { } xr ||
             _defaultFramebuffer != openXrEyes[eye].Framebuffer) return false;
         int target = PanelTarget(xr, eye);
         if (target == 0) return false;

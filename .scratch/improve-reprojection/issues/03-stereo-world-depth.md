@@ -1,6 +1,6 @@
 # 03: Submit stereo world depth
 
-**What to build:** Supply SteamVR with depth matching each visible world view in Half-Rate Rendering, even when actual pacing misses the target.
+**What to build:** Supply SteamVR with depth matching each visible world view when Submit reprojection data is enabled, regardless of cadence.
 
 **Blocked by:** 01
 

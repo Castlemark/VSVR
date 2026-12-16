@@ -86,14 +86,14 @@ internal sealed partial class GameRenderSession
             using (var stream = new FileStream(XrFramePacing.OutputPath!, FileMode.CreateNew, FileAccess.Write))
             using (var writer = new StreamWriter(stream))
             {
-                writer.WriteLine("frame,pid,qpc_frequency,observed_qpc,stereo_submitted,wait_enter_qpc,wait_exit_qpc,begin_enter_qpc,begin_exit_qpc,submit_enter_qpc,submit_exit_qpc,end_with_lock_enter_qpc,end_with_lock_exit_qpc,end_enter_qpc,end_exit_qpc,predicted_display_time_xr,predicted_display_period_ns,render_timeline_value,mode,active_hz,left_input,right_input,valve_result,dropped_rows");
+                writer.WriteLine("frame,pid,qpc_frequency,observed_qpc,stereo_submitted,wait_enter_qpc,wait_exit_qpc,begin_enter_qpc,begin_exit_qpc,submit_enter_qpc,submit_exit_qpc,end_with_lock_enter_qpc,end_with_lock_exit_qpc,end_enter_qpc,end_exit_qpc,predicted_display_time_xr,predicted_display_period_ns,render_timeline_value,mode,left_input,right_input,valve_result,dropped_rows");
                 int pid = Environment.ProcessId;
                 long frequency = Stopwatch.Frequency;
                 for (int i = 0; i < pacingRowCount; i++)
                 {
                     var (f, observed, submitted) = pacingRows![i];
                     writer.WriteLine(FormattableString.Invariant(
-                        $"{i + 1},{pid},{frequency},{observed},{(submitted ? 1 : 0)},{f.WaitEnter},{f.WaitExit},{f.BeginEnter},{f.BeginExit},{f.SubmitEnter},{f.SubmitExit},{f.EndWithLockEnter},{f.EndWithLockExit},{f.EndEnter},{f.EndExit},{f.PredictedDisplayTime},{f.PredictedDisplayPeriod},{f.RenderTimelineValue},{(f.HalfRate ? "HalfRate" : "Native")},{f.ActiveHz},{f.LeftInput},{f.RightInput},{f.ValveResult},{pacingRowsDropped}"));
+                        $"{i + 1},{pid},{frequency},{observed},{(submitted ? 1 : 0)},{f.WaitEnter},{f.WaitExit},{f.BeginEnter},{f.BeginExit},{f.SubmitEnter},{f.SubmitExit},{f.EndWithLockEnter},{f.EndWithLockExit},{f.EndEnter},{f.EndExit},{f.PredictedDisplayTime},{f.PredictedDisplayPeriod},{f.RenderTimelineValue},{(f.SubmitReprojectionData ? "ReprojectionData" : "Native")},{f.LeftInput},{f.RightInput},{f.ValveResult},{pacingRowsDropped}"));
                 }
             }
             platform.Logger.Notification("[DEBUG-a4f2] XR pacing trace: wrote {0} rows; dropped {1}.",

@@ -417,7 +417,7 @@ internal sealed partial class GameRenderSession
             Device.BeginOpenXrEye(OpenXrEye);
         }
         if (!Graphics.BlitPrimaryToDefault() || OpenXrEye < 0 || !eyeSceneComposed) return;
-        if (direct && Device.OpenXrHalfRate)
+        if (direct && Device.OpenXrSubmitReprojectionData)
         {
             Device.CaptureOpenXrWorldDepth(Graphics.WorldDepthForPresentation, worldClip.Near, worldClip.Far);
             int slot = Graphics.FrameState.MotionAttachment;

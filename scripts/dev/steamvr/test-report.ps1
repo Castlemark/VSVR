@@ -64,16 +64,16 @@ $r = Replay @($start,(Poll 140 @(@{Index=11; Flags=0}) 10))
 Check ($r.Status -eq 'unverified' -and $null -eq $r.Segments[0].Delta) 'Stale counters are not zero totals'
 
 $root = Join-Path $PSScriptRoot "bin\comparison-$PID"
-function Arm($mode, $step, $hz) {
+function Arm($mode, $step) {
     $dir = Join-Path $root $mode
     New-Item -ItemType Directory -Force $dir | Out-Null
     '{"Scene":"ridge","Graphics":"medium","Streaming":"wireless A","Controls":"auto"}' |
         Set-Content "$dir\run.json"
     $path = if ($mode -eq 'Native') { 'Color,Color,' } else { 'Depth,Depth,Success' }
     @(
-        'frame,pid,qpc_frequency,observed_qpc,stereo_submitted,mode,active_hz,left_input,right_input,valve_result,dropped_rows'
+        'frame,pid,qpc_frequency,observed_qpc,stereo_submitted,mode,left_input,right_input,valve_result,dropped_rows'
         for ($i=0; $i -lt 54000; $i+=$step) {
-            "$($i/$step+1),42,900,$($i+100),1,$mode,$hz,$path,0"
+            "$($i/$step+1),42,900,$($i+100),1,$mode,$path,0"
         }
     ) | Set-Content "$dir\xr-pacing.csv"
     0..299 | ForEach-Object {
@@ -81,31 +81,22 @@ function Arm($mode, $step, $hz) {
     } | Set-Content "$dir\steamvr.jsonl"
 }
 function CompareRuns {
-    & "$PSScriptRoot\compare.ps1" "$root\Native" "$root\HalfRate" | ConvertFrom-Json
+    & "$PSScriptRoot\compare.ps1" "$root\Native" "$root\ReprojectionData" | ConvertFrom-Json
 }
 try {
-    Arm Native 10 90
-    Arm HalfRate 20 90
+    Arm Native 10
+    Arm ReprojectionData 20
     $pair = CompareRuns
-    $half = $pair.HalfRate
-    Check ($pair.Native.TargetFps -eq 90 -and $half.TargetFps -eq 45 -and $half.MeanMs -eq 22.22 -and $half.Pacing -eq 'on target') 'Measured fallback refresh'
-    Check ($half.Inputs[0].Count -eq 2700 -and $half.Inputs[0].Valve -eq 'Success') 'Actual submitted paths'
-    Check ($half.Host.Status -eq 'observed' -and $half.Host.Segments[0].MotionTriggers -eq 299 -and $pair.WirelessDelivery -eq 'unverified') 'Host activity is not delivery'
+    $data = $pair.ReprojectionData
+    Check ($data.MeanMs -eq 22.22 -and 'TargetFps' -notin $data.PSObject.Properties.Name -and 'Pacing' -notin $data.PSObject.Properties.Name) 'Intervals without pacing targets'
+    Check ($data.Inputs[0].Count -eq 2700 -and $data.Inputs[0].Valve -eq 'Success') 'Actual submitted paths'
+    Check ($data.Host.Status -eq 'observed' -and $data.Host.Segments[0].MotionTriggers -eq 299 -and $pair.WirelessDelivery -eq 'unverified') 'Host activity is not delivery'
     Check ($pair.Setup -eq 'operator matched') 'Same declared setup'
-    Arm HalfRate 10 90
-    Remove-Item "$root\HalfRate\steamvr.jsonl"
-    '{"Scene":"town","Graphics":"medium","Streaming":"wireless A"}' | Set-Content "$root\HalfRate\run.json"
+    Arm ReprojectionData 10
+    Remove-Item "$root\ReprojectionData\steamvr.jsonl"
+    '{"Scene":"ridge","Graphics":"medium","Streaming":"wireless A","Controls":"manual"}' | Set-Content "$root\ReprojectionData\run.json"
     $pair = CompareRuns
-    Check ($pair.Setup -eq 'mismatch' -and $pair.HalfRate.Pacing -eq 'failed' -and $pair.HalfRate.Host.Status -eq 'unverified') 'Full rate misses half rate even without observer'
-    $csv = "$root\HalfRate\xr-pacing.csv"
-    $rows = Get-Content $csv
-    $rows[1] = $rows[1].Replace('HalfRate,90,','HalfRate,72,')
-    $rows | Set-Content $csv
-    $half = (CompareRuns).HalfRate
-    Check ($null -eq $half.TargetFps -and $half.Pacing -eq 'unverified' -and $half.ObservedHz.Count -eq 2) 'Do not pool different refresh targets'
-    $rows -replace 'HalfRate,\d+,','HalfRate,,' | Set-Content $csv
-    $half = (CompareRuns).HalfRate
-    Check ($null -eq $half.TargetFps -and $half.Pacing -eq 'unverified') 'No assumed refresh'
+    Check ($pair.Setup -eq 'mismatch' -and $pair.ReprojectionData.Inputs[0].Count -eq 5400 -and $pair.ReprojectionData.Host.Status -eq 'unverified') 'Different controls, inputs retained without observer'
 } finally {
     Remove-Item -LiteralPath $root -Recurse -Force
 }

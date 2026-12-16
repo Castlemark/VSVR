@@ -1,6 +1,6 @@
 # 02: Measure SteamVR Motion Smoothing
 
-**What to build:** Give testers a timed OpenXR benchmark report that separates SteamVR smoothing triggers from ordinary reprojection, even before Half-Rate Rendering is available.
+**What to build:** Give testers an independent OpenXR benchmark report that separates SteamVR smoothing triggers from ordinary reprojection.
 
 **Blocked by:** None (can start immediately)
 

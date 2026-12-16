@@ -32,8 +32,7 @@ internal sealed class XrFramePacing
     {
         internal string? LeftInput, RightInput;
         internal Result? ValveResult;
-        internal float? ActiveHz;
-        internal bool HalfRate;
+        internal bool SubmitReprojectionData;
         internal long WaitEnter, WaitExit, BeginEnter, BeginExit, SubmitEnter, SubmitExit;
         internal long EndWithLockEnter, EndWithLockExit, EndEnter, EndExit;
         internal long PredictedDisplayTime, PredictedDisplayPeriod;

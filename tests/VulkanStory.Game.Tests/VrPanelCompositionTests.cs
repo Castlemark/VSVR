@@ -19,7 +19,7 @@ public sealed class VrPanelCompositionTests
     {
         using var device = new VulkanDevice
         {
-            OpenXrEnabled = true, OpenXrSimulated = true, OpenXrHalfRate = true,
+            OpenXrEnabled = true, OpenXrSimulated = true, OpenXrSubmitReprojectionData = true,
             OpenXrSimulatedEyeSize = (80, 60), OpenXrSimulatedRightEyeSize = (90, 72),
             EnableStreamline = false, NativeShadersEnabled = false
         };
