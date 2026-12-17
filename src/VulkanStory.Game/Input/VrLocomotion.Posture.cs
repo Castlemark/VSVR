@@ -11,8 +11,7 @@ internal sealed partial class VrLocomotion
     private const float BorderInSeconds = .1f, BorderOutSeconds = .15f, RecoverySeconds = .2f, PostureSeconds = .125f;
     private float? initialHeight, entryHeight;
     private float trackedHeight, heightOffset, fromOffset, transition, border;
-    private bool anchored;
-    private float calibratedHeight;
+    private float? targetOffset;
     private float StandingHeight => float.IsFinite(standing) ? standing : initialHeight ?? trackedHeight;
 
     private float Approach(float value, bool on, float duration) =>
@@ -49,7 +48,7 @@ internal sealed partial class VrLocomotion
     private void ResetPosture()
     {
         entryHeight = null;
-        anchored = false;
+        targetOffset = null;
         heightOffset = fromOffset = transition = border = 0;
     }
 
@@ -60,21 +59,15 @@ internal sealed partial class VrLocomotion
         bool lowered = controls.Sneak && !controls.IsClimbing && !controls.IsFlying && !controls.FloorSitting;
         border = Approach(border, controls.Sneak, controls.Sneak ? BorderInSeconds : BorderOutSeconds);
         if (!initialHeight.HasValue) return lowered ? standingEye * SneakHeightRatio : standingEye;
-        if (!anchored)
+        entryHeight = lowered ? entryHeight ?? trackedHeight : null;
+        float target = entryHeight is float entry ? standingEye * SneakHeightRatio - entry : standingEye - StandingHeight;
+        if (targetOffset != target)
         {
-            anchored = true;
-            heightOffset = standingEye - StandingHeight;
-            transition = 1;
-        }
-        if (lowered != entryHeight.HasValue || (!lowered && calibratedHeight != StandingHeight))
-        {
-            entryHeight = lowered ? trackedHeight : null;
-            fromOffset = heightOffset;
+            fromOffset = targetOffset == null ? standingEye - StandingHeight : heightOffset;
+            targetOffset = target;
             transition = 0;
         }
-        calibratedHeight = StandingHeight;
         // Ease only the artificial offset. Physical height is never filtered.
-        float target = entryHeight is float entry ? standingEye * SneakHeightRatio - entry : standingEye - StandingHeight;
         transition = Approach(transition, true, PostureSeconds);
         float t = transition * transition * (3 - 2 * transition);
         heightOffset = fromOffset + (target - fromOffset) * t;

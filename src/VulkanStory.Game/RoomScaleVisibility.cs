@@ -10,10 +10,14 @@ internal sealed class RoomScaleVisibility
 {
     private readonly BlockPos cell = new(Dimensions.WillSetLater);
     private readonly Dictionary<(int X, int Y, int Z), Cuboidf[]?> shapes = new(64);
-    internal int Queries { get; private set; }
-    internal int Misses { get; private set; }
-    internal int UniqueCells => shapes.Count;
-    internal double Microseconds { get; private set; }
+    internal readonly record struct Observation(bool Head, bool Torso, int Queries, int Misses, int UniqueCells, double Microseconds);
+    internal Observation Last { get; private set; }
+    private static readonly bool Measure = DialogWorkspaceHarness.Enabled &&
+        Environment.GetEnvironmentVariable("VULKANSTORY_LOCOMOTION_HZ") != null;
+    private int queries, misses;
+    private readonly System.Func<BlockPos, Cuboidf[]?>? fixture;
+
+    internal RoomScaleVisibility(System.Func<BlockPos, Cuboidf[]?>? fixture = null) => this.fixture = fixture;
     private EntityPos? body;
     private uint generation;
     private int dimension;
@@ -42,15 +46,16 @@ internal sealed class RoomScaleVisibility
     internal void Reset()
     {
         body = null;
+        Last = default;
         shapes.Clear();
     }
 
-    internal (bool Head, bool Torso) Observe(IBlockAccessor blocks, EntityPos player, uint session,
+    internal Observation Observe(IBlockAccessor blocks, EntityPos player, uint session,
         Vec3d origin, double x, double y, double z, Vector3 halfSeparation)
     {
         // Nearby eye and torso sweeps overlap, but moving doors invalidate results next frame.
-        long start = System.Diagnostics.Stopwatch.GetTimestamp();
-        Queries = Misses = 0;
+        long start = Measure ? System.Diagnostics.Stopwatch.GetTimestamp() : 0;
+        if (Measure) queries = misses = 0;
         shapes.Clear();
         var current = new Eyes(new(x, y, z), halfSeparation);
         var stance = new Point(origin.X, origin.Y, origin.Z);
@@ -88,8 +93,8 @@ internal sealed class RoomScaleVisibility
         bool blocked = inside || Crosses(blocks, clear, current);
         previousBlocked = blocked ? current.Centre : null;
         if (!blocked) clear = current;
-        Microseconds = System.Diagnostics.Stopwatch.GetElapsedTime(start).TotalMicroseconds;
-        return (blocked, torso);
+        return Last = new(blocked, torso, queries, misses, shapes.Count,
+            Measure ? System.Diagnostics.Stopwatch.GetElapsedTime(start).TotalMicroseconds : 0);
 
         void Slide(Point point)
         {
@@ -114,12 +119,13 @@ internal sealed class RoomScaleVisibility
         for (int z = (int)Math.Floor(Math.Min(a.Z, b.Z) - radius) - 1; z <= maxZ; z++)
         for (int x = (int)Math.Floor(Math.Min(a.X, b.X) - radius) - 1; x <= maxX; x++)
         {
-            Queries++;
+            if (Measure) queries++;
             if (!shapes.TryGetValue((x, y, z), out var boxes))
             {
-                Misses++;
+                if (Measure) misses++;
                 cell.SetAndCorrectDimension(x, y, z);
-                boxes = blocks.GetBlock(cell, BlockLayersAccess.Solid).GetCollisionBoxes(blocks, cell);
+                boxes = fixture != null ? fixture(cell) :
+                    blocks.GetBlock(cell, BlockLayersAccess.Solid).GetCollisionBoxes(blocks, cell);
                 if (shapes.Count < 256) shapes.Add((x, y, z), boxes);
             }
             if (boxes == null) continue;

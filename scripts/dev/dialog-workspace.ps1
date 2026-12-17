@@ -223,7 +223,15 @@ try {
     if ($LocomotionHz) {
         $motion = @($result.checks | Where-Object { $_.scenario -eq 'Locomotion' -and $_.status -eq 'pass' })
         if ($motion.Count -ne 1 -or $motion[0].detail.hz -ne $LocomotionHz -or
-            $motion[0].detail.frames -ne 16 * $LocomotionHz) { throw "Incomplete locomotion evidence: $receipt" }
+            $motion[0].detail.frames -ne 218 * $LocomotionHz / 10) { throw "Incomplete locomotion evidence: $receipt" }
+        foreach ($phase in 'Stand','Lean','Centre','Step','Sneak','DesktopRelease','Both','Crouch','Rise',
+            'Reverse','Unwind','HeadTurn','Snap','Blind','Clear','Offset','Lost','Found','Hold','Unfocused',
+            'Refocus','Neutral','Fresh','Jump','Climb','Dismount','Stick','Combined','ThinDoor','Torso',
+            'Layout300','Layout479','Layout480','Layout720') {
+            if (@($result.checks | Where-Object { $_.scenario -eq "Locomotion/$phase" -and $_.status -eq 'pass' }).Count -ne 1) {
+                throw "Missing locomotion evidence for $phase in $receipt."
+            }
+        }
     }
     if ($DesktopHotbarOnly) {
         $check = @($result.checks | Where-Object { $_.scenario -eq 'DesktopHotbar' -and $_.status -eq 'pass' })

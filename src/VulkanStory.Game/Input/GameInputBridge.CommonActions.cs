@@ -121,12 +121,12 @@ internal sealed partial class GameInputBridge
     }
 
     internal void ResolveFrame(XrRuntime xr, RendererSettings settings, ClientMain? world,
-        VrLocomotion.Orientation orientation)
+        VrLocomotion.Orientation orientation, bool climbing)
     {
         var previous = Frame;
         ResolveFrame(xr.Tracking with { RightPrimaryHand = settings.VrRightPrimaryHand },
             xr.ShouldRender && xr.Tracking.Focused, settings.VrControllerLayouts, xr.FrameElapsedSeconds);
-        bool crouching = Locomotion.BeginFrame(world, GameplayClient, xr, settings, orientation, Actions.Turning);
+        bool crouching = Locomotion.BeginFrame(world, GameplayClient, xr, settings, orientation, Actions.Turning, climbing);
         Locomotion.UpdateFacing(previous, Frame, orientation.LocalToBody);
         DispatchTravel(settings.VrPlayerFacing, crouching);
     }

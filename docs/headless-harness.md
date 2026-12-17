@@ -270,8 +270,12 @@ With explicit permission to save `PCVR_Disposable_Test_2026-11-06`, run
 `scripts\dev\dialog-workspace.ps1 -PackageDirectory <stage> -OutputDirectory <fresh-output> -LocomotionHz 90`
 and repeat separately with `120` and a new output folder. This uses the same
 protected normal profile as the workspace scenario. `dialog-workspace-result.json`
-records sixteen seconds of simulated input, stereo observations, physical travel,
-turning, sneak, tracking recovery and visibility-query costs. The frequency
+records named phases with elapsed times, stereo observations, physical travel,
+turning, sneak, jump, tracking recovery and visibility-query costs. The replay
+compares stick-only and combined travel. It injects the climbing signal at the
+physics seam and supplies in-memory door and torso collision shapes, not actual
+world fixtures. Layout checks measure geometry, not rendered text. Use the
+default Touch layout and movement thresholds. The frequency
 controls sample time, not actual GPU throughput or headset refresh.
 
 For in-process locomotion scenarios, call `SimulatedXrRuntime.ReplayTracking`

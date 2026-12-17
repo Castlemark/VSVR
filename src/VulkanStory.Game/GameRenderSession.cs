@@ -333,7 +333,9 @@ internal sealed partial class GameRenderSession : IDisposable
         var preferences = services.RendererSettings.Settings;
         if (Temporal.CurrentClient != null && xr.Tracking.CanLook)
             EstablishReference(xr, xr.Tracking.Head.Orientation!.Value);
-        Input.Input.ResolveFrame(xr, preferences, Temporal.CurrentClient, Orientation(xr));
+        bool climbing = Temporal.CurrentClient?.EntityPlayer?.Controls.IsClimbing == true ||
+            (motionRun is { } run && run.Frames < run.Script.Length && run.Script[run.Frames].Phase == Motion.Climb);
+        Input.Input.ResolveFrame(xr, preferences, Temporal.CurrentClient, Orientation(xr), climbing);
     }
 
     private void RequestProviderTargetRebuild()

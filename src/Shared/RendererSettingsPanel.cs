@@ -246,7 +246,6 @@ internal sealed partial class RendererSettingsPanel
         bool initializing = true;
         bool Editable() => Live() && !controllerPending && !initializing;
         var initialize = new List<Action>();
-        Action? syncRelease = null;
         ReadAvailability();
         refresh = false;
         refreshVisibleText = null;
@@ -367,12 +366,9 @@ internal sealed partial class RendererSettingsPanel
                     () => draft["VrPlayerFacing"]?.GetValue<bool>() == true ? "player" : "controller",
                     value => draft["VrPlayerFacing"] = value == "player");
                 Text("Physical crouching: distance below standing height.");
-                Slider("Enter sneak", "VrSneakEnterCm", " cm",
-                    "How far below standing height you must crouch to sneak.", movement: true);
-                Slider("Release sneak", "VrSneakReleaseCm", " cm",
-                    "Rise to within this distance of standing height to stop physical sneak.", movement: true);
-                Slider("Lean Distance", "VrLeanDistanceCm", " cm",
-                    "Temporary tuning: how far you can lean before your feet follow. At zero they follow immediately.", movement: true);
+                CrouchDistances();
+                DistanceRow("Lean Distance", "VrLeanDistanceCm",
+                    "Temporary tuning: how far you can lean before your feet follow. At zero they follow immediately.");
                 Section("World map");
                 Switch("3D map and elevation cache", "VrMapRelief",
                     "Show terrain relief and remember elevations in visited areas. Turning this off stops capture and leaves existing cache data on disk.");
@@ -568,56 +564,78 @@ internal sealed partial class RendererSettingsPanel
             composer.AddInteractiveElement(hover, key + "-hint");
             hover.InsideClipBounds = hoverClip;
         }
-        void Slider(string label, string key, string? units = null, string? tooltip = null, bool movement = false)
+        void CrouchDistances()
         {
-            // Normalization, the chat command and this slider share one range.
-            RendererRange range = RendererChoices.Range(key);
-            int min = range.SliderMin, max = range.SliderMax, step = range.Step;
-            float scale = range.Scale;
-            int value = (int)MathF.Round((draft[key]?.Deserialize<float>() ?? 0f) * scale);
+            const string enter = "VrSneakEnterCm", release = "VrSneakReleaseCm";
+            float Read(string key) => draft[key]?.Deserialize<float>() ?? RendererChoices.Range(key).Fallback;
+            void Sync()
+            {
+                var pair = RendererChoices.SneakDistances(Read(enter), Read(release));
+                draft[release] = pair.Release;
+                var range = RendererChoices.Range(release);
+                composer.GetSlider(release).SetValues((int)pair.Release, range.SliderMin, (int)pair.Enter - 1, range.Step);
+                composer.GetDynamicText(release + "-value").SetNewText(Centimetres((int)pair.Release), false, true, false);
+            }
+            DistanceRow("Enter sneak", enter, "How far below standing height you must crouch to sneak.", Sync);
+            DistanceRow("Release sneak", release, "Rise to within this distance of standing height to stop physical sneak.");
+            initialize.Add(Sync);
+        }
+        static string Centimetres(int value) => $"{value}\u00a0cm";
+        void DistanceRow(string label, string key, string tooltip, Action? changed = null)
+        {
+            var row = DistanceLayout(columnWidth, labelWidth);
+            Label(label, CairoFont.WhiteSmallishText(), ElementBounds.Fixed(columnX, y, row.Label, labelHeight));
+            var font = CairoFont.WhiteSmallishText();
+            font.Orientation = EnumTextOrientation.Right;
+            var bounds = ElementBounds.Fixed(columnX + row.Label, y, row.Value, labelHeight);
+            var range = RendererChoices.Range(key);
+            int initial = (int)MathF.Round(draft[key]?.Deserialize<float>() ?? range.Fallback);
+            composer.AddInteractiveElement(new GuiElementDynamicText(composer.Api, Centimetres(initial), font, bounds), key + "-value");
+            if (row.Stack) controlY = y + Math.Max(26, lastLabelHeight) + 6;
+            SliderControl(key, tooltip, row.Stack ? 0 : controlOffset, row.Stack ? columnWidth : controlWidth, next =>
+            {
+                composer.GetDynamicText(key + "-value").SetNewText(Centimetres(next), false, true, false);
+                changed?.Invoke();
+            });
+            if (row.Stack) y = controlY + 40;
+            else NextRow();
+        }
+        void Slider(string label, string key, string? units = null, string? tooltip = null)
+        {
+            var range = RendererChoices.Range(key);
+            int value = (int)MathF.Round((draft[key]?.Deserialize<float>() ?? range.Fallback) * range.Scale);
             string? valueKey = units != null ? key + "-value" : key == "FrameGenerationMultiplier" ? "vulkanstory-multiplier-value" : null;
             string Caption(int current)
             {
-                string amount = $"{current / scale:0.#}{units ?? "x"}";
-                return movement ? amount : valueKey == null ? label : $"{label} ({amount})";
+                string amount = $"{current / range.Scale:0.#}{units ?? "x"}";
+                return valueKey == null ? label : $"{label} ({amount})";
             }
-            string caption = Caption(Math.Clamp(value, min, max));
-            if (movement)
-            {
-                const double valueWidth = 60;
-                Label(label, CairoFont.WhiteSmallishText(), ElementBounds.Fixed(columnX, y, labelWidth - valueWidth, labelHeight));
-                composer.AddInteractiveElement(new GuiElementDynamicText(composer.Api, caption, CairoFont.WhiteSmallishText(),
-                    ElementBounds.Fixed(columnX + labelWidth - valueWidth, y, valueWidth, labelHeight)), valueKey!);
-            }
-            else Label(caption, CairoFont.WhiteSmallishText(), ElementBounds.Fixed(columnX, y, labelWidth, labelHeight), valueKey);
-            void Refresh(int current)
+            Label(Caption(Math.Clamp(value, range.SliderMin, range.SliderMax)), CairoFont.WhiteSmallishText(),
+                ElementBounds.Fixed(columnX, y, labelWidth, labelHeight), valueKey);
+            SliderControl(key, tooltip, controlOffset, split ? Math.Min(160, controlWidth) : controlWidth, current =>
             {
                 if (valueKey != null) composer.GetDynamicText(valueKey).SetNewText(Caption(current), false, true, false);
-            }
+            });
+            NextRow();
+        }
+        void SliderControl(string key, string? tooltip, double offset, double length, Action<int> refreshValue)
+        {
+            var range = RendererChoices.Range(key);
             composer.AddSlider(next =>
                 {
                     if (!Editable()) return true;
-                    draft[key] = next / scale;
-                    if (key == "VrSneakEnterCm") syncRelease?.Invoke();
+                    draft[key] = next / range.Scale;
+                    refreshValue(next);
                     Preview();
-                    Refresh(next);
                     return true;
-                }, ElementBounds.Fixed(columnX + controlOffset, controlY, split ? Math.Min(160, controlWidth) : controlWidth, 26), key);
+                }, ElementBounds.Fixed(columnX + offset, controlY, length, 26), key);
             Hint(key, tooltip);
-            if (key == "VrSneakReleaseCm")
+            initialize.Add(() =>
             {
-                syncRelease = () =>
-                {
-                    float Distance(string name) => draft[name]?.Deserialize<float>() ?? RendererChoices.Range(name).Fallback;
-                    var pair = RendererChoices.SneakDistances(Distance("VrSneakEnterCm"), Distance(key));
-                    draft[key] = pair.Release;
-                    composer.GetSlider(key).SetValues((int)pair.Release, min, (int)pair.Enter - 1, step);
-                    Refresh((int)pair.Release);
-                };
-                initialize.Add(syncRelease);
-            }
-            else initialize.Add(() => composer.GetSlider(key).SetValues(Math.Clamp(value, min, max), min, max, step));
-            NextRow();
+                int value = (int)MathF.Round((draft[key]?.Deserialize<float>() ?? range.Fallback) * range.Scale);
+                composer.GetSlider(key).SetValues(Math.Clamp(value, range.SliderMin, range.SliderMax),
+                    range.SliderMin, range.SliderMax, range.Step);
+            });
         }
         void Choice(string label, string key, string[] values, string[] labels,
             Func<string>? read = null, Action<string>? write = null)
@@ -679,6 +697,13 @@ internal sealed partial class RendererSettingsPanel
         }
     }
     /// <summary>Adds guarded Cancel and Save buttons; Save is disabled while a controller transition is pending.</summary>
+    internal static (bool Stack, double Label, double Value) DistanceLayout(double width, double labelWidth)
+    {
+        const double value = 68;
+        bool stack = width < 480 || labelWidth < 160 + value;
+        return (stack, (stack ? width : labelWidth) - value, value);
+    }
+
     internal GuiComposer AddFooter(GuiComposer composer, double width, double y, Func<bool>? canInteract = null,
         bool showSaveHint = false)
     {
