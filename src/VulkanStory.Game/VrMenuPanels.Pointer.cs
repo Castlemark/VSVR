@@ -115,7 +115,7 @@ internal sealed partial class VrMenuPanels
             }
             else
             {
-                const float beamRadius = .0014f;
+                const float beamRadius = .00105f;
                 Vertex(i, beamRadius, 0, beam);
                 Vertex(i + sides, beamRadius, 1, beam, alpha: 0);
                 Triangle(i, next, next + sides);
