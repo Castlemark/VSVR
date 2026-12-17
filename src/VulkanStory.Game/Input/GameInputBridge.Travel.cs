@@ -1,7 +1,6 @@
 using System.Numerics;
 using Vintagestory.API.Client;
 using Vintagestory.API.Common;
-using Vintagestory.Client.NoObf;
 using VulkanStory.Render.Vulkan.Vr;
 using VulkanStory.Settings;
 
@@ -13,20 +12,14 @@ internal sealed partial class GameInputBridge
     private Vector2? leftHeading, rightHeading, bodyHeading;
     private float glanceSeconds;
     internal Vector2 TravelAxes { get; private set; }
-    internal bool OwnsLocomotion(ClientMain client) => LocomotionClient == client;
     internal void ApplyPlayerFacing(EntityPlayer player)
     {
-        if (LocomotionClient is not { } client || !ReferenceEquals(client.EntityPlayer, player)) return;
+        if (GameplayClient is not { } client || !ReferenceEquals(client.EntityPlayer, player)) return;
         // Snap yaw is already in the camera basis. Add physical facing only to the avatar.
         var facing = bodyHeading ?? Vector2.UnitY;
         player.BodyYaw = Vintagestory.API.MathTools.GameMath.Mod(
             client.mouseYaw - MathF.Atan2(facing.X, facing.Y), MathF.Tau);
     }
-
-    private ClientMain? LocomotionClient => Frame.Owner.Context == InputContext.Gameplay &&
-        Frame.Owner.Owner is ClientMain { IsSingleplayer: true, IsPaused: false,
-            EntityPlayer: { Alive: true, MountedOn: null }, MainCamera.UpdateCameraPos: true } client
-        ? client : null;
 
     internal void ReleaseTravel()
     {
@@ -56,7 +49,7 @@ internal sealed partial class GameInputBridge
         }
         if (previous.Left.Profile != sample.Left.Profile) leftHeading = null;
         if (previous.Right.Profile != sample.Right.Profile) rightHeading = null;
-        if (LocomotionClient == null || basis is not { } localToBody)
+        if (GameplayClient == null || basis is not { } localToBody)
         {
             StopTravel();
             return;

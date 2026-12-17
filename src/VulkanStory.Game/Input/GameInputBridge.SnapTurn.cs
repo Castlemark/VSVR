@@ -18,7 +18,7 @@ internal sealed partial class GameInputBridge
     private void DispatchSnapTurn(float? elapsed)
     {
         var turn = Actions.Turning;
-        if (LocomotionClient is not { } client || turn.Value is not { } stick || turn.Phase == ActionPhase.Cancelled)
+        if (GameplayClient is not { } client || turn.Value is not { } stick || turn.Phase == ActionPhase.Cancelled)
         {
             CancelSnapTurn();
             return;

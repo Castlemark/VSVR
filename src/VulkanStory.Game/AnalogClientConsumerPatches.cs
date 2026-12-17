@@ -98,7 +98,7 @@ internal static class AnalogClientConsumerPatches
     }
     // Only the stock movement tick treats XR gameplay as mouse capture.
     private static bool HasGameplayFocus(ClientMain client) =>
-        client.MouseGrabbed || Session(client)?.Input.Input.OwnsLocomotion(client) == true;
+        client.MouseGrabbed || Session(client)?.Input.Input.OwnsGameplay(client) == true;
 
     private static GameRenderSession? Session(ClientMain client)
     {
@@ -129,7 +129,7 @@ internal static class AnalogClientConsumerPatches
             state.Attempts++; state.NextProbe = client.ElapsedMilliseconds + 2000;
         }
         bool physical = session.Input.Input.PhysicalMovementHeld(Forward(owner), Back(owner), Left(owner), Right(owner));
-        var vr = session.Input.Input.TravelAxes;
+        var vr = session.Input.Input.OwnsGameplay(client) ? session.Input.Input.TravelAxes : default;
         bool walkingVr = vr != default;
         var axes = walkingVr ? new Vector2(vr.X, vr.Y) : movement.Axes;
         state.Axes = ready && client.EntityPlayer.MountedOn == null && !physical ? axes : Vector2.Zero;

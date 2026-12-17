@@ -41,7 +41,7 @@ internal sealed partial class GameInputBridge
         else stableSeconds = -1;
 
         // One held stock key, independent of the SDL gamepad's toggle preference.
-        bool requested = LocomotionClient != null &&
+        bool requested = GameplayClient != null &&
             (Actions.Sneak.Active || (tracked && crouching));
         TravelKey(VrCommands.Sneak.Hotkey!, GlKeys.LShift, requested);
     }

@@ -613,6 +613,12 @@ composition, focus-loss resets and close cancellation.
 Desktop focus loss releases keyboard, mouse, touch and SDL gamepad input without
 interrupting held OpenXR actions while the headset retains focus. OpenXR focus
 loss cancels VR actions independently. Shutdown releases both input sources.
+`GameInputBridge` resolves OpenXR ownership before dispatch. Menus and binding
+capture take priority over gameplay. Gameplay requires headset focus, tracked
+orientation and an active, living, unmounted single-player character with
+camera updates enabled. Stock input hooks use `OwnsGameplay(client)` instead
+of inferring VR ownership from mouse capture. Physical tracking is separate
+so room-scale movement can continue in an active world behind a dialog.
 
 Controller support (gamepad mapping, GUI cursor navigation, radial menu, on-screen
 keyboard, PromptFont glyphs, touch-as-mouse) lives in `VulkanStory.Game/Input`, not

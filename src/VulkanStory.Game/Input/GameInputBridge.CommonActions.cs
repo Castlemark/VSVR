@@ -98,27 +98,36 @@ internal sealed partial class GameInputBridge
     private readonly InputResolver resolver = new();
     private GameGuiBindings? xrGui;
 
-    private Ownership CurrentOwner(bool capturing)
+    // Desktop focus and mouse capture do not determine who owns OpenXR input.
+    private static bool EligibleForGameplay(ClientMain client) =>
+        client is { IsSingleplayer: true, IsPaused: false,
+            EntityPlayer: { Alive: true, MountedOn: null }, MainCamera.UpdateCameraPos: true };
+
+    // Stock callbacks can run after the player state changed within this frame.
+    private ClientMain? GameplayClient => Frame.Owner is { Context: InputContext.Gameplay, Owner: ClientMain client }
+        && EligibleForGameplay(client) ? client : null;
+
+    internal bool OwnsGameplay(ClientMain client) => ReferenceEquals(GameplayClient, client);
+
+    private Ownership CurrentOwner(XrRuntime.TrackingFrame tracking, bool capturing)
     {
+        if (!tracking.Focused) return default;
         var gui = xrGui ??= new();
         if (gui.CurrentScreen is not { } screen || screen is GuiScreenLoadingGame) return default;
         var menu = capturing ? InputContext.BindingCapture : InputContext.Menu;
         if (screen is not GuiScreenRunningGame running) return new(menu, screen, screen.ElementComposer);
         if (gui.RunningGame(running) is not { api: not null } client) return default;
         if (MenuGuiPointer.WorldTarget.InputOwner(client) is { } dialog) return new(menu, client, dialog);
-        return client.IsPaused || client.EntityPlayer == null ? default : new(InputContext.Gameplay, client);
+        return !capturing && tracking.CanLook && EligibleForGameplay(client) ? new(InputContext.Gameplay, client) : default;
     }
 
     internal void ResolveFrame(XrRuntime.TrackingFrame tracking, bool canPoint, VrLayouts? layouts, float? elapsed,
         Quaternion? localToBody = null, bool playerFacing = false)
     {
         var capture = RuntimeControl.VrCapture.Read();
-        var owner = tracking.Focused ? CurrentOwner(capture != null) : default;
+        var owner = CurrentOwner(tracking, capture != null);
         // A lost frame may have no eye pass, so invalidate before stock physics.
         if (!tracking.Focused || tracking.Head.FullyTracked == null) RoomScale.SuspendTracking();
-        // The headset can own gameplay while the desktop mirror is unfocused.
-        if (owner.Context == InputContext.Gameplay && !tracking.CanLook)
-            owner = default;
         bool pointing = owner.Context is InputContext.Menu or InputContext.BindingCapture;
         if (!pointing || owner.Owner != Frame.Owner.Owner) EndMenuPointer(owner.Context == InputContext.Gameplay);
         else if (owner != Frame.Owner) CancelMenuPress();
