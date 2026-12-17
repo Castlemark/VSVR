@@ -145,6 +145,7 @@ internal sealed partial class GameRenderSession
         {
             scenarioGui ??= new();
             workspaceStageStarted = true;
+            if (LocomotionHz != 0) return;
             if (PassiveChatHarness)
             {
                 PreparePassiveChatScenario(world);
@@ -501,6 +502,11 @@ internal sealed partial class GameRenderSession
         if (headlessDone || !workspaceStageStarted) return;
         try
         {
+            if (LocomotionHz != 0)
+            {
+                ObserveLocomotionReplay();
+                return;
+            }
             if (PassiveChatHarness)
             {
                 ObservePassiveChatScenario();

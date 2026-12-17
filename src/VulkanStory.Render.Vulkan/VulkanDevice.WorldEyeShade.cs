@@ -9,6 +9,7 @@ namespace VulkanStory.Render.Vulkan;
 public sealed unsafe partial class VulkanDevice
 {
     private int eyeBorderProgram;
+    private const float BorderOpacity = .22f, BorderStart = .62f, BorderEnd = 1f;
 
     private void PrepareEyeShade()
     {
@@ -60,7 +61,7 @@ public sealed unsafe partial class VulkanDevice
             ProgramId = eyeBorderProgram, Targets = NativeTargetFormats(target, 1)!,
             Blend = [blend], DepthTest = false, DepthWrite = false, Cull = CullModeFlags.None
         }, out string reason) ?? throw new XrCompositionException(reason);
-        WriteNative(pipeline, pipeline.Uniform("shadeStrength"), opacity, border * .22f, .62f, 1f);
+        WriteNative(pipeline, pipeline.Uniform("shadeStrength"), opacity, border * BorderOpacity, BorderStart, BorderEnd);
         try
         {
             if (!BeginNativePass(new NativePassDescription

@@ -8,8 +8,15 @@ internal sealed partial class VrLocomotion
     private const float SneakHeightRatio = .8f;
     private uint heightSession;
     private float standing = float.NegativeInfinity;
-    private float? initialHeight, entryDrop;
-    private float dropMetres, heightOffset, fromOffset, transition, border;
+    private const float BorderInSeconds = .1f, BorderOutSeconds = .15f, RecoverySeconds = .2f, PostureSeconds = .125f;
+    private float? initialHeight, entryHeight;
+    private float trackedHeight, heightOffset, fromOffset, transition, border;
+    private bool anchored;
+    private float calibratedHeight;
+    private float StandingHeight => float.IsFinite(standing) ? standing : initialHeight ?? trackedHeight;
+
+    private float Approach(float value, bool on, float duration) =>
+        Math.Clamp(value + (on ? seconds : -seconds) / duration, 0, 1);
     private float low, high, stableSeconds = -1;
     private bool crouching;
 
@@ -20,7 +27,7 @@ internal sealed partial class VrLocomotion
             heightSession = session;
             standing = float.NegativeInfinity;
             initialHeight = null;
-            dropMetres = 0;
+            trackedHeight = 0;
             stableSeconds = -1;
             crouching = false;
         }
@@ -31,8 +38,9 @@ internal sealed partial class VrLocomotion
         }
         initialHeight ??= current;
         ObserveHeight(current, elapsed);
-        dropMetres = (float.IsFinite(standing) ? standing : initialHeight.Value) - current;
+        trackedHeight = current;
         if (!float.IsFinite(standing)) return false;
+        float dropMetres = standing - current;
         if (dropMetres * 100 >= settings.VrSneakEnterCm) crouching = true;
         else if (dropMetres * 100 <= settings.VrSneakReleaseCm) crouching = false;
         return crouching;
@@ -40,28 +48,37 @@ internal sealed partial class VrLocomotion
 
     private void ResetPosture()
     {
-        entryDrop = null;
+        entryHeight = null;
+        anchored = false;
         heightOffset = fromOffset = transition = border = 0;
     }
 
-    private double ApplyPosture(EntityPlayer player, float seconds)
+    private double ApplyPosture(EntityPlayer player)
     {
         var controls = player.Controls;
+        float standingEye = (float)player.Properties.EyeHeight;
         bool lowered = controls.Sneak && !controls.IsClimbing && !controls.IsFlying && !controls.FloorSitting;
-        border = Math.Clamp(border + seconds / (controls.Sneak ? .1f : -.15f), 0, 1);
-        if (lowered != entryDrop.HasValue)
+        border = Approach(border, controls.Sneak, controls.Sneak ? BorderInSeconds : BorderOutSeconds);
+        if (!initialHeight.HasValue) return lowered ? standingEye * SneakHeightRatio : standingEye;
+        if (!anchored)
         {
-            entryDrop = lowered ? dropMetres : null;
+            anchored = true;
+            heightOffset = standingEye - StandingHeight;
+            transition = 1;
+        }
+        if (lowered != entryHeight.HasValue || (!lowered && calibratedHeight != StandingHeight))
+        {
+            entryHeight = lowered ? trackedHeight : null;
             fromOffset = heightOffset;
             transition = 0;
         }
+        calibratedHeight = StandingHeight;
         // Ease only the artificial offset. Physical height is never filtered.
-        float standingEye = (float)player.Properties.EyeHeight;
-        float target = entryDrop is float drop ? drop - standingEye * (1 - SneakHeightRatio) : 0;
-        transition = Math.Min(1, transition + seconds / .125f);
+        float target = entryHeight is float entry ? standingEye * SneakHeightRatio - entry : standingEye - StandingHeight;
+        transition = Approach(transition, true, PostureSeconds);
         float t = transition * transition * (3 - 2 * transition);
         heightOffset = fromOffset + (target - fromOffset) * t;
-        return standingEye - dropMetres + heightOffset;
+        return trackedHeight + heightOffset;
     }
 
     private void ObserveHeight(float height, float? elapsed)

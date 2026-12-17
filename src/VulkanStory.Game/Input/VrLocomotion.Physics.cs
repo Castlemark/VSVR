@@ -7,7 +7,7 @@ internal sealed partial class VrLocomotion
 {
     private Vector3 pendingTurn;
 
-    private void ResetTurn() => pendingTurn = default;
+    private void DiscardPendingBodyDisplacement() => pendingTurn = default;
 
     private void ObserveTurn(float turnYaw)
     {
@@ -27,7 +27,7 @@ internal sealed partial class VrLocomotion
     internal Request RequestTravel(EntityPos position, bool climbingNow)
     {
         if (!ReferenceEquals(position, body)) return default;
-        var physical = BeginTick(position, climbingNow);
+        var physical = BeginTick(climbingNow);
         var request = new Request(pendingTurn, physical);
         pendingTurn = default;
         if (request.Total == Vector3.Zero && request.Turn != Vector3.Zero)
@@ -50,7 +50,7 @@ internal sealed partial class VrLocomotion
         // the tracking origins. Attribute any remaining travel to those steps.
         var step = Vector3.Clamp(accepted - turn, Vector3.Min(physical, Vector3.Zero),
             Vector3.Max(physical, Vector3.Zero));
-        AcceptTravel(step);
+        ShiftTrackingOrigin(step);
         lastTravel = accepted;
     }
 }

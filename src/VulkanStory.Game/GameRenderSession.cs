@@ -331,9 +331,9 @@ internal sealed partial class GameRenderSession : IDisposable
     {
         if (Device.OpenXr is not { SuppliesGameplayInput: true } xr) return;
         var preferences = services.RendererSettings.Settings;
-        Input.Input.ResolveFrame(xr, preferences, Temporal.CurrentClient,
-            referenceReady ? System.Numerics.Quaternion.Concatenate(xr.LocalToAnchorRotation, referenceRotation) : null,
-            referenceReady ? previousAnchorBasis : null, previousCameraYaw);
+        if (Temporal.CurrentClient != null && xr.Tracking.CanLook)
+            EstablishReference(xr, xr.Tracking.Head.Orientation!.Value);
+        Input.Input.ResolveFrame(xr, preferences, Temporal.CurrentClient, Orientation(xr));
     }
 
     private void RequestProviderTargetRebuild()

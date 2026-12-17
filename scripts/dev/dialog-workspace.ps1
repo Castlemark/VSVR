@@ -5,6 +5,7 @@ Runs the stock Dialog Workspace smoke scenario in the normal Vintage Story clien
 Uses a staged startup hook, the normal profile and installed mods, and the explicitly
 designated disposable save. Both simulated eyes are 3504x3504. The child is hidden.
 Pass -PreflightOnly to validate inputs without creating a run or starting the game.
+Pass -LocomotionHz 90 or 120 to replay timed headset and controller samples.
 Pass -PauseSlider to include the stock Graphics gamma slider drag scenario.
 Pass -ControlDepthOnly to skip unrelated workspace geometry and inventory checks.
 Pass -InventoryShelf by itself to run only the stock inventory shelf transfer checks.
@@ -31,6 +32,7 @@ param(
     [Parameter(Mandatory)][string]$OutputDirectory,
     [ValidateRange(60,900)][int]$TimeoutSeconds = 300,
     [switch]$PreflightOnly,
+    [ValidateSet(90,120)][int]$LocomotionHz,
     [switch]$PauseSlider,
     [switch]$ControlDepthOnly,
     [switch]$InventoryShelf,
@@ -53,7 +55,7 @@ $ErrorActionPreference = 'Stop'
 . "$PSScriptRoot\stereo-harness-common.ps1"
 $hudRoutes = @($DesktopHotbarOnly, $GameplayHotbarOnly, $GameplayHotbarStockIconsOnly,
     $GameplaySurvivalMetersOnly, $GameplayHudPriorityOnly, $PassiveChatOnly, $MinimapOnly,
-    $GameplayCrosshairOnly, $AimPromptsOnly | Where-Object { $_ })
+    $GameplayCrosshairOnly, $AimPromptsOnly, $LocomotionHz | Where-Object { $_ })
 if ($hudRoutes.Count -gt 0 -and
     ($PauseSlider -or $ControlDepthOnly -or $InventoryShelf -or $MapReliefOnly -or $CreativeShelfOnly -or
      $CharacterPreviewOnly -or $CharacterEquipmentOnly -or $hudRoutes.Count -gt 1)) {
@@ -100,7 +102,8 @@ foreach ($assembly in @($hook, $integration)) {
     }
     if (($InventoryShelf -or $CharacterEquipmentOnly -or $hudRoutes.Count -gt 0) -and
         $assembly -eq $integration) {
-        $marker = if ($GameplayHudPriorityOnly) { 'VULKANSTORY_GAMEPLAY_HUD_PRIORITY_HARNESS' }
+        $marker = if ($LocomotionHz) { 'VULKANSTORY_LOCOMOTION_HZ' }
+            elseif ($GameplayHudPriorityOnly) { 'VULKANSTORY_GAMEPLAY_HUD_PRIORITY_HARNESS' }
             elseif ($PassiveChatOnly) { 'VULKANSTORY_PASSIVE_CHAT_HARNESS' }
             elseif ($MinimapOnly) { 'VULKANSTORY_MINIMAP_HARNESS' }
             elseif ($GameplayCrosshairOnly) { 'VULKANSTORY_GAMEPLAY_CROSSHAIR_HARNESS' }
@@ -165,6 +168,7 @@ try {
     }
     $info.EnvironmentVariables['DOTNET_STARTUP_HOOKS'] = $hook
     $info.EnvironmentVariables[$mode] = '1'
+    if ($LocomotionHz) { $info.EnvironmentVariables['VULKANSTORY_LOCOMOTION_HZ'] = "$LocomotionHz" }
     if ($PauseSlider) { $info.EnvironmentVariables['VULKANSTORY_PAUSE_SLIDER_HARNESS'] = '1' }
     if ($MapReliefOnly) {
         $info.EnvironmentVariables['VULKANSTORY_MAP_RELIEF_HARNESS'] = '1'
@@ -216,6 +220,11 @@ try {
     if ($child.ExitCode -ne 0) { throw "Owned game exited $($child.ExitCode); see $output." }
     $receipt = Join-Path $output 'dialog-workspace-result.json'
     $result = Read-StereoHarnessResult $receipt 'Dialog Workspace'
+    if ($LocomotionHz) {
+        $motion = @($result.checks | Where-Object { $_.scenario -eq 'Locomotion' -and $_.status -eq 'pass' })
+        if ($motion.Count -ne 1 -or $motion[0].detail.hz -ne $LocomotionHz -or
+            $motion[0].detail.frames -ne 16 * $LocomotionHz) { throw "Incomplete locomotion evidence: $receipt" }
+    }
     if ($DesktopHotbarOnly) {
         $check = @($result.checks | Where-Object { $_.scenario -eq 'DesktopHotbar' -and $_.status -eq 'pass' })
         if ($check.Count -ne 1 -or $check[0].detail.before -eq $check[0].detail.after -or

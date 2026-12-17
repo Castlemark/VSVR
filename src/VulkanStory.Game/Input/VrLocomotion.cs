@@ -22,15 +22,16 @@ internal sealed partial class VrLocomotion
         internal const float MaxSweepMetres = .1f;
     }
 
-    internal readonly record struct View(Vector3 Offset, double? Height, float Border, float Blackout, bool TorsoContact);
-    private readonly RoomScaleVisibility visibility = new();
+    internal readonly record struct View(Vector3 Offset, double? Height, float Border, float Blackout);
+    internal RoomScaleVisibility Visibility { get; } = new();
     private float seconds, blackout;
-    private bool canLook, completed;
+    private bool canLook;
+    private ulong frameId, finalizedFrame;
     private View view;
     private EntityPos? body;
     private uint generation;
-    private bool tracking, paused;
-    private bool climbing, replantAfterClimb;
+    private enum TravelState { Suspended, Following, Paused, Climbing }
+    private TravelState travelState;
     private Vector3 eyeOrigin, pivotOrigin, lastTravel;
     private Quaternion anchorToWorld;
     private float allowance;
@@ -39,20 +40,27 @@ internal sealed partial class VrLocomotion
     private Vector3 EyeOffset, PivotOffset;
     internal double CameraPhase { get; set; } = 1;
 
+    internal void Interrupt()
+    {
+        ResetFacing();
+        CancelTurnAnimation();
+        SuspendTracking();
+    }
+
     private void SuspendTracking()
     {
-        tracking = false;
+        travelState = TravelState.Suspended;
         lastTravel = PivotOffset = default;
-        ResetTurn();
+        DiscardPendingBodyDisplacement();
     }
 
     internal static bool Active(ClientMain client) => client is
         { IsSingleplayer: true, EntityPlayer: { Alive: true, MountedOn: null }, MainCamera.UpdateCameraPos: true };
 
     internal bool BeginFrame(ClientMain? world, ClientMain? gameplay, XrRuntime xr, RendererSettings settings,
-        Quaternion? previousBasis, float previousYaw, GameInputBridge.TrackedAction<Vector2> turn)
+        Orientation orientation, GameInputBridge.TrackedAction<Vector2> turn)
     {
-        completed = false;
+        frameId++;
         var frame = xr.Tracking;
         seconds = xr.FrameDeltaSeconds ?? 0;
         canLook = frame.CanLook;
@@ -64,8 +72,7 @@ internal sealed partial class VrLocomotion
             generation = frame.SessionGeneration;
             ResetPosture();
             Interrupt();
-            visibility.Reset();
-            climbing = replantAfterClimb = false;
+            Visibility.Reset();
             EyeOffset = default;
             CameraPhase = 1;
         }
@@ -81,7 +88,7 @@ internal sealed partial class VrLocomotion
         var translation = xr.LocalToAnchorTranslation;
         Vector3 eye = head is { } pose ? Vector3.Transform(pose.Position, localToAnchor) + translation : default;
         bool sneak = ObservePosture(frame.SessionGeneration, head != null ? eye.Y : null, settings, xr.FrameElapsedSeconds ?? 0);
-        if (position == null || head is not { } tracked || previousBasis is not { } basis)
+        if (position == null || head is not { } tracked)
         {
             SuspendTracking();
             return sneak;
@@ -89,27 +96,28 @@ internal sealed partial class VrLocomotion
 
         var localPivot = tracked.Position + Vector3.Transform(new Vector3(0, -.1f, .08f), tracked.Orientation);
         var pivot = Vector3.Transform(localPivot, localToAnchor) + translation;
-        // Advance the last stock camera basis by this frame's yaw before physics.
-        anchorToWorld = Quaternion.Concatenate(basis, Quaternion.CreateFromAxisAngle(Vector3.UnitY, world!.mouseYaw - previousYaw));
-        bool isPaused = world.IsPaused;
+        anchorToWorld = orientation.AnchorToWorld(world!.mouseYaw);
+        var next = world.IsPaused ? TravelState.Paused :
+            world.EntityPlayer.Controls.IsClimbing ? TravelState.Climbing : TravelState.Following;
         // Only raw LOCAL motion counts, never turns, anchor corrections or accepted travel.
-        bool replant = !tracking || replantAfterClimb || (paused && !isPaused);
-        paused = isPaused;
+        bool recovering = travelState == TravelState.Suspended;
+        bool replant = recovering ||
+            (travelState != TravelState.Following && next == TravelState.Following);
+        travelState = next;
         allowance = walk.Observe(localPivot, frame.DisplayTime, frame.LocalSpace, replant) ? 0 : settings.VrLeanDistanceCm * .01f;
         if (replant)
         {
-            ResetTurn();
+            DiscardPendingBodyDisplacement();
             lastTravel = default;
-            // Replant both horizontal references together. Otherwise the old
-            // lean survives even after the pivot has caught up with the feet.
-            eyeOrigin = eye;
-            pivotOrigin = pivot;
-            tracking = true;
-            replantAfterClimb = false;
+            // Preserve a stationary lean across loss, never a backlog of missed steps.
+            var lean = recovering ? Vector3.Transform(EyeOffset, Quaternion.Inverse(anchorToWorld)) : default;
+            if (lean.Length() > allowance) lean = Vector3.Normalize(lean) * allowance;
+            eyeOrigin = eye - lean;
+            pivotOrigin = pivot - lean;
         }
         eyeOrigin.Y = eye.Y;
         EyeOffset = Vector3.Transform(eye - eyeOrigin, anchorToWorld);
-        if (climbing) ResetTurn();
+        if (travelState != TravelState.Following) DiscardPendingBodyDisplacement();
         else ObserveTurn(yaw);
         PivotOffset = Vector3.Transform(pivot - pivotOrigin, anchorToWorld);
         return sneak;
@@ -118,36 +126,34 @@ internal sealed partial class VrLocomotion
     // Stock control state and interpolated feet are final now. Both eyes use this same result.
     internal View FinishFrame(ClientMain client, Vector3 eyeRadius)
     {
-        if (completed) return view;
-        completed = true;
+        if (finalizedFrame == frameId) return view;
+        finalizedFrame = frameId;
         if (!Active(client) || !ReferenceEquals(body, client.EntityPlayer.Pos))
-            return view = new(default, null, 0, Fade(false), false);
+            return view = new(default, null, 0, Fade(false));
         var player = client.EntityPlayer;
         var feet = player.CameraPos;
         var offset = ViewOffset;
-        double height = ApplyPosture(player, seconds);
-        var contact = visibility.Observe(client.BlockAccessor, player.Pos, generation, feet,
+        double height = ApplyPosture(player);
+        var contact = Visibility.Observe(client.BlockAccessor, player.Pos, generation, feet,
             feet.X + offset.X, feet.Y + height, feet.Z + offset.Z, eyeRadius);
-        return view = new(offset, height, border, Fade(contact.Head), contact.Torso);
+        return view = new(offset, height, border, Fade(contact.Head));
     }
 
     private float Fade(bool obstructed) =>
-        blackout = !canLook || obstructed ? 1 : MathF.Max(0, blackout - seconds / .2f);
+        blackout = !canLook || obstructed ? 1 : Approach(blackout, false, RecoverySeconds);
 
     // The camera interpolates between the last two physics positions. Cancel
     // room and turn travel at that same phase, never stick travel.
     private Vector3 ViewOffset => EyeOffset + pendingTurn + lastTravel * (float)(1 - CameraPhase);
 
-    private Vector3 BeginTick(EntityPos position, bool isClimbing)
+    private Vector3 BeginTick(bool isClimbing)
     {
-        if (!ReferenceEquals(position, body)) return default;
         lastTravel = default;
-        // Several physics ticks can precede the first pose after dismount.
-        if (climbing && !isClimbing) replantAfterClimb = true;
-        climbing = isClimbing;
-        if (!tracking || paused || climbing || replantAfterClimb)
+        // A ladder can be reached between samples. Only a new pose can resume travel.
+        if (isClimbing && travelState == TravelState.Following) travelState = TravelState.Climbing;
+        if (travelState != TravelState.Following)
         {
-            ResetTurn();
+            DiscardPendingBodyDisplacement();
             return default;
         }
         Vector3 lean = PivotOffset;
@@ -158,9 +164,8 @@ internal sealed partial class VrLocomotion
         return lean * (MathF.Min(length - allowance, Gait.MaxSweepMetres) / length);
     }
 
-    private void AcceptTravel(Vector3 accepted)
+    private void ShiftTrackingOrigin(Vector3 accepted)
     {
-        lastTravel = accepted;
         var local = Vector3.Transform(accepted, Quaternion.Inverse(anchorToWorld));
         eyeOrigin += local;
         pivotOrigin += local;

@@ -246,6 +246,7 @@ internal sealed partial class RendererSettingsPanel
         bool initializing = true;
         bool Editable() => Live() && !controllerPending && !initializing;
         var initialize = new List<Action>();
+        Action? syncRelease = null;
         ReadAvailability();
         refresh = false;
         refreshVisibleText = null;
@@ -362,13 +363,16 @@ internal sealed partial class RendererSettingsPanel
                 Switch("Reduce peripheral god-ray samples", "OpenXrFoveatedGodRays",
                     "Use fewer god-ray samples in the outer foveation ring. Applies immediately while foveation is active.");
                 Section("Movement");
-                Choice("Movement direction", "VrPlayerFacing", ["false", "true"], ["Controller Facing", "Player Facing"]);
+                Choice("Movement direction", "VrPlayerFacing", ["controller", "player"], ["Controller Facing", "Player Facing"],
+                    () => draft["VrPlayerFacing"]?.GetValue<bool>() == true ? "player" : "controller",
+                    value => draft["VrPlayerFacing"] = value == "player");
+                Text("Physical crouching: distance below standing height.");
                 Slider("Enter sneak", "VrSneakEnterCm", " cm",
-                    "How far below standing height you must crouch to sneak.");
+                    "How far below standing height you must crouch to sneak.", movement: true);
                 Slider("Release sneak", "VrSneakReleaseCm", " cm",
-                    "Stand within this distance of standing height to stop physical sneak. Always below the entry distance.");
-                Slider("Lean Distance (tuning)", "VrLeanDistanceCm", " cm",
-                    "How far you can lean before your feet follow. At zero they follow immediately.");
+                    "Rise to within this distance of standing height to stop physical sneak.", movement: true);
+                Slider("Lean Distance", "VrLeanDistanceCm", " cm",
+                    "Temporary tuning: how far you can lean before your feet follow. At zero they follow immediately.", movement: true);
                 Section("World map");
                 Switch("3D map and elevation cache", "VrMapRelief",
                     "Show terrain relief and remember elevations in visited areas. Turning this off stops capture and leaves existing cache data on disk.");
@@ -564,18 +568,7 @@ internal sealed partial class RendererSettingsPanel
             composer.AddInteractiveElement(hover, key + "-hint");
             hover.InsideClipBounds = hoverClip;
         }
-        void SyncSneakDistances()
-        {
-            const string enter = "VrSneakEnterCm", release = "VrSneakReleaseCm";
-            float Distance(string key) => draft[key]?.Deserialize<float>() ?? RendererChoices.Range(key).Fallback;
-            var pair = RendererChoices.SneakDistances(Distance(enter), Distance(release));
-            draft[enter] = pair.Enter;
-            draft[release] = pair.Release;
-            var range = RendererChoices.Range(release);
-            composer.GetSlider(release).SetValues((int)pair.Release, range.SliderMin, (int)pair.Enter - 1, range.Step);
-            composer.GetDynamicText(release + "-value").SetNewText($"Release sneak ({pair.Release:0} cm)", false, true, false);
-        }
-        void Slider(string label, string key, string? units = null, string? tooltip = null)
+        void Slider(string label, string key, string? units = null, string? tooltip = null, bool movement = false)
         {
             // Normalization, the chat command and this slider share one range.
             RendererRange range = RendererChoices.Range(key);
@@ -583,30 +576,55 @@ internal sealed partial class RendererSettingsPanel
             float scale = range.Scale;
             int value = (int)MathF.Round((draft[key]?.Deserialize<float>() ?? 0f) * scale);
             string? valueKey = units != null ? key + "-value" : key == "FrameGenerationMultiplier" ? "vulkanstory-multiplier-value" : null;
-            string Caption(int current) => valueKey == null ? label : $"{label} ({current / scale:0.#}{units ?? "x"})";
-            Label(Caption(Math.Clamp(value, min, max)), CairoFont.WhiteSmallishText(),
-                ElementBounds.Fixed(columnX, y, labelWidth, labelHeight), valueKey)
-                .AddSlider(next =>
+            string Caption(int current)
+            {
+                string amount = $"{current / scale:0.#}{units ?? "x"}";
+                return movement ? amount : valueKey == null ? label : $"{label} ({amount})";
+            }
+            string caption = Caption(Math.Clamp(value, min, max));
+            if (movement)
+            {
+                const double valueWidth = 60;
+                Label(label, CairoFont.WhiteSmallishText(), ElementBounds.Fixed(columnX, y, labelWidth - valueWidth, labelHeight));
+                composer.AddInteractiveElement(new GuiElementDynamicText(composer.Api, caption, CairoFont.WhiteSmallishText(),
+                    ElementBounds.Fixed(columnX + labelWidth - valueWidth, y, valueWidth, labelHeight)), valueKey!);
+            }
+            else Label(caption, CairoFont.WhiteSmallishText(), ElementBounds.Fixed(columnX, y, labelWidth, labelHeight), valueKey);
+            void Refresh(int current)
+            {
+                if (valueKey != null) composer.GetDynamicText(valueKey).SetNewText(Caption(current), false, true, false);
+            }
+            composer.AddSlider(next =>
                 {
                     if (!Editable()) return true;
                     draft[key] = next / scale;
-                    if (key == "VrSneakEnterCm") SyncSneakDistances();
+                    if (key == "VrSneakEnterCm") syncRelease?.Invoke();
                     Preview();
-                    if (valueKey != null)
-                        composer.GetDynamicText(valueKey).SetNewText(Caption(next), false, true, false);
+                    Refresh(next);
                     return true;
                 }, ElementBounds.Fixed(columnX + controlOffset, controlY, split ? Math.Min(160, controlWidth) : controlWidth, 26), key);
             Hint(key, tooltip);
-            if (key == "VrSneakReleaseCm") initialize.Add(SyncSneakDistances);
+            if (key == "VrSneakReleaseCm")
+            {
+                syncRelease = () =>
+                {
+                    float Distance(string name) => draft[name]?.Deserialize<float>() ?? RendererChoices.Range(name).Fallback;
+                    var pair = RendererChoices.SneakDistances(Distance("VrSneakEnterCm"), Distance(key));
+                    draft[key] = pair.Release;
+                    composer.GetSlider(key).SetValues((int)pair.Release, min, (int)pair.Enter - 1, step);
+                    Refresh((int)pair.Release);
+                };
+                initialize.Add(syncRelease);
+            }
             else initialize.Add(() => composer.GetSlider(key).SetValues(Math.Clamp(value, min, max), min, max, step));
             NextRow();
         }
-        void Choice(string label, string key, string[] values, string[] labels)
+        void Choice(string label, string key, string[] values, string[] labels,
+            Func<string>? read = null, Action<string>? write = null)
         {
-            string Current() => key switch
+            string Current() => read != null ? read() : key switch
             {
                 "FrameGenerationMultiplier" => (draft[key]?.GetValue<int>() ?? 2).ToString(System.Globalization.CultureInfo.InvariantCulture),
-                "VrPlayerFacing" => draft[key]?.GetValue<bool>() == true ? "true" : "false",
                 _ => draft[key]?.GetValue<string>() ?? values[0]
             };
             string? Refusal(string value)
@@ -641,8 +659,8 @@ internal sealed partial class RendererSettingsPanel
             var dropdown = new RendererChoiceDropDown(composer.Api, values, labels, enabled, index, value =>
                 {
                     if (!Editable() || Refusal(value) != null) return;
-                    if (key == "FrameGenerationMultiplier") draft[key] = int.Parse(value);
-                    else if (key == "VrPlayerFacing") draft[key] = bool.Parse(value);
+                    if (write != null) write(value);
+                    else if (key == "FrameGenerationMultiplier") draft[key] = int.Parse(value);
                     else draft[key] = value;
                     // XeSS-only quality modes fall back when another provider is selected.
                     if (key == "Upscaler" && draft[key]?.GetValue<string>() != "xess" &&

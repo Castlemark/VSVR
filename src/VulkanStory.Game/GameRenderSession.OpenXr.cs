@@ -15,8 +15,7 @@ internal sealed partial class GameRenderSession
 {
     internal int OpenXrEye { get; private set; } = -1;
     private VrLocomotion.View locomotionView;
-    private Quaternion previousAnchorBasis;
-    private float previousCameraYaw;
+    private uint referenceSession;
     internal bool OpenXrScreenReplay { get; private set; }
     internal (int Width, int Height) RenderExtent =>
         OpenXrScreenReplay ? Device.OpenXrMenuExtent :
@@ -42,7 +41,7 @@ internal sealed partial class GameRenderSession
     private double centreEyeX, centreEyeY, centreEyeZ;
     private (double X, double Y, double Z) stockEye;
     private bool referenceReady;
-    private Quaternion referenceRotation;
+    private Quaternion referenceRotation = Quaternion.Identity;
     internal Quaternion GameplayHudBodyBasis => Quaternion.Inverse(
         Quaternion.Concatenate(Device.OpenXr!.LocalToAnchorRotation, referenceRotation));
     private Quaternion eyeToGameRotation;
@@ -458,11 +457,11 @@ internal sealed partial class GameRenderSession
                 (double)platform.WindowSize.Width / platform.WindowSize.Height, camera.ZNear, camera.ZFar);
             stockEye = (camera.CameraEyePos.X, camera.CameraEyePos.Y, camera.CameraEyePos.Z);
             (centreEyeX, centreEyeY, centreEyeZ) = stockEye;
-            UpdateEyeRotation(xr.LocalToAnchorRotation, left.Orientation, right.Orientation);
+            if (!xr.SuppliesGameplayInput || xr.Tracking.CanLook)
+                EstablishReference(xr, Quaternion.Slerp(left.Orientation, right.Orientation, .5f));
+            eyeToGameRotation = Orientation(xr).LocalToWorld(client.mouseYaw);
             Vector3 eyeRadius = Vector3.Transform((right.Position - left.Position) * .5f, eyeToGameRotation);
             var player = client.EntityPlayer;
-            previousAnchorBasis = Quaternion.Concatenate(Quaternion.Inverse(xr.LocalToAnchorRotation), eyeToGameRotation);
-            previousCameraYaw = client.mouseYaw;
             Vector3 tracked = default;
             if (xr.SuppliesGameplayInput)
                 locomotionView = Input.Input.Locomotion.FinishFrame(client, eyeRadius);
@@ -506,36 +505,16 @@ internal sealed partial class GameRenderSession
         // storage and synchronization; never overwrite matrices already read by the GPU.
     }
 
-    private void UpdateEyeRotation(Quaternion localToAnchor, Quaternion left, Quaternion right)
-    {
-        if (!referenceReady)
-        {
-            Quaternion head = Quaternion.Normalize(Quaternion.Concatenate(Quaternion.Slerp(left, right, .5f), localToAnchor));
-            Vector3 forward = Vector3.Transform(-Vector3.UnitZ, head);
-            float yaw;
-            // Near vertical, the horizontal forward vector no longer defines a heading.
-            if (forward.X * forward.X + forward.Z * forward.Z < .0001f)
-            {
-                Vector3 rightward = Vector3.Transform(Vector3.UnitX, head);
-                yaw = MathF.Atan2(-rightward.Z, rightward.X);
-            }
-            else yaw = MathF.Atan2(-forward.X, -forward.Z);
-            referenceRotation = Quaternion.CreateFromAxisAngle(Vector3.UnitY, -yaw);
-            referenceReady = true;
-        }
+    private VrLocomotion.Orientation Orientation(XrRuntime xr) =>
+        new(referenceRotation, xr.LocalToAnchorRotation);
 
-        // Game mouse yaw remains the locomotion/body heading. Physical head pitch
-        // and roll come from XR, avoiding the ordinary camera's head-bob rotation.
-        var baseView = new Matrix4x4((float)centreOrigin[0], (float)centreOrigin[1], (float)centreOrigin[2], 0,
-            (float)centreOrigin[4], (float)centreOrigin[5], (float)centreOrigin[6], 0,
-            (float)centreOrigin[8], (float)centreOrigin[9], (float)centreOrigin[10], 0, 0, 0, 0, 1);
-        Matrix4x4.Invert(baseView, out var inverse);
-        Vector3 bodyForward = Vector3.TransformNormal(-Vector3.UnitZ, inverse);
-        bodyForward.Y = 0;
-        bodyForward = bodyForward.LengthSquared() > .0001f ? Vector3.Normalize(bodyForward) : -Vector3.UnitZ;
-        Quaternion body = Quaternion.CreateFromAxisAngle(Vector3.UnitY, MathF.Atan2(-bodyForward.X, -bodyForward.Z));
-        eyeToGameRotation = Quaternion.Normalize(Quaternion.Concatenate(localToAnchor,
-            Quaternion.Concatenate(referenceRotation, body)));
+    private void EstablishReference(XrRuntime xr, Quaternion orientation)
+    {
+        if (referenceReady && referenceSession == xr.SessionGeneration) return;
+        referenceSession = xr.SessionGeneration;
+        referenceRotation = VrLocomotion.Orientation.Reference(
+            Quaternion.Normalize(Quaternion.Concatenate(orientation, xr.LocalToAnchorRotation)));
+        referenceReady = true;
     }
 
     private static void FillView(double[] output, Quaternion orientation, double x, double y, double z)

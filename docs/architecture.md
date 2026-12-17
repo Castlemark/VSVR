@@ -621,6 +621,10 @@ of inferring VR ownership from mouse capture. Physical tracking is separate
 so room-scale movement can continue in an active world behind a dialog.
 
 `VrLocomotion` samples posture, facing and physical travel before simulation.
+An anchor-relative heading and stock yaw orient both physics and the stereo
+camera. No rendered matrix feeds the next movement tick. Tracking suspension,
+pause and climbing replant the movement origin on return. Sneak uses the tracked
+height at entry, independent of later standing-height calibration.
 The stock physics hook applies a single combined step and turn request, restores
 stock motion and reports displacement. After interpolation the first camera
 callback finalizes one shared view for both eyes, including obstruction and

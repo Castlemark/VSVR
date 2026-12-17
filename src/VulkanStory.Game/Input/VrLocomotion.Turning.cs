@@ -8,7 +8,8 @@ internal sealed partial class VrLocomotion
     private float snapSeconds;
     private bool snapConsumed;
 
-    private void CancelSnapTurn()
+    private const float SnapAngle = MathF.PI / 4, SnapSeconds = .1f;
+    private void CancelTurnAnimation()
     {
         snapTurns.Clear();
         snapSeconds = 0;
@@ -19,7 +20,7 @@ internal sealed partial class VrLocomotion
     {
         if (turn.Value is not { } stick || turn.Phase == GameInputBridge.ActionPhase.Cancelled)
         {
-            CancelSnapTurn();
+            CancelTurnAnimation();
             return 0;
         }
 
@@ -30,21 +31,20 @@ internal sealed partial class VrLocomotion
         {
             snapConsumed = true;
             bool starting = snapTurns.Count == 0;
-            snapTurns.Enqueue(-MathF.CopySign(MathF.PI / 4, stick.X));
+            snapTurns.Enqueue(-MathF.CopySign(SnapAngle, stick.X));
             // Elapsed covers the interval before this deflection was sampled.
             if (starting) return 0;
         }
 
-        const float duration = .1f;
         float remaining = elapsed.GetValueOrDefault();
         float yaw = 0;
         while (remaining > 0 && snapTurns.TryPeek(out float angle))
         {
-            float step = MathF.Min(remaining, duration - snapSeconds);
-            yaw += angle * (step / duration);
+            float step = MathF.Min(remaining, SnapSeconds - snapSeconds);
+            yaw += angle * (step / SnapSeconds);
             remaining -= step;
             snapSeconds += step;
-            if (snapSeconds < duration) break;
+            if (snapSeconds < SnapSeconds) break;
             snapTurns.Dequeue();
             snapSeconds = 0;
         }

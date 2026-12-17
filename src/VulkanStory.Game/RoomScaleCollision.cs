@@ -9,14 +9,19 @@ namespace VulkanStory.Game;
 
 internal static class RoomScaleCollision
 {
+    private const float StockTicksPerSecond = 60f;
     private static readonly System.Reflection.MethodInfo ApplyTests = AccessTools.DeclaredMethod(typeof(EntityBehaviorControlledPhysics),
             nameof(EntityBehaviorControlledPhysics.ApplyTests),
             [typeof(EntityPos), typeof(EntityControls), typeof(float), typeof(bool)]);
 
     internal static void Validate()
     {
-        if (ApplyTests?.GetMethodBody() == null)
+        if (ApplyTests?.GetMethodBody() == null || ApplyTests.ReturnType != typeof(void))
             throw new InvalidOperationException("Official controlled physics ApplyTests binding changed.");
+        var body = PatchProcessor.GetOriginalInstructions(ApplyTests);
+        if (!body.Any(i => i.operand is float scale && scale == StockTicksPerSecond) ||
+            !body.Any(i => i.operand is System.Reflection.MethodInfo { Name: "ApplyTerrainCollision" }))
+            throw new InvalidOperationException("Official physics timestep or terrain collision changed.");
     }
 
     internal static void Install(Harmony harmony) =>
@@ -25,7 +30,7 @@ internal static class RoomScaleCollision
             finalizer: new HarmonyMethod(typeof(RoomScaleCollision), nameof(After)));
 
     private readonly record struct Tick(VrLocomotion? Room, VrLocomotion.Request Request,
-        double X, double Z, double MotionX, double MotionZ, double WalkX, double WalkZ, bool Forward);
+        double Factor, double X, double Z, double MotionX, double MotionZ, double WalkX, double WalkZ, bool Forward);
 
     // After stock acceleration/drag, before the single collision and stepping pass.
     private static void Before(EntityBehaviorControlledPhysics __instance, EntityPos __0,
@@ -43,8 +48,8 @@ internal static class RoomScaleCollision
 
         var motion = __0.Motion;
         var walk = __1.WalkVector;
-        __state = new(room, travel, __0.X, __0.Z, motion.X, motion.Z, walk.X, walk.Z, __1.Forward);
-        double factor = __2 * 60f;
+        double factor = __2 * StockTicksPerSecond;
+        __state = new(room, travel, factor, __0.X, __0.Z, motion.X, motion.Z, walk.X, walk.Z, __1.Forward);
         motion.X += request.X / factor;
         motion.Z += request.Z / factor;
         // Smooth stepping needs TriesToMove and a horizontal probe direction.
@@ -54,13 +59,13 @@ internal static class RoomScaleCollision
         walk.Z = motion.Z;
     }
 
-    private static void After(EntityPos __0, EntityControls __1, float __2, Tick __state, Exception? __exception)
+    private static void After(EntityPos __0, EntityControls __1, Tick __state, Exception? __exception)
     {
         if (__state.Room is not { } room) return;
         __1.Flags[(int)EnumEntityAction.Forward] = __state.Forward;
         __1.WalkVector.X = __state.WalkX;
         __1.WalkVector.Z = __state.WalkZ;
-        double factor = __2 * 60f;
+        double factor = __state.Factor;
         var motion = __0.Motion;
         // Stock clears blocked velocity. Otherwise remove just the one-tick
         // physical impulse, including when it exactly cancels stick travel.

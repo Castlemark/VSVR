@@ -266,6 +266,14 @@ flags require the deferred child-owned input profile and are refused when it is 
 
 ### Simulated stereo
 
+With explicit permission to save `PCVR_Disposable_Test_2026-11-06`, run
+`scripts\dev\dialog-workspace.ps1 -PackageDirectory <stage> -OutputDirectory <fresh-output> -LocomotionHz 90`
+and repeat separately with `120` and a new output folder. This uses the same
+protected normal profile as the workspace scenario. `dialog-workspace-result.json`
+records sixteen seconds of simulated input, stereo observations, physical travel,
+turning, sneak, tracking recovery and visibility-query costs. The frequency
+controls sample time, not actual GPU throughput or headset refresh.
+
 For in-process locomotion scenarios, call `SimulatedXrRuntime.ReplayTracking`
 before the first frame to replay a sequence of `XrRuntime.TrackingFrame` samples.
 Supply increasing display times in nanoseconds, session and space IDs, focus,
@@ -274,7 +282,7 @@ to arm controls. Each simulated frame consumes one sample through normal input
 resolution and physics. End with a neutral sample; exhaustion clears input.
 Use the same physical path at 90 and 120 Hz and compare the resulting player
 position, body yaw, sneak state and stereo view. This is an in-process interface,
-not a new launch mode. Existing fixed-eye scenarios do not opt into locomotion.
+not a replacement for real controller validation. Existing fixed-eye scenarios do not opt into locomotion.
 
 `-Stereo` runs the two-eye render path against a simulated XR runtime with fixed
 eye poses and asymmetric FOVs. No headset is needed and nothing is displayed on a
