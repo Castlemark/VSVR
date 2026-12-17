@@ -1,7 +1,7 @@
 {
   "format": "workbench-dashboard",
   "version": 2,
-  "revision": 334,
+  "revision": 365,
   "items": [
     {
       "id": "project-5e0353d34fd2c58755ee1e4a4f8b4ba2",
@@ -681,13 +681,72 @@
       "id": "c5ea43ad-bd46-49ac-b528-818d8f975022",
       "workflow": "feature",
       "title": "V1 locomotion and tracking",
-      "updatedAt": "2026-12-16T21:13:34.273Z",
-      "context": "\nSupport standing room-scale and joystick locomotion together, physical crouch and button sneak, physical facing, and remappable snap or smooth turning. [Locomotion decision](../.scratch/v1-gameplay-ui/issues/03-locomotion-and-tracking.md). Read the wayfinder workflow map and related documentation to get a better picture of what's done, and what the scope for the current workflow is\n\n",
-      "currentStepId": "shape",
-      "history": [],
+      "updatedAt": "2026-12-17T18:15:33.777Z",
+      "context": "\nSupport standing room-scale and joystick locomotion together, physical crouch and button sneak, physical facing, and remappable snap or smooth turning. [Locomotion decision](../.scratch/v1-gameplay-ui/issues/03-locomotion-and-tracking.md). Read the wayfinder workflow map and related documentation to get a better picture of what's done, and what the scope for the current workflow is\n\n**Overnight implementation:** Marc is asleep. Use the [simulated stereo harness](../docs/headless-harness.md#simulated-stereo) instead of waiting for headset testing. Follow the approved spec (snap turns only) and work through all eight tickets in dependency order. If a ticket is blocked, continue with other unblocked tickets. Stop only when all are complete or no safe, authorized work remains. Make the decisions you would recommend to Marc within the approved scope and record them, results and remaining work after each batch. Marc will test with the headset in the morning; leave a short checklist of what to verify then.\n",
+      "currentStepId": null,
+      "history": [
+        {
+          "stepId": "shape",
+          "nextStepId": "spec",
+          "confirmedAt": "2026-12-16T22:09:04.438Z",
+          "notes": "## V1 locomotion and tracking — final shaping decisions\n\nRead references.md in the tracker folder and GLOSSARY.md. These contain agreed behavior, research citations, rejected alternatives and proposed verification scenarios. Cite them in the spec and tickets.\n\nFollow group 2 of .scratch/v1-gameplay-ui/issues/08-implementation-sequence.md and reuse .scratch/v1-openxr-input-tracking/spec.md.\n\nStanding room-scale and joystick movement operate concurrently. Controller Facing defaults to the movement controller; Player Facing is selectable. Use head-pivot estimation, adaptive step detection and procedural body following without neural networks. Temporary Lean Distance slider: 0–40 cm, 1 cm increments, default 20 cm.\n\nAutomatic standing-height estimation each session. Physical sneak enters at 20 cm drop and releases within 10 cm, both adjustable. Physical crouch OR held sneak activates a subtle shaded border. Button sneak does not lower the viewpoint.\n\nSnap-only turning supersedes the previous smooth-turning option. Interpolate 45° over 100 ms around the head, once per deflection. Normal collision and ledge physics apply. Head penetration fades to black without pushback, including thin barriers. Preserve stock hit detection.\n\nJump is button-only. Preserve physical height relative to changing ground elevation. Physical travel continues during swimming and active-world dialogs, but stops while climbing. Resume without applying missed steps.\n\nPosition loss stops physical travel but preserves valid rotation and controls. Orientation loss fades to black and suspends VR movement. Recovery never replays missed displacement.\n\nExclude teleportation, seated play, neural networks, pose-aware damage, multiplayer and avatar animation implementation. No outstanding scope decisions. Detector thresholds and final Lean Distance require headset tuning.\n\nDocumentation-only commits on locomotion-and-tracking:\n- a683f8b295e183428b007f7fe369b20c959211e6\n- b05a1027f8da191bed3ced54360f75f719a7fb89\n- 1f55907064909eeb98634edc03c03f287570264f\n\nDashboard excluded. No implementation, builds, tests, game runs or publication."
+        },
+        {
+          "stepId": "spec",
+          "nextStepId": "tickets",
+          "confirmedAt": "2026-12-16T22:12:24.141Z",
+          "notes": "## Approved specification\n\nThe user approved spec.md, including the testing boundary and explicit clarification that arm and hand mirroring remains part of V1 under the later Local avatar pose workflow.\n\nStatus: ready-for-agent.\n\nRead spec.md and references.md in the tracker folder before creating tickets. The latter contains the agreed research references, rationale, rejected alternatives and edge cases. Use GLOSSARY.md terminology and follow .scratch/v1-gameplay-ui/issues/08-implementation-sequence.md.\n\nThe approved scope is group 2, building on .scratch/v1-openxr-input-tracking/spec.md. Snap-only turning supersedes the original smooth-turn option. Preserve the documented movement, collision, crouch, tracking recovery and gameplay-state behavior. Do not expand into avatar animation, world targeting, neural inference or pose-aware damage.\n\nOne approved automated boundary: game input through applied locomotion and view feedback, following InputArbitrationTests. Tests remain deferred under repository guidance. Headset tuning remains necessary for detector thresholds and final Lean Distance. No unresolved scope decisions.\n\nApproved spec committed locally on locomotion-and-tracking:\n105fdb14976932ff30f2f1eef9871d94c1ab7752\n\nOnly the spec was committed. Dashboard excluded. No implementation, implementation tickets, builds, game runs or publication."
+        },
+        {
+          "stepId": "tickets",
+          "nextStepId": "implement-spec",
+          "confirmedAt": "2026-12-16T22:16:51.554Z",
+          "notes": "## Approved implementation tickets\n\nEight user-approved tickets are published under issues/, numbered 01–08. Read spec.md, references.md and GLOSSARY.md before implementation.\n\nDependencies: 01 and 02 are unblocked; 03 requires 01+02; 04, 05 and 06 require 02; 07 requires 03; 08 requires 03+06.\n\nEach ticket contains observable acceptance criteria and links to relevant research. Follow the approved spec's single testing boundary from game input through applied locomotion and view feedback. Automated tests remain deferred under repository guidance. Headset tuning remains necessary for step detection and final Lean Distance.\n\nRetain snap-only turning, classical movement estimation and stock physics. Avatar animation and arm mirroring belong to the later V1 Local avatar pose workflow. No unresolved scope decisions.\n\nTickets committed locally on locomotion-and-tracking:\nbe6fc69a7e11b84c63f8c95040db103e80b31324\n\nOnly the eight ticket files were committed. Dashboard excluded. No implementation, builds, game runs or publication."
+        },
+        {
+          "stepId": "implement-spec",
+          "nextStepId": "review",
+          "confirmedAt": "2026-12-17T16:29:17.066Z"
+        },
+        {
+          "stepId": "review",
+          "nextStepId": "fix",
+          "confirmedAt": "2026-12-17T17:25:51.873Z",
+          "notes": "Review completed against a591b0a...7b9339d on locomotion-and-tracking.\n\nMarc confirmed that V1 only requires matching controller models. Mixed-profile support is explicitly out of scope, superseding the previous mixed-profile editor blocker.\n\nStandards: 0 blockers. Spec: 0 blockers.\n\nCandidate loco-v1-al passed 121 simulated checks. Headset tuning and previously identified hardware verification remain outstanding.\n\nRead-only review. No changes or commit required. Ready for user acceptance."
+        },
+        {
+          "stepId": "fix",
+          "nextStepId": "review",
+          "confirmedAt": "2026-12-17T17:56:26.618Z",
+          "notes": "## Review fixes\nCommitted 497d2e300ade8cbe21fd02567270dcdb16273ccb locally on locomotion-and-tracking. Previous review point ce9506c; original review base a591b0a.\n\nMarc confirmed both findings from the latest review and approved the gameplay replay and composed Controller Layouts testing seams.\n\n- Physical sneak incorrectly depended on shortcut eligibility. Separate active-world dialog eligibility now preserves posture during focused text editing without enabling shortcuts.\n- Controller Layouts checked controller availability but not native key availability. It now reports unavailable game hotkeys and preserves VR assignments.\n\nBoth failures reproduced before implementation and passed afterward.\n\n## Verification\nCandidate loco-v1-at: 33/33 dialog checks passed. BindingRows passed in all five candidate locomotion runs across 90/120 Hz.\n\nBroader Combined movement checks failed at both frequencies. The unchanged AP baseline also reproduced Combined and Step failures at 120 Hz. One AT retry additionally failed Lean and Centre. Cause remains unresolved; movement physics and acceptance thresholds were not changed.\n\nReceipts: artifacts\\runs\\loco-v1-at\\ under dialogs, motion90, motion90-retry, motion120, compare90, compare120, baseline90 and baseline120.\n\nRefer to spec.md, references.md and .scratch\\v1-openxr-input-tracking\\spec.md. Matching controller models only. Optional refactoring and unrelated movement investigation excluded from this fix pass.\n\nDashboard untouched. No deployment, push or publication. Return to code review."
+        },
+        {
+          "stepId": "review",
+          "nextStepId": "fix",
+          "confirmedAt": "2026-12-17T17:59:50.649Z",
+          "notes": "## Re-review outcome\n\nOriginal base a591b0a. Previous review ce9506c. Reviewed HEAD 497d2e300ade8cbe21fd02567270dcdb16273ccb.\n\nBoth prior findings resolved: physical sneak during text focus and unavailable native hotkey warnings. Matching controllers only; mixed profiles remain excluded.\n\nStandards: no confirmed blockers.\nSpec: one acceptance blocker concerning combined locomotion evidence.\n\nSee spec.md:53–56 and issues/02 and 03. GameRenderSession.LocomotionScenario.cs:219,225–226,248–249 calculates physical contribution using a separate stick traversal and requires negative net travel.\n\nAll five AT Combined runs failed. compare120 measured approximately 54 cm physical contribution, within tolerance, but failed on net direction. motion90-retry also failed Lean and Centre. The unchanged AP baseline failed Step and Combined at 120 Hz.\n\nNo confirmed gameplay regression attributable to the reviewed fixes. Diagnose replay conditions and physical movement through the approved input-to-gameplay seam. Establish equivalent starting conditions, stock movement and unobstructed travel before modifying physics or tolerances. Verify at 90 and 120 Hz.\n\nReceipts: artifacts\\runs\\loco-v1-at\\ under dialogs, motion90, motion90-retry, motion120, compare90, compare120, baseline90 and baseline120.\n\nHeadset tuning remains outstanding. No optional refactoring included in the fix scope.\n\nRead-only review. No files changed, no commit required, dashboard untouched."
+        },
+        {
+          "stepId": "fix",
+          "nextStepId": "review",
+          "confirmedAt": "2026-12-17T18:13:29.725Z",
+          "notes": "## Combined locomotion evidence fixed\n\nCommitted 36aeae5a426d86eec7f9034915f75268ffc5f7ce locally on locomotion-and-tracking.\n\nPrevious review: 497d2e3. Original review base: a591b0a.\n\nThe original replay inherited uncontrolled terrain and initial motion from the disposable save. AT red90 reproduced Combined failure with unexpected vertical displacement. The assertion also incorrectly required negative net travel.\n\nThe replay now starts at rest on clear, level 7×7 terrain with normal walking speed and four blocks of clearance. It rejects obstructed measurements and checks added physical displacement against the unchanged 50 ± 8 cm tolerance. No production gameplay physics changes.\n\nSee spec.md:53–56, issues 02–03, GameRenderSession.LocomotionScenario.cs and docs\\headless-harness.md.\n\nApproved testing seam: game input through applied locomotion and view feedback.\n\nCandidate loco-v1-au passed 38/38 checks in each of four runs: motion90, motion120, repeat90 and repeat120. Zero lean drift, 60 cm standalone step, approximately 49.998 cm added during joystick movement.\n\nReceipts: artifacts\\runs\\loco-v1-au\\<run>\\dialog-workspace-result.json.\n\nPhysical headset tuning remains outstanding. Matching controllers only. Dashboard untouched. No deployment or push.\n\nReady for re-review."
+        },
+        {
+          "stepId": "review",
+          "nextStepId": null,
+          "confirmedAt": "2026-12-17T18:15:04.185Z",
+          "notes": "## Re-review outcome\n\nNo blocking findings. Ready for user acceptance.\n\nOriginal base: a591b0a\nPrevious review: 497d2e3\nReviewed HEAD: 36aeae5a426d86eec7f9034915f75268ffc5f7ce\nBranch: locomotion-and-tracking\n\nThe controlled replay resolves the evidence gap for spec.md:53–56 and tickets 02–03. Physical displacement is measured under controlled stock physics without requiring a particular net direction.\n\nCandidate loco-v1-au passed 152/152 checks across four recorded runs. Zero lean drift, 60 cm physical step and approximately 49.998 cm additional physical travel during joystick movement.\n\nReceipts: artifacts\\runs\\loco-v1-au\\{motion90,motion120,repeat90,repeat120}\\dialog-workspace-result.json\n\nEarlier text-focus and native hotkey findings remain resolved. Matching controllers and snap-only turning remain agreed scope. Physical headset tuning for step detection and final Lean Distance remains outstanding.\n\nRead-only review. No files changed, no commit required. Dashboard untouched."
+        }
+      ],
       "status": "ready",
       "messageId": null,
-      "error": null
+      "error": null,
+      "targetBranch": "main",
+      "workflowBranch": "locomotion-and-tracking",
+      "sessionId": "cc1aab33-d2b9-47c3-9bd2-5339e574143c",
+      "trackerFolder": ".scratch/v1-locomotion-and-tracking",
+      "completionSummary": ".scratch/v1-locomotion-and-tracking/issues/workflow-completion-summary.md"
     }
   ]
 }
