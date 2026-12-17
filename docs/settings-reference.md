@@ -50,6 +50,14 @@ occlusion histories for each eye.
 
 ## Choices
 
+**Steam Frame inputs** in **VR → Controller Layouts** include D-pad directions,
+grip pressure, separate grip and trigger clicks, capacitive touches and System
+buttons. These additional inputs start unassigned. SteamVR can reserve System
+controls; the live editor only offers inputs reported by the runtime. Use the
+control list for touch signals and separate clicks. **Press a control** ignores
+resting fingers and prefers pressure when a click and pressure arrive together.
+Touch, pressure and click can fire together if mapped to different actions.
+
 **Enable VR** on the **VR** tab enables headset stereo. Connect the
 headset to the selected PC OpenXR runtime before restarting the game. VR renders
 two eye views with tracked head position/orientation and the runtime's eye FOVs.
@@ -232,9 +240,9 @@ choice and range definitions live in
 | --- | --- | --- | --- |
 | `Enabled` | bool | `true` | Whether early startup should create the Vulkan/SDL session; disabling takes effect at the next launch. |
 | `OpenXr` | bool | `false` | Enables the initial OpenXR headset stereo path on the next launch. |
-| `VrRightPrimaryHand` | bool | `false` | Live pointing and aim selection. Off uses the left hand; changing hands does not mirror bindings. |
-| `VrControllerLayouts` | object | `null` | Live OpenXR assignments by interaction profile. Missing commands use defaults; cleared commands stay unbound. Edit under **VR → Controller Layouts**. |
-| `VrPlayerFacing` | bool | `false` | Movement direction: Controller Facing (`false`) follows the movement hand; Player Facing (`true`) follows the body. |
+| `VrRightPrimaryHand` | bool | `false` | Live pointing and aim selection. Off uses the left hand. Primary and secondary world actions default to **Primary Trigger** and **Secondary Trigger**, which follow handedness. Explicit **Left Trigger** and **Right Trigger** assignments stay fixed and take priority on conflict. |
+| `VrControllerLayouts` | object | `null` | Live OpenXR assignments by interaction profile. Under **VR → Controller Layouts → Common**, Y toggles Inventory, Left Menu toggles Pause and Right Menu toggles World map during gameplay where supported. For dialog toggles, release and press the assigned button again while that dialog is in front. Menu clicks take priority over conflicting shortcuts. On Steam Frame, Left Menu is the View button. Touch exposes only Left Menu; Simple Controller exposes both Menu buttons but no Y. Existing assignments take priority; cleared commands stay unbound. **Movement Stick Click** and **Turning Stick Click** follow their assigned sticks. **Left Stick Click** and **Right Stick Click** stay fixed. Sprint defaults to Movement Stick Click: click while moving to sprint, click again or center the stick to stop. Other buttons, including the X fallback when no click is available, use hold-to-sprint. Turning Stick Click starts unassigned. |
+| `VrPlayerFacing` | bool | `false` | Horizontal movement direction: Controller Facing (`false`) follows the movement hand; Player Facing (`true`) follows the body. While swimming or flying in unrestricted Creative mode, forward and backward joystick travel follow the headset's up/down angle. Strafing stays horizontal. While gliding, looking up or down affects lift and speed even with the stick centered. |
 | `VrLeanDistanceCm` | float | `20` | Temporary tuning slider (0–40 cm). How far you can lean with feet planted, not an offset while walking. |
 | `VrSneakEnterCm` | float | `20` | Drop below your standing height to start sneaking (5–60 cm). |
 | `VrSneakReleaseCm` | float | `10` | Rise to within this distance of standing to stop physical sneak (1–59 cm, always at least 1 cm below Enter sneak). Holding sneak keeps it active. The border follows game sneak. The added eye-height offset eases over 125 ms without delaying physical head movement. |

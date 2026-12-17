@@ -15,6 +15,7 @@ internal sealed unsafe partial class OpenXrRuntime
     private XrAction triggerAction, bumperAction, scrollAction;
     private XrAction selectAction, stickXAction, aAction, bAction, xAction, yAction;
     private XrAction menuClickAction, squeezeAction, stickClickAction;
+    private readonly List<(VrControls.FrameButton Button, XrAction Action)> frameButtons = new();
     private Space leftAim, rightAim, leftGripSpace, rightGripSpace, headSpace;
     private readonly MenuTracking menuTracking;
     private ulong leftHandPath, rightHandPath;
@@ -78,7 +79,16 @@ internal sealed unsafe partial class OpenXrRuntime
             yAction = CreateOptionalMenuAction(ActionType.BooleanInput, "face_y"u8, "Button Y"u8);
             menuModelExtensionsEnabled = menuModelExtensionsEnabled && !terminal && !lossPending && LoadMenuModelFunctions();
             if (frameControllerEnabled)
+            {
                 bumperAction = CreateOptionalMenuAction(ActionType.BooleanInput, "left_menu_bumper"u8, "Hand bumper"u8);
+                foreach (var button in VrControls.FrameButtons)
+                {
+                    var name = "frame_" + button.Control.ToString().ToLowerInvariant();
+                    var action = CreateOptionalMenuAction(ActionType.BooleanInput,
+                        System.Text.Encoding.UTF8.GetBytes(name), System.Text.Encoding.UTF8.GetBytes(button.Label));
+                    if (action.Handle != 0) frameButtons.Add((button, action));
+                }
+            }
         }
 
         if (terminal || lossPending) return false;
@@ -140,8 +150,15 @@ internal sealed unsafe partial class OpenXrRuntime
                     break;
                 case VrControl.LeftTrigger or VrControl.RightTrigger: Add(BindingGroup.Pointer, triggerAction, "trigger/value", side); break;
                 case VrControl.LeftSelect or VrControl.RightSelect: Add(BindingGroup.Pointer, selectAction, "select/click", side); break;
-                case VrControl.LeftMenu or VrControl.RightMenu: Add(BindingGroup.Extra, menuClickAction, "menu/click", side); break;
-                case VrControl.LeftSqueeze or VrControl.RightSqueeze: Add(BindingGroup.Extra, squeezeAction, "squeeze/value", side); break;
+                case VrControl.LeftMenu or VrControl.RightMenu:
+                    // Steam Frame calls the left-hand menu button View.
+                    Add(BindingGroup.Extra, menuClickAction,
+                        profileName == FrameControllerProfile && control == VrControl.LeftMenu ? "view/click" : "menu/click", side);
+                    break;
+                case VrControl.LeftSqueeze or VrControl.RightSqueeze:
+                    Add(profileName == FrameControllerProfile ? BindingGroup.FrameControls : BindingGroup.Extra,
+                        squeezeAction, "squeeze/value", side);
+                    break;
                 case VrControl.LeftStickClick or VrControl.RightStickClick: Add(BindingGroup.Extra, stickClickAction, "thumbstick/click", side); break;
                 case VrControl.LeftBumper or VrControl.RightBumper: Add(BindingGroup.Menu, bumperAction, "bumper/click", side); break;
                 case VrControl.RightA: Add(BindingGroup.Controls, aAction, "a/click", side); break;
@@ -150,9 +167,18 @@ internal sealed unsafe partial class OpenXrRuntime
                 case VrControl.LeftY or VrControl.RightY: Add(BindingGroup.Controls, yAction, "y/click", side); break;
             }
         }
+        if (profileName == FrameControllerProfile)
+        {
+            foreach (var (button, action) in frameButtons)
+            {
+                var group = button.Path.StartsWith("system/", StringComparison.Ordinal) ? BindingGroup.SystemButtons :
+                    (button.Control & VrControls.TouchSignals) != 0 ? BindingGroup.Touch : BindingGroup.FrameControls;
+                Add(group, action, button.Path, button.Control.IsLeft() ? "left" : "right");
+            }
+        }
         var bindings = stackalloc ActionSuggestedBinding[entries.Count];
         int previousCount = 0;
-        foreach (var level in new[] { BindingGroup.Extra, BindingGroup.Controls, BindingGroup.Menu, BindingGroup.Grip, BindingGroup.Pointer })
+        for (var level = BindingGroup.SystemButtons; level >= BindingGroup.Pointer; level--)
         {
             if (terminal || lossPending) return;
             int count = 0;
@@ -180,7 +206,7 @@ internal sealed unsafe partial class OpenXrRuntime
         }
     }
 
-    private enum BindingGroup { Pointer, Grip, Menu, Controls, Extra }
+    private enum BindingGroup { Pointer, Grip, Menu, Controls, Extra, FrameControls, Touch, SystemButtons }
 
     private bool SyncInputActions()
     {
@@ -232,10 +258,20 @@ internal sealed unsafe partial class OpenXrRuntime
         float? horizontal = ReadMenuAxis(stickXAction, hand);
         float? scroll = ReadMenuAxis(scrollAction, hand);
         Vector2? stick = horizontal is { } x && scroll is { } y ? new Vector2(x, y) : null;
+        ulong available = 0, pressed = 0;
+        if (profile == FrameControllerProfile)
+        {
+            foreach (var (button, action) in frameButtons)
+            {
+                if (button.Control.IsLeft() != (hand == leftHandPath) || ReadButton(action, hand) is not { } down) continue;
+                available |= (ulong)button.Control;
+                if (down) pressed |= (ulong)button.Control;
+            }
+        }
         return new(profile, aimPose, gripPose, trigger, ReadButton(bumperAction, hand), scroll,
             ReadButton(selectAction, hand), stick, ReadButton(aAction, hand), ReadButton(bAction, hand),
             ReadButton(xAction, hand), ReadButton(yAction, hand), ReadButton(menuClickAction, hand),
-            ReadMenuAxis(squeezeAction, hand), ReadButton(stickClickAction, hand));
+            ReadMenuAxis(squeezeAction, hand), ReadButton(stickClickAction, hand), available, pressed);
     }
 
     private bool? ReadButton(XrAction action, ulong hand)

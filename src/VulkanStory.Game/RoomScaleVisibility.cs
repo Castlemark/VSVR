@@ -3,6 +3,8 @@ using Vintagestory.API.Common;
 using Vintagestory.API.Common.Entities;
 using Vintagestory.API.Config;
 using Vintagestory.API.MathTools;
+using VulkanStory.Render.Vulkan;
+using VulkanStory.Render.Vulkan.Vr;
 
 namespace VulkanStory.Game;
 
@@ -11,6 +13,24 @@ internal sealed class RoomScaleVisibility
     private readonly BlockPos cell = new(Dimensions.WillSetLater);
     private readonly Dictionary<(int X, int Y, int Z), Cuboidf[]?> shapes = new(64);
     internal readonly record struct Observation(bool Head, bool Torso, int Queries, int Misses, int UniqueCells, double Microseconds);
+    internal readonly record struct ClipVolume(Vector3 Min, Vector3 Max, Vector3 Centre, Vector3 Right, Vector3 Up)
+    {
+        internal static ClipVolume From(OpenXrEyeView eye, Quaternion toWorld, float near)
+        {
+            // Enclose the eye and its asymmetric near plane, including canted displays.
+            var rotation = Quaternion.Normalize(Quaternion.Concatenate(eye.Orientation, toWorld));
+            var centre = Vector3.Transform(-Vector3.UnitZ * near, rotation);
+            var right = Vector3.Transform(Vector3.UnitX * near, rotation);
+            var up = Vector3.Transform(Vector3.UnitY * near, rotation);
+            var l = right * MathF.Tan(eye.AngleLeft);
+            var r = right * MathF.Tan(eye.AngleRight);
+            var b = up * MathF.Tan(eye.AngleDown);
+            var t = up * MathF.Tan(eye.AngleUp);
+            return new(Vector3.Min(Vector3.Zero, centre + Vector3.Min(l, r) + Vector3.Min(b, t)),
+                Vector3.Max(Vector3.Zero, centre + Vector3.Max(l, r) + Vector3.Max(b, t)),
+                centre + (l + r + b + t) * .5f, (r - l) * .5f, (t - b) * .5f);
+        }
+    }
     internal Observation Last { get; private set; }
     private static readonly bool Measure = DialogWorkspaceHarness.Enabled &&
         Environment.GetEnvironmentVariable("VULKANSTORY_LOCOMOTION_HZ") != null;
@@ -22,8 +42,15 @@ internal sealed class RoomScaleVisibility
     private uint generation;
     private int dimension;
     private Point feet;
-    private Eyes clear;
-    private Point? previousBlocked;
+    private readonly EyeHistory leftEye = new(), rightEye = new();
+    internal EyeOcclusion Mask(int eye) => (eye == 0 ? leftEye : rightEye).Mask;
+
+    private sealed class EyeHistory
+    {
+        internal readonly EyeOcclusion Mask = new();
+        internal Point Clear;
+        internal Point? PreviousBlocked;
+    }
 
     private readonly record struct Point(double X, double Y, double Z)
     {
@@ -51,7 +78,8 @@ internal sealed class RoomScaleVisibility
     }
 
     internal Observation Observe(IBlockAccessor blocks, EntityPos player, uint session,
-        Vec3d origin, double x, double y, double z, Vector3 halfSeparation)
+        Vec3d origin, double x, double y, double z, Vector3 halfSeparation,
+        ClipVolume left = default, ClipVolume right = default)
     {
         // Nearby eye and torso sweeps overlap, but moving doors invalidate results next frame.
         long start = Measure ? System.Diagnostics.Stopwatch.GetTimestamp() : 0;
@@ -59,15 +87,15 @@ internal sealed class RoomScaleVisibility
         shapes.Clear();
         var current = new Eyes(new(x, y, z), halfSeparation);
         var stance = new Point(origin.X, origin.Y, origin.Z);
-        var neutral = new Eyes(new(stance.X, y, stance.Z), default);
+        var neutral = new Point(stance.X, y, stance.Z);
         if (!ReferenceEquals(body, player) || session != generation || dimension != player.Dimension ||
             stance.Teleported(feet))
         {
             body = player;
             generation = session;
             dimension = player.Dimension;
-            clear = neutral;
-            previousBlocked = null;
+            leftEye.Clear = rightEye.Clear = neutral;
+            leftEye.PreviousBlocked = rightEye.PreviousBlocked = null;
         }
         feet = stance;
 
@@ -78,38 +106,42 @@ internal sealed class RoomScaleVisibility
         var chest = new Point(x, y - .25, z);
         bool torso = Intersects(blocks, hips, chest, .14);
 
-        // A door can close on the previous sample. Don't permanently pin
-        // withdrawal to a point now inside the door.
-        if (Intersects(blocks, clear.Left, clear.Right)) clear = neutral;
-        bool inside = Intersects(blocks, current.Left, current.Right);
-        if (previousBlocked is { } previous)
-        {
-            // Slide the near-side reference with actual lateral/vertical
-            // travel so a diagonal back to an old pose cannot mask an opening.
-            if (y != previous.Y) Slide(clear.Centre with { Y = y });
-            if (x != previous.X) Slide(clear.Centre with { X = x });
-            if (z != previous.Z) Slide(clear.Centre with { Z = z });
-        }
-        bool blocked = inside || Crosses(blocks, clear, current);
-        previousBlocked = blocked ? current.Centre : null;
-        if (!blocked) clear = current;
-        return Last = new(blocked, torso, queries, misses, shapes.Count,
+        ObserveEye(leftEye, current.Left, left);
+        ObserveEye(rightEye, current.Right, right);
+        return Last = new(leftEye.Mask.Active || rightEye.Mask.Active, torso, queries, misses, shapes.Count,
             Measure ? System.Diagnostics.Stopwatch.GetElapsedTime(start).TotalMicroseconds : 0);
 
-        void Slide(Point point)
+        void ObserveEye(EyeHistory history, Point eye, ClipVolume clip)
         {
-            var candidate = new Eyes(point, clear.Separation);
-            if (!Intersects(blocks, candidate.Left, candidate.Right) && !Crosses(blocks, clear, candidate))
-                clear = candidate;
+            var mask = history.Mask;
+            mask.Boxes.Clear();
+            var clear = history.Clear;
+            // A door may have closed on the last clear position.
+            if (Intersects(blocks, clear, clear)) clear = neutral;
+            if (history.PreviousBlocked is { } previous)
+            {
+                if (eye.Y != previous.Y) Slide(clear with { Y = eye.Y });
+                if (eye.X != previous.X) Slide(clear with { X = eye.X });
+                if (eye.Z != previous.Z) Slide(clear with { Z = eye.Z });
+            }
+            mask.Blocked = Intersects(blocks, clear, eye);
+            history.PreviousBlocked = mask.Blocked ? eye : null;
+            history.Clear = mask.Blocked ? clear : eye;
+            // A near-plane overlap isn't a crossing. Reproject it from scratch each frame.
+            if (mask.Blocked || clip == default) return;
+            (mask.Centre, mask.Right, mask.Up) = (clip.Centre, clip.Right, clip.Up);
+            Intersects(blocks, eye.Offset(clip.Min), eye.Offset(clip.Max), mask: mask, origin: eye);
+
+            void Slide(Point point)
+            {
+                if (!Intersects(blocks, clear, point)) clear = point;
+            }
         }
     }
 
-    private bool Crosses(IBlockAccessor blocks, Eyes from, Eyes to) =>
-        Intersects(blocks, from.Left, to.Left) || Intersects(blocks, from.Right, to.Right) ||
-        Intersects(blocks, from.Centre, to.Centre);
-
     // One millimetre closes exact seams between adjoining solid boxes.
-    private bool Intersects(IBlockAccessor blocks, Point a, Point b, double radius = .001)
+    private bool Intersects(IBlockAccessor blocks, Point a, Point b, double radius = .001,
+        EyeOcclusion? mask = null, Point origin = default)
     {
         // Include neighbours for boxes protruding outside their owning cell.
         int maxX = (int)Math.Floor(Math.Max(a.X, b.X) + radius) + 1;
@@ -131,6 +163,19 @@ internal sealed class RoomScaleVisibility
             if (boxes == null) continue;
             foreach (var box in boxes)
             {
+                if (mask != null)
+                {
+                    if (a.X - x < box.X2 + radius && b.X - x > box.X1 - radius &&
+                        a.Y - y < box.Y2 + radius && b.Y - y > box.Y1 - radius &&
+                        a.Z - z < box.Z2 + radius && b.Z - z > box.Z1 - radius)
+                    {
+                        var offset = new Vector3((float)(x - origin.X), (float)(y - origin.Y), (float)(z - origin.Z));
+                        var margin = new Vector3((float)radius);
+                        mask.Boxes.Add((offset + new Vector3(box.X1, box.Y1, box.Z1) - margin,
+                            offset + new Vector3(box.X2, box.Y2, box.Z2) + margin));
+                    }
+                    continue;
+                }
                 double enter = 0, exit = 1;
                 if (Clip(a.X - x, b.X - a.X, box.X1 - radius, box.X2 + radius, ref enter, ref exit) &&
                     Clip(a.Y - y, b.Y - a.Y, box.Y1 - radius, box.Y2 + radius, ref enter, ref exit) &&

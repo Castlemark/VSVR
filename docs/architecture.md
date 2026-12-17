@@ -627,8 +627,10 @@ pause and climbing replant the movement origin on return. Sneak uses the tracked
 height at entry, independent of later standing-height calibration.
 The stock physics hook applies a single combined step and turn request, restores
 stock motion and reports displacement. After interpolation the first camera
-callback finalizes one shared view for both eyes, including obstruction and
-sneak feedback. Only the artificial height offset eases; headset motion remains
+callback finalizes one shared pose and independent eye masks. Each eye tests
+its own movement for solid crossings. The eye shader masks rays that hit a
+solid collision box before the near plane, leaving clear pixels unchanged.
+Only the artificial height offset eases; headset motion remains
 direct. Collision shapes are reused within that observation, never across frames.
 
 Controller support (gamepad mapping, GUI cursor navigation, radial menu, on-screen

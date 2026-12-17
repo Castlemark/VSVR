@@ -1,6 +1,7 @@
 using System.Numerics;
 using Vintagestory.API.MathTools;
 using Vintagestory.Client.NoObf;
+using VulkanStory.Render.Vulkan.Graph;
 using VulkanStory.Render.Vulkan.Vr;
 using VulkanStory.Settings;
 
@@ -8,6 +9,53 @@ namespace VulkanStory.Game;
 
 internal sealed partial class GameRenderSession
 {
+    private static readonly bool OcclusionHarness = DialogWorkspaceHarness.Enabled &&
+        Environment.GetEnvironmentVariable("VULKANSTORY_OCCLUSION") == "1";
+    private static readonly float[] OcclusionEdges = [.4f, .45f, .461f, .468f, .482f, .5f, .532f, .549f, .6f, .47f, .4f];
+    private int occlusionStep;
+    private bool occlusionFailed;
+    private RoomScaleVisibility? occlusionProbe;
+    private Cuboidf[] occlusionWall = [];
+
+    private void ObserveOcclusionEye(int eye)
+    {
+        if (occlusionStep >= OcclusionEdges.Length || eyeClient is not { } client) return;
+        float edge = OcclusionEdges[occlusionStep];
+        bool penetrating = occlusionStep == 9;
+        occlusionProbe ??= new RoomScaleVisibility(cell => cell.X == 0 && cell.Y == 1 && cell.Z == 0 ? occlusionWall : null);
+        if (eye == 0)
+        {
+            occlusionWall = [new(0, 0, .949f, edge, 1, penetrating ? 1 : .95f)];
+            float angle = MathF.Atan(.5f);
+            var lens = new OpenXrEyeView(default, Quaternion.Identity, -angle, angle, angle, -angle);
+            var clip = RoomScaleVisibility.ClipVolume.From(lens, Quaternion.Identity, .1f);
+            occlusionProbe.Observe(client.BlockAccessor, client.EntityPlayer.Pos, 1, new Vec3d(.5, 0, 1.3),
+                .5, 1.7, 1, new Vector3(.032f, 0, 0), clip, clip);
+        }
+        Device.ClearNativeColor(PassDeclaration.DefaultFramebuffer, 0, 1, 1, 1, 1);
+        Device.ShadeWorldEye(eye, 0, 0, occlusionProbe.Mask(eye));
+        var image = ReadGameplayHotbarEye(eye);
+        // The expanded wall lies 49-52 mm ahead. Its rightmost silhouette
+        // uses the nearer face for positive slopes and the farther face for negative ones.
+        double dx = edge + .001 - (eye == 0 ? .468 : .532);
+        double expected = Math.Clamp(.5 + dx / (dx > 0 ? .049 : .052), 0, 1);
+        if (penetrating && eye == 0) expected = 1;
+        int mismatch = 0, black = 0;
+        for (int y = 0; y < image.Height; y += 97)
+        for (int x = 0; x < image.Width; x++)
+        {
+            int p = (y * image.Width + x) * 4;
+            bool dark = image.Bytes![p] < 4;
+            if (dark) black++;
+            if (Math.Abs(x + .5 - expected * image.Width) > 1 &&
+                (x + .5 < expected * image.Width ? !dark : image.Bytes[p] < 251)) mismatch++;
+        }
+        occlusionFailed |= mismatch != 0;
+        workspaceChecks.Add(new { scenario = $"Occlusion/{occlusionStep}/{eye}", expected, black, mismatch,
+            status = mismatch == 0 ? "pass" : "fail" });
+        if (eye == 1) occlusionStep++;
+    }
+
     private static readonly int LocomotionHz = DialogWorkspaceHarness.Enabled
         ? Environment.GetEnvironmentVariable("VULKANSTORY_LOCOMOTION_HZ") switch
         {
@@ -208,6 +256,19 @@ internal sealed partial class GameRenderSession
         boxes = [new(0, 0, 0, 1, .25f, 1)];
         var torso = At(.25);
         MotionResult(run, "Torso", torso.Torso && !torso.Head, torso);
+        boxes = [new(0, 0, 0, 1, 1, 1)];
+        var lens = new OpenXrEyeView(default, Quaternion.Identity, -.8f, .8f, .8f, -.8f);
+        bool Clips(double gap, float yaw)
+        {
+            var rotation = Quaternion.CreateFromAxisAngle(Vector3.UnitY, yaw);
+            var clip = RoomScaleVisibility.ClipVolume.From(lens, rotation, .1f);
+            return probe.Observe(client.BlockAccessor, client.EntityPlayer.Pos, 1, new Vec3d(.5, 0, 1.3),
+                .5, 1.7, 1 + gap, Vector3.Transform(new Vector3(.032f, 0, 0), rotation), clip, clip).Head;
+        }
+        probe.Reset();
+        bool outside = !Clips(.11, 0), front = Clips(.095, 0), away = !Clips(.05, MathF.PI);
+        bool oblique = Clips(.15, MathF.PI / 4);
+        MotionResult(run, "NearClip", outside && front && away && oblique, new { outside, front, away, oblique });
         foreach (int width in new[] { 300, 479, 480, 720 })
         {
             var row = RendererSettingsPanel.DistanceLayout(width, width * .55 - 5);

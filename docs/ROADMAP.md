@@ -71,6 +71,12 @@ Current release: [v0.1.5](https://github.com/KillerPixelCrew/VulkanStory/release
 
 ## Known defects
 
+- **Steam Frame dialog shortcuts:** Y and the Menu buttons open Inventory, Pause and World map but a second tap does not close them in the deployed build.
+- **Creative flight:** In the deployed build, double-tapping VR Jump does not toggle flight like double-tapping Space.
+- **Flight direction:** Moving the joystick forward or backward can change altitude while looking straight ahead.
+
+- **VR block visibility:** The deployed build can show scenery through a nearby block before blackout starts.
+
 - **VR jump:** The deployed locomotion build requires desktop window focus for Jump even when the headset owns gameplay.
 - **VR avatar facing:** In the deployed locomotion build, the view can turn while the avatar stays facing its original direction during physical and snap turns.
 

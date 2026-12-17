@@ -1,5 +1,6 @@
 using Vintagestory.API.Client;
 using Vintagestory.API.Common;
+using Vintagestory.API.Common.Entities;
 using Vintagestory.Client;
 using Vintagestory.Client.NoObf;
 
@@ -27,6 +28,22 @@ internal static class OpenXrFramePolicy
     }
 
     internal static bool IsRunning => TrySession(out var session) && session.OpenXrRunning;
+
+    internal static void BeginGlide(Entity __1, EntityPos __2, EntityControls __3, out float? __state)
+    {
+        __state = null;
+        if (!__3.Gliding || __1.World is not ClientMain client || !ReferenceEquals(client.EntityPlayer, __1) ||
+            !TryEyeSession(out var session) || !session.Input.Input.OwnsGameplay(client) ||
+            session.Input.Input.GlidePitch is not { } pitch) return;
+        __state = __2.Pitch;
+        __2.Pitch = pitch;
+    }
+
+    internal static void EndGlide(EntityPos __2, float? __state)
+    {
+        if (__state is { } original) __2.Pitch = original;
+    }
+
     // Stock OnFrame skips body rotation without desktop mouse capture.
     internal static void ApplyPlayerFacing(EntityPlayer ___entityPlayer)
     {

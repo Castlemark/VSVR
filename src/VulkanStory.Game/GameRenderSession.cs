@@ -331,6 +331,7 @@ internal sealed partial class GameRenderSession : IDisposable
     {
         if (Device.OpenXr is not { SuppliesGameplayInput: true } xr) return;
         var preferences = services.RendererSettings.Settings;
+        if (DialogButtonsHarness) preferences = preferences with { VrControllerLayouts = DialogButtonLayout };
         if (Temporal.CurrentClient != null && xr.Tracking.CanLook)
             EstablishReference(xr, xr.Tracking.Head.Orientation!.Value);
         bool climbing = Temporal.CurrentClient?.EntityPlayer?.Controls.IsClimbing == true ||

@@ -266,6 +266,23 @@ flags require the deferred child-owned input profile and are refused when it is 
 
 ### Simulated stereo
 
+With the same disposable-save permission, `-DialogButtonsOnly` on
+`scripts\dev\dialog-workspace.ps1` replays Steam Frame Y, right Menu and left
+View with their defaults and X remapped to Character inventory in memory.
+Each button must open its stock dialog on the first tap and return to gameplay
+on the second. This checks Inventory, World map, Character inventory and Pause,
+not hardware delivery through SteamVR.
+
+`-OcclusionOnly` requires the same disposable-save permission. It sweeps a
+synthetic wall across both eyes and checks final pixels against the projected
+edge, including full coverage, single-eye penetration and clearance.
+
+`-FlightOnly` requires the same permission and a Creative player with flight
+allowed and default Jump and Fly bindings. It replays one VR Jump, then two
+separate double taps, checking that flight stays unchanged, toggles and returns
+to its original state. While flying, each level forward and backward stick
+movement must travel over 10 cm horizontally with less than 2 cm altitude drift.
+
 With explicit permission to save `PCVR_Disposable_Test_2026-11-06`, run
 `scripts\dev\dialog-workspace.ps1 -PackageDirectory <stage> -OutputDirectory <fresh-output> -LocomotionHz 90`
 and repeat separately with `120` and a new output folder. This uses the same

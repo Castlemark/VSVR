@@ -40,6 +40,9 @@ internal static class AnalogDirectionConsumerPatches
     }
     private static void Apply(EntityControls __instance, EntityPos __0, float __1)
     {
-        if (enabled?.Invoke() == true) AnalogMovement.ApplyDirection(__instance, __0, __1);
+        if (enabled?.Invoke() != true) return;
+        AnalogMovement.ApplyDirection(__instance, __0, __1);
+        if (__instance.TriesToMove && OpenXrFramePolicy.TryEyeSession(out var session))
+            session.Input.Input.ApplyTravelPitch(__instance, __0.Yaw);
     }
 }

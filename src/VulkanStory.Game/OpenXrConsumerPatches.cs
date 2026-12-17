@@ -3,6 +3,7 @@ using System.Reflection.Emit;
 using HarmonyLib;
 using Vintagestory.API.Client;
 using Vintagestory.API.Common;
+using Vintagestory.API.Common.Entities;
 using Vintagestory.API.MathTools;
 using Vintagestory.Client;
 using Vintagestory.Client.NoObf;
@@ -24,6 +25,8 @@ internal static class OpenXrConsumerPatches
         nameof(EntityPlayerShapeRenderer.BeforeRender), [typeof(float)]);
     private static readonly MethodInfo HeadFrame = AccessTools.DeclaredMethod(typeof(PlayerHeadController),
         nameof(PlayerHeadController.OnFrame), [typeof(float)]);
+    private static readonly MethodInfo ApplyFlying = AccessTools.DeclaredMethod(typeof(PModulePlayerInAir),
+        nameof(PModulePlayerInAir.ApplyFlying), [typeof(float), typeof(Entity), typeof(EntityPos), typeof(EntityControls)]);
     private static readonly MethodInfo AnimateEntity = AccessTools.Method(typeof(IAnimationManager), nameof(IAnimationManager.OnClientFrame), [typeof(float)]);
     private static readonly MethodInfo PoolFrame = AccessTools.Method(typeof(MeshDataPoolMasterManager), nameof(MeshDataPoolMasterManager.OnFrame),
         [typeof(float), typeof(float[]), typeof(float[])]);
@@ -80,6 +83,8 @@ internal static class OpenXrConsumerPatches
             GameplayCrosshairHook.Validate();
             GameplayAimPromptHook.Validate();
             RoomScaleCollision.Validate();
+            if (ApplyFlying?.ReturnType != typeof(void) || ApplyFlying.GetMethodBody() == null)
+                throw new InvalidOperationException("Official player flight physics changed.");
             foreach (var method in LogicalFrameUpdates.Append(PoolFrame))
                 if (method?.ReturnType != typeof(void) || method.GetMethodBody() == null)
                     throw new InvalidOperationException("Official logical-frame callback changed.");
@@ -97,6 +102,9 @@ internal static class OpenXrConsumerPatches
             GameplayCrosshairHook.Install(harmony);
             GameplayAimPromptHook.Install(harmony);
             RoomScaleCollision.Install(harmony);
+            harmony.Patch(ApplyFlying,
+                prefix: new HarmonyMethod(typeof(OpenXrFramePolicy), nameof(OpenXrFramePolicy.BeginGlide)),
+                finalizer: new HarmonyMethod(typeof(OpenXrFramePolicy), nameof(OpenXrFramePolicy.EndGlide)));
             harmony.Patch(PoolFrame, prefix: new HarmonyMethod(typeof(OpenXrConsumerPatches), nameof(PoolView)) { priority = Priority.First });
             foreach (var method in LogicalFrameUpdates)
                 harmony.Patch(method, prefix: new HarmonyMethod(typeof(OpenXrConsumerPatches), nameof(LogicalFrameUpdate)) { priority = Priority.First });

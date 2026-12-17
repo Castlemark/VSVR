@@ -90,10 +90,22 @@ The stock action hints and block or entity information for the current gameplay 
 ### Shared input
 
 **Primary Hand**:
-The hand the player chooses for pointing at panels and aiming in the world. Changing it leaves button and stick assignments on their physical controllers.
+The hand the player chooses for pointing at panels and aiming in the world. Changing it swaps trigger roles, not explicitly left- or right-handed controls.
+
+**Primary Trigger**:
+The trigger on the Primary Hand.
+
+**Secondary Trigger**:
+The trigger on the hand opposite the Primary Hand.
+
+**Movement Stick Click**:
+Pressing down on the joystick assigned to Movement. It follows the movement joystick when the player swaps sticks.
+
+**Turning Stick Click**:
+Pressing down on the joystick assigned to Turning. It follows the turning joystick when the player swaps sticks.
 
 **Controller Layout**:
-The player's saved assignments of physical controls and optional modifier combinations to stock actions for one VR controller type. Each controller type recalls its own layout.
+The player's saved assignments of physical controls, trigger and stick-click roles and optional modifier combinations to stock actions for one VR controller type. Each controller type recalls its own layout.
 
 **Menu Pointer**:
 The visible ray aimed by the Primary Hand, with a marker where it meets the active panel. Aiming at a control hovers it; the pointing hand's trigger always provides the stock primary click, regardless of custom bindings.

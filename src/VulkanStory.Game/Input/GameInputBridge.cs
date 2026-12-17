@@ -18,6 +18,8 @@ internal sealed partial class GameInputBridge
     private readonly System.Func<float> wheelSensitivity;
     private HashSet<int>? physicalKeys;
     private Dictionary<int, int>? controllerKeys;
+    private const int KeySequenceMs = 200;
+    private (int Code, long Time)? lastControllerRelease;
     private HashSet<EnumMouseButton>? physicalMouseButtons;
     private Dictionary<EnumMouseButton, int>? controllerMouseButtons;
     private HashSet<EnumMouseButton>? touchMouseButtons;
@@ -59,6 +61,7 @@ internal sealed partial class GameInputBridge
                 InjectControllerKey(new KeyEvent { KeyCode = key }, false);
             }
         }
+        lastControllerRelease = null;
         if (controllerMouseButtons != null)
         {
             foreach (EnumMouseButton button in controllerMouseButtons.Keys.ToArray())
@@ -79,7 +82,7 @@ internal sealed partial class GameInputBridge
 			notePhysicalInput();
 			(physicalKeys ??= new HashSet<int>()).Add(keyCode);
 			if (controllerKeys?.ContainsKey(keyCode) == true) return;
-			if (platform.EllapsedMs - bindings.LastKeyUpMs <= 200) source.KeyCode2 = bindings.LastKeyUpKey;
+			if (platform.EllapsedMs - bindings.LastKeyUpMs <= KeySequenceMs) source.KeyCode2 = bindings.LastKeyUpKey;
 		}
 		else
 		{
@@ -88,6 +91,11 @@ internal sealed partial class GameInputBridge
 			if (physicalKeys?.Remove(keyCode) != true) return;
 			if (controllerKeys?.ContainsKey(keyCode) == true) return;
 		}
+		DispatchKey(source, down);
+	}
+
+	private void DispatchKey(KeyEvent source, bool down)
+	{
 		foreach (KeyEventHandler handler in platform.keyEventHandlers)
 		{
 			var e = new KeyEvent
@@ -240,6 +248,8 @@ internal sealed partial class GameInputBridge
 			counts.TryGetValue(keyCode, out int count);
 			counts[keyCode] = count + 1;
 			if (count > 0 || physicalKeys?.Contains(keyCode) == true) return;
+			if (lastControllerRelease is { } previous && platform.EllapsedMs - previous.Time is >= 0 and <= KeySequenceMs)
+				source.KeyCode2 = previous.Code;
 		}
 		else
 		{
@@ -251,19 +261,9 @@ internal sealed partial class GameInputBridge
 			}
 			controllerKeys.Remove(keyCode);
 			if (physicalKeys?.Contains(keyCode) == true) return;
+			lastControllerRelease = (keyCode, platform.EllapsedMs);
 		}
-		foreach (KeyEventHandler handler in platform.keyEventHandlers)
-		{
-			var e = new KeyEvent
-			{
-				KeyCode = keyCode,
-				AltPressed = source.AltPressed,
-				CtrlPressed = source.CtrlPressed,
-				ShiftPressed = source.ShiftPressed,
-				CommandPressed = source.CommandPressed
-			};
-			if (down) handler.OnKeyDown(e); else handler.OnKeyUp(e);
-		}
+		DispatchKey(source, down);
 	}
 
 	/// <summary>Acquires/releases a controller button reference and dispatches at the current cursor when source arbitration allows it.</summary>

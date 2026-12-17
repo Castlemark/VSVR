@@ -316,8 +316,9 @@ internal sealed partial class GameRenderSession
                             openXrMirrorTexture = dialogMirror;
                         return false;
                     }
-                    if (locomotionView.Blackout > 0 || locomotionView.Border > 0)
-                        Device.ShadeWorldEye(eye, locomotionView.Blackout, locomotionView.Border);
+                    if (OcclusionHarness && workspaceStageStarted && !headlessDone)
+                        ObserveOcclusionEye(eye);
+                    else Device.ShadeWorldEye(eye, locomotionView.Blackout, locomotionView.Border, locomotionView.Visibility?.Mask(eye));
                     if (comparison != null) CaptureComparison(comparison, eye, "after");
                     CaptureStereoTemporalEye(eye, motionValid);
                     eyeComposition.Complete();
@@ -464,7 +465,9 @@ internal sealed partial class GameRenderSession
             var player = client.EntityPlayer;
             Vector3 tracked = default;
             if (xr.SuppliesGameplayInput)
-                locomotionView = Input.Input.Locomotion.FinishFrame(client, eyeRadius);
+                locomotionView = Input.Input.Locomotion.FinishFrame(client, eyeRadius,
+                    RoomScaleVisibility.ClipVolume.From(left, eyeToGameRotation, camera.ZNear),
+                    RoomScaleVisibility.ClipVolume.From(right, eyeToGameRotation, camera.ZNear));
             if (locomotionView.Height is { } height)
             {
                 centreEyeX = player.CameraPos.X + locomotionView.Offset.X;

@@ -157,7 +157,8 @@ internal abstract unsafe class XrRuntime : IDisposable
     internal readonly record struct HandTracking(string? Profile, TrackedPose Aim, TrackedPose Grip,
         float? Trigger, bool? Bumper, float? Scroll, bool? Select = null, Vector2? Stick = null,
         bool? A = null, bool? B = null, bool? X = null, bool? Y = null,
-        bool? Menu = null, float? Squeeze = null, bool? StickClick = null)
+        bool? Menu = null, float? Squeeze = null, bool? StickClick = null,
+        ulong ExtraAvailable = 0, ulong ExtraPressed = 0)
     {
         internal float? TriggerOrSelect => Trigger ?? (Select is { } down ? (down ? 1f : 0f) : (float?)null);
     }

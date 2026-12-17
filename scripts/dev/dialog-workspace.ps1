@@ -33,6 +33,9 @@ param(
     [ValidateRange(60,900)][int]$TimeoutSeconds = 300,
     [switch]$PreflightOnly,
     [ValidateSet(90,120)][int]$LocomotionHz,
+    [switch]$DialogButtonsOnly,
+    [switch]$FlightOnly,
+    [switch]$OcclusionOnly,
     [switch]$PauseSlider,
     [switch]$ControlDepthOnly,
     [switch]$InventoryShelf,
@@ -55,7 +58,7 @@ $ErrorActionPreference = 'Stop'
 . "$PSScriptRoot\stereo-harness-common.ps1"
 $hudRoutes = @($DesktopHotbarOnly, $GameplayHotbarOnly, $GameplayHotbarStockIconsOnly,
     $GameplaySurvivalMetersOnly, $GameplayHudPriorityOnly, $PassiveChatOnly, $MinimapOnly,
-    $GameplayCrosshairOnly, $AimPromptsOnly, $LocomotionHz | Where-Object { $_ })
+    $GameplayCrosshairOnly, $AimPromptsOnly, $LocomotionHz, $DialogButtonsOnly, $FlightOnly, $OcclusionOnly | Where-Object { $_ })
 if ($hudRoutes.Count -gt 0 -and
     ($PauseSlider -or $ControlDepthOnly -or $InventoryShelf -or $MapReliefOnly -or $CreativeShelfOnly -or
      $CharacterPreviewOnly -or $CharacterEquipmentOnly -or $hudRoutes.Count -gt 1)) {
@@ -102,7 +105,10 @@ foreach ($assembly in @($hook, $integration)) {
     }
     if (($InventoryShelf -or $CharacterEquipmentOnly -or $hudRoutes.Count -gt 0) -and
         $assembly -eq $integration) {
-        $marker = if ($LocomotionHz) { 'VULKANSTORY_LOCOMOTION_HZ' }
+        $marker = if ($DialogButtonsOnly) { 'VULKANSTORY_DIALOG_BUTTONS' }
+            elseif ($FlightOnly) { 'VULKANSTORY_FLIGHT' }
+            elseif ($OcclusionOnly) { 'VULKANSTORY_OCCLUSION' }
+            elseif ($LocomotionHz) { 'VULKANSTORY_LOCOMOTION_HZ' }
             elseif ($GameplayHudPriorityOnly) { 'VULKANSTORY_GAMEPLAY_HUD_PRIORITY_HARNESS' }
             elseif ($PassiveChatOnly) { 'VULKANSTORY_PASSIVE_CHAT_HARNESS' }
             elseif ($MinimapOnly) { 'VULKANSTORY_MINIMAP_HARNESS' }
@@ -169,6 +175,9 @@ try {
     $info.EnvironmentVariables['DOTNET_STARTUP_HOOKS'] = $hook
     $info.EnvironmentVariables[$mode] = '1'
     if ($LocomotionHz) { $info.EnvironmentVariables['VULKANSTORY_LOCOMOTION_HZ'] = "$LocomotionHz" }
+    if ($DialogButtonsOnly) { $info.EnvironmentVariables['VULKANSTORY_DIALOG_BUTTONS'] = '1' }
+    if ($FlightOnly) { $info.EnvironmentVariables['VULKANSTORY_FLIGHT'] = '1' }
+    if ($OcclusionOnly) { $info.EnvironmentVariables['VULKANSTORY_OCCLUSION'] = '1' }
     if ($PauseSlider) { $info.EnvironmentVariables['VULKANSTORY_PAUSE_SLIDER_HARNESS'] = '1' }
     if ($MapReliefOnly) {
         $info.EnvironmentVariables['VULKANSTORY_MAP_RELIEF_HARNESS'] = '1'
@@ -220,6 +229,25 @@ try {
     if ($child.ExitCode -ne 0) { throw "Owned game exited $($child.ExitCode); see $output." }
     $receipt = Join-Path $output 'dialog-workspace-result.json'
     $result = Read-StereoHarnessResult $receipt 'Dialog Workspace'
+    if ($OcclusionOnly -and @($result.checks | Where-Object { $_.scenario -like 'Occlusion/*' -and $_.status -eq 'pass' }).Count -ne 22) {
+        throw "Missing stereo occlusion evidence in $receipt."
+    }
+    if ($FlightOnly) {
+        foreach ($phase in 'Single','Toggle','Forward','Backward','Restore') {
+            if (@($result.checks | Where-Object { $_.scenario -eq "Flight/$phase" -and $_.status -eq 'pass' }).Count -ne 1) {
+                throw "Missing flight evidence for $phase in $receipt."
+            }
+        }
+    }
+    if ($DialogButtonsOnly) {
+        foreach ($button in 'Inventory','WorldMap','Character','Pause') {
+            foreach ($action in 'Open','Close') {
+                if (@($result.checks | Where-Object { $_.scenario -eq "DialogButtons/$button/$action" -and $_.status -eq 'pass' }).Count -ne 1) {
+                    throw "Missing dialog evidence for $button/$action in $receipt."
+                }
+            }
+        }
+    }
     if ($LocomotionHz) {
         $motion = @($result.checks | Where-Object { $_.scenario -eq 'Locomotion' -and $_.status -eq 'pass' })
         if ($motion.Count -ne 1 -or $motion[0].detail.hz -ne $LocomotionHz -or
@@ -227,7 +255,7 @@ try {
         foreach ($phase in 'Stand','Lean','Centre','Step','Sneak','DesktopRelease','Both','Crouch','Rise',
             'Reverse','Unwind','HeadTurn','Snap','Blind','Clear','Offset','Lost','Found','Hold','Unfocused',
             'Refocus','Neutral','Fresh','Jump','Climb','Dismount','Stick','Combined','ThinDoor','Torso',
-            'Layout300','Layout479','Layout480','Layout720') {
+            'NearClip','Layout300','Layout479','Layout480','Layout720') {
             if (@($result.checks | Where-Object { $_.scenario -eq "Locomotion/$phase" -and $_.status -eq 'pass' }).Count -ne 1) {
                 throw "Missing locomotion evidence for $phase in $receipt."
             }

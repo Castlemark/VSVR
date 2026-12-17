@@ -25,7 +25,7 @@ internal sealed partial class RendererSettingsPanel
         internal long EmphasisUntil;
 
         internal VrDevice Device(bool right) => (Live ? Active.ForProfile(Profile)
-            : new VrDevice(Profile, Profile, VrControls.Supported(Profile))) with { RightPrimaryHand = right };
+            : new VrDevice(Profile, Profile, VrControls.Supported(Profile))) with { RightPrimaryHand = right, Layouts = Layouts };
     }
 
     private enum EditStep { Choose, Release, Listen, Confirm }
@@ -94,8 +94,14 @@ internal sealed partial class RendererSettingsPanel
             ShowError("Live controller input is unavailable. Choose a control from the list.");
             return;
         }
-        if (session.Capture == null || read(session.Capture) is not int mask) return;
-        var down = (VrControl)mask & device.ForCommand(edit.Command).Available & ~edit.Modifier & ~device.Reserved;
+        if (session.Capture == null || read(session.Capture) is not ulong mask) return;
+        // Resting fingers and simultaneous pressure/click reports must not block capture.
+        var down = (VrControl)mask & device.ForCommand(edit.Command).Available & ~device.Physical(edit.Modifier)
+            & ~device.Reserved & ~VrControls.TouchSignals;
+        if ((down & VrControl.LeftTrigger) != 0) down &= ~VrControl.LeftTriggerClick;
+        if ((down & VrControl.RightTrigger) != 0) down &= ~VrControl.RightTriggerClick;
+        if ((down & VrControl.LeftSqueeze) != 0) down &= ~VrControl.LeftSqueezeClick;
+        if ((down & VrControl.RightSqueeze) != 0) down &= ~VrControl.RightSqueezeClick;
         if (edit.Step == EditStep.Release)
         {
             if (down == 0) session.Edit = edit with { Step = EditStep.Listen };
@@ -187,7 +193,7 @@ internal sealed partial class RendererSettingsPanel
         {
             var command = edit.Command;
             var standard = command.Default(device);
-            var current = VrLayouts.Resolve(layouts, device, command);
+            var current = VrLayouts.Assignment(layouts, device, command);
             Text("title", $"{command.Label} / {command.Context}", CairoFont.WhiteMediumText(), width);
             Text("summary", $"Current: {current?.Label ?? "Unbound"}    Default: {standard?.Label ?? "Unbound"}",
                 CairoFont.WhiteSmallText(), width);
@@ -205,13 +211,13 @@ internal sealed partial class RendererSettingsPanel
                 string Prompt() => session.Edit?.Step == EditStep.Release ? "Release held controls." :
                     command.Stick ? "Move one stick." : "Press one button.";
                 Text("listen", Prompt(), CairoFont.WhiteSmallishText(), width, Prompt);
-                Text("reserved", "Use the list for the pointing trigger.", CairoFont.WhiteSmallText(), width);
+                Text("reserved", "Use the list for touch, separate clicks or the pointing trigger.", CairoFont.WhiteSmallText(), width);
                 Buttons(("Stop listening", () => { StopCapture(); session.Edit = edit with { Step = EditStep.Choose }; }));
             }
             else
             {
-                var allowed = VrControls.All.Where(c => (choices.Available & c) != 0 && command.Accepts(c)).ToArray();
-                if (session.Live && allowed.Any(c => (device.Reserved & c) == 0))
+                var allowed = VrControls.Choices.Where(c => (choices.Available & device.Physical(c)) != 0 && command.Accepts(c)).ToArray();
+                if (session.Live && allowed.Any(c => (device.Reserved & device.Physical(c)) == 0))
                     Buttons(("Press a control", () =>
                     {
                         session.Edit = edit with { Step = EditStep.Release };
@@ -224,7 +230,7 @@ internal sealed partial class RendererSettingsPanel
                     session.Edit = candidate;
                     var conflicts = layouts.Conflicts(device, command, candidate.Candidate);
                     summary = candidate.Source == 0 ? "Choose a control or use Clear." :
-                        candidate.Source == candidate.Modifier ? "Choose a different modifier." :
+                        device.Physical(candidate.Source) == device.Physical(candidate.Modifier) ? "Choose a different modifier." :
                         conflicts.Length == 0 ? $"New: {candidate.Candidate?.Label}" :
                         $"Replacing this binding will unbind {string.Join(", ", conflicts.Select(c => c.Label))}.";
                 }
@@ -248,7 +254,7 @@ internal sealed partial class RendererSettingsPanel
                 Buttons(("Discard edit", () => session.Edit = null), ("Apply", () =>
                 {
                     if (edit.Source == 0) throw new ArgumentException("Choose a control or use Clear.");
-                    if (edit.Source == edit.Modifier) throw new ArgumentException("Choose a different modifier.");
+                    if (device.Physical(edit.Source) == device.Physical(edit.Modifier)) throw new ArgumentException("Choose a different modifier.");
                     Apply(edit, false);
                 }));
             }
@@ -277,7 +283,7 @@ internal sealed partial class RendererSettingsPanel
                 profile, value => session.SelectedProfile = value == session.Active.Profile ? null : value);
             Choice("Primary Hand", ["Left", "Right"], ["Left", "Right"], right ? "Right" : "Left",
                 value => { draft[HandKey] = value == "Right"; Preview(); });
-            Text("reserved", "The pointing trigger or select always clicks.", CairoFont.WhiteSmallText(), width);
+            Text("reserved", "Primary Trigger follows Primary Hand. Secondary Trigger uses the other hand. The pointing trigger or select always clicks in menus.", CairoFont.WhiteSmallText(), width);
             var groups = Enum.GetNames<VrCategory>().Prepend("Common").ToArray();
             Choice("Category", groups, groups, session.Group, value => session.Group = value);
             var commands = session.Group == "Common" ? VrCommands.Common :
@@ -287,11 +293,13 @@ internal sealed partial class RendererSettingsPanel
 
         void Assignment(VrCommand item)
         {
-            var binding = VrLayouts.Resolve(layouts, device, item);
+            var binding = VrLayouts.Assignment(layouts, device, item);
+            var physical = VrLayouts.Resolve(layouts, device, item);
             bool changed = layouts.GetValueOrDefault(profile)?.ContainsKey(item.Id) == true;
             string status = binding == null ? "" :
-                item.Ui && ((binding.Value.Source | binding.Value.ModifierSource) & device.Reserved) != 0 ? "Reserved" :
-                !binding.Value.Available(device.ForCommand(item)) ? "Unavailable" : "";
+                physical == null ? "Conflict" :
+                item.Ui && ((physical.Value.Source | physical.Value.ModifierSource) & device.Reserved) != 0 ? "Reserved" :
+                !physical.Value.Available(device.ForCommand(item)) ? "Unavailable" : "";
             string label = binding?.Label ?? "Assign";
             var bounds = StockButtonBounds(label, 0, y);
             double top = y;

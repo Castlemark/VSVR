@@ -1,4 +1,5 @@
 using System.Numerics;
+using Vintagestory.API.Client;
 using Vintagestory.Client;
 using Vintagestory.Client.NoObf;
 using VulkanStory.Render.Vulkan.Vr;
@@ -90,7 +91,9 @@ internal sealed partial class GameInputBridge
     }
 
     internal enum InputContext { Inactive, Gameplay, Menu, BindingCapture }
-    internal readonly record struct Ownership(InputContext Context, object? Owner, object? Content = null);
+    internal readonly record struct Ownership(InputContext Context, object? Owner, object? Content = null,
+        VrCommand? DialogToggle = null);
+    private (GuiDialog? Dialog, VrCommand? Command) openedByController;
     internal readonly record struct InputFrame(Ownership Owner, XrRuntime.TrackingFrame Tracking,
         CommonActions Actions, VrDevice Device, object? Capture, VrControl Captured, PointerInput Pointer);
     internal InputFrame Frame { get; private set; }
@@ -116,7 +119,16 @@ internal sealed partial class GameInputBridge
         var menu = capturing ? InputContext.BindingCapture : InputContext.Menu;
         if (screen is not GuiScreenRunningGame running) return new(menu, screen, screen.ElementComposer);
         if (gui.RunningGame(running) is not { api: not null } client) return default;
-        if (MenuGuiPointer.WorldTarget.InputOwner(client) is { } dialog) return new(menu, client, dialog);
+        if (openedByController.Dialog is { } prior && !prior.IsOpened()) openedByController = default;
+        if (MenuGuiPointer.WorldTarget.InputOwner(client) is { } dialog)
+        {
+            if (capturing) return new(menu, client, dialog);
+            // Some stock dialogs don't publish a toggle code. Only reuse the opener for that exact instance.
+            var toggle = ReferenceEquals(dialog, openedByController.Dialog) ? openedByController.Command :
+                VrCommands.DialogToggles.FirstOrDefault(command => command.Hotkey == dialog.ToggleKeyCombinationCode);
+            return new(menu, client, dialog, toggle);
+        }
+        openedByController = default;
         return !capturing && tracking.CanLook && EligibleForGameplay(client) ? new(InputContext.Gameplay, client) : default;
     }
 
@@ -128,7 +140,30 @@ internal sealed partial class GameInputBridge
             xr.ShouldRender && xr.Tracking.Focused, settings.VrControllerLayouts, xr.FrameElapsedSeconds);
         bool crouching = Locomotion.BeginFrame(world, GameplayClient, xr, settings, orientation, Actions.Turning, climbing);
         Locomotion.UpdateFacing(previous, Frame, orientation.LocalToBody);
+        if (xr.Tracking.CanLook && ToggleDialog())
+        {
+            StopTravel();
+            return;
+        }
         DispatchTravel(settings.VrPlayerFacing, crouching);
+    }
+
+    private bool ToggleDialog()
+    {
+        var client = GameplayClient;
+        if (client == null && Frame.Owner.DialogToggle == null) return false;
+        foreach (var command in VrCommands.DialogToggles)
+        {
+            if (Actions[command].Phase != ActionPhase.Pressed) continue;
+            var key = HeldKey.Resolve(command.Hotkey!, (GlKeys)(-1));
+            if (key.Code is < 0 or >= 240) continue;
+            // Toggling changes input ownership, so release the key in this frame.
+            try { InjectControllerKey(key.Event(), true); }
+            finally { InjectControllerKey(key.Event(), false); }
+            if (client != null) openedByController = (MenuGuiPointer.WorldTarget.InputOwner(client), command);
+            return true;
+        }
+        return false;
     }
 
     internal void ResolveFrame(XrRuntime.TrackingFrame tracking, bool canPoint, VrLayouts? layouts, float? elapsed)
@@ -140,6 +175,7 @@ internal sealed partial class GameInputBridge
         else if (owner != Frame.Owner) CancelMenuPress();
         ObserveTracking(tracking, pointing && canPoint, elapsed);
         resolver.Resolve(tracking, layouts, owner);
+        if (resolver.BindingsChanged) lastControllerRelease = null;
         var actions = resolver.Actions.Publish();
         if (owner.Context != InputContext.BindingCapture) capture = null;
         var pointer = new PointerInput(pointerAim, tracking.PrimaryHand.TriggerOrSelect,

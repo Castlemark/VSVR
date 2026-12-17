@@ -22,7 +22,8 @@ internal sealed partial class VrLocomotion
         internal const float MaxSweepMetres = .1f;
     }
 
-    internal readonly record struct View(Vector3 Offset, double? Height, float Border, float Blackout);
+    internal readonly record struct View(Vector3 Offset, double? Height, float Border, float Blackout,
+        RoomScaleVisibility? Visibility = null);
     private readonly RoomScaleVisibility visibility = new();
     internal RoomScaleVisibility.Observation Contact => visibility.Last;
     private float seconds, blackout;
@@ -125,23 +126,24 @@ internal sealed partial class VrLocomotion
     }
 
     // Stock control state and interpolated feet are final now. Both eyes use this same result.
-    internal View FinishFrame(ClientMain client, Vector3 eyeRadius)
+    internal View FinishFrame(ClientMain client, Vector3 eyeRadius,
+        RoomScaleVisibility.ClipVolume left, RoomScaleVisibility.ClipVolume right)
     {
         if (finalizedFrame == frameId) return view;
         finalizedFrame = frameId;
         if (!Active(client) || !ReferenceEquals(body, client.EntityPlayer.Pos))
-            return view = new(default, null, 0, Fade(false));
+            return view = new(default, null, 0, TrackingFade());
         var player = client.EntityPlayer;
         var feet = player.CameraPos;
         var offset = ViewOffset;
         double height = ApplyPosture(player);
-        var contact = visibility.Observe(client.BlockAccessor, player.Pos, generation, feet,
-            feet.X + offset.X, feet.Y + height, feet.Z + offset.Z, eyeRadius);
-        return view = new(offset, height, border, Fade(contact.Head));
+        visibility.Observe(client.BlockAccessor, player.Pos, generation, feet,
+            feet.X + offset.X, feet.Y + height, feet.Z + offset.Z, eyeRadius, left, right);
+        return view = new(offset, height, border, TrackingFade(), visibility);
     }
 
-    private float Fade(bool obstructed) =>
-        blackout = !canLook || obstructed ? 1 : Approach(blackout, false, RecoverySeconds);
+    private float TrackingFade() =>
+        blackout = !canLook ? 1 : Approach(blackout, false, RecoverySeconds);
 
     // The camera interpolates between the last two physics positions. Cancel
     // room and turn travel at that same phase, never stick travel.

@@ -145,7 +145,7 @@ internal sealed partial class GameRenderSession
         {
             scenarioGui ??= new();
             workspaceStageStarted = true;
-            if (LocomotionHz != 0) return;
+            if (LocomotionHz != 0 || DialogButtonsHarness || FlightHarness || OcclusionHarness) return;
             if (PassiveChatHarness)
             {
                 PreparePassiveChatScenario(world);
@@ -502,6 +502,24 @@ internal sealed partial class GameRenderSession
         if (headlessDone || !workspaceStageStarted) return;
         try
         {
+            if (OcclusionHarness)
+            {
+                if (occlusionStep < OcclusionEdges.Length) return;
+                Require(!occlusionFailed, "Unexpected per-eye pixel coverage.");
+                workspaceStage = WorkspaceScenario.Done;
+                FinishDialogWorkspaceScenario(null);
+                return;
+            }
+            if (FlightHarness)
+            {
+                ObserveFlight();
+                return;
+            }
+            if (DialogButtonsHarness)
+            {
+                ObserveDialogButtons();
+                return;
+            }
             if (LocomotionHz != 0)
             {
                 ObserveLocomotionReplay();

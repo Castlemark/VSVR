@@ -28,13 +28,13 @@ internal sealed class RuntimeControlBridge
         {
             if (!runtime.IsActive) return default;
             var device = runtime.Session.Input.Input.Frame.Device;
-            return (device.LeftProfile, device.RightProfile, (int)device.Available, (int)device.ScrollAxes);
+            return (device.LeftProfile, device.RightProfile, (ulong)device.Available, (ulong)device.ScrollAxes);
         });
         Register(RuntimeControl.VrPressedControls, token =>
         {
             if (!runtime.IsActive) return null;
             var frame = runtime.Session.Input.Input.Frame;
-            return ReferenceEquals(token, frame.Capture) ? (int)frame.Captured : null;
+            return ReferenceEquals(token, frame.Capture) ? (ulong)frame.Captured : null;
         });
         Register(RuntimeControl.VrBindingRow, VrControlLift.RememberRow);
         Register(RuntimeControl.VrGlyph, (owner, glyph, x, y) =>

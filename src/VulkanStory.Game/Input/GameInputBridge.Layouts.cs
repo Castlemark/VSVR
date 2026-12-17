@@ -13,9 +13,11 @@ internal sealed partial class GameInputBridge
         private readonly Binding[] previous = new Binding[VrCommands.All.Length];
         private readonly bool[] reset = new bool[VrCommands.All.Length];
         private readonly List<(VrCommand Command, ActionPhase Reason)> cancelled = [];
-        private readonly TrackedAction<float>[] physical = new TrackedAction<float>[VrControls.All.Length];
-        private readonly VrControl[] modifiers = new VrControl[VrControls.All.Length];
-        private readonly VrControl[] owners = new VrControl[VrControls.All.Length];
+        // Indexed by bit position; role-only flags leave gaps in the physical mask.
+        private const int Slots = sizeof(ulong) * 8;
+        private readonly TrackedAction<float>[] physical = new TrackedAction<float>[Slots];
+        private readonly VrControl[] modifiers = new VrControl[Slots];
+        private readonly VrControl[] owners = new VrControl[Slots];
         private VrControl suppressed;
         private VrLayouts? layouts;
         private Ownership ownership;
@@ -25,10 +27,12 @@ internal sealed partial class GameInputBridge
         internal VrDevice Device { get; private set; }
         internal ActionBuffer Actions { get; } = new();
         internal VrControl Pressed { get; private set; }
+        internal bool BindingsChanged { get; private set; }
         internal VrControl MovementSource => previous[VrCommands.Movement.Index].Source;
+        internal bool SprintDown { get; private set; }
         internal void Interrupt() => initialized = false;
 
-        private static int Slot(VrControl control) => BitOperations.TrailingZeroCount((uint)control);
+        private static int Slot(VrControl control) => BitOperations.TrailingZeroCount((ulong)control);
 
         internal void Resolve(XrRuntime.TrackingFrame frame, VrLayouts? settings, Ownership owner)
         {
@@ -66,7 +70,8 @@ internal sealed partial class GameInputBridge
                 (right.Scroll != null ? VrControl.RightStick : 0));
             foreach (var item in cancelled) Actions.Disable(item.Command, item.Reason);
             cancelled.Clear();
-            if (interrupted || device != Device || settings != layouts || leftChanged || rightChanged)
+            BindingsChanged = interrupted || device != Device || settings != layouts || leftChanged || rightChanged;
+            if (BindingsChanged)
             {
                 Device = device;
                 layouts = settings;
@@ -100,6 +105,14 @@ internal sealed partial class GameInputBridge
                 Actions.Sample(command, reset[i], value, axis);
                 reset[i] = false;
             }
+
+            var sprint = Actions.Current.Sprint;
+            if (previous[VrCommands.Sprint.Index].Source is VrControl.LeftStickClick or VrControl.RightStickClick)
+            {
+                if (BindingsChanged || !Actions.Current.Movement.Active) SprintDown = false;
+                if (Actions.Current.Movement.Active && sprint.Phase == ActionPhase.Pressed) SprintDown = !SprintDown;
+            }
+            else SprintDown = sprint.Active;
         }
 
         private void ResolvePresses()
@@ -117,12 +130,12 @@ internal sealed partial class GameInputBridge
                 else if (owners[slot] != 0 && (owners[slot] & modifiers[slot] & Pressed) == 0)
                     suppressed |= source;
             }
-            for (var remaining = fresh; remaining != 0; remaining &= (VrControl)((int)remaining - 1))
+            for (var remaining = fresh; remaining != 0; remaining &= (VrControl)((ulong)remaining - 1))
             {
                 int slot = Slot(remaining);
                 var matches = modifiers[slot] & Pressed;
                 suppressed |= matches & fresh;
-                if (BitOperations.PopCount((uint)matches) > 1) suppressed |= (VrControl)(1 << slot);
+                if (BitOperations.PopCount((ulong)matches) > 1) suppressed |= (VrControl)(1UL << slot);
                 owners[slot] = matches;
             }
         }
@@ -131,12 +144,17 @@ internal sealed partial class GameInputBridge
         {
             active.Clear();
             Array.Clear(modifiers);
+            var toggle = ownership.DialogToggle;
             foreach (var command in VrCommands.All)
             {
                 int i = command.Index;
                 var saved = VrLayouts.Resolve(layouts, Device, command);
                 var source = saved?.Source ?? VrControl.None;
                 bool enabled = ownership.Context == (command.Ui ? InputContext.Menu : InputContext.Gameplay);
+                // Only the foreground dialog keeps its shortcut. Menu clicks take precedence.
+                if (command == toggle && saved is { } shortcut)
+                    enabled = ((source | shortcut.ModifierSource) & Device.Reserved) == 0 &&
+                        !VrCommands.All.Any(ui => ui.Ui && VrLayouts.Resolve(layouts, Device, ui) == shortcut);
                 if (saved is not { } binding || !enabled ||
                     !command.Accepts(source) || !binding.Available(Device.ForSource(source).ForCommand(command)))
                 {
@@ -168,7 +186,7 @@ internal sealed partial class GameInputBridge
             VrControl.RightA => Digital(hand.A), VrControl.RightB => Digital(hand.B),
             VrControl.LeftX or VrControl.RightX => Digital(hand.X),
             VrControl.LeftY or VrControl.RightY => Digital(hand.Y),
-            _ => throw new ArgumentOutOfRangeException(nameof(control))
+            _ => (hand.ExtraAvailable & (ulong)control) == 0 ? null : Digital((hand.ExtraPressed & (ulong)control) != 0)
         };
 
         private static float? Digital(bool? pressed) => pressed == null ? null : pressed.Value ? 1f : 0f;
