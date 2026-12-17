@@ -23,6 +23,7 @@ internal static class AnalogClientConsumerPatches
     private static readonly AccessTools.FieldRef<SystemPlayerControl, int> Right = AccessTools.FieldRefAccess<SystemPlayerControl, int>("rightKey");
     private static readonly FieldInfo Speed = typeof(EntityControls).GetField(nameof(EntityControls.MovespeedMultiplier))!;
     private static readonly MethodInfo Tick = AccessTools.Method(typeof(SystemPlayerControl), "OnGameTick", [typeof(float)])!;
+    private static readonly MethodInfo MouseGrabbed = AccessTools.PropertyGetter(typeof(ClientMain), nameof(ClientMain.MouseGrabbed));
     private static readonly MethodInfo Send = AccessTools.Method(typeof(SystemPlayerControl), "SendServerPackets", [typeof(EntityControls), typeof(EntityControls)])!;
     private static readonly MethodInfo Receive = AccessTools.Method(typeof(ClientSystemEntities), "HandleEntityPacket", [typeof(Packet_Server)])!;
     private sealed class ClientState
@@ -37,7 +38,8 @@ internal static class AnalogClientConsumerPatches
     {
         var body = instructions.ToList();
         if (body.Count(instruction => instruction.opcode == OpCodes.Stfld && Equals(instruction.operand, Speed)) != 1 ||
-            body.Count(instruction => instruction.Calls(Send)) != 1)
+            body.Count(instruction => instruction.Calls(Send)) != 1 ||
+            body.Count(instruction => instruction.Calls(MouseGrabbed)) != 1)
             throw new InvalidOperationException("Original/incoming analog control anchors changed.");
     }
     /// <summary>Creates the dormant patch group for this consumer path; validation and installation remain separate transaction steps.</summary>
@@ -70,6 +72,11 @@ internal static class AnalogClientConsumerPatches
         var body = instructions.ToList(); Check(body);
         foreach (var instruction in body)
         {
+            if (instruction.Calls(MouseGrabbed))
+            {
+                instruction.opcode = OpCodes.Call;
+                instruction.operand = AccessTools.Method(typeof(AnalogClientConsumerPatches), nameof(HasGameplayFocus));
+            }
             if (instruction.opcode == OpCodes.Stfld && Equals(instruction.operand, Speed))
             {
                 var receiver = new CodeInstruction(OpCodes.Ldarg_0);
@@ -89,6 +96,10 @@ internal static class AnalogClientConsumerPatches
             }
         }
     }
+    // Only the stock movement tick treats XR gameplay as mouse capture.
+    private static bool HasGameplayFocus(ClientMain client) =>
+        client.MouseGrabbed || Session(client)?.Input.Input.OwnsLocomotion(client) == true;
+
     private static GameRenderSession? Session(ClientMain client)
     {
         if (runtime?.Routing.RoutingEnabled != true) return null;

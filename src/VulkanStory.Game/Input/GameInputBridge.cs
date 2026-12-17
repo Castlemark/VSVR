@@ -295,7 +295,6 @@ internal sealed partial class GameInputBridge
 	/// <summary>Releases physical/touch held state on focus loss, preserves controller references, and notifies original focus state.</summary>
 	public void InjectPhysicalFocusChanged(bool focused)
 	{
-		windowFocused = focused;
 		if (!focused)
 		{
 			ReleaseTravel();

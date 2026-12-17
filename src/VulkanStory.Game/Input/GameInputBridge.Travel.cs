@@ -9,11 +9,11 @@ namespace VulkanStory.Game.Input;
 
 internal sealed partial class GameInputBridge
 {
-    private bool windowFocused = true;
     private readonly Dictionary<string, HeldKey> travelKeys = new();
     private Vector2? leftHeading, rightHeading, bodyHeading;
     private float glanceSeconds;
     internal Vector2 TravelAxes { get; private set; }
+    internal bool OwnsLocomotion(ClientMain client) => LocomotionClient == client;
     private ClientMain? LocomotionClient => Frame.Owner.Context == InputContext.Gameplay &&
         Frame.Owner.Owner is ClientMain { IsSingleplayer: true, IsPaused: false,
             EntityPlayer: { Alive: true, MountedOn: null }, MainCamera.UpdateCameraPos: true } client

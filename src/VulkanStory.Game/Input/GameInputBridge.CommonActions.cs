@@ -116,7 +116,8 @@ internal sealed partial class GameInputBridge
         var owner = tracking.Focused ? CurrentOwner(capture != null) : default;
         // A lost frame may have no eye pass, so invalidate before stock physics.
         if (!tracking.Focused || tracking.Head.FullyTracked == null) RoomScale.SuspendTracking();
-        if (owner.Context == InputContext.Gameplay && (!tracking.CanLook || !windowFocused))
+        // The headset can own gameplay while the desktop mirror is unfocused.
+        if (owner.Context == InputContext.Gameplay && !tracking.CanLook)
             owner = default;
         bool pointing = owner.Context is InputContext.Menu or InputContext.BindingCapture;
         if (!pointing || owner.Owner != Frame.Owner.Owner) EndMenuPointer(owner.Context == InputContext.Gameplay);
