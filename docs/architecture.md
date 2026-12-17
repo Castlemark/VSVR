@@ -619,6 +619,9 @@ orientation and an active, living, unmounted single-player character with
 camera updates enabled. Stock input hooks use `OwnsGameplay(client)` instead
 of inferring VR ownership from mouse capture. Physical tracking is separate
 so room-scale movement can continue in an active world behind a dialog.
+Only the foreground dialog's toggle can remain active in a menu. A published
+stock toggle takes precedence over the remembered controller opener. Binding
+capture and focused text editing suppress this shortcut.
 
 `VrLocomotion` samples posture, facing and physical travel before simulation.
 An anchor-relative heading and stock yaw orient both physics and the stereo
@@ -630,6 +633,9 @@ stock motion and reports displacement. After interpolation the first camera
 callback finalizes one shared pose and independent eye masks. Each eye tests
 its own movement for solid crossings. The eye shader masks rays that hit a
 solid collision box before the near plane, leaving clear pixels unchanged.
+The broad-phase query can include nearby shapes, but the shader uses exact
+eye-relative bounds. Multiple shapes share a draw; a batch limit must never
+discard geometry.
 Only the artificial height offset eases; headset motion remains
 direct. Collision shapes are reused within that observation, never across frames.
 

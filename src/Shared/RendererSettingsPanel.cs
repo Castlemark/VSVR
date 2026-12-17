@@ -258,10 +258,10 @@ internal sealed partial class RendererSettingsPanel
         double columnX = 0;
         double rowHeight = split ? 42 : embedded ? 60 : 40;
         double labelHeight = embedded ? 46 : 26;
-        bool stacked = embedded && !split && width < 480;
+        bool stacked = embedded && !split && width < InlineRowWidth;
         double controlOffset = stacked ? 0 : split ? Math.Min(235, columnWidth * 0.55) : embedded ? columnWidth * 0.55 + 10 : 315;
         double controlWidth = columnWidth - controlOffset;
-        double labelWidth = stacked ? columnWidth : controlOffset - 15;
+        double labelWidth = stacked ? columnWidth : controlOffset - RowGap;
         double controlY = y;
         double lastLabelHeight = 0;
         int textSequence = 0;
@@ -361,14 +361,15 @@ internal sealed partial class RendererSettingsPanel
                     "Time movement and gamepad turning to the next headset frame to reduce jitter. You may see small corrections when stopping. Head tracking is unchanged.");
                 Switch("Reduce peripheral god-ray samples", "OpenXrFoveatedGodRays",
                     "Use fewer god-ray samples in the outer foveation ring. Applies immediately while foveation is active.");
-                Section("Movement");
+                Section("Movement and leaning");
                 Choice("Movement direction", "VrPlayerFacing", ["controller", "player"], ["Controller Facing", "Player Facing"],
                     () => draft["VrPlayerFacing"]?.GetValue<bool>() == true ? "player" : "controller",
                     value => draft["VrPlayerFacing"] = value == "player");
-                Text("Physical crouching: distance below standing height.");
-                CrouchDistances();
                 DistanceRow("Lean Distance", "VrLeanDistanceCm",
-                    "Temporary tuning: how far you can lean before your feet follow. At zero they follow immediately.");
+                    "How far you can lean before your feet follow. At zero they follow immediately.");
+                Section("Physical crouching");
+                Text("Distances below standing height. Release must be closer to standing than entry.");
+                CrouchDistances();
                 Section("World map");
                 Switch("3D map and elevation cache", "VrMapRelief",
                     "Show terrain relief and remember elevations in visited areas. Turning this off stops capture and leaves existing cache data on disk.");
@@ -696,14 +697,23 @@ internal sealed partial class RendererSettingsPanel
             if (CurrentPageName != "Image" && Refusal(Current()) is string reason) Text(label + ": " + reason);
         }
     }
-    /// <summary>Adds guarded Cancel and Save buttons; Save is disabled while a controller transition is pending.</summary>
+    private const double InlineRowWidth = 480, RowGap = 15;
+
+    private static (bool Stack, double Label, double Control) ResponsiveRow(double width, double labelWidth,
+        double reserved = 0)
+    {
+        bool stack = width < InlineRowWidth || labelWidth < 160 + reserved;
+        return (stack, (stack ? width : labelWidth) - reserved, stack ? width : width - labelWidth - RowGap);
+    }
+
     internal static (bool Stack, double Label, double Value) DistanceLayout(double width, double labelWidth)
     {
         const double value = 68;
-        bool stack = width < 480 || labelWidth < 160 + value;
-        return (stack, (stack ? width : labelWidth) - value, value);
+        var row = ResponsiveRow(width, labelWidth, value);
+        return (row.Stack, row.Label, value);
     }
 
+    /// <summary>Adds guarded Cancel and Save buttons; Save is disabled while a controller transition is pending.</summary>
     internal GuiComposer AddFooter(GuiComposer composer, double width, double y, Func<bool>? canInteract = null,
         bool showSaveHint = false)
     {

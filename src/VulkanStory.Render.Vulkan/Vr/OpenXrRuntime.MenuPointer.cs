@@ -2,6 +2,7 @@ using System.Numerics;
 using Silk.NET.OpenXR;
 using VulkanStory.Settings;
 using XrAction = Silk.NET.OpenXR.Action;
+using Slot = VulkanStory.Settings.VrControls.Slot;
 
 namespace VulkanStory.Render.Vulkan.Vr;
 
@@ -12,10 +13,7 @@ internal sealed unsafe partial class OpenXrRuntime
     private bool frameControllerEnabled, menuActionsAttached;
     private ActionSet menuActionSet;
     private XrAction aimAction, gripAction;
-    private XrAction triggerAction, bumperAction, scrollAction;
-    private XrAction selectAction, stickXAction, aAction, bAction, xAction, yAction;
-    private XrAction menuClickAction, squeezeAction, stickClickAction;
-    private readonly List<(VrControls.FrameButton Button, XrAction Action)> frameButtons = new();
+    private readonly List<(VrControls.Physical Input, XrAction Action, XrAction Vertical)> handActions = new();
     private Space leftAim, rightAim, leftGripSpace, rightGripSpace, headSpace;
     private readonly MenuTracking menuTracking;
     private ulong leftHandPath, rightHandPath;
@@ -66,28 +64,24 @@ internal sealed unsafe partial class OpenXrRuntime
             if (!GazeCallSucceeded(result)) return false;
             aimAction = CreateOptionalMenuAction(ActionType.PoseInput, "left_aim_pose"u8, "Hand aim"u8);
             gripAction = CreateOptionalMenuAction(ActionType.PoseInput, "controller_model_pose"u8, "Hand grip"u8);
-            triggerAction = CreateOptionalMenuAction(ActionType.FloatInput, "left_menu_trigger"u8, "Hand trigger"u8);
-            selectAction = CreateOptionalMenuAction(ActionType.BooleanInput, "hand_select"u8, "Hand select"u8);
-            menuClickAction = CreateOptionalMenuAction(ActionType.BooleanInput, "menu_click"u8, "Menu button"u8);
-            squeezeAction = CreateOptionalMenuAction(ActionType.FloatInput, "hand_squeeze"u8, "Hand squeeze"u8);
-            stickClickAction = CreateOptionalMenuAction(ActionType.BooleanInput, "stick_click"u8, "Stick click"u8);
-            stickXAction = CreateOptionalMenuAction(ActionType.FloatInput, "stick_x"u8, "Stick horizontal"u8);
-            scrollAction = CreateOptionalMenuAction(ActionType.FloatInput, "left_menu_scroll"u8, "Hand scroll"u8);
-            aAction = CreateOptionalMenuAction(ActionType.BooleanInput, "face_a"u8, "Button A"u8);
-            bAction = CreateOptionalMenuAction(ActionType.BooleanInput, "face_b"u8, "Button B"u8);
-            xAction = CreateOptionalMenuAction(ActionType.BooleanInput, "face_x"u8, "Button X"u8);
-            yAction = CreateOptionalMenuAction(ActionType.BooleanInput, "face_y"u8, "Button Y"u8);
             menuModelExtensionsEnabled = menuModelExtensionsEnabled && !terminal && !lossPending && LoadMenuModelFunctions();
-            if (frameControllerEnabled)
+            var actions = new Dictionary<string, XrAction>();
+            foreach (var input in VrControls.Inputs)
             {
-                bumperAction = CreateOptionalMenuAction(ActionType.BooleanInput, "left_menu_bumper"u8, "Hand bumper"u8);
-                foreach (var button in VrControls.FrameButtons)
-                {
-                    var name = "frame_" + button.Control.ToString().ToLowerInvariant();
-                    var action = CreateOptionalMenuAction(ActionType.BooleanInput,
-                        System.Text.Encoding.UTF8.GetBytes(name), System.Text.Encoding.UTF8.GetBytes(button.Label));
-                    if (action.Handle != 0) frameButtons.Add((button, action));
-                }
+                if (!frameControllerEnabled && !VrControls.Inputs.Any(other =>
+                    other.Action == input.Action && (other.TouchPath != null || other.SimplePath != null))) continue;
+                var type = input.Signal is VrControls.Signal.Stick or VrControls.Signal.Pressure
+                    ? ActionType.FloatInput : ActionType.BooleanInput;
+                handActions.Add((input, Register(input.Action, type),
+                    input.Signal == VrControls.Signal.Stick ? Register(VrControls.Scroll, type) : default));
+            }
+
+            XrAction Register(VrControls.ActionSpec spec, ActionType type)
+            {
+                if (!actions.TryGetValue(spec.Name, out var action))
+                    actions[spec.Name] = action = CreateOptionalMenuAction(type,
+                        System.Text.Encoding.UTF8.GetBytes(spec.Name), System.Text.Encoding.UTF8.GetBytes(spec.Label));
+                return action;
             }
         }
 
@@ -128,85 +122,68 @@ internal sealed unsafe partial class OpenXrRuntime
 
     private void SuggestMenuBindings(string profileName)
     {
-        ulong profile;
-        if (!GazeCallSucceeded(api.StringToPath(instance, profileName, &profile))) return;
+        ulong resolved;
+        if (!GazeCallSucceeded(api.StringToPath(instance, profileName, &resolved))) return;
+        ulong profile = resolved;
         profileNames[profile] = profileName;
-        var supported = VrControls.Supported(profileName);
-        var entries = new List<(BindingGroup Group, ActionSuggestedBinding Binding)>();
+        var entries = new List<(string Path, ActionSuggestedBinding Binding)>();
         foreach (string side in new[] { "left", "right" })
         {
-            Add(BindingGroup.Pointer, aimAction, "aim/pose", side);
-            Add(BindingGroup.Grip, gripAction, "grip/pose", side);
+            Add(aimAction, "aim/pose", side);
+            Add(gripAction, "grip/pose", side);
         }
-        foreach (var control in VrControls.All)
+        foreach (var (input, action, vertical) in handActions)
         {
-            if ((supported & control) == 0) continue;
-            string side = control.IsLeft() ? "left" : "right";
-            switch (control)
+            if (input.Path(profileName) is not { } component) continue;
+            string side = input.Hand == VrControls.Hand.Left ? "left" : "right";
+            if (input.Signal == VrControls.Signal.Stick)
             {
-                case VrControl.LeftStick or VrControl.RightStick:
-                    Add(BindingGroup.Controls, stickXAction, "thumbstick/x", side);
-                    Add(BindingGroup.Menu, scrollAction, "thumbstick/y", side);
-                    break;
-                case VrControl.LeftTrigger or VrControl.RightTrigger: Add(BindingGroup.Pointer, triggerAction, "trigger/value", side); break;
-                case VrControl.LeftSelect or VrControl.RightSelect: Add(BindingGroup.Pointer, selectAction, "select/click", side); break;
-                case VrControl.LeftMenu or VrControl.RightMenu:
-                    // Steam Frame calls the left-hand menu button View.
-                    Add(BindingGroup.Extra, menuClickAction,
-                        profileName == FrameControllerProfile && control == VrControl.LeftMenu ? "view/click" : "menu/click", side);
-                    break;
-                case VrControl.LeftSqueeze or VrControl.RightSqueeze:
-                    Add(profileName == FrameControllerProfile ? BindingGroup.FrameControls : BindingGroup.Extra,
-                        squeezeAction, "squeeze/value", side);
-                    break;
-                case VrControl.LeftStickClick or VrControl.RightStickClick: Add(BindingGroup.Extra, stickClickAction, "thumbstick/click", side); break;
-                case VrControl.LeftBumper or VrControl.RightBumper: Add(BindingGroup.Menu, bumperAction, "bumper/click", side); break;
-                case VrControl.RightA: Add(BindingGroup.Controls, aAction, "a/click", side); break;
-                case VrControl.RightB: Add(BindingGroup.Controls, bAction, "b/click", side); break;
-                case VrControl.LeftX or VrControl.RightX: Add(BindingGroup.Controls, xAction, "x/click", side); break;
-                case VrControl.LeftY or VrControl.RightY: Add(BindingGroup.Controls, yAction, "y/click", side); break;
+                Add(action, component + "/x", side);
+                Add(vertical, component + "/y", side);
             }
+            else Add(action, component, side);
         }
-        if (profileName == FrameControllerProfile)
+        var bindings = new ActionSuggestedBinding[entries.Count];
+        int accepted = 0;
+        Suggest(0, entries.Count);
+        if (accepted != 0 && profileName == FrameControllerProfile) frameControllerProfilePath = profile;
+
+        // Each successful suggestion replaces the whole profile. Keep the accepted prefix
+        // in every retry and bisect only the rejected suffix down to individual paths.
+        void Suggest(int start, int count)
         {
-            foreach (var (button, action) in frameButtons)
+            if (count == 0 || terminal || lossPending) return;
+            for (int i = 0; i < count; i++) bindings[accepted + i] = entries[start + i].Binding;
+            Result result;
+            fixed (ActionSuggestedBinding* data = bindings)
             {
-                var group = button.Path.StartsWith("system/", StringComparison.Ordinal) ? BindingGroup.SystemButtons :
-                    (button.Control & VrControls.TouchSignals) != 0 ? BindingGroup.Touch : BindingGroup.FrameControls;
-                Add(group, action, button.Path, button.Control.IsLeft() ? "left" : "right");
+                var info = new InteractionProfileSuggestedBinding { Type = StructureType.InteractionProfileSuggestedBinding,
+                    InteractionProfile = profile, CountSuggestedBindings = (uint)(accepted + count), SuggestedBindings = data };
+                result = api.SuggestInteractionProfileBinding(instance, &info);
             }
-        }
-        var bindings = stackalloc ActionSuggestedBinding[entries.Count];
-        int previousCount = 0;
-        for (var level = BindingGroup.SystemButtons; level >= BindingGroup.Pointer; level--)
-        {
-            if (terminal || lossPending) return;
-            int count = 0;
-            foreach (var entry in entries)
-                if (entry.Group <= level) bindings[count++] = entry.Binding;
-            if (count == 0 || count == previousCount) continue;
-            previousCount = count;
-            var info = new InteractionProfileSuggestedBinding { Type = StructureType.InteractionProfileSuggestedBinding,
-                InteractionProfile = profile, CountSuggestedBindings = (uint)count, SuggestedBindings = bindings };
-            var result = api.SuggestInteractionProfileBinding(instance, &info);
             if (GazeCallSucceeded(result))
             {
-                if (profileName == FrameControllerProfile) frameControllerProfilePath = profile;
+                accepted += count;
                 return;
             }
-            Console.WriteLine($"[VulkanStory] OpenXR {profileName} rejected {level} bindings: {result}");
+            if (count == 1)
+            {
+                Console.WriteLine($"[VulkanStory] OpenXR {profileName} rejected {entries[start].Path}: {result}");
+                return;
+            }
+            Suggest(start, count / 2);
+            Suggest(start + count / 2, count - count / 2);
         }
 
-        void Add(BindingGroup group, XrAction action, string component, string side)
+        void Add(XrAction action, string component, string side)
         {
             ulong path;
+            string name = $"/user/hand/{side}/input/{component}";
             if (action.Handle != 0 && !terminal && !lossPending &&
-                GazeCallSucceeded(api.StringToPath(instance, $"/user/hand/{side}/input/{component}", &path)))
-                entries.Add((group, new() { Action = action, Binding = path }));
+                GazeCallSucceeded(api.StringToPath(instance, name, &path)))
+                entries.Add((name, new() { Action = action, Binding = path }));
         }
     }
-
-    private enum BindingGroup { Pointer, Grip, Menu, Controls, Extra, FrameControls, Touch, SystemButtons }
 
     private bool SyncInputActions()
     {
@@ -254,24 +231,32 @@ internal sealed unsafe partial class OpenXrRuntime
         var profile = ReadProfile(hand);
         var aimPose = LocateHandPose(aimAction, hand, aim);
         var gripPose = LocateHandPose(gripAction, hand, grip);
-        float? trigger = ReadMenuAxis(triggerAction, hand);
-        float? horizontal = ReadMenuAxis(stickXAction, hand);
-        float? scroll = ReadMenuAxis(scrollAction, hand);
-        Vector2? stick = horizontal is { } x && scroll is { } y ? new Vector2(x, y) : null;
-        ulong available = 0, pressed = 0;
-        if (profile == FrameControllerProfile)
+        var side = hand == leftHandPath ? VrControls.Hand.Left : VrControls.Hand.Right;
+        Span<float?> values = stackalloc float?[(int)Slot.Extra];
+        values.Clear();
+        VrControl available = VrControl.None, pressed = VrControl.None;
+        foreach (var (input, action, vertical) in handActions)
         {
-            foreach (var (button, action) in frameButtons)
+            // Suggested paths are defaults, not a filter on SteamVR's active bindings.
+            if (input.Hand != side) continue;
+            var slot = input.Action.Slot;
+            if (input.Signal is VrControls.Signal.Pressure or VrControls.Signal.Stick)
             {
-                if (button.Control.IsLeft() != (hand == leftHandPath) || ReadButton(action, hand) is not { } down) continue;
-                available |= (ulong)button.Control;
-                if (down) pressed |= (ulong)button.Control;
+                values[(int)slot] = ReadMenuAxis(action, hand);
+                if (input.Signal == VrControls.Signal.Stick)
+                    values[(int)VrControls.Scroll.Slot] = ReadMenuAxis(vertical, hand);
+            }
+            else if (ReadButton(action, hand) is { } down)
+            {
+                if (slot != Slot.Extra) values[(int)slot] = down ? 1f : 0f;
+                else
+                {
+                    available |= input.Control;
+                    if (down) pressed |= input.Control;
+                }
             }
         }
-        return new(profile, aimPose, gripPose, trigger, ReadButton(bumperAction, hand), scroll,
-            ReadButton(selectAction, hand), stick, ReadButton(aAction, hand), ReadButton(bAction, hand),
-            ReadButton(xAction, hand), ReadButton(yAction, hand), ReadButton(menuClickAction, hand),
-            ReadMenuAxis(squeezeAction, hand), ReadButton(stickClickAction, hand), available, pressed);
+        return HandTracking.FromActions(profile, aimPose, gripPose, values, available, pressed);
     }
 
     private bool? ReadButton(XrAction action, ulong hand)

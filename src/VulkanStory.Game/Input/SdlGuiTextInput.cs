@@ -96,12 +96,18 @@ internal sealed class SdlGuiTextInput
                 if (!dialog.ShouldReceiveKeyboardEvents()) continue;
                 if (dialog.IsOpened() && controllerTargets.Dialog(dialog) is { } dialogTarget)
                     return dialogTarget;
-                foreach (GuiComposer composer in dialog.Composers.Values)
-                    if (FocusedEditableText(composer) is { } text) return text;
+                if (DialogText(dialog) is { } text) return text;
             }
             return null;
         }
         return FocusedEditableText(screen.ElementComposer);
+    }
+
+    internal static GuiElementEditableTextBase? DialogText(GuiDialog dialog)
+    {
+        foreach (GuiComposer composer in dialog.Composers.Values)
+            if (FocusedEditableText(composer) is { } text) return text;
+        return null;
     }
 
     private static GuiElementEditableTextBase? FocusedEditableText(GuiComposer? composer)

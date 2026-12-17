@@ -56,29 +56,33 @@ param(
 )
 $ErrorActionPreference = 'Stop'
 . "$PSScriptRoot\stereo-harness-common.ps1"
-$hudRoutes = @($DesktopHotbarOnly, $GameplayHotbarOnly, $GameplayHotbarStockIconsOnly,
-    $GameplaySurvivalMetersOnly, $GameplayHudPriorityOnly, $PassiveChatOnly, $MinimapOnly,
-    $GameplayCrosshairOnly, $AimPromptsOnly, $LocomotionHz, $DialogButtonsOnly, $FlightOnly, $OcclusionOnly | Where-Object { $_ })
-if ($hudRoutes.Count -gt 0 -and
-    ($PauseSlider -or $ControlDepthOnly -or $InventoryShelf -or $MapReliefOnly -or $CreativeShelfOnly -or
-     $CharacterPreviewOnly -or $CharacterEquipmentOnly -or $hudRoutes.Count -gt 1)) {
-    throw 'Run each Gameplay HUD check separately from the other focused routes.'
+# Each focused route uses the same marker for package preflight and child selection.
+$routes = @{
+    DIALOG_BUTTONS = $DialogButtonsOnly
+    FLIGHT = $FlightOnly
+    OCCLUSION = $OcclusionOnly
+    LOCOMOTION_HZ = $LocomotionHz
+    GAMEPLAY_HUD_PRIORITY_HARNESS = $GameplayHudPriorityOnly
+    PASSIVE_CHAT_HARNESS = $PassiveChatOnly
+    MINIMAP_HARNESS = $MinimapOnly
+    GAMEPLAY_CROSSHAIR_HARNESS = $GameplayCrosshairOnly
+    AIM_PROMPTS_HARNESS = $AimPromptsOnly
+    DESKTOP_HOTBAR_HARNESS = $DesktopHotbarOnly
+    GAMEPLAY_HOTBAR_ITEM_DEPTH_HARNESS = $GameplayHotbarStockIconsOnly
+    GAMEPLAY_SURVIVAL_METER_HARNESS = $GameplaySurvivalMetersOnly
+    GAMEPLAY_HOTBAR_HARNESS = $GameplayHotbarOnly
+    CHARACTER_EQUIPMENT_HARNESS = $CharacterEquipmentOnly
+    INVENTORY_SHELF_HARNESS = $InventoryShelf
+    CHARACTER_PREVIEW_HARNESS = $CharacterPreviewOnly
+    CREATIVE_SHELF_HARNESS = $CreativeShelfOnly
+    MAP_RELIEF_HARNESS = $MapReliefOnly
 }
+$selected = @($routes.Keys | Where-Object { $routes[$_] })
+if ($selected.Count -gt 1 -or ($selected.Count -and ($PauseSlider -or $ControlDepthOnly))) {
+    throw 'Run each focused route separately.'
+}
+$marker = if ($selected.Count) { "VULKANSTORY_$($selected[0])" }
 if ($HighResolutionMapMesh -and -not $MapReliefOnly) { throw 'Use -HighResolutionMapMesh with -MapReliefOnly.' }
-if (($CharacterPreviewOnly -or $CharacterEquipmentOnly) -and
-    ($CreativeShelfOnly -or $InventoryShelf -or $ControlDepthOnly -or $PauseSlider -or $MapReliefOnly -or
-        ($CharacterPreviewOnly -and $CharacterEquipmentOnly))) {
-    throw 'Run the Character preview and equipment checks separately from each other and the other focused routes.'
-}
-if ($InventoryShelf -and ($ControlDepthOnly -or $PauseSlider)) {
-    throw 'Run -InventoryShelf separately from -ControlDepthOnly and -PauseSlider.'
-}
-if ($MapReliefOnly -and ($InventoryShelf -or $ControlDepthOnly -or $PauseSlider)) {
-    throw 'Run -MapReliefOnly separately from the other focused routes.'
-}
-if ($CreativeShelfOnly -and ($InventoryShelf -or $ControlDepthOnly -or $PauseSlider -or $MapReliefOnly)) {
-    throw 'Run -CreativeShelfOnly separately from the other focused routes.'
-}
 $save = 'PCVR_Disposable_Test_2026-11-06'
 $game = Join-Path $env:APPDATA 'Vintagestory'
 $profile = Join-Path $env:APPDATA 'VintagestoryData'
@@ -103,23 +107,7 @@ foreach ($assembly in @($hook, $integration)) {
         -not [Text.Encoding]::Unicode.GetString($bytes, 1, $bytes.Length - 1).Contains($mode)) {
         throw "Stage a candidate with Dialog Workspace harness support: $assembly"
     }
-    if (($InventoryShelf -or $CharacterEquipmentOnly -or $hudRoutes.Count -gt 0) -and
-        $assembly -eq $integration) {
-        $marker = if ($DialogButtonsOnly) { 'VULKANSTORY_DIALOG_BUTTONS' }
-            elseif ($FlightOnly) { 'VULKANSTORY_FLIGHT' }
-            elseif ($OcclusionOnly) { 'VULKANSTORY_OCCLUSION' }
-            elseif ($LocomotionHz) { 'VULKANSTORY_LOCOMOTION_HZ' }
-            elseif ($GameplayHudPriorityOnly) { 'VULKANSTORY_GAMEPLAY_HUD_PRIORITY_HARNESS' }
-            elseif ($PassiveChatOnly) { 'VULKANSTORY_PASSIVE_CHAT_HARNESS' }
-            elseif ($MinimapOnly) { 'VULKANSTORY_MINIMAP_HARNESS' }
-            elseif ($GameplayCrosshairOnly) { 'VULKANSTORY_GAMEPLAY_CROSSHAIR_HARNESS' }
-            elseif ($AimPromptsOnly) { 'VULKANSTORY_AIM_PROMPTS_HARNESS' }
-            elseif ($DesktopHotbarOnly) { 'VULKANSTORY_DESKTOP_HOTBAR_HARNESS' }
-            elseif ($GameplayHotbarStockIconsOnly) { 'VULKANSTORY_GAMEPLAY_HOTBAR_ITEM_DEPTH_HARNESS' }
-            elseif ($GameplaySurvivalMetersOnly) { 'VULKANSTORY_GAMEPLAY_SURVIVAL_METER_HARNESS' }
-            elseif ($GameplayHotbarOnly) { 'VULKANSTORY_GAMEPLAY_HOTBAR_HARNESS' }
-            elseif ($CharacterEquipmentOnly) { 'VULKANSTORY_CHARACTER_EQUIPMENT_HARNESS' }
-            else { 'VULKANSTORY_INVENTORY_SHELF_HARNESS' }
+    if ($marker -and $assembly -eq $integration) {
         if (-not [Text.Encoding]::Unicode.GetString($bytes).Contains($marker) -and
             -not [Text.Encoding]::Unicode.GetString($bytes, 1, $bytes.Length - 1).Contains($marker)) {
             throw "Stage a candidate with $marker support: $integration"
@@ -174,32 +162,15 @@ try {
     }
     $info.EnvironmentVariables['DOTNET_STARTUP_HOOKS'] = $hook
     $info.EnvironmentVariables[$mode] = '1'
-    if ($LocomotionHz) { $info.EnvironmentVariables['VULKANSTORY_LOCOMOTION_HZ'] = "$LocomotionHz" }
-    if ($DialogButtonsOnly) { $info.EnvironmentVariables['VULKANSTORY_DIALOG_BUTTONS'] = '1' }
-    if ($FlightOnly) { $info.EnvironmentVariables['VULKANSTORY_FLIGHT'] = '1' }
-    if ($OcclusionOnly) { $info.EnvironmentVariables['VULKANSTORY_OCCLUSION'] = '1' }
+    if ($marker) { $info.EnvironmentVariables[$marker] = if ($LocomotionHz) { "$LocomotionHz" } else { '1' } }
     if ($PauseSlider) { $info.EnvironmentVariables['VULKANSTORY_PAUSE_SLIDER_HARNESS'] = '1' }
     if ($MapReliefOnly) {
-        $info.EnvironmentVariables['VULKANSTORY_MAP_RELIEF_HARNESS'] = '1'
         $info.EnvironmentVariables['VULKANSTORY_VULKAN_STATS'] = Join-Path $output 'map-vulkan-stats.log'
         if ($HighResolutionMapMesh) { $info.EnvironmentVariables['VULKANSTORY_HIGH_RESOLUTION_MAP_MESH_HARNESS'] = '1' }
     }
-    if ($CreativeShelfOnly) { $info.EnvironmentVariables['VULKANSTORY_CREATIVE_SHELF_HARNESS'] = '1' }
-    if ($CharacterPreviewOnly) { $info.EnvironmentVariables['VULKANSTORY_CHARACTER_PREVIEW_HARNESS'] = '1' }
-    if ($CharacterEquipmentOnly) { $info.EnvironmentVariables['VULKANSTORY_CHARACTER_EQUIPMENT_HARNESS'] = '1' }
-    if ($GameplaySurvivalMetersOnly) { $info.EnvironmentVariables['VULKANSTORY_GAMEPLAY_SURVIVAL_METER_HARNESS'] = '1' }
-    if ($GameplayHotbarOnly) { $info.EnvironmentVariables['VULKANSTORY_GAMEPLAY_HOTBAR_HARNESS'] = '1' }
-    if ($GameplayHudPriorityOnly) { $info.EnvironmentVariables['VULKANSTORY_GAMEPLAY_HUD_PRIORITY_HARNESS'] = '1' }
-    if ($PassiveChatOnly) { $info.EnvironmentVariables['VULKANSTORY_PASSIVE_CHAT_HARNESS'] = '1' }
-    if ($MinimapOnly) { $info.EnvironmentVariables['VULKANSTORY_MINIMAP_HARNESS'] = '1' }
-    if ($GameplayCrosshairOnly) { $info.EnvironmentVariables['VULKANSTORY_GAMEPLAY_CROSSHAIR_HARNESS'] = '1' }
-    if ($AimPromptsOnly) { $info.EnvironmentVariables['VULKANSTORY_AIM_PROMPTS_HARNESS'] = '1' }
-    if ($GameplayHotbarStockIconsOnly) { $info.EnvironmentVariables['VULKANSTORY_GAMEPLAY_HOTBAR_ITEM_DEPTH_HARNESS'] = '1' }
     if ($ControlDepthOnly) { $info.EnvironmentVariables['VULKANSTORY_DIALOG_CONTROL_DEPTH_ONLY'] = '1' }
-    if ($InventoryShelf) { $info.EnvironmentVariables['VULKANSTORY_INVENTORY_SHELF_HARNESS'] = '1' }
     $info.EnvironmentVariables['VULKANSTORY_HEADLESS'] = '1'
     if ($DesktopHotbarOnly) {
-        $info.EnvironmentVariables['VULKANSTORY_DESKTOP_HOTBAR_HARNESS'] = '1'
         $display = 'desktop, OpenXR off'
     } else {
         $info.EnvironmentVariables['VULKANSTORY_HEADLESS_STEREO'] = '1'
@@ -232,33 +203,34 @@ try {
     if ($OcclusionOnly -and @($result.checks | Where-Object { $_.scenario -like 'Occlusion/*' -and $_.status -eq 'pass' }).Count -ne 22) {
         throw "Missing stereo occlusion evidence in $receipt."
     }
-    if ($FlightOnly) {
-        foreach ($phase in 'Single','Toggle','Forward','Backward','Restore') {
-            if (@($result.checks | Where-Object { $_.scenario -eq "Flight/$phase" -and $_.status -eq 'pass' }).Count -ne 1) {
-                throw "Missing flight evidence for $phase in $receipt."
-            }
+    $required = if ($FlightOnly) {
+        foreach ($phase in 'Single','Toggle','Forward','Backward','Up','Down','SwimUp','SwimDown','GlideUp','GlideDown','Restore') {
+            "Flight/$phase"
         }
-    }
-    if ($DialogButtonsOnly) {
+    } elseif ($DialogButtonsOnly) {
         foreach ($button in 'Inventory','WorldMap','Character','Pause') {
-            foreach ($action in 'Open','Close') {
-                if (@($result.checks | Where-Object { $_.scenario -eq "DialogButtons/$button/$action" -and $_.status -eq 'pass' }).Count -ne 1) {
-                    throw "Missing dialog evidence for $button/$action in $receipt."
-                }
-            }
+            "DialogButtons/$button/Open"
+            "DialogButtons/$button/Close"
         }
-    }
-    if ($LocomotionHz) {
+        'DialogButtons/Character/Unmodified'
+        'DialogButtons/Character/UnmodifiedClose'
+        'DialogButtons/Nested/Covered'
+        'DialogButtons/Nested/Returned'
+    } elseif ($LocomotionHz) {
         $motion = @($result.checks | Where-Object { $_.scenario -eq 'Locomotion' -and $_.status -eq 'pass' })
         if ($motion.Count -ne 1 -or $motion[0].detail.hz -ne $LocomotionHz -or
             $motion[0].detail.frames -ne 218 * $LocomotionHz / 10) { throw "Incomplete locomotion evidence: $receipt" }
         foreach ($phase in 'Stand','Lean','Centre','Step','Sneak','DesktopRelease','Both','Crouch','Rise',
             'Reverse','Unwind','HeadTurn','Snap','Blind','Clear','Offset','Lost','Found','Hold','Unfocused',
             'Refocus','Neutral','Fresh','Jump','Climb','Dismount','Stick','Combined','ThinDoor','Torso',
-            'NearClip','Layout300','Layout479','Layout480','Layout720') {
-            if (@($result.checks | Where-Object { $_.scenario -eq "Locomotion/$phase" -and $_.status -eq 'pass' }).Count -ne 1) {
-                throw "Missing locomotion evidence for $phase in $receipt."
-            }
+            'NearClip','Layout300','Layout479','Layout480','Layout720','ControllerBindings') {
+            "Locomotion/$phase"
+        }
+    }
+    foreach ($scenario in $required) {
+        $evidence = @($result.checks | Where-Object { $_.scenario -eq $scenario })
+        if ($evidence.Count -ne 1 -or $evidence[0].status -ne 'pass') {
+            throw "Expected one passing check for $scenario in $receipt."
         }
     }
     if ($DesktopHotbarOnly) {

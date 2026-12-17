@@ -5,27 +5,6 @@ internal readonly record struct VrDevice(string? LeftProfile, string? RightProfi
 {
     internal string? Profile => RightProfile ?? LeftProfile;
     internal bool Has(string profile) => profile == LeftProfile || profile == RightProfile;
-    internal VrLayouts? Layouts { get; init; }
-
-    private VrControl StickClick(VrCommand axis)
-    {
-        var stick = VrLayouts.Assignment(Layouts, this, axis)?.Source;
-        return stick switch
-        {
-            VrControl.LeftStick => VrControl.LeftStickClick,
-            VrControl.RightStick => VrControl.RightStickClick,
-            _ => VrControl.None
-        };
-    }
-
-    internal VrControl Physical(VrControl control) => control switch
-    {
-        VrControl.PrimaryTrigger => RightPrimaryHand ? VrControl.RightTrigger : VrControl.LeftTrigger,
-        VrControl.SecondaryTrigger => RightPrimaryHand ? VrControl.LeftTrigger : VrControl.RightTrigger,
-        VrControl.MovementStickClick => StickClick(VrCommands.Movement),
-        VrControl.TurningStickClick => StickClick(VrCommands.Turning),
-        _ => control
-    };
 
     internal VrDevice ForProfile(string profile)
     {
@@ -57,14 +36,10 @@ internal readonly record struct VrBinding(string Control, string? Modifier = nul
     internal static bool IsButton(VrControl control) =>
         control is not (VrControl.None or VrControl.LeftStick or VrControl.RightStick);
 
-    internal VrBinding Physical(VrDevice device) => new(
-        Source.IsRole() ? device.Physical(Source).ToString() : Control,
-        ModifierSource.IsRole() ? device.Physical(ModifierSource).ToString() : Modifier);
-
     internal bool Available(VrDevice device)
     {
-        var source = device.Physical(Source);
-        var modifier = device.Physical(ModifierSource);
+        var source = Source;
+        var modifier = ModifierSource;
         return (device.Available & source) != 0 &&
             (Modifier == null || (IsButton(source) && IsButton(modifier) && source != modifier &&
                 (device.Available & modifier) != 0));
@@ -73,61 +48,129 @@ internal readonly record struct VrBinding(string Control, string? Modifier = nul
     internal string Label => Modifier == null ? Source.Label() : $"{ModifierSource.Label()} + {Source.Label()}";
 }
 
+internal sealed class VrResolvedLayout
+{
+    private readonly VrDevice device;
+    private readonly VrBinding?[] assignments = new VrBinding?[VrCommands.All.Length];
+    private readonly VrBinding?[] resolved = new VrBinding?[VrCommands.All.Length];
+
+    internal VrResolvedLayout(VrLayouts? layouts, VrDevice device)
+    {
+        this.device = device;
+        if (device.Profile == null) return;
+        if (device.LeftProfile is { } left && device.RightProfile is { } right && left != right)
+        {
+            Merge(new(layouts, device.ForProfile(left)), new(layouts, device.ForProfile(right)));
+            return;
+        }
+        var saved = layouts?.GetValueOrDefault(device.Profile);
+        var winners = new Dictionary<(string Context, VrBinding Binding), (int Index, int Priority)>();
+        // Resolve axes first: click roles follow the winning stick, not a displaced default.
+        ResolveGroup(true);
+        ResolveGroup(false);
+
+        void ResolveGroup(bool axes)
+        {
+            foreach (var command in VrCommands.All)
+            {
+                if (command.Stick != axes) continue;
+                VrBinding? assignment = null;
+                bool custom = saved?.TryGetValue(command.Id, out assignment) == true;
+                if (!custom) assignment = Default(command);
+                assignments[command.Index] = assignment;
+                if (assignment is not { } binding) continue;
+                var physical = Physical(binding);
+                // Fixed overrides beat roles, roles beat defaults. Ties retain catalog order.
+                int priority = !custom ? 0 : binding == physical ? 2 : 1;
+                var key = (command.Context, physical);
+                if (winners.TryGetValue(key, out var winner))
+                {
+                    if (winner.Priority >= priority) continue;
+                    resolved[winner.Index] = null;
+                }
+                winners[key] = (command.Index, priority);
+                resolved[command.Index] = physical;
+            }
+        }
+    }
+
+    private void Merge(VrResolvedLayout left, VrResolvedLayout right)
+    {
+        foreach (var command in VrCommands.All)
+        {
+            var r = right.Resolve(command);
+            var l = left.Resolve(command);
+            // Prefer a usable binding; retain an offline one only on its own side.
+            var selected = r is { } rb && rb.Available(right.device.ForCommand(command)) ? right :
+                l is { } lb && lb.Available(left.device.ForCommand(command)) ? left :
+                r is { } rs && !rs.Source.IsLeft() ? right :
+                l is { } ls && ls.Source.IsLeft() ? left : null;
+            assignments[command.Index] = selected?.Assignment(command);
+            resolved[command.Index] = selected?.Resolve(command);
+        }
+    }
+
+    internal VrBinding? Assignment(VrCommand command) => assignments[command.Index];
+    internal VrBinding? Resolve(VrCommand command) => resolved[command.Index];
+
+    private VrControl StickClick(VrCommand axis) => Resolve(axis)?.Source switch
+    {
+        VrControl.LeftStick => VrControl.LeftStickClick,
+        VrControl.RightStick => VrControl.RightStickClick,
+        _ => VrControl.None
+    };
+
+    internal VrControl Physical(VrControl control) => control switch
+    {
+        VrControl.PrimaryTrigger => device.RightPrimaryHand ? VrControl.RightTrigger : VrControl.LeftTrigger,
+        VrControl.SecondaryTrigger => device.RightPrimaryHand ? VrControl.LeftTrigger : VrControl.RightTrigger,
+        VrControl.MovementStickClick => StickClick(VrCommands.Movement),
+        VrControl.TurningStickClick => StickClick(VrCommands.Turning),
+        _ => control
+    };
+
+    internal VrBinding Physical(VrBinding binding) => new(
+        binding.Source.IsRole() ? Physical(binding.Source).ToString() : binding.Control,
+        binding.ModifierSource.IsRole() ? Physical(binding.ModifierSource).ToString() : binding.Modifier);
+
+    internal VrBinding? Default(VrCommand command)
+    {
+        var supported = VrControls.Supported(device.Profile ?? "");
+        if (supported == VrControl.None) supported = device.Available;
+        if (command == VrCommands.Sprint)
+        {
+            if ((device.Available & Physical(command.Standard)) != 0) return new VrBinding(command.Standard.ToString());
+            return (device.Available & VrControl.RightX) != 0 ? new VrBinding(nameof(VrControl.RightX)) :
+                (device.Available & VrControl.LeftX) != 0 ? new VrBinding(nameof(VrControl.LeftX)) : null;
+        }
+        if (command.Ui) supported |= device.ForCommand(command).Available;
+        var source = (supported & Physical(command.Standard)) != 0 ? command.Standard : command.Alternate;
+        return (supported & Physical(source)) != 0 ? new VrBinding(source.ToString()) : null;
+    }
+
+    internal VrCommand[] Conflicts(VrCommand command, VrBinding? binding)
+    {
+        if (binding == null) return [];
+        var candidate = Physical(binding.Value);
+        return VrCommands.All.Where(other => other != command && other.Context == command.Context &&
+            Assignment(other) is { } assigned && Physical(assigned) == candidate).ToArray();
+    }
+}
+
 // Absence inherits the profile default. An explicit null suppresses it even after reload.
 internal sealed class VrLayouts : Dictionary<string, Dictionary<string, VrBinding?>>
 {
-    internal static VrBinding? Assignment(VrLayouts? layouts, VrDevice device, VrCommand command) =>
-        device.Profile != null && layouts?.GetValueOrDefault(device.Profile)?.TryGetValue(command.Id, out var saved) == true
-            ? saved : command.Default(device with { Layouts = layouts });
-
-    internal static VrBinding? Resolve(VrLayouts? layouts, VrDevice device, VrCommand command)
-    {
-        if (device.Profile == null) return null;
-        if (device.LeftProfile is { } left && device.RightProfile != null && left != device.RightProfile)
-        {
-            var rightDevice = device.ForProfile(device.Profile);
-            var leftDevice = device.ForProfile(left);
-            var right = Resolve(layouts, rightDevice, command);
-            var other = Resolve(layouts, leftDevice, command);
-            if (right is { } r && r.Available(rightDevice.ForCommand(command))) return r;
-            if (other is { } l && l.Available(leftDevice.ForCommand(command))) return l;
-            if (right is { } savedRight && !savedRight.Source.IsLeft()) return savedRight;
-            return other is { } savedLeft && savedLeft.Source.IsLeft() ? savedLeft : null;
-        }
-        device = device with { Layouts = layouts };
-        if (Assignment(layouts, device, command) is not { } binding) return null;
-        var physical = binding.Physical(device);
-        var layout = layouts?.GetValueOrDefault(device.Profile);
-        if (layout == null) return physical;
-        bool inherited = !layout.ContainsKey(command.Id);
-        if (!inherited && physical == binding) return physical;
-        // Hand or stick changes can bring a role onto a fixed assignment. Suppress it
-        // without editing either assignment, so switching back restores it.
-        foreach (var other in VrCommands.All)
-        {
-            if (other == command || other.Context != command.Context ||
-                !layout.TryGetValue(other.Id, out var saved) || saved is not { } custom) continue;
-            if (custom.Physical(device) == physical && (inherited || custom == physical || other.Index < command.Index))
-                return null;
-        }
-        return physical;
-    }
-
-    internal VrCommand[] Conflicts(VrDevice device, VrCommand command, VrBinding? binding)
-    {
-        device = device with { Layouts = this };
-        return binding == null ? [] : VrCommands.All.Where(other => other != command &&
-            other.Context == command.Context && Assignment(this, device, other)?.Physical(device) == binding.Value.Physical(device)).ToArray();
-    }
+    internal VrCommand[] Conflicts(VrDevice device, VrCommand command, VrBinding? binding) =>
+        new VrResolvedLayout(this, device).Conflicts(command, binding);
 
     internal void Assign(VrDevice device, VrCommand command, VrBinding? binding, bool replace, bool restore = false)
     {
         if (device.Profile == null) throw new ArgumentException("Choose a controller type.");
-        device = device with { Layouts = this };
-        if (restore) binding = command.Default(device);
-        else if (binding is { } value && (!command.Accepts(value.Source) || !value.Available(device.ForCommand(command))))
+        var current = new VrResolvedLayout(this, device);
+        if (restore) binding = current.Default(command);
+        else if (binding is { } value && (!command.Accepts(value.Source) || !current.Physical(value).Available(device.ForCommand(command))))
             throw new ArgumentException("That control is unavailable. Choose another control.");
-        var conflicts = Conflicts(device, command, binding);
+        var conflicts = current.Conflicts(command, binding);
         if (conflicts.Length != 0 && !replace) throw new ArgumentException("Confirm replacement first.");
         if (!TryGetValue(device.Profile, out var layout) || layout == null)
             this[device.Profile] = layout = new();

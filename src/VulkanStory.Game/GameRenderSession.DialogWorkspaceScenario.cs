@@ -145,7 +145,7 @@ internal sealed partial class GameRenderSession
         {
             scenarioGui ??= new();
             workspaceStageStarted = true;
-            if (LocomotionHz != 0 || DialogButtonsHarness || FlightHarness || OcclusionHarness) return;
+            if (LocomotionHz != 0 || ControllerReplayEnabled || OcclusionHarness) return;
             if (PassiveChatHarness)
             {
                 PreparePassiveChatScenario(world);
@@ -491,6 +491,7 @@ internal sealed partial class GameRenderSession
 
     private void ObserveComposedWorldEye(int eye, HudFixture fixture, HudProbe probe)
     {
+        if (eye == 0 && FlightHarness) ObservePitchConsumers();
         if (fixture.Enabled) RecordHudPriorityProbe(eye, probe);
         CapturePassiveChatEye(eye);
         RecordMinimapEye(eye);
@@ -510,14 +511,9 @@ internal sealed partial class GameRenderSession
                 FinishDialogWorkspaceScenario(null);
                 return;
             }
-            if (FlightHarness)
+            if (ControllerReplayEnabled)
             {
-                ObserveFlight();
-                return;
-            }
-            if (DialogButtonsHarness)
-            {
-                ObserveDialogButtons();
+                ObserveControllerReplay();
                 return;
             }
             if (LocomotionHz != 0)

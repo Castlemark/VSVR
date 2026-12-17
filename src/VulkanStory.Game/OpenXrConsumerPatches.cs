@@ -103,8 +103,8 @@ internal static class OpenXrConsumerPatches
             GameplayAimPromptHook.Install(harmony);
             RoomScaleCollision.Install(harmony);
             harmony.Patch(ApplyFlying,
-                prefix: new HarmonyMethod(typeof(OpenXrFramePolicy), nameof(OpenXrFramePolicy.BeginGlide)),
-                finalizer: new HarmonyMethod(typeof(OpenXrFramePolicy), nameof(OpenXrFramePolicy.EndGlide)));
+                prefix: new HarmonyMethod(typeof(OpenXrFramePolicy), nameof(OpenXrFramePolicy.BeginGlide)) { priority = Priority.Last },
+                finalizer: new HarmonyMethod(typeof(OpenXrFramePolicy), nameof(OpenXrFramePolicy.EndGlide)) { priority = Priority.First });
             harmony.Patch(PoolFrame, prefix: new HarmonyMethod(typeof(OpenXrConsumerPatches), nameof(PoolView)) { priority = Priority.First });
             foreach (var method in LogicalFrameUpdates)
                 harmony.Patch(method, prefix: new HarmonyMethod(typeof(OpenXrConsumerPatches), nameof(LogicalFrameUpdate)) { priority = Priority.First });

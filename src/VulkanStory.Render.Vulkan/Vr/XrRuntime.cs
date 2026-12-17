@@ -1,6 +1,8 @@
 using System.Diagnostics;
 using System.Numerics;
 using VulkanStory.Render.Vulkan.Core;
+using VulkanStory.Settings;
+using Slot = VulkanStory.Settings.VrControls.Slot;
 using V = Silk.NET.Vulkan;
 
 namespace VulkanStory.Render.Vulkan.Vr;
@@ -161,6 +163,19 @@ internal abstract unsafe class XrRuntime : IDisposable
         ulong ExtraAvailable = 0, ulong ExtraPressed = 0)
     {
         internal float? TriggerOrSelect => Trigger ?? (Select is { } down ? (down ? 1f : 0f) : (float?)null);
+
+        // Keep the positional tracking contract for simulated hands and Game callers.
+        internal static HandTracking FromActions(string? profile, TrackedPose aim, TrackedPose grip,
+            ReadOnlySpan<float?> values, VrControl available, VrControl pressed)
+        {
+            static bool? Button(float? value) => value is { } v ? v != 0 : null;
+            float? scroll = values[(int)Slot.Scroll];
+            Vector2? stick = values[(int)Slot.StickX] is { } x && scroll is { } y ? new Vector2(x, y) : null;
+            return new(profile, aim, grip, values[(int)Slot.Trigger], Button(values[(int)Slot.Bumper]), scroll,
+                Button(values[(int)Slot.Select]), stick, Button(values[(int)Slot.A]), Button(values[(int)Slot.B]),
+                Button(values[(int)Slot.X]), Button(values[(int)Slot.Y]), Button(values[(int)Slot.Menu]),
+                values[(int)Slot.Squeeze], Button(values[(int)Slot.StickClick]), (ulong)available, (ulong)pressed);
+        }
     }
     internal readonly record struct TrackingFrame(long DisplayTime, uint SessionGeneration, ulong LocalSpace,
         bool Focused, TrackedPose Head, HandTracking Left, HandTracking Right, uint InputRevision,

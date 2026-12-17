@@ -129,10 +129,8 @@ internal static class AnalogClientConsumerPatches
             state.Attempts++; state.NextProbe = client.ElapsedMilliseconds + 2000;
         }
         bool physical = session.Input.Input.PhysicalMovementHeld(Forward(owner), Back(owner), Left(owner), Right(owner));
-        var vr = session.Input.Input.OwnsGameplay(client) ? session.Input.Input.TravelAxes : default;
+        var vr = session.Input.Input.BindTravel(client, controls, physical);
         bool walkingVr = vr != default;
-        session.Input.Input.PitchControls = walkingVr && !physical &&
-            (client.player.WorldData.FreeMove || client.EntityPlayer.Swimming) ? controls : null;
         var axes = walkingVr ? new Vector2(vr.X, vr.Y) : movement.Axes;
         state.Axes = ready && client.EntityPlayer.MountedOn == null && !physical ? axes : Vector2.Zero;
         state.Factor = AnalogMovement.EffectiveFactor(walkingVr ? vr.Length() : movement.Factor, physical, ready);

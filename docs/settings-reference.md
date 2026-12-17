@@ -57,6 +57,9 @@ controls; the live editor only offers inputs reported by the runtime. Use the
 control list for touch signals and separate clicks. **Press a control** ignores
 resting fingers and prefers pressure when a click and pressure arrive together.
 Touch, pressure and click can fire together if mapped to different actions.
+The editor groups controls by family. Relative assignments show which physical
+control they currently use. Swapping sticks or changing Primary Hand updates
+that resolution without rewriting the saved assignment.
 
 **Enable VR** on the **VR** tab enables headset stereo. Connect the
 headset to the selected PC OpenXR runtime before restarting the game. VR renders

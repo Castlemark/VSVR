@@ -34,13 +34,25 @@ internal sealed partial class VrLocomotion
         glanceSeconds = 0;
     }
 
-    internal Vector2 Forward(bool playerFacing, bool left) =>
-        (playerFacing ? null : left ? leftHeading : rightHeading) ?? bodyHeading ?? Vector2.UnitY;
+    internal readonly record struct MovementOrientation(Vector2 Forward, float BodyAngle, Vector2? Pitch)
+    {
+        internal float BodyYaw(float yaw) => GameMath.Mod(yaw - BodyAngle, MathF.Tau);
 
-    internal float BodyYaw(float yaw)
+        // Stock pitch is PI at the horizon, decreasing when looking up.
+        internal float? GlidePitch => Pitch is { } p ? MathF.PI - MathF.Atan2(p.Y, p.X) : null;
+    }
+
+    internal MovementOrientation Movement(bool playerFacing, bool left, XrRuntime.TrackedPose head)
     {
         var facing = bodyHeading ?? Vector2.UnitY;
-        return GameMath.Mod(yaw - MathF.Atan2(facing.X, facing.Y), MathF.Tau);
+        var forward = (playerFacing ? null : left ? leftHeading : rightHeading) ?? facing;
+        Vector2? pitch = null;
+        if (head is { OrientationTracked: true, Orientation: { } rotation })
+        {
+            var gaze = Vector3.Transform(-Vector3.UnitZ, rotation);
+            pitch = new Vector2(MathF.Sqrt(gaze.X * gaze.X + gaze.Z * gaze.Z), gaze.Y);
+        }
+        return new(forward, MathF.Atan2(facing.X, facing.Y), pitch);
     }
 
     internal void UpdateFacing(GameInputBridge.InputFrame prior, GameInputBridge.InputFrame frame, Quaternion basis)

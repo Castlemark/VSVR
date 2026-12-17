@@ -268,20 +268,27 @@ flags require the deferred child-owned input profile and are refused when it is 
 
 With the same disposable-save permission, `-DialogButtonsOnly` on
 `scripts\dev\dialog-workspace.ps1` replays Steam Frame Y, right Menu and left
-View with their defaults and X remapped to Character inventory in memory.
+View with their defaults and Right Bumper + Right X mapped to Character
+inventory in memory. An unmodified X must not trigger the shortcut, and a
+covered Inventory must not consume its toggle.
 Each button must open its stock dialog on the first tap and return to gameplay
 on the second. This checks Inventory, World map, Character inventory and Pause,
 not hardware delivery through SteamVR.
 
 `-OcclusionOnly` requires the same disposable-save permission. It sweeps a
 synthetic wall across both eyes and checks final pixels against the projected
-edge, including full coverage, single-eye penetration and clearance.
+edge, including full coverage, single-eye penetration and clearance. Angled
+views use an asymmetric lens and adjacent thin boxes. Expected coverage comes
+from the unexpanded wall silhouette, not the renderer's clipping bounds.
 
 `-FlightOnly` requires the same permission and a Creative player with flight
 allowed and default Jump and Fly bindings. It replays one VR Jump, then two
 separate double taps, checking that flight stays unchanged, toggles and returns
 to its original state. While flying, each level forward and backward stick
-movement must travel over 10 cm horizontally with less than 2 cm altitude drift.
+movement must travel over 10 cm in the requested direction with less than
+2 cm altitude drift. Pitched runs also check vertical direction and use
+detached positions for stock swim and glide calculations, not actual water or
+a deployed glider.
 
 With explicit permission to save `PCVR_Disposable_Test_2026-11-06`, run
 `scripts\dev\dialog-workspace.ps1 -PackageDirectory <stage> -OutputDirectory <fresh-output> -LocomotionHz 90`
@@ -289,7 +296,9 @@ and repeat separately with `120` and a new output folder. This uses the same
 protected normal profile as the workspace scenario. `dialog-workspace-result.json`
 records named phases with elapsed times, stereo observations, physical travel,
 turning, sneak, jump, tracking recovery and visibility-query costs. The replay
-compares stick-only and combined travel. It injects the climbing signal at the
+compares stick-only and combined travel and checks both camera and body
+continuity on dismount. It exercises the controller resolver separately with
+synthetic input. It injects the climbing signal at the
 physics seam and supplies in-memory door and torso collision shapes, not actual
 world fixtures. Layout checks measure geometry, not rendered text. Use the
 default Touch layout and movement thresholds. The frequency

@@ -6,6 +6,22 @@ namespace VulkanStory.Game.Input;
 
 internal sealed partial class GameInputBridge
 {
+    private sealed class SprintState
+    {
+        internal bool Down { get; private set; }
+
+        internal void Update(CommonActions actions, VrControl source, bool reset)
+        {
+            if (!VrCommands.Sprint.TogglesWhileMoving(source))
+            {
+                Down = actions.Sprint.Active;
+                return;
+            }
+            if (reset || !actions.Movement.Active) Down = false;
+            else if (actions.Sprint.Phase == ActionPhase.Pressed) Down = !Down;
+        }
+    }
+
     private sealed class InputResolver
     {
         private readonly record struct Binding(VrCommand Command, VrControl Source, VrControl Modifier);
@@ -18,6 +34,7 @@ internal sealed partial class GameInputBridge
         private readonly TrackedAction<float>[] physical = new TrackedAction<float>[Slots];
         private readonly VrControl[] modifiers = new VrControl[Slots];
         private readonly VrControl[] owners = new VrControl[Slots];
+        private readonly SprintState sprint = new();
         private VrControl suppressed;
         private VrLayouts? layouts;
         private Ownership ownership;
@@ -27,9 +44,10 @@ internal sealed partial class GameInputBridge
         internal VrDevice Device { get; private set; }
         internal ActionBuffer Actions { get; } = new();
         internal VrControl Pressed { get; private set; }
+        // Only invalidates key sequences emitted by DispatchTravel, not every layout refresh.
         internal bool BindingsChanged { get; private set; }
         internal VrControl MovementSource => previous[VrCommands.Movement.Index].Source;
-        internal bool SprintDown { get; private set; }
+        internal bool SprintDown => sprint.Down;
         internal void Interrupt() => initialized = false;
 
         private static int Slot(VrControl control) => BitOperations.TrailingZeroCount((ulong)control);
@@ -70,13 +88,16 @@ internal sealed partial class GameInputBridge
                 (right.Scroll != null ? VrControl.RightStick : 0));
             foreach (var item in cancelled) Actions.Disable(item.Command, item.Reason);
             cancelled.Clear();
-            BindingsChanged = interrupted || device != Device || settings != layouts || leftChanged || rightChanged;
-            if (BindingsChanged)
+            BindingsChanged = interrupted;
+            bool resetSprint = interrupted;
+            if (interrupted || device != Device || settings != layouts)
             {
                 Device = device;
                 layouts = settings;
                 ownership = owner;
-                Compile(interrupted, leftChanged, rightChanged);
+                Compile(new VrResolvedLayout(settings, device), interrupted, leftChanged, rightChanged);
+                resetSprint |= reset[VrCommands.Movement.Index] || reset[VrCommands.Sprint.Index];
+                BindingsChanged |= resetSprint || reset[VrCommands.Jump.Index] || reset[VrCommands.Sneak.Index];
             }
             initialized = true;
             last = frame;
@@ -106,13 +127,7 @@ internal sealed partial class GameInputBridge
                 reset[i] = false;
             }
 
-            var sprint = Actions.Current.Sprint;
-            if (previous[VrCommands.Sprint.Index].Source is VrControl.LeftStickClick or VrControl.RightStickClick)
-            {
-                if (BindingsChanged || !Actions.Current.Movement.Active) SprintDown = false;
-                if (Actions.Current.Movement.Active && sprint.Phase == ActionPhase.Pressed) SprintDown = !SprintDown;
-            }
-            else SprintDown = sprint.Active;
+            sprint.Update(Actions.Current, previous[VrCommands.Sprint.Index].Source, resetSprint);
         }
 
         private void ResolvePresses()
@@ -140,7 +155,7 @@ internal sealed partial class GameInputBridge
             }
         }
 
-        private void Compile(bool interrupted, bool leftChanged, bool rightChanged)
+        private void Compile(VrResolvedLayout layout, bool interrupted, bool leftChanged, bool rightChanged)
         {
             active.Clear();
             Array.Clear(modifiers);
@@ -148,13 +163,13 @@ internal sealed partial class GameInputBridge
             foreach (var command in VrCommands.All)
             {
                 int i = command.Index;
-                var saved = VrLayouts.Resolve(layouts, Device, command);
+                var saved = layout.Resolve(command);
                 var source = saved?.Source ?? VrControl.None;
                 bool enabled = ownership.Context == (command.Ui ? InputContext.Menu : InputContext.Gameplay);
                 // Only the foreground dialog keeps its shortcut. Menu clicks take precedence.
                 if (command == toggle && saved is { } shortcut)
                     enabled = ((source | shortcut.ModifierSource) & Device.Reserved) == 0 &&
-                        !VrCommands.All.Any(ui => ui.Ui && VrLayouts.Resolve(layouts, Device, ui) == shortcut);
+                        !VrCommands.All.Any(ui => ui.Ui && layout.Resolve(ui) == shortcut);
                 if (saved is not { } binding || !enabled ||
                     !command.Accepts(source) || !binding.Available(Device.ForSource(source).ForCommand(command)))
                 {
@@ -163,6 +178,7 @@ internal sealed partial class GameInputBridge
                     if (command.Stick ? Actions.Current.Axis(command).Active : Actions.Current[command].Active)
                         cancelled.Add((command, reason));
                     Actions.Disable(command, reason);
+                    reset[i] = previous[i] != default;
                     previous[i] = default;
                     continue;
                 }

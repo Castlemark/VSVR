@@ -15,6 +15,24 @@ internal sealed class RoomScaleVisibility
     internal readonly record struct Observation(bool Head, bool Torso, int Queries, int Misses, int UniqueCells, double Microseconds);
     internal readonly record struct ClipVolume(Vector3 Min, Vector3 Max, Vector3 Centre, Vector3 Right, Vector3 Up)
     {
+        internal bool Overlaps(Vector3 min, Vector3 max)
+        {
+            if (min.X >= Max.X || max.X <= Min.X || min.Y >= Max.Y || max.Y <= Min.Y ||
+                min.Z >= Max.Z || max.Z <= Min.Z) return false;
+
+            // Test the most inward box corner against each plane of the eye pyramid.
+            return Inside(Vector3.Cross(Centre - Right, Up)) && Inside(Vector3.Cross(Up, Centre + Right)) &&
+                Inside(Vector3.Cross(Right, Centre - Up)) && Inside(Vector3.Cross(Centre + Up, Right)) &&
+                Inside(Vector3.Cross(Right, Up), Centre);
+
+            bool Inside(Vector3 normal, Vector3 point = default)
+            {
+                var corner = new Vector3(normal.X >= 0 ? max.X : min.X, normal.Y >= 0 ? max.Y : min.Y,
+                    normal.Z >= 0 ? max.Z : min.Z);
+                return Vector3.Dot(normal, corner - point) > 0;
+            }
+        }
+
         internal static ClipVolume From(OpenXrEyeView eye, Quaternion toWorld, float near)
         {
             // Enclose the eye and its asymmetric near plane, including canted displays.
@@ -104,7 +122,7 @@ internal sealed class RoomScaleVisibility
         double height = y - stance.Y;
         var hips = new Point(stance.X, stance.Y + height * .48, stance.Z);
         var chest = new Point(x, y - .25, z);
-        bool torso = Intersects(blocks, hips, chest, .14);
+        bool torso = Sweep(blocks, hips, chest, .14);
 
         ObserveEye(leftEye, current.Left, left);
         ObserveEye(rightEye, current.Right, right);
@@ -117,39 +135,71 @@ internal sealed class RoomScaleVisibility
             mask.Boxes.Clear();
             var clear = history.Clear;
             // A door may have closed on the last clear position.
-            if (Intersects(blocks, clear, clear)) clear = neutral;
+            if (Sweep(blocks, clear, clear)) clear = neutral;
             if (history.PreviousBlocked is { } previous)
             {
                 if (eye.Y != previous.Y) Slide(clear with { Y = eye.Y });
                 if (eye.X != previous.X) Slide(clear with { X = eye.X });
                 if (eye.Z != previous.Z) Slide(clear with { Z = eye.Z });
             }
-            mask.Blocked = Intersects(blocks, clear, eye);
+            mask.Blocked = Sweep(blocks, clear, eye);
             history.PreviousBlocked = mask.Blocked ? eye : null;
             history.Clear = mask.Blocked ? clear : eye;
             // A near-plane overlap isn't a crossing. Reproject it from scratch each frame.
             if (mask.Blocked || clip == default) return;
             (mask.Centre, mask.Right, mask.Up) = (clip.Centre, clip.Right, clip.Up);
-            Intersects(blocks, eye.Offset(clip.Min), eye.Offset(clip.Max), mask: mask, origin: eye);
+            Query(blocks, eye.Offset(clip.Min), eye.Offset(clip.Max), new NearMask(eye, clip, mask));
 
             void Slide(Point point)
             {
-                if (!Intersects(blocks, clear, point)) clear = point;
+                if (!Sweep(blocks, clear, point)) clear = point;
             }
         }
     }
 
-    // One millimetre closes exact seams between adjoining solid boxes.
-    private bool Intersects(IBlockAccessor blocks, Point a, Point b, double radius = .001,
-        EyeOcclusion? mask = null, Point origin = default)
+    private interface IShapeConsumer
+    {
+        bool Visit(int x, int y, int z, Cuboidf box);
+    }
+
+    private readonly struct NearMask(Point eye, ClipVolume clip, EyeOcclusion mask) : IShapeConsumer
+    {
+        public bool Visit(int x, int y, int z, Cuboidf box)
+        {
+            // Subtract in double before rounding to eye-relative shader coordinates.
+            double dx = x - eye.X, dy = y - eye.Y, dz = z - eye.Z;
+            var min = new Vector3((float)(dx + box.X1), (float)(dy + box.Y1), (float)(dz + box.Z1));
+            var max = new Vector3((float)(dx + box.X2), (float)(dy + box.Y2), (float)(dz + box.Z2));
+            if (clip.Overlaps(min, max)) mask.Boxes.Add((min, max));
+            return false;
+        }
+    }
+
+    private readonly struct Segment(Point a, Point b, double radius) : IShapeConsumer
+    {
+        public bool Visit(int x, int y, int z, Cuboidf box)
+        {
+            double enter = 0, exit = 1;
+            return Clip(a.X - x, b.X - a.X, box.X1 - radius, box.X2 + radius, ref enter, ref exit) &&
+                Clip(a.Y - y, b.Y - a.Y, box.Y1 - radius, box.Y2 + radius, ref enter, ref exit) &&
+                Clip(a.Z - z, b.Z - a.Z, box.Z1 - radius, box.Z2 + radius, ref enter, ref exit);
+        }
+    }
+
+    private bool Sweep(IBlockAccessor blocks, Point a, Point b, double radius = 0) =>
+        Query(blocks, new Point(Math.Min(a.X, b.X) - radius, Math.Min(a.Y, b.Y) - radius, Math.Min(a.Z, b.Z) - radius),
+            new Point(Math.Max(a.X, b.X) + radius, Math.Max(a.Y, b.Y) + radius, Math.Max(a.Z, b.Z) + radius),
+            new Segment(a, b, radius));
+
+    private bool Query<T>(IBlockAccessor blocks, Point min, Point max, T consumer) where T : struct, IShapeConsumer
     {
         // Include neighbours for boxes protruding outside their owning cell.
-        int maxX = (int)Math.Floor(Math.Max(a.X, b.X) + radius) + 1;
-        int maxY = (int)Math.Floor(Math.Max(a.Y, b.Y) + radius) + 1;
-        int maxZ = (int)Math.Floor(Math.Max(a.Z, b.Z) + radius) + 1;
-        for (int y = (int)Math.Floor(Math.Min(a.Y, b.Y) - radius) - 1; y <= maxY; y++)
-        for (int z = (int)Math.Floor(Math.Min(a.Z, b.Z) - radius) - 1; z <= maxZ; z++)
-        for (int x = (int)Math.Floor(Math.Min(a.X, b.X) - radius) - 1; x <= maxX; x++)
+        int maxX = (int)Math.Floor(max.X) + 1;
+        int maxY = (int)Math.Floor(max.Y) + 1;
+        int maxZ = (int)Math.Floor(max.Z) + 1;
+        for (int y = (int)Math.Floor(min.Y) - 1; y <= maxY; y++)
+        for (int z = (int)Math.Floor(min.Z) - 1; z <= maxZ; z++)
+        for (int x = (int)Math.Floor(min.X) - 1; x <= maxX; x++)
         {
             if (Measure) queries++;
             if (!shapes.TryGetValue((x, y, z), out var boxes))
@@ -162,33 +212,15 @@ internal sealed class RoomScaleVisibility
             }
             if (boxes == null) continue;
             foreach (var box in boxes)
-            {
-                if (mask != null)
-                {
-                    if (a.X - x < box.X2 + radius && b.X - x > box.X1 - radius &&
-                        a.Y - y < box.Y2 + radius && b.Y - y > box.Y1 - radius &&
-                        a.Z - z < box.Z2 + radius && b.Z - z > box.Z1 - radius)
-                    {
-                        var offset = new Vector3((float)(x - origin.X), (float)(y - origin.Y), (float)(z - origin.Z));
-                        var margin = new Vector3((float)radius);
-                        mask.Boxes.Add((offset + new Vector3(box.X1, box.Y1, box.Z1) - margin,
-                            offset + new Vector3(box.X2, box.Y2, box.Z2) + margin));
-                    }
-                    continue;
-                }
-                double enter = 0, exit = 1;
-                if (Clip(a.X - x, b.X - a.X, box.X1 - radius, box.X2 + radius, ref enter, ref exit) &&
-                    Clip(a.Y - y, b.Y - a.Y, box.Y1 - radius, box.Y2 + radius, ref enter, ref exit) &&
-                    Clip(a.Z - z, b.Z - a.Z, box.Z1 - radius, box.Z2 + radius, ref enter, ref exit))
-                    return true;
-            }
+                if (consumer.Visit(x, y, z, box)) return true;
         }
         return false;
     }
 
     private static bool Clip(double origin, double delta, double min, double max, ref double enter, ref double exit)
     {
-        if (delta == 0) return origin > min && origin < max;
+        // A sweep along the shared face of two boxes must not pass through the seam.
+        if (delta == 0) return origin >= min && origin <= max;
         double first = (min - origin) / delta, last = (max - origin) / delta;
         enter = Math.Max(enter, Math.Min(first, last));
         exit = Math.Min(exit, Math.Max(first, last));

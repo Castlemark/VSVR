@@ -10,12 +10,13 @@ internal sealed partial class VrLocomotion
     private float standing = float.NegativeInfinity;
     private const float BorderInSeconds = .1f, BorderOutSeconds = .15f, RecoverySeconds = .2f, PostureSeconds = .125f;
     private float? initialHeight, entryHeight;
-    private float trackedHeight, heightOffset, fromOffset, transition, border;
+    private float trackedHeight, heightOffset, fromOffset, transition, borderPhase;
     private float? targetOffset;
     private float StandingHeight => float.IsFinite(standing) ? standing : initialHeight ?? trackedHeight;
 
     private float Approach(float value, bool on, float duration) =>
         Math.Clamp(value + (on ? seconds : -seconds) / duration, 0, 1);
+    private static float SmoothStep(float t) => t * t * (3 - 2 * t);
     private float low, high, stableSeconds = -1;
     private bool crouching;
 
@@ -49,7 +50,7 @@ internal sealed partial class VrLocomotion
     {
         entryHeight = null;
         targetOffset = null;
-        heightOffset = fromOffset = transition = border = 0;
+        heightOffset = fromOffset = transition = borderPhase = 0;
     }
 
     private double ApplyPosture(EntityPlayer player)
@@ -57,11 +58,18 @@ internal sealed partial class VrLocomotion
         var controls = player.Controls;
         float standingEye = (float)player.Properties.EyeHeight;
         bool lowered = controls.Sneak && !controls.IsClimbing && !controls.IsFlying && !controls.FloorSitting;
-        border = Approach(border, controls.Sneak, controls.Sneak ? BorderInSeconds : BorderOutSeconds);
+        borderPhase = Approach(borderPhase, controls.Sneak, controls.Sneak ? BorderInSeconds : BorderOutSeconds);
         if (!initialHeight.HasValue) return lowered ? standingEye * SneakHeightRatio : standingEye;
         entryHeight = lowered ? entryHeight ?? trackedHeight : null;
         float target = entryHeight is float entry ? standingEye * SneakHeightRatio - entry : standingEye - StandingHeight;
-        if (targetOffset != target)
+        if (targetOffset is float previous && target != previous && target == fromOffset)
+        {
+            // Retrace the same curve on reversal rather than restarting a full blend.
+            fromOffset = previous;
+            targetOffset = target;
+            transition = 1 - transition;
+        }
+        else if (targetOffset != target)
         {
             fromOffset = targetOffset == null ? standingEye - StandingHeight : heightOffset;
             targetOffset = target;
@@ -69,8 +77,7 @@ internal sealed partial class VrLocomotion
         }
         // Ease only the artificial offset. Physical height is never filtered.
         transition = Approach(transition, true, PostureSeconds);
-        float t = transition * transition * (3 - 2 * transition);
-        heightOffset = fromOffset + (target - fromOffset) * t;
+        heightOffset = transition == 1 ? target : fromOffset + (target - fromOffset) * SmoothStep(transition);
         return trackedHeight + heightOffset;
     }
 

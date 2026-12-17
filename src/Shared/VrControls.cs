@@ -36,68 +36,125 @@ internal static class VrControls
     internal const string Frame = "/interaction_profiles/valve/frame_controller_valve";
     internal const string Touch = "/interaction_profiles/oculus/touch_controller";
     internal const string Simple = "/interaction_profiles/khr/simple_controller";
-    internal readonly record struct FrameButton(VrControl Control, string Path, string Label);
-    internal static readonly FrameButton[] FrameButtons =
-    [
-        new(VrControl.LeftDpadUp, "dpad_up/click", "D-pad Up"),
-        new(VrControl.LeftDpadDown, "dpad_down/click", "D-pad Down"),
-        new(VrControl.LeftDpadLeft, "dpad_left/click", "D-pad Left"),
-        new(VrControl.LeftDpadRight, "dpad_right/click", "D-pad Right"),
-        new(VrControl.LeftSqueezeClick, "squeeze/click", "Left Grip Click"),
-        new(VrControl.RightSqueezeClick, "squeeze/click", "Right Grip Click"),
-        new(VrControl.LeftTriggerClick, "trigger/click", "Left Trigger Click"),
-        new(VrControl.RightTriggerClick, "trigger/click", "Right Trigger Click"),
-        new(VrControl.LeftDpadUpTouch, "dpad_up/touch", "D-pad Up Touch"),
-        new(VrControl.LeftDpadDownTouch, "dpad_down/touch", "D-pad Down Touch"),
-        new(VrControl.LeftDpadLeftTouch, "dpad_left/touch", "D-pad Left Touch"),
-        new(VrControl.LeftDpadRightTouch, "dpad_right/touch", "D-pad Right Touch"),
-        new(VrControl.RightATouch, "a/touch", "Right A Touch"),
-        new(VrControl.RightBTouch, "b/touch", "Right B Touch"),
-        new(VrControl.RightXTouch, "x/touch", "Right X Touch"),
-        new(VrControl.RightYTouch, "y/touch", "Right Y Touch"),
-        new(VrControl.LeftMenuTouch, "view/touch", "Left View Touch"),
-        new(VrControl.RightMenuTouch, "menu/touch", "Right Menu Touch"),
-        new(VrControl.LeftBumperTouch, "bumper/touch", "Left Bumper Touch"),
-        new(VrControl.RightBumperTouch, "bumper/touch", "Right Bumper Touch"),
-        new(VrControl.LeftSqueezeTouch, "squeeze/touch", "Left Grip Touch"),
-        new(VrControl.RightSqueezeTouch, "squeeze/touch", "Right Grip Touch"),
-        new(VrControl.LeftTriggerTouch, "trigger/touch", "Left Trigger Touch"),
-        new(VrControl.RightTriggerTouch, "trigger/touch", "Right Trigger Touch"),
-        new(VrControl.LeftStickTouch, "thumbstick/touch", "Left Stick Touch"),
-        new(VrControl.RightStickTouch, "thumbstick/touch", "Right Stick Touch"),
-        new(VrControl.LeftSystem, "system/click", "Left System"),
-        new(VrControl.RightSystem, "system/click", "Right System"),
-        new(VrControl.LeftSystemTouch, "system/touch", "Left System Touch"),
-        new(VrControl.RightSystemTouch, "system/touch", "Right System Touch")
-    ];
-    private static readonly VrControl FrameMask = FrameButtons.Aggregate(VrControl.None, (mask, b) => mask | b.Control);
-    internal static readonly VrControl TouchSignals = FrameButtons.Where(b => b.Path.EndsWith("/touch", StringComparison.Ordinal))
-        .Aggregate(VrControl.None, (mask, b) => mask | b.Control);
-    internal static readonly VrControl Left = VrControl.LeftStick | VrControl.LeftTrigger | VrControl.LeftSelect |
-        VrControl.LeftBumper | VrControl.LeftX | VrControl.LeftY |
-        VrControl.LeftMenu | VrControl.LeftSqueeze | VrControl.LeftStickClick |
-        FrameButtons.Where(b => b.Control.ToString().StartsWith("Left", StringComparison.Ordinal))
-            .Aggregate(VrControl.None, (mask, b) => mask | b.Control);
-    internal const VrControl Sticks = VrControl.LeftStick | VrControl.RightStick;
-    private const VrControl Common = Sticks | VrControl.LeftTrigger | VrControl.RightTrigger |
-        VrControl.RightA | VrControl.RightB | VrControl.LeftStickClick | VrControl.RightStickClick;
+    internal enum Hand { Left, Right }
+    internal enum Signal { Click, Touch, Pressure, Stick }
+    internal enum Slot { Trigger, Select, Menu, Squeeze, StickClick, StickX, Scroll, A, B, X, Y, Bumper, Extra }
+    internal readonly record struct ActionSpec(Slot Slot, string Name, string Label);
+    internal sealed record Physical(VrControl Control, Hand Hand, Signal Signal, string Label, string Group,
+        ActionSpec Action, string? FramePath, string? TouchPath = null, string? SimplePath = null,
+        string Glyph = "", VrControl Pressure = VrControl.None)
+    {
+        internal string? Path(string profile) => profile switch
+        {
+            Frame => FramePath, Touch => TouchPath, Simple => SimplePath, _ => null
+        };
+    }
+
+    // Both hands share legacy action names. Frame additions have one action per hand.
+    internal static readonly ActionSpec Scroll = new(Slot.Scroll, "left_menu_scroll", "Hand scroll");
+    internal static readonly Physical[] Inputs = Definitions().OrderBy(d => d.Control).ToArray();
+    private static readonly Dictionary<VrControl, Physical> ByControl = Inputs.ToDictionary(d => d.Control);
+    private static readonly Physical[] Clicks = Inputs.Where(d => d.Pressure != VrControl.None).ToArray();
+
+    private static IEnumerable<Physical> Definitions()
+    {
+        foreach (var hand in new[] { Hand.Left, Hand.Right })
+        {
+            bool left = hand == Hand.Left;
+            VrControl trigger = left ? VrControl.LeftTrigger : VrControl.RightTrigger;
+            VrControl squeeze = left ? VrControl.LeftSqueeze : VrControl.RightSqueeze;
+            yield return new(left ? VrControl.LeftStick : VrControl.RightStick, hand, Signal.Stick,
+                $"{hand} Stick", "Joysticks", new(Slot.StickX, "stick_x", "Stick horizontal"), "thumbstick", "thumbstick");
+            yield return new(trigger, hand, Signal.Pressure, $"{hand} Trigger", "Triggers",
+                new(Slot.Trigger, "left_menu_trigger", "Hand trigger"), "trigger/value", "trigger/value");
+            yield return new(left ? VrControl.LeftSelect : VrControl.RightSelect, hand, Signal.Click,
+                $"{hand} Select", "Triggers", new(Slot.Select, "hand_select", "Hand select"), null, null, "select/click");
+            yield return new(left ? VrControl.LeftBumper : VrControl.RightBumper, hand, Signal.Click,
+                $"{hand} Bumper", "Bumpers", new(Slot.Bumper, "left_menu_bumper", "Hand bumper"), "bumper/click");
+            yield return new(left ? VrControl.LeftMenu : VrControl.RightMenu, hand, Signal.Click,
+                $"{hand} Menu", "Menu", new(Slot.Menu, "menu_click", "Menu button"),
+                left ? "view/click" : "menu/click", left ? "menu/click" : null, "menu/click");
+            yield return new(squeeze, hand, Signal.Pressure, $"{hand} Grip Pressure", "Grips",
+                new(Slot.Squeeze, "hand_squeeze", "Hand squeeze"), "squeeze/value", "squeeze/value");
+            yield return new(left ? VrControl.LeftStickClick : VrControl.RightStickClick, hand, Signal.Click,
+                $"{hand} Stick Click", "Joysticks", new(Slot.StickClick, "stick_click", "Stick click"),
+                "thumbstick/click", "thumbstick/click");
+
+            yield return Extra(left ? VrControl.LeftSqueezeClick : VrControl.RightSqueezeClick, hand,
+                $"{hand} Grip Click", "Grips", "squeeze/click", squeeze);
+            yield return Extra(left ? VrControl.LeftTriggerClick : VrControl.RightTriggerClick, hand,
+                $"{hand} Trigger Click", "Triggers", "trigger/click", trigger);
+            yield return Extra(left ? VrControl.LeftSystem : VrControl.RightSystem, hand,
+                $"{hand} System", "System", "system/click");
+            yield return Contact(left ? VrControl.LeftMenuTouch : VrControl.RightMenuTouch, hand,
+                left ? "Left View" : "Right Menu", left ? "view" : "menu");
+            yield return Contact(left ? VrControl.LeftBumperTouch : VrControl.RightBumperTouch, hand, $"{hand} Bumper", "bumper");
+            yield return Contact(left ? VrControl.LeftSqueezeTouch : VrControl.RightSqueezeTouch, hand, $"{hand} Grip", "squeeze");
+            yield return Contact(left ? VrControl.LeftTriggerTouch : VrControl.RightTriggerTouch, hand, $"{hand} Trigger", "trigger");
+            yield return Contact(left ? VrControl.LeftStickTouch : VrControl.RightStickTouch, hand, $"{hand} Stick", "thumbstick");
+            yield return Contact(left ? VrControl.LeftSystemTouch : VrControl.RightSystemTouch, hand, $"{hand} System", "system");
+        }
+        foreach (var (click, touch, direction) in new[]
+        {
+            (VrControl.LeftDpadUp, VrControl.LeftDpadUpTouch, "Up"),
+            (VrControl.LeftDpadDown, VrControl.LeftDpadDownTouch, "Down"),
+            (VrControl.LeftDpadLeft, VrControl.LeftDpadLeftTouch, "Left"),
+            (VrControl.LeftDpadRight, VrControl.LeftDpadRightTouch, "Right")
+        })
+        {
+            string path = "dpad_" + direction.ToLowerInvariant();
+            yield return Extra(click, Hand.Left, "D-pad " + direction, "D-pad", path + "/click");
+            yield return Contact(touch, Hand.Left, "D-pad " + direction, path);
+        }
+        foreach (var (right, touch, left, slot) in new[]
+        {
+            (VrControl.RightA, VrControl.RightATouch, VrControl.None, Slot.A),
+            (VrControl.RightB, VrControl.RightBTouch, VrControl.None, Slot.B),
+            (VrControl.RightX, VrControl.RightXTouch, VrControl.LeftX, Slot.X),
+            (VrControl.RightY, VrControl.RightYTouch, VrControl.LeftY, Slot.Y)
+        })
+        {
+            string glyph = slot.ToString(), path = glyph.ToLowerInvariant();
+            var action = new ActionSpec(slot, "face_" + path, "Button " + glyph);
+            yield return new(right, Hand.Right, Signal.Click, "Right " + glyph, "Face buttons", action,
+                path + "/click", left == VrControl.None ? path + "/click" : null, Glyph: glyph);
+            yield return Contact(touch, Hand.Right, "Right " + glyph, path);
+            if (left != VrControl.None)
+                yield return new(left, Hand.Left, Signal.Click, "Left " + glyph, "Face buttons", action,
+                    null, path + "/click", Glyph: glyph);
+        }
+    }
+
+    private static Physical Extra(VrControl control, Hand hand, string label, string group, string path,
+        VrControl pressure = VrControl.None) => new(control, hand, Signal.Click, label, group,
+        new(Slot.Extra, "frame_" + control.ToString().ToLowerInvariant(), label), path, Pressure: pressure);
+
+    private static Physical Contact(VrControl control, Hand hand, string label, string path) =>
+        Extra(control, hand, label + " Touch", "Touch", path + "/touch") with { Signal = Signal.Touch };
+
+    private static VrControl Mask(Func<Physical, bool> include) =>
+        Inputs.Where(include).Aggregate(VrControl.None, (mask, d) => mask | d.Control);
+    internal static readonly VrControl TouchSignals = Mask(d => d.Signal == Signal.Touch);
+    internal static readonly VrControl Left = Mask(d => d.Hand == Hand.Left);
+    internal static readonly VrControl Sticks = Mask(d => d.Signal == Signal.Stick);
 
     internal static readonly string[] Profiles = [Frame, Touch, Simple];
     internal static readonly VrControl[] Choices = Enum.GetValues<VrControl>().Where(c => c != VrControl.None).ToArray();
     // Role names belong to layouts, never to the physical OpenXR input mask.
-    internal static readonly VrControl[] All = Choices.Where(c => !c.IsRole()).ToArray();
+    internal static readonly VrControl[] All = Inputs.Select(d => d.Control).ToArray();
     internal static bool IsRole(this VrControl control) => control is VrControl.PrimaryTrigger or VrControl.SecondaryTrigger
         or VrControl.MovementStickClick or VrControl.TurningStickClick;
 
-    internal static VrControl Supported(string profile) => profile switch
+    private static readonly Dictionary<string, VrControl> Support = Profiles.ToDictionary(p => p,
+        p => Mask(d => d.Path(p) != null));
+    internal static VrControl Supported(string profile) => Support.GetValueOrDefault(profile);
+
+    internal static VrControl CapturePriority(VrControl down)
     {
-        Frame => Common | VrControl.RightX | VrControl.RightY | VrControl.LeftBumper | VrControl.RightBumper |
-            VrControl.LeftMenu | VrControl.RightMenu | VrControl.LeftSqueeze | VrControl.RightSqueeze | FrameMask,
-        Touch => Common | VrControl.LeftX | VrControl.LeftY | VrControl.LeftMenu |
-            VrControl.LeftSqueeze | VrControl.RightSqueeze,
-        Simple => VrControl.LeftSelect | VrControl.RightSelect | VrControl.LeftMenu | VrControl.RightMenu,
-        _ => VrControl.None
-    };
+        foreach (var click in Clicks)
+            if ((down & click.Pressure) != 0) down &= ~click.Control;
+        return down & ~TouchSignals;
+    }
 
     internal static string Name(string profile) => profile switch
     {
@@ -109,20 +166,13 @@ internal static class VrControls
 
     internal static bool IsLeft(this VrControl control) => (control & Left) != 0;
     internal static bool IsStick(this VrControl control) => (control & Sticks) != 0;
-    internal static string Glyph(this VrControl control) => control switch
-    {
-        VrControl.RightA => "A", VrControl.RightB => "B",
-        VrControl.LeftX or VrControl.RightX => "X", VrControl.LeftY or VrControl.RightY => "Y",
-        _ => ""
-    };
+    internal static string Glyph(this VrControl control) => ByControl.GetValueOrDefault(control)?.Glyph ?? "";
+    internal static string Group(this VrControl control) => control.IsRole() ? "Relative controls" :
+        ByControl.GetValueOrDefault(control)?.Group ?? "";
     internal static string Label(this VrControl control) => control switch
     {
-        VrControl.LeftSqueeze => "Left Grip Pressure",
-        VrControl.RightSqueeze => "Right Grip Pressure",
-        _ when (FrameMask & control) != 0 => Array.Find(FrameButtons, b => b.Control == control).Label,
-        _ => control.ToString()
-        .Replace("PrimaryTrigger", "Primary Trigger").Replace("SecondaryTrigger", "Secondary Trigger")
-        .Replace("MovementStick", "Movement Stick").Replace("TurningStick", "Turning Stick")
-        .Replace("Left", "Left ").Replace("Right", "Right ").Replace("StickClick", "Stick Click")
+        VrControl.PrimaryTrigger => "Primary Trigger", VrControl.SecondaryTrigger => "Secondary Trigger",
+        VrControl.MovementStickClick => "Movement Stick Click", VrControl.TurningStickClick => "Turning Stick Click",
+        _ => ByControl.GetValueOrDefault(control)?.Label ?? control.ToString()
     };
 }

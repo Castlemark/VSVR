@@ -49,7 +49,7 @@ internal sealed partial class VrLocomotion
         Transition(TravelState.Suspended);
     }
 
-    private enum Plant { None, Centre, PreserveLean }
+    private enum Plant { None, Feet, ResumeTracking }
 
     private Plant Transition(TravelState next)
     {
@@ -58,8 +58,8 @@ internal sealed partial class VrLocomotion
         travelState = next;
         lastTravel = PivotOffset = default;
         DiscardPendingBodyDisplacement();
-        if (previous == TravelState.Suspended) return Plant.PreserveLean;
-        return next == TravelState.Following ? Plant.Centre : Plant.None;
+        if (previous == TravelState.Suspended) return Plant.ResumeTracking;
+        return next == TravelState.Following ? Plant.Feet : Plant.None;
     }
 
     internal static bool Active(ClientMain client) => client is
@@ -112,11 +112,11 @@ internal sealed partial class VrLocomotion
         allowance = walk.Observe(localPivot, frame.DisplayTime, frame.LocalSpace, plant != Plant.None) ? 0 : settings.VrLeanDistanceCm * .01f;
         if (plant != Plant.None)
         {
-            // Preserve a stationary lean across loss, never a backlog of missed steps.
-            var lean = plant == Plant.PreserveLean ? Vector3.Transform(EyeOffset, Quaternion.Inverse(anchorToWorld)) : default;
-            if (lean.Length() > allowance) lean = Vector3.Normalize(lean) * allowance;
-            eyeOrigin = eye - lean;
-            pivotOrigin = pivot - lean;
+            // Climbing and pause keep tracking the eyes. Only a tracking gap
+            // needs a new eye origin. Never charge the feet for that offset.
+            if (plant == Plant.ResumeTracking)
+                eyeOrigin = eye - Vector3.Transform(EyeOffset, Quaternion.Inverse(anchorToWorld));
+            pivotOrigin = pivot;
         }
         eyeOrigin.Y = eye.Y;
         EyeOffset = Vector3.Transform(eye - eyeOrigin, anchorToWorld);
@@ -139,7 +139,7 @@ internal sealed partial class VrLocomotion
         double height = ApplyPosture(player);
         visibility.Observe(client.BlockAccessor, player.Pos, generation, feet,
             feet.X + offset.X, feet.Y + height, feet.Z + offset.Z, eyeRadius, left, right);
-        return view = new(offset, height, border, TrackingFade(), visibility);
+        return view = new(offset, height, SmoothStep(borderPhase), TrackingFade(), visibility);
     }
 
     private float TrackingFade() =>

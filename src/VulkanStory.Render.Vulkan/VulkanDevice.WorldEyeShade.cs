@@ -1,4 +1,5 @@
 using System.Numerics;
+using System.Runtime.InteropServices;
 using Silk.NET.Vulkan;
 using VulkanStory.Contracts;
 using VulkanStory.Render.Vulkan.Core;
@@ -18,6 +19,7 @@ internal sealed class EyeOcclusion
 public sealed unsafe partial class VulkanDevice
 {
     private int eyeBorderProgram;
+    private const int BoxesPerDraw = 16;
     private const float BorderOpacity = .66f, BorderStart = .42f, BorderEnd = 1f;
 
     private void PrepareEyeShade()
@@ -33,29 +35,43 @@ public sealed unsafe partial class VulkanDevice
                     gl_Position = vec4(screen, 0.0, 1.0);
                 }
                 """ };
-            var fragment = new ShaderStageDefinition { Type = ShaderStageType.FragmentShader, Code = """
+            var fragment = new ShaderStageDefinition { Type = ShaderStageType.FragmentShader, Code = $$"""
                 #version 330 core
                 in vec2 screen;
                 uniform vec4 shadeStrength;
                 uniform vec3 rayCentre;
                 uniform vec3 rayRight;
                 uniform vec3 rayUp;
-                uniform vec3 boxMin;
-                uniform vec3 boxMax;
+                uniform vec2 opticalCentre;
+                uniform int boxCount;
+                uniform vec4 bounds[{{BoxesPerDraw * 2}}];
                 layout(location=0) out vec4 shade;
                 void main() {
-                    float edge = smoothstep(shadeStrength.z, shadeStrength.w, length(screen));
-                    float alpha = mix(shadeStrength.y * edge, 1.0, shadeStrength.x);
-                    if (boxMin.x < boxMax.x) {
+                    float alpha = shadeStrength.x;
+                    if (shadeStrength.y > 0.0) {
+                        vec2 delta = screen - opticalCentre;
+                        vec2 radius = 1.0 - sign(delta) * opticalCentre;
+                        float edge = smoothstep(shadeStrength.z, shadeStrength.w, length(delta / radius));
+                        alpha = mix(shadeStrength.y * edge, 1.0, alpha);
+                    }
+                    if (boxCount > 0) {
                         // Parameter 0 is the eye and 1 is this pixel on its near plane.
                         vec3 ray = rayCentre + screen.x * rayRight + screen.y * rayUp;
-                        vec3 inv = mix(vec3(-1.0), vec3(1.0), greaterThanEqual(ray, vec3(0.0)))
-                            / max(abs(ray), vec3(1e-12));
-                        vec3 a = boxMin * inv, b = boxMax * inv;
-                        vec3 lo = min(a, b), hi = max(a, b);
-                        float enter = max(0.0, max(lo.x, max(lo.y, lo.z)));
-                        float leave = min(1.0, min(hi.x, min(hi.y, hi.z)));
-                        if (enter <= leave) alpha = 1.0;
+                        bvec3 parallel = equal(ray, vec3(0.0));
+                        vec3 inv = 1.0 / mix(ray, vec3(1.0), parallel);
+                        for (int i = 0; i < boxCount; ++i) {
+                            vec3 low = bounds[2*i].xyz, high = bounds[2*i+1].xyz;
+                            vec3 a = low * inv, b = high * inv;
+                            // Parallel axes constrain the whole segment or exclude it.
+                            vec3 lo = mix(min(a, b), step(vec3(0.0), low), parallel);
+                            vec3 hi = mix(max(a, b), 1.0 - step(high, vec3(0.0)), parallel);
+                            float enter = max(0.0, max(lo.x, max(lo.y, lo.z)));
+                            float leave = min(1.0, min(hi.x, min(hi.y, hi.z)));
+                            if (enter < leave) {
+                                alpha = 1.0;
+                                break;
+                            }
+                        }
                     }
                     shade = vec4(0.0, 0.0, 0.0, alpha);
                 }
@@ -67,7 +83,7 @@ public sealed unsafe partial class VulkanDevice
         }
     }
 
-    internal void ShadeWorldEye(int eye, float opacity, float border, EyeOcclusion? mask)
+    internal void ShadeWorldEye(int eye, float opacity, float border, EyeOcclusion? mask, Vector2 opticalCentre = default)
     {
         if (opacity <= 0 && border <= 0 && mask?.Active != true) return;
         int target = PassDeclaration.DefaultFramebuffer;
@@ -89,9 +105,14 @@ public sealed unsafe partial class VulkanDevice
             Blend = [blend], DepthTest = false, DepthWrite = false, Cull = CullModeFlags.None
         }, out string reason) ?? throw new XrCompositionException(reason);
         void Set(string name, Vector3 v) => WriteNative(pipeline, pipeline.Uniform(name), v.X, v.Y, v.Z);
-        Set("rayCentre", mask?.Centre ?? default);
-        Set("rayRight", mask?.Right ?? default);
-        Set("rayUp", mask?.Up ?? default);
+        int count = mask?.Boxes.Count ?? 0;
+        if (count > 0)
+        {
+            Set("rayCentre", mask!.Centre);
+            Set("rayRight", mask.Right);
+            Set("rayUp", mask.Up);
+        }
+        if (border > 0) WriteNative(pipeline, pipeline.Uniform("opticalCentre"), opticalCentre.X, opticalCentre.Y);
         try
         {
             if (!BeginNativePass(new NativePassDescription
@@ -100,13 +121,20 @@ public sealed unsafe partial class VulkanDevice
                     ViewportWidth = width, ViewportHeight = height
                 }))
                 throw new XrCompositionException("Eye border: " + NativeDrawRefusal);
-            int count = mask?.Boxes.Count ?? 0;
-            for (int i = 0; i < Math.Max(1, count); i++)
+            Span<Vector4> bounds = stackalloc Vector4[BoxesPerDraw * 2];
+            for (int i = 0; i < Math.Max(1, count); i += BoxesPerDraw)
             {
-                var box = count == 0 ? default : mask!.Boxes[i];
-                Set("boxMin", box.Min);
-                Set("boxMax", box.Max);
-                // Additional boxes contribute only opaque intersections, not another border.
+                int batch = Math.Min(BoxesPerDraw, count - i);
+                for (int j = 0; j < batch; j++)
+                {
+                    var box = mask!.Boxes[i + j];
+                    bounds[j * 2] = new(box.Min, 0);
+                    bounds[j * 2 + 1] = new(box.Max, 0);
+                }
+                WriteNative(pipeline, pipeline.Uniform("boxCount"), batch);
+                if (batch > 0)
+                    WriteNative(pipeline, pipeline.Uniform("bounds"), MemoryMarshal.AsBytes(bounds[..(2 * batch)]));
+                // Additional batches contribute only opaque intersections, not another border.
                 WriteNative(pipeline, pipeline.Uniform("shadeStrength"), i == 0 ? opacity : 0,
                     i == 0 ? border * BorderOpacity : 0, BorderStart, BorderEnd);
                 if (!DrawNativeFullscreen(pipeline, [], requirePipeline: true))

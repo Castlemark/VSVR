@@ -29,19 +29,23 @@ internal static class OpenXrFramePolicy
 
     internal static bool IsRunning => TrySession(out var session) && session.OpenXrRunning;
 
-    internal static void BeginGlide(Entity __1, EntityPos __2, EntityControls __3, out float? __state)
+    // Stock lift and speed read Pitch directly. Scope the override to ApplyFlying
+    // rather than rewriting each read, and restore the exact object even on throw.
+    internal readonly record struct GlideScope(EntityPos Position, float Original);
+
+    internal static void BeginGlide(Entity __1, EntityPos __2, EntityControls __3, out GlideScope? __state)
     {
         __state = null;
         if (!__3.Gliding || __1.World is not ClientMain client || !ReferenceEquals(client.EntityPlayer, __1) ||
             !TryEyeSession(out var session) || !session.Input.Input.OwnsGameplay(client) ||
             session.Input.Input.GlidePitch is not { } pitch) return;
-        __state = __2.Pitch;
+        __state = new GlideScope(__2, __2.Pitch);
         __2.Pitch = pitch;
     }
 
-    internal static void EndGlide(EntityPos __2, float? __state)
+    internal static void EndGlide(GlideScope? __state)
     {
-        if (__state is { } original) __2.Pitch = original;
+        if (__state is { } scope) scope.Position.Pitch = scope.Original;
     }
 
     // Stock OnFrame skips body rotation without desktop mouse capture.

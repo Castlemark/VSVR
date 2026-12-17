@@ -1,6 +1,7 @@
 using System.Numerics;
 using Vintagestory.API.MathTools;
 using Vintagestory.Client.NoObf;
+using VulkanStory.Game.Input;
 using VulkanStory.Render.Vulkan.Graph;
 using VulkanStory.Render.Vulkan.Vr;
 using VulkanStory.Settings;
@@ -22,23 +23,30 @@ internal sealed partial class GameRenderSession
         if (occlusionStep >= OcclusionEdges.Length || eyeClient is not { } client) return;
         float edge = OcclusionEdges[occlusionStep];
         bool penetrating = occlusionStep == 9;
+        bool angled = occlusionStep is 4 or 6;
+        float yaw = angled ? .12f : 0;
+        float leftSlope = angled ? -.4f : -.5f;
+        float rightSlope = angled ? .65f : .5f;
         occlusionProbe ??= new RoomScaleVisibility(cell => cell.X == 0 && cell.Y == 1 && cell.Z == 0 ? occlusionWall : null);
         if (eye == 0)
         {
-            occlusionWall = [new(0, 0, .949f, edge, 1, penetrating ? 1 : .95f)];
-            float angle = MathF.Atan(.5f);
-            var lens = new OpenXrEyeView(default, Quaternion.Identity, -angle, angle, angle, -angle);
-            var clip = RoomScaleVisibility.ClipVolume.From(lens, Quaternion.Identity, .1f);
+            // Adjacent thin shapes stress batching and expose seams between boxes.
+            occlusionWall = angled
+                ? Enumerable.Range(0, 32).Select(i => new Cuboidf(edge - (32 - i) * .003f, 0, .949f,
+                    edge - (31 - i) * .003f, 1, .95f)).ToArray()
+                : [new(0, 0, .949f, edge, 1, penetrating ? 1.001f : .95f)];
+            var lens = new OpenXrEyeView(default, Quaternion.Identity, MathF.Atan(leftSlope), MathF.Atan(rightSlope), .5f, -.5f);
+            var clip = RoomScaleVisibility.ClipVolume.From(lens, Quaternion.CreateFromAxisAngle(Vector3.UnitY, yaw), .1f);
             occlusionProbe.Observe(client.BlockAccessor, client.EntityPlayer.Pos, 1, new Vec3d(.5, 0, 1.3),
                 .5, 1.7, 1, new Vector3(.032f, 0, 0), clip, clip);
         }
         Device.ClearNativeColor(PassDeclaration.DefaultFramebuffer, 0, 1, 1, 1, 1);
         Device.ShadeWorldEye(eye, 0, 0, occlusionProbe.Mask(eye));
         var image = ReadGameplayHotbarEye(eye);
-        // The expanded wall lies 49-52 mm ahead. Its rightmost silhouette
-        // uses the nearer face for positive slopes and the farther face for negative ones.
-        double dx = edge + .001 - (eye == 0 ? .468 : .532);
-        double expected = Math.Clamp(.5 + dx / (dx > 0 ? .049 : .052), 0, 1);
+        // Project the actual wall silhouette independently of the renderer's ray tests.
+        double dx = edge - (eye == 0 ? .468 : .532);
+        double slope = Math.Tan(Math.Atan2(dx, dx > 0 ? .05 : .051) + yaw);
+        double expected = Math.Clamp((slope - leftSlope) / (rightSlope - leftSlope), 0, 1);
         if (penetrating && eye == 0) expected = 1;
         int mismatch = 0, black = 0;
         for (int y = 0; y < image.Height; y += 97)
@@ -117,7 +125,8 @@ internal sealed partial class GameRenderSession
                     Stick: stick ? -Vector2.UnitX : Vector2.Zero);
                 var right = new XrRuntime.HandTracking(VrControls.Touch, aim, new(span, heading, true, true), 0, null, 0,
                     Stick: phase == Motion.Snap ? Vector2.UnitX : Vector2.Zero,
-                    A: phase == Motion.Jump && t < .15f, B: button);
+                    // A short tap avoids repeating a held Jump when rendering runs slower than the sample clock.
+                    A: phase == Motion.Jump && t < .05f, B: button);
                 yield return new(phase, i, count, new(1 + (long)frame++ * 1_000_000_000 / hz,
                     generation, 1, phase != Motion.Unfocused, head, left, right, 1));
             }
@@ -201,6 +210,8 @@ internal sealed partial class GameRenderSession
         double maxEye = samples.Max(s => Vector2.Distance(s.Eye, prior.Eye));
         double minHeight = samples.Min(s => s.Height);
         double maxRise = samples.Max(s => s.Y - prior.Y);
+        int takeoffs = samples.Zip(samples.Prepend(prior), (s, p) =>
+            s.Y - prior.Y > .1 && p.Y - prior.Y <= .1).Count(rising => rising);
         double maxDelta = samples.Zip(samples.Prepend(prior), (s, p) => Math.Abs(s.Height - p.Height)).Max();
         double Right(Vector2 v) => Vector2.Dot(v, new(-MathF.Cos(end.Yaw), MathF.Sin(end.Yaw)));
         double travel = Right(end.Body - prior.Body);
@@ -229,20 +240,23 @@ internal sealed partial class GameRenderSession
             Motion.Hold or Motion.Fresh => end.Sneak,
             Motion.Unfocused => samples.All(s => !s.Gameplay) && !end.Sneak,
             Motion.Refocus or Motion.Neutral => samples.All(s => !s.Sneak),
-            Motion.Jump => samples.Any(s => s.Jump) && maxRise > .15,
+            Motion.Jump => samples.Any(s => s.Jump) && !end.Jump && takeoffs == 1 &&
+                maxRise is > .15 and < 2.5 && Math.Abs(end.Y - prior.Y) < .05,
             Motion.Climb => maxTravel < .02 && maxEye > .45,
-            Motion.Dismount => maxTravel < .02,
+            Motion.Dismount => maxTravel < .02 && maxEye < .02,
             Motion.Stick => travel < -.2,
             Motion.Combined => travel < 0 && Math.Abs(contribution - .5) < .08,
             _ => throw new InvalidOperationException(phase.ToString())
         };
         MotionResult(run, phase.ToString(), pass, new { start = samples[0].Time, end.Time, frames = samples.Count,
-            maxTravel, maxEye, minHeight, maxRise, maxDelta, travel, contribution, turn, facing, snapSeconds,
+            maxTravel, maxEye, minHeight, maxRise, takeoffs, maxDelta, travel, contribution, turn, facing, snapSeconds,
             end.Height, end.Sneak, end.Blackout, end.Border });
     }
 
     private void CheckMotionFixtures(ClientMain client, LocomotionRun run)
     {
+        GameInputBridge.CheckControllerBindings();
+        MotionResult(run, "ControllerBindings", true, new { });
         Cuboidf[] boxes = [new(.49f, 0, 0, .51f, 1, 1)];
         var probe = new RoomScaleVisibility(cell => cell.X == 0 && cell.Y == 1 && cell.Z == 0 ? boxes : null);
         RoomScaleVisibility.Observation At(double x) => probe.Observe(client.BlockAccessor, client.EntityPlayer.Pos,

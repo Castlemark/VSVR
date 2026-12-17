@@ -318,7 +318,9 @@ internal sealed partial class GameRenderSession
                     }
                     if (OcclusionHarness && workspaceStageStarted && !headlessDone)
                         ObserveOcclusionEye(eye);
-                    else Device.ShadeWorldEye(eye, locomotionView.Blackout, locomotionView.Border, locomotionView.Visibility?.Mask(eye));
+                    else Device.ShadeWorldEye(eye, locomotionView.Blackout, locomotionView.Border,
+                        locomotionView.Visibility?.Mask(eye),
+                        locomotionView.Border > 0 ? OpticalCentre(Device.OpenXr!.Eye(eye)) : default);
                     if (comparison != null) CaptureComparison(comparison, eye, "after");
                     CaptureStereoTemporalEye(eye, motionValid);
                     eyeComposition.Complete();
@@ -537,13 +539,21 @@ internal sealed partial class GameRenderSession
     internal void FillEyeProjection(double[] output, double near, double far)
         => FillEyeProjection(output, near, far, OpenXrEye);
 
+    private static (double Left, double Right, double Bottom, double Top) EyeTangents(OpenXrEyeView eye) =>
+        (Math.Tan(eye.AngleLeft), Math.Tan(eye.AngleRight), Math.Tan(eye.AngleDown), Math.Tan(eye.AngleUp));
+
+    private static Vector2 OpticalCentre(OpenXrEyeView eye)
+    {
+        // Project the eye's forward axis into the same unjittered GL coordinates as the shade triangle.
+        var (left, right, bottom, top) = EyeTangents(eye);
+        return new((float)(-(right + left) / (right - left)), (float)(-(top + bottom) / (top - bottom)));
+    }
+
     private void FillEyeProjection(double[] output, double near, double far, int index)
     {
         // The game adapter uses OpenGL [-1,1] depth. The Vulkan shader path already
         // remaps it; copying a native Vulkan [0,1] tutorial matrix here would remap twice.
-        var eye = Device.OpenXr!.Eye(index);
-        double left = Math.Tan(eye.AngleLeft), right = Math.Tan(eye.AngleRight);
-        double bottom = Math.Tan(eye.AngleDown), top = Math.Tan(eye.AngleUp);
+        var (left, right, bottom, top) = EyeTangents(Device.OpenXr!.Eye(index));
         Array.Clear(output);
         output[0] = 2 / (right - left); output[5] = 2 / (top - bottom);
         output[8] = (right + left) / (right - left); output[9] = (top + bottom) / (top - bottom);
