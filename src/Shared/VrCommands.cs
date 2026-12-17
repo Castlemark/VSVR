@@ -12,6 +12,7 @@ internal sealed record VrCommand(string Id, string Label, VrActivation Activatio
 {
     internal bool Stick => Activation == VrActivation.Axis;
     internal bool Supported => Execution != VrExecution.Unavailable;
+    internal static bool IsKeyboardKey(int code) => code is >= 0 and < 240;
     internal bool DialogToggle => Permission == VrPermission.DialogToggle;
     internal bool InWorldShortcut => DialogToggle || Permission == VrPermission.WorldShortcut;
     internal bool Ui => Permission == VrPermission.Menu;

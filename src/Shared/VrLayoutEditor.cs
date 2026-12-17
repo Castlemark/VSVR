@@ -217,6 +217,27 @@ internal sealed partial class RendererSettingsPanel
             Updated = VrCommands.WorldMap, EmphasisUntil = long.MaxValue
         };
         panel.layout = session;
+        var inventory = api.Input.HotKeys[VrCommands.Inventory.Hotkey!].CurrentMapping;
+        int originalKey = inventory.KeyCode;
+        try
+        {
+            inventory.KeyCode = -1;
+            CheckInventoryWarning(true);
+        }
+        finally { inventory.KeyCode = originalKey; }
+        CheckInventoryWarning(originalKey is < 0 or >= 240);
+
+        void CheckInventoryWarning(bool expected)
+        {
+            var body = ElementBounds.Fixed(0, 0, 960, 1);
+            using var composer = api.Gui.CreateCompo("vr-inventory-key-check", body);
+            body.fixedHeight = panel.ComposeLayout(session, composer, 960, 0, () => false, null);
+            composer.Compose();
+            var state = composer.GetElement("vr-label-Inventory-state") as GuiElementDynamicText;
+            if ((state?.Text == "Game hotkey unavailable") != expected)
+                throw new InvalidOperationException($"Inventory warning expected: {expected}; shown: {state?.Text ?? "none"}");
+        }
+
         foreach (int width in new[] { 320, 480, 620, 960 })
         {
             var map = VrCommands.WorldMap.Id;
@@ -374,7 +395,14 @@ internal sealed partial class RendererSettingsPanel
         {
             if (item.Supported && layouts.GetValueOrDefault(profile)?.TryGetValue(item.Id, out var saved) == true && saved == null)
                 return "Cleared";
-            return resolved.Status(item);
+            var status = resolved.Status(item);
+            if (status != null || item.Hotkey is not { } code ||
+                item.Execution is not (VrExecution.Hotkey or VrExecution.Travel)) return status;
+            var keys = composer.Api.Input?.HotKeys;
+            if (keys != null && keys.ContainsKey(code) && keys[code].CurrentMapping is { } mapping)
+                return VrCommand.IsKeyboardKey(mapping.KeyCode) ? null : "Game hotkey unavailable";
+            // Travel falls back to stock keys when no mapping is registered.
+            return item.Execution == VrExecution.Travel ? null : "Game hotkey unavailable";
         }
 
         void Edit(EditBinding edit)

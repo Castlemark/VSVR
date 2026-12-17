@@ -218,7 +218,7 @@ try {
         'DialogButtons/Nested/Returned'
         'DialogButtons/Pointer'
         foreach ($step in 'Inventory','Next','Previous','Back') { "DialogButtons/Shortcuts/$step" }
-        foreach ($step in 'Lower','Open','Rise','LowerAgain','Close','Release') { "DialogButtons/Crouch/$step" }
+        foreach ($step in 'Lower','Open','Editing','Rise','LowerAgain','Close','Release') { "DialogButtons/Crouch/$step" }
         foreach ($pair in 'InventoryToMap','MapToInventory','InventoryToCharacter') {
             "DialogButtons/$pair/First"
             "DialogButtons/$pair/Second"

@@ -25,8 +25,8 @@ internal sealed partial class GameInputBridge
             if (string.IsNullOrEmpty(code) && controllerOpener is { } opener && ReferenceEquals(dialog, opener.Dialog))
                 toggle = opener.Command;
         }
-        return new Ownership(context, client, dialog, toggle,
-            shortcuts && !client.IsPaused && !dialog.CaptureAllInputs());
+        bool activeWorld = context == InputContext.Menu && !client.IsPaused && !dialog.CaptureAllInputs();
+        return new Ownership(context, client, dialog, toggle, shortcuts && activeWorld, activeWorld);
     }
 
     private enum ShortcutResult { None, Dispatched, OwnerChanged }
@@ -51,7 +51,7 @@ internal sealed partial class GameInputBridge
                 continue;
             }
             var key = HeldKey.Resolve(command.Hotkey!, (GlKeys)(-1));
-            if (key.Code is < 0 or >= 240) continue;
+            if (!VrCommand.IsKeyboardKey(key.Code)) continue;
             result = Send(key, command);
             if (result == ShortcutResult.OwnerChanged) break;
         }

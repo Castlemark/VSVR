@@ -68,7 +68,7 @@ internal sealed partial class GameInputBridge
         if (!ReferenceEquals(postureOwner.Owner, client) || !EligibleForGameplay(client)) return false;
         if (postureOwner.Context == InputContext.Gameplay) return true;
         // Sneak is also descent in flight, water and on ladders.
-        return postureOwner.AllowWorldShortcuts && !client.player.WorldData.FreeMove &&
+        return postureOwner.ActiveWorldDialog && !client.player.WorldData.FreeMove &&
             !client.EntityPlayer.Controls.IsClimbing && !client.EntityPlayer.Swimming &&
             !client.EntityPlayer.IsEyesSubmerged();
     }
@@ -120,7 +120,7 @@ internal sealed partial class GameInputBridge
             // A cancelled or remapped hold isn't the first tap of a shortcut.
             if (resolver.BindingsChanged || down) lastControllerRelease = null;
         }
-        if (!down || mapping.Code is < 0 or >= 240) return;
+        if (!down || !VrCommand.IsKeyboardKey(mapping.Code)) return;
         travelKeys[action] = mapping;
         InjectControllerKey(mapping.Event(), true);
     }

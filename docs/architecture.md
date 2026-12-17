@@ -626,6 +626,7 @@ binding and menu override decisions. Switching between eligible dialogs preserve
 held modifiers, not clicks. Paused or modal dialogs keep UI actions and their own
 toggle. A published stock toggle takes precedence over the remembered controller
 opener. Binding capture and focused text editing suppress world shortcuts.
+Text focus in a non-modal, unpaused dialog does not release physical sneak.
 Native key taps preserve the VR hover target. Only an actual ownership change
 interrupts travel. Pointer modifiers apply during stock GUI dispatch, not as
 held movement keys.

@@ -69,7 +69,9 @@ In non-modal world dialogs, assigned shortcuts can open other dialogs, drop
 items, switch hotbar slots, open the handbook for a selection, start chat or
 toggle the minimap. The game handles the current keyboard mappings. Menu
 bindings take priority. A conditional override does not remove the gameplay
-assignment. Actions without VR handling cannot be newly assigned. Hold
+assignment. **Game hotkey unavailable** means the action needs a keyboard
+binding in the game's controls. The VR assignment stays saved.
+Actions without VR handling cannot be newly assigned. Hold
 Shift-click or Ctrl-click while pointing and clicking a slot. Middle click
 uses the same pointer as primary and secondary clicks. Confirm and Back send
 Enter and Escape respectively.

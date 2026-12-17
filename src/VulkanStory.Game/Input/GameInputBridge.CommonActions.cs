@@ -91,7 +91,7 @@ internal sealed partial class GameInputBridge
 
     internal enum InputContext { Inactive, Gameplay, Menu, BindingCapture }
     internal readonly record struct Ownership(InputContext Context, object? Owner, object? Content = null,
-        VrCommand? DialogToggle = null, bool AllowWorldShortcuts = false)
+        VrCommand? DialogToggle = null, bool AllowWorldShortcuts = false, bool ActiveWorldDialog = false)
     {
         internal bool Allows(VrCommand command) => Context switch
         {

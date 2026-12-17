@@ -21,6 +21,18 @@ internal sealed partial class GameRenderSession
         }
     };
 
+    private sealed class SearchDialog(ICoreClientAPI api) : GuiDialog(api)
+    {
+        public override string ToggleKeyCombinationCode => null!;
+        public override void OnGuiOpened()
+        {
+            base.OnGuiOpened();
+            SingleComposer = capi.Gui.CreateCompo("crouch-search", ElementBounds.Fixed(250, 180, 250, 60))
+                .AddTextInput(ElementBounds.Fixed(5, 5, 240, 40), _ => { }, key: "search").Compose();
+            SingleComposer.FocusElement(0);
+        }
+    }
+
     private ReplayStep[] DialogButtonSteps(ClientMain world)
     {
         const int frames = 45;
@@ -49,6 +61,9 @@ internal sealed partial class GameRenderSession
         Tap("Shortcuts/Back", Dpad(VrControl.LeftDpadDown), Gameplay);
         Posture("Lower", true, false, Gameplay);
         Posture("Open", true, true, InventoryOwns);
+        var search = new SearchDialog(world.api);
+        Posture("Editing", true, true, () => search.SingleComposer.GetTextInput("search").HasFocus &&
+            world.api.OpenedGuis.OfType<GuiDialogInventory>().Any(d => d.IsOpened()) && !Gameplay(), search);
         Posture("Rise", false, false, InventoryOwns);
         Posture("LowerAgain", true, false, InventoryOwns);
         Posture("Close", true, true, Gameplay);
@@ -68,7 +83,7 @@ internal sealed partial class GameRenderSession
         bool InventoryOwns() => Input.Input.Frame.Owner is { Content: GuiDialogInventory, AllowWorldShortcuts: true }
             && !Input.Input.OwnsGameplay(world);
 
-        void Posture(string name, bool lowered, bool toggle, Func<bool> expectedOwner)
+        void Posture(string name, bool lowered, bool toggle, Func<bool> expectedOwner, SearchDialog? field = null)
         {
             int firstFailure = -1;
             steps.Add(new(frames, (frame, input) =>
@@ -78,6 +93,7 @@ internal sealed partial class GameRenderSession
                 return Inventory(input, toggle && frame is >= 12 and < 20);
             }, frame =>
             {
+                if (frame == 0 && field != null) Require(field.TryOpen(), "Search dialog did not open.");
                 var controls = world.EntityPlayer.Controls;
                 var keys = world.api.Input.KeyboardKeyState;
                 bool shift = controls.ShiftKey || keys[(int)GlKeys.LShift] || keys[(int)GlKeys.RShift];
@@ -86,8 +102,12 @@ internal sealed partial class GameRenderSession
                 if (firstFailure < 0 && (shift || moving || (toggle || frame >= 12) && controls.Sneak != lowered))
                     firstFailure = frame;
                 if (frame == frames - 1)
+                {
                     ReplayCheck($"DialogButtons/Crouch/{name}", firstFailure < 0 && expectedOwner(),
-                        new { firstFailure, controls.Sneak, shift, moving, gameplay = Gameplay() });
+                        new { firstFailure, controls.Sneak, shift, moving, gameplay = Gameplay(),
+                            focused = field?.SingleComposer.GetTextInput("search").HasFocus });
+                    field?.TryClose();
+                }
             }));
         }
 
