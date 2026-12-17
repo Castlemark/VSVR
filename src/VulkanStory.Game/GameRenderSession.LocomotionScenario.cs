@@ -5,6 +5,7 @@ using VulkanStory.Game.Input;
 using VulkanStory.Render.Vulkan.Graph;
 using VulkanStory.Render.Vulkan.Vr;
 using VulkanStory.Settings;
+using Contact = VulkanStory.Game.RoomScaleVisibility.Contact;
 
 namespace VulkanStory.Game;
 
@@ -256,28 +257,34 @@ internal sealed partial class GameRenderSession
     private void CheckMotionFixtures(ClientMain client, LocomotionRun run)
     {
         GameInputBridge.CheckControllerBindings();
+        VrControls.CheckOptionalBindings();
         MotionResult(run, "ControllerBindings", true, new { });
+        RendererSettingsPanel.CheckBindingRows(client.api);
+        MotionResult(run, "BindingRows", true, new { widths = new[] { 320, 960 } });
         Cuboidf[] boxes = [new(.49f, 0, 0, .51f, 1, 1)];
         var probe = new RoomScaleVisibility(cell => cell.X == 0 && cell.Y == 1 && cell.Z == 0 ? boxes : null);
         RoomScaleVisibility.Observation At(double x) => probe.Observe(client.BlockAccessor, client.EntityPlayer.Pos,
             1, new Vec3d(.25, 0, .5), x, 1.7, .5, new Vector3(.032f, 0, 0));
-        bool clear = !At(.25).Head, crossed = At(.75).Head, stayed = At(.75).Head, withdrew = !At(.25).Head;
-        bool inside = At(.5).Head;
+        bool Both(double x, Contact expected) => At(x) is var sample && sample.Left == expected && sample.Right == expected;
+        bool clear = Both(.25, Contact.Clear), crossed = Both(.75, Contact.Crossed);
+        bool stayed = Both(.75, Contact.Crossed), withdrew = Both(.25, Contact.Clear);
+        bool inside = At(.468).Right == Contact.Inside;
         boxes = [];
-        bool opened = !At(.5).Head;
+        bool opened = Both(.5, Contact.Clear);
         MotionResult(run, "ThinDoor", clear && crossed && stayed && withdrew && inside && opened,
             new { clear, crossed, stayed, withdrew, inside, opened });
         boxes = [new(0, 0, 0, 1, .25f, 1)];
         var torso = At(.25);
-        MotionResult(run, "Torso", torso.Torso && !torso.Head, torso);
+        MotionResult(run, "Torso", torso.Torso && torso.Left == Contact.Clear && torso.Right == Contact.Clear, torso);
         boxes = [new(0, 0, 0, 1, 1, 1)];
         var lens = new OpenXrEyeView(default, Quaternion.Identity, -.8f, .8f, .8f, -.8f);
         bool Clips(double gap, float yaw)
         {
             var rotation = Quaternion.CreateFromAxisAngle(Vector3.UnitY, yaw);
             var clip = RoomScaleVisibility.ClipVolume.From(lens, rotation, .1f);
-            return probe.Observe(client.BlockAccessor, client.EntityPlayer.Pos, 1, new Vec3d(.5, 0, 1.3),
-                .5, 1.7, 1 + gap, Vector3.Transform(new Vector3(.032f, 0, 0), rotation), clip, clip).Head;
+            var sample = probe.Observe(client.BlockAccessor, client.EntityPlayer.Pos, 1, new Vec3d(.5, 0, 1.3),
+                .5, 1.7, 1 + gap, Vector3.Transform(new Vector3(.032f, 0, 0), rotation), clip, clip);
+            return sample.Left == Contact.NearPlaneCandidate || sample.Right == Contact.NearPlaneCandidate;
         }
         probe.Reset();
         bool outside = !Clips(.11, 0), front = Clips(.095, 0), away = !Clips(.05, MathF.PI);

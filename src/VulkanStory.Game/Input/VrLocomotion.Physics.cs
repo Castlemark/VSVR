@@ -12,11 +12,11 @@ internal sealed partial class VrLocomotion
     private void ObserveTurn(float turnYaw)
     {
         if (turnYaw == 0) return;
-        // EyeOffset already uses the new yaw. Move the feet by the opposite
+        // The eye already uses the new yaw. Move the feet by the opposite
         // chord, using this sample's head rather than the estimated neck pivot.
         // Include it in the view until physics consumes it, even at >60 Hz.
         var undo = Quaternion.CreateFromAxisAngle(Vector3.UnitY, -turnYaw);
-        pendingTurn += Vector3.Transform(EyeOffset, undo) - EyeOffset;
+        pendingTurn += Vector3.Transform(origin.Eye, undo) - origin.Eye;
     }
 
     internal readonly record struct Request(Vector3 Turn, Vector3 Physical)
@@ -50,7 +50,7 @@ internal sealed partial class VrLocomotion
         // the tracking origins. Attribute any remaining travel to those steps.
         var step = Vector3.Clamp(accepted - turn, Vector3.Min(physical, Vector3.Zero),
             Vector3.Max(physical, Vector3.Zero));
-        ShiftTrackingOrigin(step);
+        origin.Accept(step);
         lastTravel = accepted;
     }
 }

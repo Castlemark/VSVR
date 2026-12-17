@@ -31,7 +31,8 @@ internal sealed partial class RendererSettingsPanel
 
     private enum EditStep { Choose, Release, Listen, Confirm }
     private sealed record EditBinding(VrCommand Command, VrControl Source, VrControl Modifier,
-        EditStep Step = EditStep.Choose, bool Restore = false, string? SourceGroup = null, string? ModifierGroup = null)
+        EditStep Step = EditStep.Choose, bool Restore = false, string? SourceGroup = null, string? ModifierGroup = null,
+        bool AddingModifier = false)
     {
         internal VrBinding? Candidate => Source == 0 ? null :
             new(Source.ToString(), Modifier == 0 ? null : Modifier.ToString());
@@ -115,13 +116,62 @@ internal sealed partial class RendererSettingsPanel
     }
 
     private enum Tone { Normal, Muted, Accent, Warning, Capture }
+
+    private sealed record BindingOptions(VrControl[] Allowed, string[] Groups, bool CanCapture,
+        VrBindingChange Change, string? Reason, Tone Tone);
+
+    private static BindingOptions Evaluate(LayoutSession session, VrDevice device, VrResolvedLayout resolved, EditBinding edit)
+    {
+        var command = edit.Command;
+        var available = device.ForCommand(command).Available;
+        var allowed = VrControls.Choices.Where(c => command.Accepts(c) && (available & resolved.Physical(c)) != 0).ToArray();
+        var capturable = VrControls.CapturePriority(available) & ~device.Reserved & ~resolved.Physical(edit.Modifier);
+        var change = session.Layouts.Preview(device, command, edit.Candidate, edit.Restore);
+        bool choosing = edit.Step == EditStep.Choose;
+        string? reason = choosing && allowed.Length == 0 ? "No compatible controls available." :
+            choosing && edit.Source == 0 ? "Choose a control or use Clear." :
+            change.Issue ?? (choosing && edit.AddingModifier && edit.Modifier == 0 ? "Choose a modifier or remove it." : null);
+        return new(allowed, allowed.Select(c => c.Group()).Distinct().ToArray(),
+            session.Live && allowed.Any(c => (capturable & c) != 0), change, reason,
+            allowed.Length == 0 || change.Issue != null ? Tone.Warning : Tone.Muted);
+    }
+
+    private void ApplyBinding(LayoutSession session, VrDevice device, EditBinding edit, VrBindingChange shown)
+    {
+        ReadVrDevice();
+        if (refresh) return;
+        var latest = session.Device(draft[HandKey]?.GetValue<bool>() ?? false);
+        var change = session.Layouts.Preview(latest, edit.Command, edit.Candidate, edit.Restore);
+        if (latest != device || shown.Issue != change.Issue || shown.RequiresConfirmation != change.RequiresConfirmation ||
+            !shown.Conflicts.SequenceEqual(change.Conflicts) || !shown.Affected.SequenceEqual(change.Affected))
+        {
+            session.Notice = "Bindings changed. Review the updated result before applying.";
+            return;
+        }
+        if (change.Issue != null) throw new ArgumentException(change.Issue);
+        if (change.RequiresConfirmation && edit.Step != EditStep.Confirm)
+        {
+            session.Edit = edit with { Step = EditStep.Confirm };
+            return;
+        }
+        session.Layouts.Apply(change);
+        draft[LayoutKey] = JsonSerializer.SerializeToNode(session.Layouts);
+        session.Edit = null;
+        session.Updated = edit.Command;
+        session.EmphasisUntil = Environment.TickCount64 + UpdateDuration;
+        Preview();
+    }
+
+    private const int AccentRed = 255, AccentGreen = 227, AccentBlue = 156;
+    private const int RowAccent = AccentRed | (AccentGreen << 8) | (AccentBlue << 16);
+
     private static CairoFont LayoutFont(Tone tone, bool small = false)
     {
         var font = small ? CairoFont.WhiteSmallText() : CairoFont.WhiteSmallishText();
         font.Color = tone switch
         {
             Tone.Muted => [.78, .76, .71, 1],
-            Tone.Accent => [1, .89, .61, 1],
+            Tone.Accent => [AccentRed / 255d, AccentGreen / 255d, AccentBlue / 255d, 1],
             Tone.Warning => [1, .71, .38, 1],
             Tone.Capture => [.63, .92, .85, 1],
             _ => font.Color
@@ -131,15 +181,76 @@ internal sealed partial class RendererSettingsPanel
 
     private const int UpdateDuration = 850;
     private sealed class UpdatedLabel(ICoreClientAPI client, string text, CairoFont font, ElementBounds bounds,
-        long until) : GuiElementDynamicText(client, text, font, bounds)
+        long until, double width) : GuiElementDynamicText(client, text, font, bounds)
     {
+        internal double RowHeight;
+
         public override void RenderInteractiveElements(float deltaTime)
         {
             var remaining = Math.Clamp((until - Environment.TickCount64) / (float)UpdateDuration, 0, 1);
             if (remaining > 0)
+            {
+                float fade = remaining * remaining * (3 - 2 * remaining);
+                double scale = Bounds.InnerWidth / Bounds.fixedWidth;
                 api.Render.RenderRectangle((float)Bounds.renderX, (float)Bounds.renderY, 50,
-                    (float)Bounds.InnerWidth, (float)Bounds.InnerHeight, ((int)(100 * remaining) << 24) | 0x80dcff);
+                    (float)(width * scale), (float)(RowHeight * scale), ((int)(90 * fade) << 24) | RowAccent);
+            }
             base.RenderInteractiveElements(deltaTime);
+        }
+    }
+
+    internal static void CheckBindingRows(ICoreClientAPI api)
+    {
+        var panel = new RendererSettingsPanel("{}", _ => throw new InvalidOperationException(), _ => { }, () => { });
+        var session = new LayoutSession(new VrLayouts
+        {
+            [VrControls.Frame] = new()
+            {
+                [VrCommands.SecondaryWorld.Id] = new VrBinding(nameof(VrControl.SecondaryTrigger), nameof(VrControl.MovementStickClick))
+            }
+        })
+        {
+            Active = new(VrControls.Frame, VrControls.Frame, VrControls.Supported(VrControls.Frame)),
+            Updated = VrCommands.SecondaryWorld, EmphasisUntil = long.MaxValue
+        };
+        panel.layout = session;
+        foreach (int width in new[] { 320, 960 })
+        {
+            Check(null, "vr-label-SecondaryWorld", "vr-label-SecondaryWorld-physical", "vr-binding-SecondaryWorld", "vr-binding-PrimaryClick");
+            Check(new(VrCommands.Jump, VrControl.RightA, 0), "vr-choice-Control", "vr-button-Add modifier", "vr-button-Apply");
+            Check(new(VrCommands.Jump, VrControl.SecondaryTrigger, VrControl.MovementStickClick),
+                "vr-label-candidate", "vr-choice-Control", "vr-choice-Modifier", "vr-button-Remove modifier", "vr-label-conflict", "vr-button-Apply");
+            Check(new(VrCommands.Jump, VrControl.RightB, 0, EditStep.Confirm),
+                "vr-label-current", "vr-label-candidate", "vr-label-conflict", "vr-button-Go back", "vr-button-Confirm");
+            Check(new(VrCommands.Turning, VrControl.LeftStick, 0, EditStep.Confirm),
+                "vr-label-candidate", "vr-label-conflict", "vr-label-affected", "vr-button-Confirm");
+            Check(new(VrCommands.Jump, VrControl.RightA, 0, EditStep.Listen),
+                "vr-label-listen", "vr-label-reserved", "vr-button-Stop listening");
+
+            void Check(EditBinding? edit, params string[] keys)
+            {
+                session.Edit = edit;
+                var body = ElementBounds.Fixed(0, 0, width, 1);
+                var composer = api.Gui.CreateCompo("vr-binding-check", body);
+                try
+                {
+                    body.fixedHeight = panel.ComposeLayout(session, composer, width, 0, () => false, null);
+                    composer.Compose();
+                    var seen = new List<ElementBounds>();
+                    foreach (var key in keys)
+                    {
+                        var b = composer.GetElement(key)?.Bounds ?? throw new InvalidOperationException($"Missing {key}");
+                        if (b.InnerWidth <= 0 || b.InnerHeight <= 0 || b.renderX < body.renderX - 1 ||
+                            b.renderY < body.renderY - 1 || b.renderX + b.OuterWidth > body.renderX + body.InnerWidth + 1 ||
+                            b.renderY + b.OuterHeight > body.renderY + body.InnerHeight + 1 ||
+                            seen.Any(a => a.renderX < b.renderX + b.OuterWidth && b.renderX < a.renderX + a.OuterWidth &&
+                                a.renderY < b.renderY + b.OuterHeight && b.renderY < a.renderY + a.OuterHeight))
+                            throw new InvalidOperationException($"Clipped or overlapping {key} at width {width}");
+                        seen.Add(b);
+                    }
+                }
+                finally { composer.Dispose(); }
+            }
         }
     }
 
@@ -163,17 +274,16 @@ internal sealed partial class RendererSettingsPanel
         }
 
         const double gap = 12, rowHeight = 40, glyphWidth = 36;
-        var sizing = ResponsiveRow(width, width - Math.Min(300, width * .52) - RowGap, glyphWidth);
-        double column = sizing.Control;
-        void Text(string key, string text, CairoFont font, double maxWidth, long until = 0)
+        UpdatedLabel? Text(string key, string text, CairoFont font, double maxWidth, long until = 0)
         {
             var bounds = ElementBounds.Fixed(0, y, maxWidth, 1);
             var label = until <= Environment.TickCount64 ? new GuiElementDynamicText(composer.Api, text, font, bounds)
-                : new UpdatedLabel(composer.Api, text, font, bounds, until);
+                : new UpdatedLabel(composer.Api, text, font, bounds, until, width);
             composer.AddInteractiveElement(label, "vr-label-" + key);
             bounds.CalcWorldBounds();
             label.AutoHeight();
             y += bounds.fixedHeight + 8;
+            return label as UpdatedLabel;
         }
 
         void Buttons(params (string Label, Action Click)[] items)
@@ -186,10 +296,12 @@ internal sealed partial class RendererSettingsPanel
 
         void Choice(string label, string[] values, string[] labels, string selected, Action<string> select)
         {
-            double x = labels.Any(l => StockButtonBounds(l, 0, 0).fixedWidth + 30 > column) ? 0 : width - column;
+            var sizing = MeasuredRow(width, TextWidth(label, CairoFont.WhiteSmallishText()),
+                labels.Max(l => TextWidth(l, CairoFont.WhiteSmallishText())) + 48);
+            double x = width - sizing.Control;
             double top = y;
-            Text(label, label, CairoFont.WhiteSmallishText(), x == 0 ? width : x - 10);
-            if (x == 0) top = y;
+            Text(label, label, CairoFont.WhiteSmallishText(), sizing.Label);
+            if (sizing.Stack) top = y;
             var dropdown = new RendererChoiceDropDown(composer.Api, values, labels,
                 values.Select(_ => true).ToArray(), Math.Max(0, Array.IndexOf(values, selected)),
                 value => Change(() => select(value)),
@@ -221,16 +333,35 @@ internal sealed partial class RendererSettingsPanel
             var standard = resolved.Default(command);
             var current = resolved.Assignment(command);
             Text("title", $"{command.Label} / {command.Context}", CairoFont.WhiteMediumText(), width);
-            Text("summary", $"Current: {Describe(current)}\nDefault: {Describe(standard)}",
-                LayoutFont(Tone.Muted, true), width);
-            var choices = device.ForCommand(command);
+            var options = Evaluate(session, device, resolved, edit);
+            var proposed = edit.Restore ? standard : edit.Candidate;
+            bool proposing = edit.Step == EditStep.Confirm || edit.Step == EditStep.Choose && options.Reason == null && proposed != current;
+            Text("current", $"Current: {Describe(current)}", LayoutFont(Tone.Muted, true), width);
+            if (standard != current && (!proposing || standard != proposed))
+                Text("default", $"Default: {Describe(standard)}", LayoutFont(Tone.Muted, true), width);
+            if (proposing)
+            {
+                string title = proposed == standard ? "Proposed (default)" : "Proposed";
+                if (proposed == current) title = "Keep current binding";
+                Text("candidate", proposed == current ? title : $"{title}: {Describe(proposed)}", LayoutFont(Tone.Accent), width);
+            }
+            void Impact()
+            {
+                if (options.Reason is { } reason)
+                {
+                    Text("reason", reason, LayoutFont(options.Tone), width);
+                    return;
+                }
+                if (options.Change.Conflicts is { Length: > 0 } conflicts)
+                    Text("conflict", "Will unbind: " + string.Join(", ", conflicts.Select(c => c.Label)), LayoutFont(Tone.Warning), width);
+                if (options.Change.Affected is { Length: > 0 } affected)
+                    Text("affected", "Will lose input indirectly: " + string.Join(", ", affected.Select(c => c.Label)), LayoutFont(Tone.Warning), width);
+            }
             if (edit.Step == EditStep.Confirm)
             {
-                var conflicts = resolved.Conflicts(command, edit.Candidate);
-                Text("conflict", $"Assign {Describe(edit.Candidate)} to {command.Label}? This will unbind {string.Join(", ", conflicts.Select(c => c.Label))}.",
-                    LayoutFont(Tone.Warning), width);
+                Impact();
                 Buttons(("Go back", () => session.Edit = edit with { Step = EditStep.Choose, Restore = false }),
-                    ("Replace", () => Apply(edit, true)));
+                    ("Confirm", () => ApplyBinding(session, device, edit, options.Change)));
             }
             else if (edit.Step is EditStep.Release or EditStep.Listen)
             {
@@ -243,10 +374,9 @@ internal sealed partial class RendererSettingsPanel
             }
             else
             {
-                var allowed = VrControls.Choices.Where(c => (choices.Available & resolved.Physical(c)) != 0 && command.Accepts(c)).ToArray();
-                var groups = allowed.Select(c => c.Group()).Distinct().ToArray();
-                var capturable = VrControls.CapturePriority(choices.Available) & ~device.Reserved & ~resolved.Physical(edit.Modifier);
-                if (session.Live && allowed.Any(c => (capturable & c) != 0))
+                var allowed = options.Allowed;
+                var groups = options.Groups;
+                if (options.CanCapture)
                     Buttons(("Press a control", () =>
                     {
                         session.Edit = edit with { Step = EditStep.Release };
@@ -268,40 +398,24 @@ internal sealed partial class RendererSettingsPanel
                 }
                 Pick("Control", edit.Source, edit.SourceGroup, g => session.Edit = edit with { SourceGroup = g },
                     v => session.Edit = edit with { Source = v });
-                if (!command.Stick && (allowed.Length > 1 || edit.Modifier != 0))
+                if (!command.Stick && (edit.AddingModifier || edit.Modifier != 0))
+                {
                     Pick("Modifier", edit.Modifier, edit.ModifierGroup, g => session.Edit = edit with { ModifierGroup = g },
-                        v => session.Edit = edit with { Modifier = v });
-                var conflicts = resolved.Conflicts(command, edit.Candidate);
-                string? issue = allowed.Length == 0 ? "No compatible controls available." :
-                    edit.Source == 0 ? "Choose a control or use Clear." :
-                    !allowed.Contains(edit.Source) || edit.Modifier != 0 && !allowed.Contains(edit.Modifier) ? "Choose an available control and modifier." :
-                    resolved.Physical(edit.Source) == resolved.Physical(edit.Modifier) ? "Choose a different modifier." : null;
-                Text("candidate", issue ?? $"New: {Describe(edit.Candidate)}",
-                    LayoutFont(issue == null ? Tone.Accent : edit.Source == 0 && allowed.Length > 0 ? Tone.Muted : Tone.Warning), width);
-                if (issue == null && conflicts.Length != 0)
-                    Text("conflict", $"Replacing this binding will unbind {string.Join(", ", conflicts.Select(c => c.Label))}.",
-                        LayoutFont(Tone.Warning), width);
-                Buttons(("Clear", () => Apply(new(command, 0, 0), false)),
-                    ("Restore default", () => Apply(new(command, standard?.Source ?? 0, 0, Restore: true), false)));
+                        v => session.Edit = edit with { Modifier = v, AddingModifier = true });
+                    Buttons(("Remove modifier", () => session.Edit = edit with { Modifier = 0, ModifierGroup = null, AddingModifier = false }));
+                }
+                else if (!command.Stick && allowed.Length > 1)
+                    Buttons(("Add modifier", () => session.Edit = edit with { AddingModifier = true }));
+                Impact();
+                void Request(EditBinding request) => ApplyBinding(session, device, request,
+                    layouts.Preview(device, command, request.Candidate, request.Restore));
+                Buttons(("Clear", () => Request(new(command, 0, 0))),
+                    ("Restore default", () => Request(new(command, standard?.Source ?? 0, standard?.ModifierSource ?? 0, Restore: true))));
                 Buttons(("Discard edit", () => session.Edit = null), ("Apply", () =>
                 {
-                    if (issue != null) throw new ArgumentException(issue);
-                    Apply(edit, false);
+                    if (options.Reason == null) ApplyBinding(session, device, edit, options.Change);
                 }));
-            }
-            void Apply(EditBinding change, bool replace)
-            {
-                if (!replace && resolved.Conflicts(command, change.Candidate).Length != 0)
-                {
-                    session.Edit = change with { Step = EditStep.Confirm };
-                    return;
-                }
-                layouts.Assign(device, command, change.Candidate, replace, change.Restore);
-                draft[LayoutKey] = JsonSerializer.SerializeToNode(layouts);
-                session.Edit = null;
-                session.Updated = command;
-                session.EmphasisUntil = Environment.TickCount64 + UpdateDuration;
-                Preview();
+                composer.GetButton("vr-button-Apply").Enabled = options.Reason == null;
             }
         }
         void Browse()
@@ -337,20 +451,22 @@ internal sealed partial class RendererSettingsPanel
                 !physical.Value.Available(device.ForCommand(item)) ? "Unavailable" : "";
             string label = binding?.Label ?? "Assign";
             var bounds = StockButtonBounds(label, 0, y);
-            double top = y;
-            string glyph = sizing.Stack || binding?.Modifier != null ? "" : binding?.Source.Glyph() ?? "";
-            double textWidth = sizing.Stack ? width : sizing.Label;
+            double start = y;
+            string glyph = binding?.Modifier != null ? "" : binding?.Source.Glyph() ?? "";
             var tone = binding == null ? Tone.Muted : changed ? Tone.Accent : Tone.Normal;
-            Text(item.Id, item.Label, LayoutFont(tone), textWidth, session.Updated == item ? session.EmphasisUntil : 0);
-            if (status != "") Text(item.Id + "-state", status, LayoutFont(Tone.Warning, true), textWidth);
+            var sizing = MeasuredRow(width, TextWidth(item.Label, LayoutFont(tone)), bounds.fixedWidth,
+                glyph == "" ? 0 : glyphWidth);
+            double column = sizing.Control;
+            var accent = Text(item.Id, item.Label, LayoutFont(tone), sizing.Label, session.Updated == item ? session.EmphasisUntil : 0);
+            if (status != "") Text(item.Id + "-state", status, LayoutFont(status == "Conflict" ? Tone.Warning : Tone.Muted, true), sizing.Label);
             if (physical is { } mapped && mapped != binding)
-                Text(item.Id + "-physical", mapped.Label, LayoutFont(Tone.Muted, true), textWidth);
+                Text(item.Id + "-physical", mapped.Label, LayoutFont(Tone.Muted, true), sizing.Label);
             if (bounds.fixedWidth > column)
             {
-                Text(item.Id + "-assignment", label, CairoFont.WhiteSmallText(), textWidth);
+                Text(item.Id + "-assignment", label, CairoFont.WhiteSmallText(), sizing.Label);
                 label = "Change";
             }
-            if (sizing.Stack) top = y;
+            double top = sizing.Stack ? y : start;
             bounds.WithFixedPosition(width - column, top).WithFixedSize(column, rowHeight);
             string key = "vr-binding-" + item.Id;
             composer.AddButton(label, () =>
@@ -360,8 +476,9 @@ internal sealed partial class RendererSettingsPanel
                 return true;
             }, bounds, key: key);
             RuntimeControl.VrBindingRow.Read()?.Invoke(composer.GetButton(key), profile + ":" + key);
-            if (glyph != "") RuntimeControl.VrGlyph.Read()?.Invoke(composer, glyph, width - column - glyphWidth, top + 5);
+            if (!sizing.Stack && glyph != "") RuntimeControl.VrGlyph.Read()?.Invoke(composer, glyph, width - column - glyphWidth, top + 5);
             y = Math.Max(y, top + rowHeight + gap);
+            if (accent != null) accent.RowHeight = y - start - 4;
         }
     }
 }

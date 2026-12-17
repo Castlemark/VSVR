@@ -60,6 +60,10 @@ Touch, pressure and click can fire together if mapped to different actions.
 The editor groups controls by family. Relative assignments show which physical
 control they currently use. Swapping sticks or changing Primary Hand updates
 that resolution without rewriting the saved assignment.
+Use **Add modifier** for a two-button shortcut. Before confirming, review both
+direct replacements and assignments that would stop working indirectly.
+Indirectly affected assignments stay saved. Snap turning accepts one waiting
+turn while a turn is in progress. A third push while both are occupied is ignored.
 
 **Enable VR** on the **VR** tab enables headset stereo. Connect the
 headset to the selected PC OpenXR runtime before restarting the game. VR renders

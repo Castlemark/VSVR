@@ -34,12 +34,11 @@ internal sealed partial class VrLocomotion
     private uint generation;
     private enum TravelState { Suspended, Following, Paused, Climbing }
     private TravelState travelState;
-    private Vector3 eyeOrigin, pivotOrigin, lastTravel;
-    private Quaternion anchorToWorld;
+    private Vector3 lastTravel;
+    private TrackingOrigin origin;
     private float allowance;
     private readonly PhysicalWalk walk = new();
 
-    private Vector3 EyeOffset, PivotOffset;
     internal double CameraPhase { get; set; } = 1;
 
     internal void Interrupt()
@@ -56,7 +55,7 @@ internal sealed partial class VrLocomotion
         if (next == travelState) return Plant.None;
         var previous = travelState;
         travelState = next;
-        lastTravel = PivotOffset = default;
+        lastTravel = default;
         DiscardPendingBodyDisplacement();
         if (previous == TravelState.Suspended) return Plant.ResumeTracking;
         return next == TravelState.Following ? Plant.Feet : Plant.None;
@@ -81,7 +80,7 @@ internal sealed partial class VrLocomotion
             ResetPosture();
             Interrupt();
             visibility.Reset();
-            EyeOffset = default;
+            origin = default;
             CameraPhase = 1;
         }
         float yaw = AdvanceTurn(gameplay != null ? turn : default, seconds);
@@ -104,24 +103,13 @@ internal sealed partial class VrLocomotion
 
         var localPivot = tracked.Position + Vector3.Transform(new Vector3(0, -.1f, .08f), tracked.Orientation);
         var pivot = Vector3.Transform(localPivot, localToAnchor) + translation;
-        anchorToWorld = orientation.AnchorToWorld(world!.mouseYaw);
-        var next = world.IsPaused ? TravelState.Paused :
+        var next = world!.IsPaused ? TravelState.Paused :
             climbing ? TravelState.Climbing : TravelState.Following;
         // Only raw LOCAL motion counts, never turns, anchor corrections or accepted travel.
         var plant = Transition(next);
         allowance = walk.Observe(localPivot, frame.DisplayTime, frame.LocalSpace, plant != Plant.None) ? 0 : settings.VrLeanDistanceCm * .01f;
-        if (plant != Plant.None)
-        {
-            // Climbing and pause keep tracking the eyes. Only a tracking gap
-            // needs a new eye origin. Never charge the feet for that offset.
-            if (plant == Plant.ResumeTracking)
-                eyeOrigin = eye - Vector3.Transform(EyeOffset, Quaternion.Inverse(anchorToWorld));
-            pivotOrigin = pivot;
-        }
-        eyeOrigin.Y = eye.Y;
-        EyeOffset = Vector3.Transform(eye - eyeOrigin, anchorToWorld);
+        origin.Sample(eye, pivot, orientation.AnchorToWorld(world.mouseYaw), plant);
         if (travelState == TravelState.Following) ObserveTurn(yaw);
-        PivotOffset = Vector3.Transform(pivot - pivotOrigin, anchorToWorld);
         return sneak;
     }
 
@@ -147,7 +135,7 @@ internal sealed partial class VrLocomotion
 
     // The camera interpolates between the last two physics positions. Cancel
     // room and turn travel at that same phase, never stick travel.
-    private Vector3 ViewOffset => EyeOffset + pendingTurn + lastTravel * (float)(1 - CameraPhase);
+    private Vector3 ViewOffset => origin.Eye + pendingTurn + lastTravel * (float)(1 - CameraPhase);
 
     private Vector3 BeginTick(bool isClimbing)
     {
@@ -155,7 +143,7 @@ internal sealed partial class VrLocomotion
         // A ladder can be reached between samples. Only a new pose can resume travel.
         if (isClimbing && travelState == TravelState.Following) Transition(TravelState.Climbing);
         if (travelState != TravelState.Following) return default;
-        Vector3 lean = PivotOffset;
+        Vector3 lean = origin.Pivot;
         lean.Y = 0;
         float length = lean.Length();
         if (length <= allowance) return default;
@@ -163,13 +151,33 @@ internal sealed partial class VrLocomotion
         return lean * (MathF.Min(length - allowance, Gait.MaxSweepMetres) / length);
     }
 
-    private void ShiftTrackingOrigin(Vector3 accepted)
+    private struct TrackingOrigin
     {
-        var local = Vector3.Transform(accepted, Quaternion.Inverse(anchorToWorld));
-        eyeOrigin += local;
-        pivotOrigin += local;
-        EyeOffset -= accepted;
-        PivotOffset -= accepted;
+        private Vector3 eyeOrigin, pivotOrigin;
+        private Quaternion anchorToWorld;
+        internal Vector3 Eye { get; private set; }
+        internal Vector3 Pivot { get; private set; }
+
+        internal void Sample(Vector3 eye, Vector3 pivot, Quaternion rotation, Plant plant)
+        {
+            anchorToWorld = rotation;
+            // Preserve lean across tracking loss. Pause and climbing keep tracking the eyes.
+            if (plant == Plant.ResumeTracking)
+                eyeOrigin = eye - Vector3.Transform(Eye, Quaternion.Inverse(rotation));
+            if (plant != Plant.None) pivotOrigin = pivot;
+            eyeOrigin.Y = eye.Y;
+            Eye = Vector3.Transform(eye - eyeOrigin, rotation);
+            Pivot = Vector3.Transform(pivot - pivotOrigin, rotation);
+        }
+
+        internal void Accept(Vector3 step)
+        {
+            var local = Vector3.Transform(step, Quaternion.Inverse(anchorToWorld));
+            eyeOrigin += local;
+            pivotOrigin += local;
+            Eye -= step;
+            Pivot -= step;
+        }
     }
 
     private sealed class PhysicalWalk

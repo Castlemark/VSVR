@@ -37,6 +37,79 @@ internal sealed partial class GameInputBridge
         Require(mixed.Resolve(VrCommands.Movement)?.Source == VrControl.LeftStick &&
             mixed.Resolve(VrCommands.Sprint)?.Source == VrControl.LeftStickClick &&
             mixed.Resolve(VrCommands.Inventory)?.Source == VrControl.RightY, "mixed profile selection");
+        var missingY = device with { LeftProfile = VrControls.Touch, Available = (device.Available & ~VrControl.RightY) | VrControl.LeftY };
+        Require(new VrResolvedLayout(null, missingY).Resolve(VrCommands.Inventory)?.Source == VrControl.LeftY,
+            "missing right Y did not fall back to left Y");
+        var pair = device with { LeftProfile = VrControls.Touch, Available =
+            (VrControls.Supported(VrControls.Touch) & VrControls.Left) | (device.Available & ~VrControls.Left) };
+        var split = new VrLayouts
+        {
+            [VrControls.Touch] = new() { [VrCommands.Turning.Id] = new VrBinding(nameof(VrControl.LeftStick)) },
+            [profile] = new()
+            {
+                [VrCommands.Movement.Id] = new VrBinding(nameof(VrControl.RightStick)),
+                [VrCommands.Jump.Id] = new VrBinding(nameof(VrControl.RightA), nameof(VrControl.MovementStickClick)),
+                [VrCommands.Sneak.Id] = null
+            }
+        };
+        var merged = new VrResolvedLayout(split, pair);
+        Require(merged.Resolve(VrCommands.Turning)?.Source == VrControl.LeftStick &&
+            merged.Resolve(VrCommands.Movement)?.Source == VrControl.RightStick &&
+            merged.Resolve(VrCommands.Sprint)?.Source == VrControl.RightStickClick &&
+            merged.Resolve(VrCommands.Jump)?.ModifierSource == VrControl.RightStickClick &&
+            merged.Resolve(VrCommands.Sneak) == null, "mixed stick swap did not precede click resolution");
+        var disconnected = new VrResolvedLayout(split, pair with { Available = pair.Available & ~VrControl.RightStickClick });
+        Require(disconnected.Resolve(VrCommands.Sprint)?.Source == VrControl.RightX &&
+            new VrResolvedLayout(split, pair).Resolve(VrCommands.Sprint)?.Source == VrControl.RightStickClick,
+            "reconnecting the movement click did not restore its role");
+        var moveLeft = split.Preview(pair.ForProfile(VrControls.Touch), VrCommands.Movement,
+            new VrBinding(nameof(VrControl.LeftStick)));
+        Require(moveLeft.Issue != null, "mixed profile editor accepted a shadowed axis");
+        var crossHand = new VrLayouts
+        {
+            [VrControls.Touch] = new() { [VrCommands.Character.Id] = new VrBinding(nameof(VrControl.MovementStickClick)) }
+        };
+        var moveRight = crossHand.Preview(pair.ForProfile(profile), VrCommands.Movement,
+            new VrBinding(nameof(VrControl.RightStick)));
+        Require(moveRight.Conflicts.Contains(VrCommands.Turning) && moveRight.Affected.Contains(VrCommands.Character),
+            "mixed profile editor missed the other hand's lost role");
+
+        var edits = new VrLayouts
+        {
+            [profile] = new()
+            {
+                [VrCommands.Inventory.Id] = new VrBinding(nameof(VrControl.RightStickClick)),
+                [VrCommands.Jump.Id] = new VrBinding(nameof(VrControl.RightA), nameof(VrControl.TurningStickClick))
+            }
+        };
+        var move = edits.Preview(device, VrCommands.Movement, new VrBinding(nameof(VrControl.RightStick)));
+        Require(move.Issue == null && move.RequiresConfirmation && move.Conflicts.SequenceEqual([VrCommands.Turning]) &&
+            move.Affected.Length == 2 && move.Affected.Contains(VrCommands.Sprint) && move.Affected.Contains(VrCommands.Jump) &&
+            edits[profile].Count == 2, "preview missed direct, click or modifier conflicts or changed the layout");
+        edits.Apply(move);
+        var changed = new VrResolvedLayout(edits, device);
+        Require(edits[profile][VrCommands.Turning.Id] == null && !edits[profile].ContainsKey(VrCommands.Sprint.Id) &&
+            changed.Resolve(VrCommands.Sprint) == null && changed.Resolve(VrCommands.Jump) == null &&
+            changed.Assignment(VrCommands.Jump)?.ModifierSource == VrControl.TurningStickClick,
+            "replacement erased a role or failed to suppress the displaced axis");
+        edits.Apply(edits.Preview(device, VrCommands.Movement, null, restore: true));
+        edits.Apply(edits.Preview(device, VrCommands.Turning, null, restore: true));
+        var restored = new VrResolvedLayout(edits, device);
+        Require(edits[profile].Count == 2 && restored.Resolve(VrCommands.Sprint)?.Source == VrControl.LeftStickClick &&
+            restored.Resolve(VrCommands.Jump)?.ModifierSource == VrControl.RightStickClick,
+            "restoring defaults did not recover displaced roles");
+        Require(edits.Preview(device, VrCommands.Jump, new VrBinding(nameof(VrControl.LeftTrigger),
+            nameof(VrControl.PrimaryTrigger))).Issue != null, "role allowed as its own modifier");
+        var clear = edits.Preview(device, VrCommands.Turning, null);
+        Require(clear.RequiresConfirmation && clear.Conflicts.Length == 0 &&
+            clear.Affected.SequenceEqual([VrCommands.Jump]), "clearing an axis silently disabled its modifier");
+        var replace = edits.Preview(device, VrCommands.Sneak, new VrBinding(nameof(VrControl.MovementStickClick)));
+        Require(replace.RequiresConfirmation && replace.Conflicts.SequenceEqual([VrCommands.Sprint]),
+            "direct role replacement was not disclosed");
+        edits.Apply(replace);
+        Require(edits[profile][VrCommands.Sprint.Id] == null &&
+            new VrResolvedLayout(edits, device).Resolve(VrCommands.Sneak)?.Source == VrControl.LeftStickClick,
+            "confirmed replacement did not apply the preview");
         var fixedTrigger = new VrLayouts
         {
             [profile] = new() { [VrCommands.Jump.Id] = new VrBinding(nameof(VrControl.LeftTrigger)) }

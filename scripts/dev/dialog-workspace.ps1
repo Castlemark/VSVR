@@ -223,7 +223,7 @@ try {
         foreach ($phase in 'Stand','Lean','Centre','Step','Sneak','DesktopRelease','Both','Crouch','Rise',
             'Reverse','Unwind','HeadTurn','Snap','Blind','Clear','Offset','Lost','Found','Hold','Unfocused',
             'Refocus','Neutral','Fresh','Jump','Climb','Dismount','Stick','Combined','ThinDoor','Torso',
-            'NearClip','Layout300','Layout479','Layout480','Layout720','ControllerBindings') {
+            'NearClip','Layout300','Layout479','Layout480','Layout720','ControllerBindings','BindingRows') {
             "Locomotion/$phase"
         }
     }

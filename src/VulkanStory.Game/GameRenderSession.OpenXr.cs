@@ -316,11 +316,10 @@ internal sealed partial class GameRenderSession
                             openXrMirrorTexture = dialogMirror;
                         return false;
                     }
-                    if (OcclusionHarness && workspaceStageStarted && !headlessDone)
-                        ObserveOcclusionEye(eye);
-                    else Device.ShadeWorldEye(eye, locomotionView.Blackout, locomotionView.Border,
-                        locomotionView.Visibility?.Mask(eye),
-                        locomotionView.Border > 0 ? OpticalCentre(Device.OpenXr!.Eye(eye)) : default);
+                    if (!TryComposeScenarioEye(eye))
+                        Device.ShadeWorldEye(eye, locomotionView.Blackout, locomotionView.Border,
+                            locomotionView.Visibility?.Mask(eye),
+                            locomotionView.Border > 0 ? OpticalCentre(Device.OpenXr!.Eye(eye)) : default);
                     if (comparison != null) CaptureComparison(comparison, eye, "after");
                     CaptureStereoTemporalEye(eye, motionValid);
                     eyeComposition.Complete();

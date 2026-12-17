@@ -38,7 +38,7 @@ internal static class VrControls
     internal const string Simple = "/interaction_profiles/khr/simple_controller";
     internal enum Hand { Left, Right }
     internal enum Signal { Click, Touch, Pressure, Stick }
-    internal enum Slot { Trigger, Select, Menu, Squeeze, StickClick, StickX, Scroll, A, B, X, Y, Bumper, Extra }
+    internal enum Slot { Trigger, Squeeze, StickX, Scroll, Digital }
     internal readonly record struct ActionSpec(Slot Slot, string Name, string Label);
     internal sealed record Physical(VrControl Control, Hand Hand, Signal Signal, string Label, string Group,
         ActionSpec Action, string? FramePath, string? TouchPath = null, string? SimplePath = null,
@@ -68,16 +68,16 @@ internal static class VrControls
             yield return new(trigger, hand, Signal.Pressure, $"{hand} Trigger", "Triggers",
                 new(Slot.Trigger, "left_menu_trigger", "Hand trigger"), "trigger/value", "trigger/value");
             yield return new(left ? VrControl.LeftSelect : VrControl.RightSelect, hand, Signal.Click,
-                $"{hand} Select", "Triggers", new(Slot.Select, "hand_select", "Hand select"), null, null, "select/click");
+                $"{hand} Select", "Triggers", new(Slot.Digital, "hand_select", "Hand select"), null, null, "select/click");
             yield return new(left ? VrControl.LeftBumper : VrControl.RightBumper, hand, Signal.Click,
-                $"{hand} Bumper", "Bumpers", new(Slot.Bumper, "left_menu_bumper", "Hand bumper"), "bumper/click");
+                $"{hand} Bumper", "Bumpers", new(Slot.Digital, "left_menu_bumper", "Hand bumper"), "bumper/click");
             yield return new(left ? VrControl.LeftMenu : VrControl.RightMenu, hand, Signal.Click,
-                $"{hand} Menu", "Menu", new(Slot.Menu, "menu_click", "Menu button"),
+                $"{hand} Menu", "Menu", new(Slot.Digital, "menu_click", "Menu button"),
                 left ? "view/click" : "menu/click", left ? "menu/click" : null, "menu/click");
             yield return new(squeeze, hand, Signal.Pressure, $"{hand} Grip Pressure", "Grips",
                 new(Slot.Squeeze, "hand_squeeze", "Hand squeeze"), "squeeze/value", "squeeze/value");
             yield return new(left ? VrControl.LeftStickClick : VrControl.RightStickClick, hand, Signal.Click,
-                $"{hand} Stick Click", "Joysticks", new(Slot.StickClick, "stick_click", "Stick click"),
+                $"{hand} Stick Click", "Joysticks", new(Slot.Digital, "stick_click", "Stick click"),
                 "thumbstick/click", "thumbstick/click");
 
             yield return Extra(left ? VrControl.LeftSqueezeClick : VrControl.RightSqueezeClick, hand,
@@ -106,16 +106,16 @@ internal static class VrControls
             yield return Extra(click, Hand.Left, "D-pad " + direction, "D-pad", path + "/click");
             yield return Contact(touch, Hand.Left, "D-pad " + direction, path);
         }
-        foreach (var (right, touch, left, slot) in new[]
+        foreach (var (right, touch, left, glyph) in new[]
         {
-            (VrControl.RightA, VrControl.RightATouch, VrControl.None, Slot.A),
-            (VrControl.RightB, VrControl.RightBTouch, VrControl.None, Slot.B),
-            (VrControl.RightX, VrControl.RightXTouch, VrControl.LeftX, Slot.X),
-            (VrControl.RightY, VrControl.RightYTouch, VrControl.LeftY, Slot.Y)
+            (VrControl.RightA, VrControl.RightATouch, VrControl.None, "A"),
+            (VrControl.RightB, VrControl.RightBTouch, VrControl.None, "B"),
+            (VrControl.RightX, VrControl.RightXTouch, VrControl.LeftX, "X"),
+            (VrControl.RightY, VrControl.RightYTouch, VrControl.LeftY, "Y")
         })
         {
-            string glyph = slot.ToString(), path = glyph.ToLowerInvariant();
-            var action = new ActionSpec(slot, "face_" + path, "Button " + glyph);
+            string path = glyph.ToLowerInvariant();
+            var action = new ActionSpec(Slot.Digital, "face_" + path, "Button " + glyph);
             yield return new(right, Hand.Right, Signal.Click, "Right " + glyph, "Face buttons", action,
                 path + "/click", left == VrControl.None ? path + "/click" : null, Glyph: glyph);
             yield return Contact(touch, Hand.Right, "Right " + glyph, path);
@@ -127,7 +127,7 @@ internal static class VrControls
 
     private static Physical Extra(VrControl control, Hand hand, string label, string group, string path,
         VrControl pressure = VrControl.None) => new(control, hand, Signal.Click, label, group,
-        new(Slot.Extra, "frame_" + control.ToString().ToLowerInvariant(), label), path, Pressure: pressure);
+        new(Slot.Digital, "frame_" + control.ToString().ToLowerInvariant(), label), path, Pressure: pressure);
 
     private static Physical Contact(VrControl control, Hand hand, string label, string path) =>
         Extra(control, hand, label + " Touch", "Touch", path + "/touch") with { Signal = Signal.Touch };
@@ -148,6 +148,46 @@ internal static class VrControls
     private static readonly Dictionary<string, VrControl> Support = Profiles.ToDictionary(p => p,
         p => Mask(d => d.Path(p) != null));
     internal static VrControl Supported(string profile) => Support.GetValueOrDefault(profile);
+
+    // A successful OpenXR suggestion replaces the whole profile. Retain its prefix
+    // and bisect only the rejected suffix. Null stops retries on session loss.
+    internal static int SuggestBindings<T>(T[] entries, Func<T[], int, bool?> suggest, Action<int> reject)
+    {
+        var bindings = new T[entries.Length];
+        int accepted = 0;
+        TryRange(0, entries.Length);
+        return accepted;
+
+        bool TryRange(int start, int count)
+        {
+            if (count == 0) return true;
+            Array.Copy(entries, start, bindings, accepted, count);
+            bool? result = suggest(bindings, accepted + count);
+            if (result == null) return false;
+            if (result.Value) accepted += count;
+            else if (count == 1) reject(start);
+            else return TryRange(start, count / 2) && TryRange(start + count / 2, count - count / 2);
+            return true;
+        }
+    }
+
+    internal static void CheckOptionalBindings()
+    {
+        string[] paths = ["aim/pose", "trigger/value", "trigger/touch", "thumbstick/x", "thumbstick/y", "system/click", "grip/pose"];
+        string[] installed = [];
+        var rejected = new List<string>();
+        int accepted = SuggestBindings(paths, (bindings, count) =>
+        {
+            var proposed = bindings.AsSpan(0, count);
+            if (proposed.Contains("trigger/touch") || proposed.Contains("system/click")) return false;
+            installed = proposed.ToArray();
+            return true;
+        }, index => rejected.Add(paths[index]));
+        if (accepted != installed.Length ||
+            !installed.SequenceEqual(["aim/pose", "trigger/value", "thumbstick/x", "thumbstick/y", "grip/pose"]) ||
+            !rejected.SequenceEqual(["trigger/touch", "system/click"]))
+            throw new InvalidOperationException("Optional OpenXR path rejection lost or replaced accepted bindings.");
+    }
 
     internal static VrControl CapturePriority(VrControl down)
     {

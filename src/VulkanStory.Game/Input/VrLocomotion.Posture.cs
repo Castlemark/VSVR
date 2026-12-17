@@ -10,8 +10,8 @@ internal sealed partial class VrLocomotion
     private float standing = float.NegativeInfinity;
     private const float BorderInSeconds = .1f, BorderOutSeconds = .15f, RecoverySeconds = .2f, PostureSeconds = .125f;
     private float? initialHeight, entryHeight;
-    private float trackedHeight, heightOffset, fromOffset, transition, borderPhase;
-    private float? targetOffset;
+    private float trackedHeight, borderPhase;
+    private HeightBlend artificialHeight;
     private float StandingHeight => float.IsFinite(standing) ? standing : initialHeight ?? trackedHeight;
 
     private float Approach(float value, bool on, float duration) =>
@@ -49,8 +49,8 @@ internal sealed partial class VrLocomotion
     private void ResetPosture()
     {
         entryHeight = null;
-        targetOffset = null;
-        heightOffset = fromOffset = transition = borderPhase = 0;
+        artificialHeight = default;
+        borderPhase = 0;
     }
 
     private double ApplyPosture(EntityPlayer player)
@@ -62,23 +62,29 @@ internal sealed partial class VrLocomotion
         if (!initialHeight.HasValue) return lowered ? standingEye * SneakHeightRatio : standingEye;
         entryHeight = lowered ? entryHeight ?? trackedHeight : null;
         float target = entryHeight is float entry ? standingEye * SneakHeightRatio - entry : standingEye - StandingHeight;
-        if (targetOffset is float previous && target != previous && target == fromOffset)
+        return trackedHeight + artificialHeight.Advance(standingEye - StandingHeight, target, seconds);
+    }
+
+    private struct HeightBlend
+    {
+        private float from, value, progress;
+        private float? destination;
+
+        internal float Advance(float initial, float target, float elapsed)
         {
-            // Retrace the same curve on reversal rather than restarting a full blend.
-            fromOffset = previous;
-            targetOffset = target;
-            transition = 1 - transition;
+            const float tolerance = .00001f;
+            if (destination is not float previous || MathF.Abs(previous - target) > tolerance)
+            {
+                // Reverse along the current curve if the player releases mid-transition.
+                bool reverse = destination.HasValue && MathF.Abs(from - target) <= tolerance;
+                from = reverse ? destination.GetValueOrDefault() : destination.HasValue ? value : initial;
+                progress = reverse ? 1 - progress : 0;
+                destination = target;
+            }
+            progress = Math.Clamp(progress + elapsed / PostureSeconds, 0, 1);
+            value = progress == 1 ? target : from + (target - from) * SmoothStep(progress);
+            return value;
         }
-        else if (targetOffset != target)
-        {
-            fromOffset = targetOffset == null ? standingEye - StandingHeight : heightOffset;
-            targetOffset = target;
-            transition = 0;
-        }
-        // Ease only the artificial offset. Physical height is never filtered.
-        transition = Approach(transition, true, PostureSeconds);
-        heightOffset = transition == 1 ? target : fromOffset + (target - fromOffset) * SmoothStep(transition);
-        return trackedHeight + heightOffset;
     }
 
     private void ObserveHeight(float height, float? elapsed)

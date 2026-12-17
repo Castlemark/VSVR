@@ -157,24 +157,82 @@ internal abstract unsafe class XrRuntime : IDisposable
 
     // Null controls are unavailable, distinct from neutral values.
     internal readonly record struct HandTracking(string? Profile, TrackedPose Aim, TrackedPose Grip,
-        float? Trigger, bool? Bumper, float? Scroll, bool? Select = null, Vector2? Stick = null,
-        bool? A = null, bool? B = null, bool? X = null, bool? Y = null,
-        bool? Menu = null, float? Squeeze = null, bool? StickClick = null,
-        ulong ExtraAvailable = 0, ulong ExtraPressed = 0)
+        ulong DigitalAvailable, ulong DigitalPressed, float? Trigger, float? Squeeze, float? Scroll, Vector2? Stick)
     {
         internal float? TriggerOrSelect => Trigger ?? (Select is { } down ? (down ? 1f : 0f) : (float?)null);
 
-        // Keep the positional tracking contract for simulated hands and Game callers.
+        internal float? ButtonValue(VrControls.Physical input) => input.Action.Slot switch
+        {
+            Slot.Trigger => Trigger,
+            Slot.Squeeze => Squeeze,
+            Slot.Digital when Read(input.Control) is { } down => down ? 1f : 0f,
+            _ => null
+        };
+
+        // Replay hands can be used on either side. Set both bits for paired buttons;
+        // the resolver reads only the physical control belonging to that hand.
+        public HandTracking(string? Profile, TrackedPose Aim, TrackedPose Grip,
+            float? Trigger, bool? Bumper, float? Scroll, bool? Select = null, Vector2? Stick = null,
+            bool? A = null, bool? B = null, bool? X = null, bool? Y = null,
+            bool? Menu = null, float? Squeeze = null, bool? StickClick = null,
+            ulong ExtraAvailable = 0, ulong ExtraPressed = 0)
+            : this(Profile, Aim, Grip, ExtraAvailable, ExtraPressed, Trigger, Squeeze, Scroll, Stick)
+        {
+            this.Bumper = Bumper;
+            this.Select = Select;
+            this.A = A;
+            this.B = B;
+            this.X = X;
+            this.Y = Y;
+            this.Menu = Menu;
+            this.StickClick = StickClick;
+        }
+
+        private const VrControl Bumpers = VrControl.LeftBumper | VrControl.RightBumper;
+        private const VrControl Selects = VrControl.LeftSelect | VrControl.RightSelect;
+        private const VrControl Xs = VrControl.LeftX | VrControl.RightX;
+        private const VrControl Ys = VrControl.LeftY | VrControl.RightY;
+        private const VrControl Menus = VrControl.LeftMenu | VrControl.RightMenu;
+        private const VrControl StickClicks = VrControl.LeftStickClick | VrControl.RightStickClick;
+        private const ulong Legacy = (ulong)(Bumpers | Selects | Xs | Ys | Menus | StickClicks | VrControl.RightA | VrControl.RightB);
+        public ulong ExtraAvailable
+        {
+            get => DigitalAvailable & ~Legacy;
+            init => DigitalAvailable = (DigitalAvailable & Legacy) | (value & ~Legacy);
+        }
+        public ulong ExtraPressed
+        {
+            get => DigitalPressed & ~Legacy;
+            init => DigitalPressed = (DigitalPressed & Legacy) | (value & ~Legacy);
+        }
+
+        private bool? Read(VrControl mask) => (DigitalAvailable & (ulong)mask) == 0 ? null : (DigitalPressed & (ulong)mask) != 0;
+        private (VrControl Mask, bool? Down) Button
+        {
+            init
+            {
+                ulong mask = (ulong)value.Mask;
+                DigitalAvailable = value.Down.HasValue ? DigitalAvailable | mask : DigitalAvailable & ~mask;
+                DigitalPressed = value.Down == true ? DigitalPressed | mask : DigitalPressed & ~mask;
+            }
+        }
+
+        public bool? Bumper { get => Read(Bumpers); init => Button = (Bumpers, value); }
+        public bool? Select { get => Read(Selects); init => Button = (Selects, value); }
+        public bool? A { get => Read(VrControl.RightA); init => Button = (VrControl.RightA, value); }
+        public bool? B { get => Read(VrControl.RightB); init => Button = (VrControl.RightB, value); }
+        public bool? X { get => Read(Xs); init => Button = (Xs, value); }
+        public bool? Y { get => Read(Ys); init => Button = (Ys, value); }
+        public bool? Menu { get => Read(Menus); init => Button = (Menus, value); }
+        public bool? StickClick { get => Read(StickClicks); init => Button = (StickClicks, value); }
+
         internal static HandTracking FromActions(string? profile, TrackedPose aim, TrackedPose grip,
             ReadOnlySpan<float?> values, VrControl available, VrControl pressed)
         {
-            static bool? Button(float? value) => value is { } v ? v != 0 : null;
             float? scroll = values[(int)Slot.Scroll];
             Vector2? stick = values[(int)Slot.StickX] is { } x && scroll is { } y ? new Vector2(x, y) : null;
-            return new(profile, aim, grip, values[(int)Slot.Trigger], Button(values[(int)Slot.Bumper]), scroll,
-                Button(values[(int)Slot.Select]), stick, Button(values[(int)Slot.A]), Button(values[(int)Slot.B]),
-                Button(values[(int)Slot.X]), Button(values[(int)Slot.Y]), Button(values[(int)Slot.Menu]),
-                values[(int)Slot.Squeeze], Button(values[(int)Slot.StickClick]), (ulong)available, (ulong)pressed);
+            return new(profile, aim, grip, (ulong)available, (ulong)pressed,
+                values[(int)Slot.Trigger], values[(int)Slot.Squeeze], scroll, stick);
         }
     }
     internal readonly record struct TrackingFrame(long DisplayTime, uint SessionGeneration, ulong LocalSpace,

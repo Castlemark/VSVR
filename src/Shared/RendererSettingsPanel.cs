@@ -699,6 +699,21 @@ internal sealed partial class RendererSettingsPanel
     }
     private const double InlineRowWidth = 480, RowGap = 15;
 
+    private static double TextWidth(string label, CairoFont font)
+    {
+        var bounds = ElementBounds.Fixed(0, 0, 0, 0);
+        font.AutoBoxSize(label, bounds);
+        return Math.Ceiling(bounds.fixedWidth);
+    }
+
+    private static (bool Stack, double Label, double Control) MeasuredRow(double width, double label,
+        double control, double reserved = 0)
+    {
+        if (label + reserved + RowGap + control > width) return (true, width, width);
+        double column = Math.Clamp(width * .45, control, Math.Max(control, width - label - reserved - RowGap));
+        return (false, width - column - reserved - RowGap, column);
+    }
+
     private static (bool Stack, double Label, double Control) ResponsiveRow(double width, double labelWidth,
         double reserved = 0)
     {

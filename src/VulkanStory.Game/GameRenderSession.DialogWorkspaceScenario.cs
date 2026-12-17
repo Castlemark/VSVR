@@ -489,6 +489,13 @@ internal sealed partial class GameRenderSession
         if (probeAnchoredMap && visuals.MapReferenceMesh != 0) MeasureMapPanDepth(visuals);
     }
 
+    private bool TryComposeScenarioEye(int eye)
+    {
+        if (!OcclusionHarness || !workspaceStageStarted || headlessDone) return false;
+        ObserveOcclusionEye(eye);
+        return true;
+    }
+
     private void ObserveComposedWorldEye(int eye, HudFixture fixture, HudProbe probe)
     {
         if (eye == 0 && FlightHarness) ObservePitchConsumers();

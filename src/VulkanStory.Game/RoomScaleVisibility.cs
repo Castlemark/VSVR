@@ -12,7 +12,9 @@ internal sealed class RoomScaleVisibility
 {
     private readonly BlockPos cell = new(Dimensions.WillSetLater);
     private readonly Dictionary<(int X, int Y, int Z), Cuboidf[]?> shapes = new(64);
-    internal readonly record struct Observation(bool Head, bool Torso, int Queries, int Misses, int UniqueCells, double Microseconds);
+    internal enum Contact { Clear, NearPlaneCandidate, Blocked, Inside, Crossed }
+    internal readonly record struct Observation(Contact Left, Contact Right, bool Torso, int Queries, int Misses,
+        int UniqueCells, double Microseconds);
     internal readonly record struct ClipVolume(Vector3 Min, Vector3 Max, Vector3 Centre, Vector3 Right, Vector3 Up)
     {
         internal bool Overlaps(Vector3 min, Vector3 max)
@@ -124,12 +126,12 @@ internal sealed class RoomScaleVisibility
         var chest = new Point(x, y - .25, z);
         bool torso = Sweep(blocks, hips, chest, .14);
 
-        ObserveEye(leftEye, current.Left, left);
-        ObserveEye(rightEye, current.Right, right);
-        return Last = new(leftEye.Mask.Active || rightEye.Mask.Active, torso, queries, misses, shapes.Count,
+        var leftContact = ObserveEye(leftEye, current.Left, left);
+        var rightContact = ObserveEye(rightEye, current.Right, right);
+        return Last = new(leftContact, rightContact, torso, queries, misses, shapes.Count,
             Measure ? System.Diagnostics.Stopwatch.GetElapsedTime(start).TotalMicroseconds : 0);
 
-        void ObserveEye(EyeHistory history, Point eye, ClipVolume clip)
+        Contact ObserveEye(EyeHistory history, Point eye, ClipVolume clip)
         {
             var mask = history.Mask;
             mask.Boxes.Clear();
@@ -146,9 +148,15 @@ internal sealed class RoomScaleVisibility
             history.PreviousBlocked = mask.Blocked ? eye : null;
             history.Clear = mask.Blocked ? clear : eye;
             // A near-plane overlap isn't a crossing. Reproject it from scratch each frame.
-            if (mask.Blocked || clip == default) return;
+            if (mask.Blocked)
+            {
+                if (!Measure) return Contact.Blocked;
+                return Sweep(blocks, eye, eye) ? Contact.Inside : Contact.Crossed;
+            }
+            if (clip == default) return Contact.Clear;
             (mask.Centre, mask.Right, mask.Up) = (clip.Centre, clip.Right, clip.Up);
             Query(blocks, eye.Offset(clip.Min), eye.Offset(clip.Max), new NearMask(eye, clip, mask));
+            return mask.Active ? Contact.NearPlaneCandidate : Contact.Clear;
 
             void Slide(Point point)
             {

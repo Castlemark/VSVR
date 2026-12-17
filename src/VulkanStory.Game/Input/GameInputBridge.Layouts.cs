@@ -62,11 +62,12 @@ internal sealed partial class GameInputBridge
             bool leftChanged = last.Left.Profile != left.Profile, rightChanged = last.Right.Profile != right.Profile;
             var available = VrControl.None;
             Pressed = VrControl.None;
-            foreach (var control in VrControls.All)
+            foreach (var input in VrControls.Inputs)
             {
-                bool onLeft = control.IsLeft();
+                var control = input.Control;
+                bool onLeft = input.Hand == VrControls.Hand.Left;
                 var hand = onLeft ? left : right;
-                if (control.IsStick())
+                if (input.Signal == VrControls.Signal.Stick)
                 {
                     if (hand.Profile != null && hand.Stick is { } stick)
                     {
@@ -77,7 +78,7 @@ internal sealed partial class GameInputBridge
                         Pressed |= control;
                     continue;
                 }
-                float? value = hand.Profile == null ? null : ReadButton(hand, control);
+                float? value = hand.Profile == null ? null : hand.ButtonValue(input);
                 if (value != null) available |= control;
                 ref var state = ref physical[Slot(control)];
                 state = Button(state, value, interrupted || (onLeft ? leftChanged : rightChanged));
@@ -190,21 +191,5 @@ internal sealed partial class GameInputBridge
             }
             bool Changed(VrControl key) => key != 0 && (key.IsLeft() ? leftChanged : rightChanged);
         }
-
-        private static float? ReadButton(XrRuntime.HandTracking hand, VrControl control) => control switch
-        {
-            VrControl.LeftTrigger or VrControl.RightTrigger => hand.Trigger,
-            VrControl.LeftSelect or VrControl.RightSelect => Digital(hand.Select),
-            VrControl.LeftMenu or VrControl.RightMenu => Digital(hand.Menu),
-            VrControl.LeftSqueeze or VrControl.RightSqueeze => hand.Squeeze,
-            VrControl.LeftStickClick or VrControl.RightStickClick => Digital(hand.StickClick),
-            VrControl.LeftBumper or VrControl.RightBumper => Digital(hand.Bumper),
-            VrControl.RightA => Digital(hand.A), VrControl.RightB => Digital(hand.B),
-            VrControl.LeftX or VrControl.RightX => Digital(hand.X),
-            VrControl.LeftY or VrControl.RightY => Digital(hand.Y),
-            _ => (hand.ExtraAvailable & (ulong)control) == 0 ? null : Digital((hand.ExtraPressed & (ulong)control) != 0)
-        };
-
-        private static float? Digital(bool? pressed) => pressed == null ? null : pressed.Value ? 1f : 0f;
     }
 }

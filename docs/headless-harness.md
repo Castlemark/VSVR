@@ -300,7 +300,8 @@ compares stick-only and combined travel and checks both camera and body
 continuity on dismount. It exercises the controller resolver separately with
 synthetic input. It injects the climbing signal at the
 physics seam and supplies in-memory door and torso collision shapes, not actual
-world fixtures. Layout checks measure geometry, not rendered text. Use the
+world fixtures. Layout checks include composed controller rows at widths 320
+and 960 and check widget bounds, not glyph pixels. Use the
 default Touch layout and movement thresholds. The frequency
 controls sample time, not actual GPU throughput or headset refresh.
 

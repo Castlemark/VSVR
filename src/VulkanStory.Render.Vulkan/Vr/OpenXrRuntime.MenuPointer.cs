@@ -143,36 +143,22 @@ internal sealed unsafe partial class OpenXrRuntime
             }
             else Add(action, component, side);
         }
-        var bindings = new ActionSuggestedBinding[entries.Count];
-        int accepted = 0;
-        Suggest(0, entries.Count);
+        Result result = default;
+        int accepted = VrControls.SuggestBindings(entries.Select(e => e.Binding).ToArray(), Suggest,
+            index => Console.WriteLine($"[VulkanStory] OpenXR {profileName} rejected {entries[index].Path}: {result}"));
         if (accepted != 0 && profileName == FrameControllerProfile) frameControllerProfilePath = profile;
 
-        // Each successful suggestion replaces the whole profile. Keep the accepted prefix
-        // in every retry and bisect only the rejected suffix down to individual paths.
-        void Suggest(int start, int count)
+        bool? Suggest(ActionSuggestedBinding[] bindings, int count)
         {
-            if (count == 0 || terminal || lossPending) return;
-            for (int i = 0; i < count; i++) bindings[accepted + i] = entries[start + i].Binding;
-            Result result;
+            if (terminal || lossPending) return null;
             fixed (ActionSuggestedBinding* data = bindings)
             {
                 var info = new InteractionProfileSuggestedBinding { Type = StructureType.InteractionProfileSuggestedBinding,
-                    InteractionProfile = profile, CountSuggestedBindings = (uint)(accepted + count), SuggestedBindings = data };
+                    InteractionProfile = profile, CountSuggestedBindings = (uint)count, SuggestedBindings = data };
                 result = api.SuggestInteractionProfileBinding(instance, &info);
             }
-            if (GazeCallSucceeded(result))
-            {
-                accepted += count;
-                return;
-            }
-            if (count == 1)
-            {
-                Console.WriteLine($"[VulkanStory] OpenXR {profileName} rejected {entries[start].Path}: {result}");
-                return;
-            }
-            Suggest(start, count / 2);
-            Suggest(start + count / 2, count - count / 2);
+            bool success = GazeCallSucceeded(result);
+            return terminal || lossPending ? null : success;
         }
 
         void Add(XrAction action, string component, string side)
@@ -232,7 +218,7 @@ internal sealed unsafe partial class OpenXrRuntime
         var aimPose = LocateHandPose(aimAction, hand, aim);
         var gripPose = LocateHandPose(gripAction, hand, grip);
         var side = hand == leftHandPath ? VrControls.Hand.Left : VrControls.Hand.Right;
-        Span<float?> values = stackalloc float?[(int)Slot.Extra];
+        Span<float?> values = stackalloc float?[(int)Slot.Digital];
         values.Clear();
         VrControl available = VrControl.None, pressed = VrControl.None;
         foreach (var (input, action, vertical) in handActions)
@@ -240,7 +226,7 @@ internal sealed unsafe partial class OpenXrRuntime
             // Suggested paths are defaults, not a filter on SteamVR's active bindings.
             if (input.Hand != side) continue;
             var slot = input.Action.Slot;
-            if (input.Signal is VrControls.Signal.Pressure or VrControls.Signal.Stick)
+            if (slot != Slot.Digital)
             {
                 values[(int)slot] = ReadMenuAxis(action, hand);
                 if (input.Signal == VrControls.Signal.Stick)
@@ -248,12 +234,8 @@ internal sealed unsafe partial class OpenXrRuntime
             }
             else if (ReadButton(action, hand) is { } down)
             {
-                if (slot != Slot.Extra) values[(int)slot] = down ? 1f : 0f;
-                else
-                {
-                    available |= input.Control;
-                    if (down) pressed |= input.Control;
-                }
+                available |= input.Control;
+                if (down) pressed |= input.Control;
             }
         }
         return HandTracking.FromActions(profile, aimPose, gripPose, values, available, pressed);
