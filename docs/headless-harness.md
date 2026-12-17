@@ -300,7 +300,10 @@ and repeat separately with `120` and a new output folder. This uses the same
 protected normal profile as the workspace scenario. `dialog-workspace-result.json`
 records named phases with elapsed times, stereo observations, physical travel,
 turning, sneak, jump, tracking recovery and visibility-query costs. The replay
-compares stick-only and combined travel and checks both camera and body
+repositions the disposable player on a nearby level 7×7 area with normal
+walking speed and four blocks of clearance. It fails if the measured path
+is obstructed. It compares combined travel with stick-only travel to measure
+the added 50 cm physical step, regardless of net direction, and checks camera and body
 continuity on dismount. It exercises the controller resolver separately with
 synthetic input. It injects the climbing signal at the
 physics seam and supplies in-memory door and torso collision shapes, not actual

@@ -1,4 +1,5 @@
 using System.Numerics;
+using Vintagestory.API.Common;
 using Vintagestory.API.MathTools;
 using Vintagestory.Client.NoObf;
 using VulkanStory.Game.Input;
@@ -145,6 +146,43 @@ internal sealed partial class GameRenderSession
     }
 
     private LocomotionRun? motionRun;
+    private BlockPos? motionOrigin;
+
+    // Both traversals need the same traction and room to finish without a step or collision.
+    private static BlockPos MotionOrigin(ClientMain client)
+    {
+        var blocks = client.BlockAccessor;
+        var start = client.EntityPlayer.Pos.AsBlockPos;
+        for (int radius = 0; radius <= 24; radius++)
+        for (int x = -radius; x <= radius; x++)
+        for (int z = -radius; z <= radius; z++)
+        {
+            if (Math.Max(Math.Abs(x), Math.Abs(z)) != radius) continue;
+            var centre = start.AddCopy(x, 0, z);
+            centre.Y = blocks.GetRainMapHeightAt(centre.X, centre.Z) + 1;
+            if (Math.Abs(centre.Y - start.Y) <= 5 && Clear(centre)) return centre;
+        }
+        throw new InvalidOperationException("No clear level locomotion area near the player.");
+
+        bool Clear(BlockPos centre)
+        {
+            for (int x = -3; x <= 3; x++)
+            for (int z = -3; z <= 3; z++)
+            {
+                var cell = centre.AddCopy(x, -1, z);
+                var floor = blocks.GetBlock(cell, BlockLayersAccess.Solid);
+                if (!floor.SideSolid[BlockFacing.UP.Index] || floor.WalkSpeedMultiplier != 1) return false;
+                for (int y = 0; y < 4; y++)
+                {
+                    cell.Up();
+                    var block = blocks.GetBlock(cell, BlockLayersAccess.Solid);
+                    if (blocks.GetBlock(cell, BlockLayersAccess.Fluid).BlockId != 0 ||
+                        block.WalkSpeedMultiplier != 1 || block.GetCollisionBoxes(blocks, cell) is { Length: > 0 }) return false;
+                }
+            }
+            return true;
+        }
+    }
 
     private void ObserveLocomotionReplay()
     {
@@ -155,6 +193,16 @@ internal sealed partial class GameRenderSession
         if (motionRun == null)
         {
             if (frontEndPanelRetained || client.IsPaused || !player.Alive) return;
+            if (motionOrigin == null)
+            {
+                motionOrigin = MotionOrigin(client);
+                pos.SetPos(motionOrigin.X + .5, motionOrigin.Y, motionOrigin.Z + .5);
+                pos.Motion.Set(0, 0, 0);
+                return;
+            }
+            if (!player.OnGround) return;
+            Require(Math.Abs(pos.Y - motionOrigin.Y) < .01 && Math.Abs(pos.X - motionOrigin.X - .5) < .01 &&
+                Math.Abs(pos.Z - motionOrigin.Z - .5) < .01, "Locomotion start moved before replay.");
             motionRun = new(MotionScript(LocomotionHz, xr.SessionGeneration).ToArray())
                 { StartYaw = client.mouseYaw, StartX = pos.X, StartY = pos.Y, StartZ = pos.Z };
             xr.ReplayTracking(motionRun.Script.Select(c => c.Input));
@@ -162,6 +210,9 @@ internal sealed partial class GameRenderSession
         }
         var run = motionRun;
         var cue = run.Script[run.Frames++];
+        if (cue.Phase is Motion.Lean or Motion.Centre or Motion.Step or Motion.Stick or Motion.Combined)
+            Require(player.OnGround && !player.CollidedHorizontally && Math.Abs(pos.Y - run.StartY) < .01,
+                $"Obstructed locomotion replay at {cue.Phase}/{cue.Index}.");
         Require(xr.Tracking.DisplayTime == cue.Input.DisplayTime, $"Missing stereo sample {cue.Phase}/{cue.Index}.");
         var stats = Input.Input.Locomotion.Contact;
         run.Queries += stats.Queries;
@@ -246,7 +297,7 @@ internal sealed partial class GameRenderSession
             Motion.Climb => maxTravel < .02 && maxEye > .45,
             Motion.Dismount => maxTravel < .02 && maxEye < .02,
             Motion.Stick => travel < -.2,
-            Motion.Combined => travel < 0 && Math.Abs(contribution - .5) < .08,
+            Motion.Combined => Math.Abs(contribution - .5) < .08,
             _ => throw new InvalidOperationException(phase.ToString())
         };
         MotionResult(run, phase.ToString(), pass, new { start = samples[0].Time, end.Time, frames = samples.Count,
