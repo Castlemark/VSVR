@@ -142,8 +142,7 @@ internal sealed partial class RendererSettingsPanel
         if (refresh) return;
         var latest = session.Device(draft[HandKey]?.GetValue<bool>() ?? false);
         var change = session.Layouts.Preview(latest, edit.Command, edit.Candidate, edit.Restore);
-        if (latest != device || shown.Issue != change.Issue || shown.RequiresConfirmation != change.RequiresConfirmation ||
-            !shown.Conflicts.SequenceEqual(change.Conflicts) || !shown.Affected.SequenceEqual(change.Affected))
+        if (latest != device || !shown.SameImpact(change))
         {
             session.Notice = "Bindings changed. Review the updated result before applying.";
             return;

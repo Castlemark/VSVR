@@ -171,8 +171,7 @@ internal sealed partial class GameInputBridge
                 if (command == toggle && saved is { } shortcut)
                     enabled = ((source | shortcut.ModifierSource) & Device.Reserved) == 0 &&
                         !VrCommands.All.Any(ui => ui.Ui && layout.Resolve(ui) == shortcut);
-                if (saved is not { } binding || !enabled ||
-                    !command.Accepts(source) || !binding.Available(Device.ForSource(source).ForCommand(command)))
+                if (saved is not { } binding || !enabled || !layout.Usable(command, binding))
                 {
                     var reason = saved == null ? ActionPhase.Unbound :
                         !enabled ? ActionPhase.InactiveContext : ActionPhase.Unavailable;

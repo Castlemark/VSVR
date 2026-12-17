@@ -11,14 +11,12 @@ internal readonly record struct VrDevice(string? LeftProfile, string? RightProfi
     private Pair? LivePair { get; init; }
     internal VrDevice Combined => LivePair == null ? this : LivePair.Device with { RightPrimaryHand = RightPrimaryHand };
 
-    internal VrDevice ForProfile(string profile) => Scope(profile, editing: true);
-
-    private VrDevice Scope(string profile, bool editing)
+    internal VrDevice ForProfile(string profile)
     {
         if (LeftProfile == RightProfile) return this;
         var side = profile == LeftProfile ? VrControls.Left : ~VrControls.Left;
         return this with { LeftProfile = profile, RightProfile = profile, Available = Available & side,
-            ScrollAxes = ScrollAxes & side, LivePair = editing && LeftProfile != null && RightProfile != null ? new(this) : null };
+            ScrollAxes = ScrollAxes & side, LivePair = LeftProfile != null && RightProfile != null ? new(this) : null };
     }
 
     internal VrDevice ForCommand(VrCommand command)
@@ -26,9 +24,6 @@ internal readonly record struct VrDevice(string? LeftProfile, string? RightProfi
         if (!command.Ui) return this;
         return this with { Available = (Available | (command == VrCommands.Scroll ? ScrollAxes : 0)) & ~Reserved };
     }
-
-    internal VrDevice ForSource(VrControl source) =>
-        (source.IsLeft() ? LeftProfile : RightProfile) is { } profile ? Scope(profile, editing: false) : default;
 
     internal VrControl Reserved => RightPrimaryHand ? VrControl.RightTrigger | VrControl.RightTriggerClick | VrControl.RightSelect :
         VrControl.LeftTrigger | VrControl.LeftTriggerClick | VrControl.LeftSelect;
@@ -140,7 +135,7 @@ internal sealed class VrResolvedLayout
     internal VrBinding? Assignment(VrCommand command) => assignments[command.Index];
     internal VrBinding? Resolve(VrCommand command) => resolved[command.Index];
     internal bool Usable(VrCommand command, VrBinding physical) => command.Accepts(physical.Source) &&
-        physical.Available(device.ForSource(physical.Source).ForCommand(command));
+        physical.Available(device.ForCommand(command));
 
     private VrControl StickClick(VrCommand axis) => Resolve(axis)?.Source switch
     {
@@ -183,6 +178,8 @@ internal sealed class VrBindingChange(VrCommand[] conflicts, VrCommand[] affecte
     internal VrCommand[] Affected { get; } = affected;
     internal string? Issue { get; } = issue;
     internal bool RequiresConfirmation => Conflicts.Length != 0 || Affected.Length != 0;
+    internal bool SameImpact(VrBindingChange other) => Issue == other.Issue &&
+        Conflicts.SequenceEqual(other.Conflicts) && Affected.SequenceEqual(other.Affected);
 
     internal void ApplyTo(VrLayouts layouts)
     {

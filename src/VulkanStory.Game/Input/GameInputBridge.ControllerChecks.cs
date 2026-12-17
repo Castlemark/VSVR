@@ -126,6 +126,21 @@ internal sealed partial class GameInputBridge
         var hand = new XrRuntime.HandTracking(profile, default, default, 0, false, null,
             Stick: Vector2.Zero, A: false, B: false, X: false, Y: false, StickClick: false);
         var idle = new XrRuntime.TrackingFrame(1, 1, 1, true, default, hand, hand, 1);
+        var mixedIdle = idle with { Left = hand with { Profile = VrControls.Touch } };
+        var mixedChord = new VrLayouts
+        {
+            [profile] = new() { [VrCommands.Inventory.Id] = new VrBinding(nameof(VrControl.RightA), nameof(VrControl.MovementStickClick)) }
+        };
+        var modifier = mixedIdle with { Left = mixedIdle.Left with { StickClick = true } };
+        var heldA = mixedIdle with { Right = hand with { A = true } };
+        resolver.Resolve(mixedIdle, mixedChord, gameplay);
+        resolver.Resolve(modifier, mixedChord, gameplay);
+        resolver.Resolve(heldA with { Left = modifier.Left }, mixedChord, gameplay);
+        Require(resolver.Actions.Current.Inventory.Active && !resolver.Actions.Current.Jump.Active,
+            "mixed-profile modifier did not take precedence");
+        resolver.Resolve(heldA, mixedChord, gameplay);
+        Require(!resolver.Actions.Current.Inventory.Active && !resolver.Actions.Current.Jump.Active,
+            "releasing the other hand's modifier promoted the held button");
         var moving = idle with { Left = hand with { Stick = Vector2.UnitY } };
         var click = moving with { Left = moving.Left with { StickClick = true } };
         resolver.Resolve(idle, null, gameplay);
