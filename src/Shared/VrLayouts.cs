@@ -60,7 +60,7 @@ internal sealed class VrResolvedLayout
         if (device.Profile == null) return;
         if (device.LeftProfile is { } left && device.RightProfile is { } right && left != right)
         {
-            Merge(new(layouts, device.ForProfile(left)), new(layouts, device.ForProfile(right)));
+            Merge(new(layouts, device.ForProfile(left)), new(layouts, device.ForProfile(right)), layouts);
             return;
         }
         var saved = layouts?.GetValueOrDefault(device.Profile);
@@ -94,7 +94,7 @@ internal sealed class VrResolvedLayout
         }
     }
 
-    private void Merge(VrResolvedLayout left, VrResolvedLayout right)
+    private void Merge(VrResolvedLayout left, VrResolvedLayout right, VrLayouts? layouts)
     {
         foreach (var command in VrCommands.All)
         {
@@ -105,6 +105,11 @@ internal sealed class VrResolvedLayout
                 l is { } lb && lb.Available(left.device.ForCommand(command)) ? left :
                 r is { } rs && !rs.Source.IsLeft() ? right :
                 l is { } ls && ls.Source.IsLeft() ? left : null;
+            // The other hand's default X fallback must not displace the movement click.
+            if (command == VrCommands.Sprint && left.Assignment(command)?.Source == VrControl.MovementStickClick &&
+                l is { } click && click.Available(left.device) &&
+                layouts?.GetValueOrDefault(right.device.Profile!)?.ContainsKey(command.Id) != true)
+                selected = left;
             assignments[command.Index] = selected?.Assignment(command);
             resolved[command.Index] = selected?.Resolve(command);
         }

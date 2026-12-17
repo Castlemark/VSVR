@@ -20,8 +20,8 @@ internal sealed partial class GameInputBridge
             var code = dialog.ToggleKeyCombinationCode;
             foreach (var command in VrCommands.DialogToggles)
                 if (command.Hotkey == code) { toggle = command; break; }
-            if (controllerOpener is { } opener && ReferenceEquals(dialog, opener.Dialog))
-                toggle ??= opener.Command;
+            if (string.IsNullOrEmpty(code) && controllerOpener is { } opener && ReferenceEquals(dialog, opener.Dialog))
+                toggle = opener.Command;
         }
         return new Ownership(context, client, dialog, toggle);
     }

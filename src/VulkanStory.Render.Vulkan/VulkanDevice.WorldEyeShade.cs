@@ -63,8 +63,8 @@ public sealed unsafe partial class VulkanDevice
                             vec3 low = bounds[2*i].xyz, high = bounds[2*i+1].xyz;
                             vec3 a = low * inv, b = high * inv;
                             // Parallel axes constrain the whole segment or exclude it.
-                            vec3 lo = mix(min(a, b), step(vec3(0.0), low), parallel);
-                            vec3 hi = mix(max(a, b), 1.0 - step(high, vec3(0.0)), parallel);
+                            vec3 lo = mix(min(a, b), 1.0 - step(low, vec3(0.0)), parallel);
+                            vec3 hi = mix(max(a, b), step(vec3(0.0), high), parallel);
                             float enter = max(0.0, max(lo.x, max(lo.y, lo.z)));
                             float leave = min(1.0, min(hi.x, min(hi.y, hi.z)));
                             if (enter < leave) {

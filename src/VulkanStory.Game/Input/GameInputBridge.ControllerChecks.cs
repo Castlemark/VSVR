@@ -35,6 +35,7 @@ internal sealed partial class GameInputBridge
             layout.Resolve(VrCommands.Sprint) != null, "fixed override or snapshot isolation");
         var mixed = new VrResolvedLayout(null, device with { LeftProfile = VrControls.Touch });
         Require(mixed.Resolve(VrCommands.Movement)?.Source == VrControl.LeftStick &&
+            mixed.Resolve(VrCommands.Sprint)?.Source == VrControl.LeftStickClick &&
             mixed.Resolve(VrCommands.Inventory)?.Source == VrControl.RightY, "mixed profile selection");
         var fixedTrigger = new VrLayouts
         {
