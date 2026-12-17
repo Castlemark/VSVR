@@ -122,7 +122,7 @@ internal sealed partial class GameRenderSession
                     if (!enabled)
                     {
                         controllers.SuspendInput();
-                        input?.Input.ReleaseControllers();
+                        input?.Input.ReleaseDesktopControllers();
                         if (ControllerHints.SetControllerActive(false)) RecomposeControllerGui();
                     }
                     else devicesChanged = true; // Rescan after hot-plug while disabled.

@@ -610,6 +610,9 @@ resize/minimize/fullscreen, cursor capture, clipboard, text input, and destructi
 `SdlEventPump` runs once per frame on the owner thread. `GameInputBridge` converts
 SDL events into the game's normal input handlers, including DPI conversion, IME
 composition, focus-loss resets and close cancellation.
+Desktop focus loss releases keyboard, mouse, touch and SDL gamepad input without
+interrupting held OpenXR actions while the headset retains focus. OpenXR focus
+loss cancels VR actions independently. Shutdown releases both input sources.
 
 Controller support (gamepad mapping, GUI cursor navigation, radial menu, on-screen
 keyboard, PromptFont glyphs, touch-as-mouse) lives in `VulkanStory.Game/Input`, not

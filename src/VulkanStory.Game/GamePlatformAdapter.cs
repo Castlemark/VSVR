@@ -454,7 +454,7 @@ internal sealed class GamePlatformAdapter : IDisposable
                 touch!.Cancel();
                 Input.InjectPhysicalFocusChanged(false);
                 callbacks!.ControllerFocusLost();
-                Input.ReleaseControllers();
+                Input.ReleaseDesktopControllers();
                 break;
             case SdlEventPump.WindowFocusGained:
                 Input.InjectPhysicalFocusChanged(true);

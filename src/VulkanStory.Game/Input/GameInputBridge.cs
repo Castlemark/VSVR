@@ -39,12 +39,18 @@ internal sealed partial class GameInputBridge
         physicalKeys != null && (physicalKeys.Contains(forward) || physicalKeys.Contains(backward) ||
             physicalKeys.Contains(left) || physicalKeys.Contains(right));
 
-    // Called after the controller mapper drops its actions on focus loss or shutdown.
-    // Collapse any remaining source references and deliver only the final release.
+    // The SDL mapper has released its own references. Do not collapse shared
+    // keys or interrupt an XR gesture while the headset still owns input.
+    internal void ReleaseDesktopControllers()
+    {
+        if (!Frame.Tracking.Focused) ReleaseControllers();
+    }
+
     /// <summary>Collapses remaining controller references and emits final releases while preserving other sources' ownership.</summary>
     internal void ReleaseControllers()
     {
         ReleaseTravel();
+        EndMenuPointer();
         if (controllerKeys != null)
         {
             foreach (int key in controllerKeys.Keys.ToArray())
@@ -297,8 +303,6 @@ internal sealed partial class GameInputBridge
 	{
 		if (!focused)
 		{
-			ReleaseTravel();
-			EndMenuPointer();
 			ResetMouseMotionRemainder();
 			if (physicalKeys != null)
 			{
