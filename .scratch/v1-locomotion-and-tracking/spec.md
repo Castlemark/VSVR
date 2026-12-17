@@ -26,7 +26,7 @@ Support standing single-player VR with simultaneous Room-scale Movement and joys
 12. As a player, I want standing height estimated automatically, so that I can start without calibration prompts.
 13. As a player, I want adjustable crouch thresholds, so that I can sneak comfortably without flicker.
 14. As a player, I want crouching or holding sneak to work independently, so that releasing one does not cancel the other.
-15. As a player, I want visible sneak feedback without forced camera movement, so that I know when sneak is active.
+15. As a player, I want the view and shaded border to reflect actual sneak while retaining one-to-one head movement.
 16. As a player, I want my view to follow the ground and my posture, so that stairs preserve my standing or crouching height.
 17. As a player, I want physical travel while swimming but not climbing, so that a step cannot pull me off a ladder.
 18. As a player, I want to move with an active-world dialog open, so that I can reposition without closing it.
@@ -43,7 +43,7 @@ Support standing single-player VR with simultaneous Room-scale Movement and joys
 - Default to horizontal Controller Facing from the movement controller, independent of Primary Hand. Retain the last reliable heading if orientation is lost or vertical; use Player Facing if none exists. Stop stick travel if its input is lost. Brief glances need not change Player Facing.
 - **Snap only** supersedes the earlier smooth-turn option. Interpolate 45 degrees over 100 ms around the current head; require stick centering before another turn. Normal collision can shift the view, and body movement can take the player over a ledge.
 - Estimate the highest stable headset height afresh each session. Ignore brief peaks and never lower the estimate during a sustained crouch. Starting crouched may delay physical sneak until first standing. Enter at a 20 cm drop and release within 10 cm of standing; expose both settings.
-- Show a subtle shaded border while crouched or holding sneak. Only physical crouching lowers the view. Jump is button-only. Preserve physical height relative to changing ground elevation.
+- Shade the border when the game accepts sneak. Start at stock sneak eye height, track subsequent vertical head motion one-to-one and restore current tracked height on exit. Jump is button-only. Preserve physical height relative to changing ground elevation.
 - Keep physical travel during swimming and active-world dialogs. Respect pause and dialog input ownership. Allow looking and leaning while climbing; use stock climb controls and discard physical displacement on exit.
 - Check head and estimated torso against solid block shapes separately. Never push back for penetration. For block collisions, fade to black only for head penetration, including crossing a thin barrier. Stay black until withdrawal or clearance. Torso overlap alone must not obscure the view. Preserve stock hit detection.
 - If headset position is lost, suspend physical travel but retain valid orientation and controls. If headset orientation is lost, fade to black and suspend VR movement. On recovery, use the current position as the new reference without replaying missed travel.

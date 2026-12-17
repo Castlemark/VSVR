@@ -237,7 +237,7 @@ choice and range definitions live in
 | `VrPlayerFacing` | bool | `false` | Use Player Facing instead of Controller Facing for stick travel. |
 | `VrLeanDistanceCm` | float | `20` | Temporary tuning slider (0–40 cm). How far you can lean with feet planted, not an offset while walking. |
 | `VrSneakEnterCm` | float | `20` | Drop below your standing height to start sneaking (5–60 cm). |
-| `VrSneakReleaseCm` | float | `10` | Rise to within this distance of standing to stop physical sneak (1–59 cm, below the entry setting). The border stays shaded while you hold sneak. |
+| `VrSneakReleaseCm` | float | `10` | Rise to within this distance of standing to stop physical sneak (1–59 cm, below the entry setting). Holding sneak keeps it active. The border shows game sneak. The view starts at sneak eye height, follows further head movement and returns to your current tracked height on exit. |
 | `OpenXrSubmitReprojectionData` | bool | `false` | Submit supported reprojection data from the next launch. |
 | `OpenXrFoveation` | bool | `true` | Enables OpenXR foveation on the next launch; uses fixed rings when eye tracking is unavailable. |
 | `OpenXrFoveatedGodRays` | bool | `true` | Reduces god-ray taps in the outer ring while OpenXR foveation is active. |

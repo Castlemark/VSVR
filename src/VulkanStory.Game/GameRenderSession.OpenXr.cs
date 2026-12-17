@@ -16,6 +16,7 @@ internal sealed partial class GameRenderSession
     internal int OpenXrEye { get; private set; } = -1;
     private bool obstructed, trackingBlackout;
     private float eyeShade;
+    private bool sneakShade;
 
     private void SetTrackingBlackout(bool blackout)
     {
@@ -203,6 +204,7 @@ internal sealed partial class GameRenderSession
         Action<ScreenManager, float> render, HudFixture hudFixture)
     {
         eyeClient = null;
+        sneakShade = false;
         gameplayCrosshair = null;
         gameplayAimInfo = gameplayAimHelp = default;
         gameplayPromptTarget = null;
@@ -330,8 +332,8 @@ internal sealed partial class GameRenderSession
                         return false;
                     }
                     if (eye == 0) UpdateEyeShade(Device.OpenXr!.FrameDeltaSeconds ?? 0);
-                    if (eyeShade > 0 || Input.Input.Sneaking)
-                        Device.ShadeWorldEye(eye, eyeShade, Input.Input.Sneaking);
+                    if (eyeShade > 0 || sneakShade)
+                        Device.ShadeWorldEye(eye, eyeShade, sneakShade);
                     if (comparison != null) CaptureComparison(comparison, eye, "after");
                     CaptureStereoTemporalEye(eye, motionValid);
                     eyeComposition.Complete();
@@ -478,23 +480,20 @@ internal sealed partial class GameRenderSession
             bool active = client.IsSingleplayer && player.Alive &&
                 player.MountedOn == null && camera.UpdateCameraPos;
             Vector3 tracked = default;
-            if (room.Observe(active ? player.Pos : null, Input.Input.Frame.Tracking,
+            bool located = room.Observe(active ? player.Pos : null, Input.Input.Frame.Tracking,
                 xr.LocalToAnchorRotation, xr.LocalToAnchorTranslation, eyeToGameRotation,
-                services.RendererSettings.Settings.VrLeanDistanceCm * .01f, Input.Input.StandingHeight, client.IsPaused))
+                services.RendererSettings.Settings.VrLeanDistanceCm * .01f, Input.Input.StandingHeight, client.IsPaused);
+            sneakShade = active && xr is OpenXrRuntime && player.Controls.Sneak;
+            if (located || (active && xr is OpenXrRuntime))
             {
-                var view = room.ViewOffset;
+                var view = located ? room.ViewOffset : room.EyeOffset;
+                bool lowered = sneakShade && !player.Controls.IsClimbing && !player.Controls.IsFlying &&
+                    !player.Controls.FloorSitting;
                 centreEyeX = player.CameraPos.X + view.X;
-                centreEyeY = player.CameraPos.Y + player.Properties.EyeHeight + view.Y;
+                centreEyeY = player.CameraPos.Y + room.EyeHeight(player.Properties.EyeHeight, lowered)
+                    + (view.Y - room.EyeOffset.Y);
                 centreEyeZ = player.CameraPos.Z + view.Z;
-                tracked = Vector3.Transform(Input.Input.Frame.Tracking.Head.Position!.Value, eyeToGameRotation);
-            }
-            else if (active && xr is OpenXrRuntime)
-            {
-                // Stock LocalEyePos eases down on sneak, even without a tracked position.
-                var held = room.EyeOffset;
-                centreEyeX = player.CameraPos.X + held.X;
-                centreEyeY = player.CameraPos.Y + player.Properties.EyeHeight + held.Y;
-                centreEyeZ = player.CameraPos.Z + held.Z;
+                if (located) tracked = Vector3.Transform(Input.Input.Frame.Tracking.Head.Position!.Value, eyeToGameRotation);
             }
 
             if (active)

@@ -8,5 +8,5 @@ Status: resolved
 
 - [ ] Estimate the highest stable standing height each VR session without prompting or carrying height across sessions. Ignore brief peaks and never lower the estimate during a sustained crouch.
 - [ ] Expose separate tuning settings. By default enter physical sneak at a 20 cm drop and release within 10 cm of standing. Between thresholds retain the previous physical state.
-- [ ] The remapped held button works even when starting crouched before standing height is known. It never lowers the view or doubles a physical drop.
+- [ ] The remapped held button works even when starting crouched before standing height is known. On actual sneak, start at stock sneak eye height and apply only subsequent physical height changes one-to-one. Restore current tracked height on exit.
 - [ ] In either release order, sneak and its border remain active until both sources clear. Physical travel remains possible while sneaking.

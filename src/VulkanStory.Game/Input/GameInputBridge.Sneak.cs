@@ -14,7 +14,6 @@ internal sealed partial class GameInputBridge
     internal float? StandingHeight => float.IsFinite(standing) ? standing : initialHeight;
     private float low, high, stableSeconds = -1;
     private bool crouching;
-    internal bool Sneaking { get; private set; }
 
     internal void DispatchSneak(XrRuntime xr, RendererSettings settings)
     {
@@ -42,9 +41,9 @@ internal sealed partial class GameInputBridge
         else stableSeconds = -1;
 
         // One held stock key, independent of the SDL gamepad's toggle preference.
-        Sneaking = LocomotionClient != null &&
+        bool requested = LocomotionClient != null &&
             (Actions.Sneak.Active || (tracked && crouching));
-        TravelKey(VrCommands.Sneak.Hotkey!, GlKeys.LShift, Sneaking);
+        TravelKey(VrCommands.Sneak.Hotkey!, GlKeys.LShift, requested);
     }
 
     private void ObserveHeight(float height, float? elapsed)

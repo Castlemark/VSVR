@@ -16,6 +16,8 @@ internal sealed partial class RoomScaleMovement
     private bool tracking, paused;
     private bool climbing, replantAfterClimb;
     private Vector3 eyeOrigin, pivotOrigin, lastTravel;
+    private float trackedHeight;
+    private float? sneakEntryHeight;
     private Quaternion anchorToWorld;
     private float allowance;
     private readonly PhysicalWalk walk = new();
@@ -39,6 +41,8 @@ internal sealed partial class RoomScaleMovement
         {
             body = position;
             generation = frame.SessionGeneration;
+            trackedHeight = 0;
+            sneakEntryHeight = null;
             climbing = replantAfterClimb = false;
             tracking = false;
             EyeOffset = PivotOffset = lastTravel = default;
@@ -69,12 +73,26 @@ internal sealed partial class RoomScaleMovement
             replantAfterClimb = false;
         }
         // Height belongs to the session's continuous anchor, not this stance.
+        trackedHeight = eye.Y;
         eyeOrigin.Y = standingHeight ?? eye.Y;
         EyeOffset = Vector3.Transform(eye - eyeOrigin, anchorToWorld);
         if (climbing) ResetTurn();
         else ObserveTurn();
         PivotOffset = Vector3.Transform(Pivot - pivotOrigin, anchorToWorld);
         return true;
+    }
+
+    internal double EyeHeight(double standing, bool sneaking)
+    {
+        if (!sneaking)
+        {
+            sneakEntryHeight = null;
+            return standing + EyeOffset.Y;
+        }
+        // Match EntityPlayer.updateEyeHeight's target, not its animated head bob.
+        // The movement that triggered sneak is already included in that target.
+        if (tracking) sneakEntryHeight ??= trackedHeight;
+        return standing * .8f + (trackedHeight - (sneakEntryHeight ?? trackedHeight));
     }
 
     // The camera interpolates between the last two physics positions. Cancel
