@@ -71,7 +71,7 @@ Current release: [v0.1.5](https://github.com/KillerPixelCrew/VulkanStory/release
 
 ## Known defects
 
-- **Steam Frame dialog shortcuts:** Y and the Menu buttons open Inventory, Pause and World map but a second tap does not close them in the deployed build.
+- **Steam Frame dialog shortcuts:** In the deployed build, opening Inventory prevents opening World map by controller and vice versa until the first dialog closes.
 - **Creative flight:** In the deployed build, double-tapping VR Jump does not toggle flight like double-tapping Space.
 - **Flight direction:** Moving the joystick forward or backward can change altitude while looking straight ahead.
 

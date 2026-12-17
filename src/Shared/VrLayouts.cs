@@ -53,12 +53,13 @@ internal readonly record struct VrBinding(string Control, string? Modifier = nul
 
 internal sealed class VrResolvedLayout
 {
-    private enum Precedence { Default, SavedRole, SavedControl }
+    private enum Precedence { Unavailable, Default, SavedRole, SavedControl }
 
     private readonly VrDevice device;
     private readonly VrControl supported;
     private readonly VrBinding?[] assignments = new VrBinding?[VrCommands.All.Length];
     private readonly VrBinding?[] resolved = new VrBinding?[VrCommands.All.Length];
+    private readonly Dictionary<(bool Ui, VrBinding Binding), (int Index, Precedence Priority)> winners = new();
 
     internal VrResolvedLayout(VrLayouts? layouts, VrDevice device)
     {
@@ -69,7 +70,6 @@ internal sealed class VrResolvedLayout
             : Support(device.Profile);
         var right = layouts?.GetValueOrDefault(device.Profile);
         var left = mixed ? layouts?.GetValueOrDefault(device.LeftProfile!) : null;
-        var winners = new Dictionary<(string Context, VrBinding Binding), (int Index, Precedence Priority)>();
         // Both hands must agree on the winning axes before resolving any role or modifier.
         ResolveGroup(true);
         ResolveGroup(false);
@@ -91,7 +91,9 @@ internal sealed class VrResolvedLayout
                 var physical = Physical(binding);
                 if (physical.Source == 0 || physical.Modifier != null &&
                     (physical.ModifierSource == 0 || physical.ModifierSource == physical.Source)) continue;
-                var key = (command.Context, physical);
+                // Retain physical mappings for display, but never displace a working command.
+                if (!Usable(command, physical)) priority = Precedence.Unavailable;
+                var key = (command.Ui, physical);
                 if (winners.TryGetValue(key, out var winner))
                 {
                     if (winner.Priority >= priority) continue;
@@ -137,6 +139,30 @@ internal sealed class VrResolvedLayout
     internal bool Usable(VrCommand command, VrBinding physical) => command.Accepts(physical.Source) &&
         physical.Available(device.ForCommand(command));
 
+    internal VrCommand? MenuOverride(VrCommand command) => Shadow(command)?.Menu;
+
+    internal VrMenuShadow? Shadow(VrCommand command)
+    {
+        if (!command.InWorldShortcut || Resolve(command) is not { } binding || !Usable(command, binding)) return null;
+        if (((binding.Source | binding.ModifierSource) & device.Reserved) != 0)
+            return new(command, VrCommands.PrimaryClick, true);
+        if (winners.TryGetValue((true, binding), out var ui) && ui.Priority != Precedence.Unavailable)
+            return new(command, VrCommands.All[ui.Index], false);
+        return null;
+    }
+
+    internal string? Status(VrCommand command)
+    {
+        if (!command.Supported) return "Unavailable in VR";
+        if (Assignment(command) is not { } assigned) return "Unbound";
+        var physical = Physical(assigned);
+        if (command.Ui && ((physical.Source | physical.ModifierSource) & device.Reserved) != 0)
+            return "Reserved for pointing";
+        if (!Usable(command, physical)) return "Unavailable on this controller";
+        if (Resolve(command) == null) return "Conflict";
+        return null;
+    }
+
     private VrControl StickClick(VrCommand axis) => Resolve(axis)?.Source switch
     {
         VrControl.LeftStick => VrControl.LeftStickClick,
@@ -171,15 +197,18 @@ internal sealed class VrResolvedLayout
     }
 }
 
+internal readonly record struct VrMenuShadow(VrCommand Shortcut, VrCommand Menu, bool Pointing);
+
 internal sealed class VrBindingChange(VrCommand[] conflicts, VrCommand[] affected, string? issue,
-    Action<VrLayouts>? apply = null)
+    Action<VrLayouts>? apply = null, VrMenuShadow[]? shadows = null)
 {
     internal VrCommand[] Conflicts { get; } = conflicts;
     internal VrCommand[] Affected { get; } = affected;
     internal string? Issue { get; } = issue;
-    internal bool RequiresConfirmation => Conflicts.Length != 0 || Affected.Length != 0;
+    internal VrMenuShadow[] Shadows { get; } = shadows ?? [];
+    internal bool RequiresConfirmation => Conflicts.Length != 0 || Affected.Length != 0 || Shadows.Length != 0;
     internal bool SameImpact(VrBindingChange other) => Issue == other.Issue &&
-        Conflicts.SequenceEqual(other.Conflicts) && Affected.SequenceEqual(other.Affected);
+        Conflicts.SequenceEqual(other.Conflicts) && Affected.SequenceEqual(other.Affected) && Shadows.SequenceEqual(other.Shadows);
 
     internal void ApplyTo(VrLayouts layouts)
     {
@@ -194,6 +223,7 @@ internal sealed class VrLayouts : Dictionary<string, Dictionary<string, VrBindin
     internal VrBindingChange Preview(VrDevice device, VrCommand command, VrBinding? binding, bool restore = false)
     {
         if (device.Profile is not { } profile) return new([], [], "Choose a controller type.");
+        if (!command.Supported) return new([], [], "Unavailable in VR.");
         var before = new VrResolvedLayout(this, device);
         if (restore) binding = before.Default(command);
         else if (binding is { } value)
@@ -209,7 +239,7 @@ internal sealed class VrLayouts : Dictionary<string, Dictionary<string, VrBindin
         // when an axis, hand or conflicting binding changes again.
         var target = binding is { } candidate ? before.Physical(candidate) : (VrBinding?)null;
         VrCommand[] conflicts = target != null ? VrCommands.All.Where(other =>
-            other != command && other.Context == command.Context && before.Assignment(other) is { } assigned &&
+            other != command && other.Supported && other.Ui == command.Ui && before.Assignment(other) is { } assigned &&
             before.Physical(assigned) == target).ToArray() : [];
         var original = this.GetValueOrDefault(profile);
         var snapshot = new Dictionary<string, VrBinding?>(original ?? new());
@@ -235,15 +265,20 @@ internal sealed class VrLayouts : Dictionary<string, Dictionary<string, VrBindin
             (liveAfter.Assignment(command) != selected || liveAfter.Resolve(command) is not { } active ||
                 !liveAfter.Usable(command, active)))
             return new([], [], "The other controller layout blocks this assignment. Review its bindings first.");
-        var affected = VrCommands.All.Where(other => other != command && !conflicts.Contains(other) &&
+        var affected = VrCommands.All.Where(other => other.Supported && other != command && !conflicts.Contains(other) &&
             (Lost(other, before, after) || liveBefore != before && Lost(other, liveBefore, liveAfter))).ToArray();
+        var shadows = new List<VrMenuShadow>();
+        foreach (var shortcut in VrCommands.Shortcuts)
+            if (liveAfter.Shadow(shortcut) is { } shadow &&
+                (liveBefore.Shadow(shortcut) != shadow || liveBefore.Resolve(shortcut) != liveAfter.Resolve(shortcut)))
+                shadows.Add(shadow);
         return new(conflicts, affected, null, layouts =>
         {
             if (layouts != this || !Unchanged(profile, snapshot) ||
                 partner != null && partner != profile && !Unchanged(partner, partnerSnapshot))
                 throw new ArgumentException("Controller layout changed. Review the binding again.");
             layouts[profile] = edited;
-        });
+        }, shadows.ToArray());
 
         bool Unchanged(string key, Dictionary<string, VrBinding?>? expected)
         {

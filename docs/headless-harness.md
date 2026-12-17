@@ -270,7 +270,11 @@ With the same disposable-save permission, `-DialogButtonsOnly` on
 `scripts\dev\dialog-workspace.ps1` replays Steam Frame Y, right Menu and left
 View with their defaults and Right Bumper + Right X mapped to Character
 inventory in memory. An unmodified X must not trigger the shortcut, and a
-covered Inventory must not consume its toggle.
+covered Inventory must not consume its toggle. The replay also opens Inventory
+and World map in both orders and Character inventory from Inventory. Temporary
+D-pad assignments cycle the hotbar forward and back in Inventory and send Escape.
+A detached pointer fixture checks middle-click capture and modifier restoration.
+Physical crouch crosses Inventory transitions without holding keyboard Shift.
 Each button must open its stock dialog on the first tap and return to gameplay
 on the second. This checks Inventory, World map, Character inventory and Pause,
 not hardware delivery through SteamVR.
@@ -300,8 +304,10 @@ compares stick-only and combined travel and checks both camera and body
 continuity on dismount. It exercises the controller resolver separately with
 synthetic input. It injects the climbing signal at the
 physics seam and supplies in-memory door and torso collision shapes, not actual
-world fixtures. Layout checks include composed controller rows at widths 320
-and 960 and check widget bounds, not glyph pixels. Use the
+world fixtures. Layout checks cover narrow, intermediate and wide panels and
+check widget bounds, not glyph pixels. Controller fixtures compare menu priority
+with the binding preview and exercise held modifiers across dialog changes,
+capture and focus loss. Use the
 default Touch layout and movement thresholds. The frequency
 controls sample time, not actual GPU throughput or headset refresh.
 

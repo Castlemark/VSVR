@@ -2,15 +2,21 @@ namespace VulkanStory.Settings;
 
 internal enum VrCategory { Movement, World, Inventory, Hotbar, Interface, Menus, Editing, Creative, Advanced }
 
-internal enum VrActivation { Hold, Axis, DialogToggle, ToggleOnStickClick }
+internal enum VrActivation { Hold, Axis, Press, ToggleOnStickClick }
+internal enum VrExecution { Unavailable, Travel, Pointer, MenuKey, Hotkey, Hotbar }
+internal enum VrPermission { Gameplay, Menu, WorldShortcut, DialogToggle }
 
-internal sealed record VrCommand(string Id, string Label, VrActivation Activation = VrActivation.Hold, string Context = "Gameplay",
-    string? Hotkey = null, VrControl Standard = 0, VrControl Alternate = 0)
+internal sealed record VrCommand(string Id, string Label, VrActivation Activation = VrActivation.Hold,
+    VrExecution Execution = VrExecution.Unavailable, VrPermission Permission = VrPermission.Gameplay,
+    string? Hotkey = null, VrControl Standard = 0, VrControl Alternate = 0, int SlotDelta = 0)
 {
     internal bool Stick => Activation == VrActivation.Axis;
-    internal bool DialogToggle => Activation == VrActivation.DialogToggle;
-    internal bool Ui => Context == VrCommands.UiContext;
-    internal bool Accepts(VrControl source) => source != VrControl.None && Stick == source.IsStick();
+    internal bool Supported => Execution != VrExecution.Unavailable;
+    internal bool DialogToggle => Permission == VrPermission.DialogToggle;
+    internal bool InWorldShortcut => DialogToggle || Permission == VrPermission.WorldShortcut;
+    internal bool Ui => Permission == VrPermission.Menu;
+    internal string Context => Ui ? "Menus" : InWorldShortcut ? "Gameplay and eligible dialogs" : "Gameplay";
+    internal bool Accepts(VrControl source) => Supported && source != VrControl.None && Stick == source.IsStick();
     internal int Index { get; private set; } = -1;
     internal int AxisIndex { get; private set; } = -1;
     internal VrCategory Category { get; private set; }
@@ -28,30 +34,41 @@ internal sealed record VrCommand(string Id, string Label, VrActivation Activatio
 
 internal static class VrCommands
 {
-    internal static readonly VrCommand Movement = new("Movement", "Movement", VrActivation.Axis, Standard: VrControl.LeftStick);
-    internal static readonly VrCommand Turning = new("Turning", "Turning", VrActivation.Axis, Standard: VrControl.RightStick);
+    internal static readonly VrCommand Movement = new("Movement", "Movement", VrActivation.Axis, VrExecution.Travel, Standard: VrControl.LeftStick);
+    internal static readonly VrCommand Turning = new("Turning", "Turning", VrActivation.Axis, VrExecution.Travel, Standard: VrControl.RightStick);
     // Preserve the original layout keys even where they differ from the stock hotkey codes.
     internal static readonly VrCommand PrimaryWorld = new("PrimaryWorld", "Primary world action", Hotkey: "primarymouse", Standard: VrControl.PrimaryTrigger);
     internal static readonly VrCommand SecondaryWorld = new("SecondaryWorld", "Secondary world action", Hotkey: "secondarymouse", Standard: VrControl.SecondaryTrigger);
-    internal static readonly VrCommand Jump = new("Jump", "Jump", Hotkey: "jump", Standard: VrControl.RightA);
-    internal static readonly VrCommand Sneak = new("Sneak", "Sneak", Hotkey: "sneak", Standard: VrControl.RightB);
-    internal static readonly VrCommand Sprint = new("Sprint", "Sprint", VrActivation.ToggleOnStickClick, Hotkey: "sprint", Standard: VrControl.MovementStickClick);
-    internal static readonly VrCommand Inventory = new("Inventory", "Inventory", VrActivation.DialogToggle, Hotkey: "inventorydialog", Standard: VrControl.RightY, Alternate: VrControl.LeftY);
+    internal static readonly VrCommand Jump = new("Jump", "Jump", Execution: VrExecution.Travel, Hotkey: "jump", Standard: VrControl.RightA);
+    internal static readonly VrCommand Sneak = new("Sneak", "Sneak", Execution: VrExecution.Travel, Hotkey: "sneak", Standard: VrControl.RightB);
+    internal static readonly VrCommand Sprint = new("Sprint", "Sprint", VrActivation.ToggleOnStickClick, VrExecution.Travel, Hotkey: "sprint", Standard: VrControl.MovementStickClick);
+    internal static readonly VrCommand Inventory = new("Inventory", "Inventory", VrActivation.Press, VrExecution.Hotkey,
+        VrPermission.DialogToggle, "inventorydialog", VrControl.RightY, VrControl.LeftY);
 
-    internal const string UiContext = "UI";
+    // A stock key name alone is not a dispatch route. Only opt in commands with a consumer.
     private static VrCommand Key(string code, string label) => new(code, label, Hotkey: code);
+    private static VrCommand Shortcut(string code, string label) =>
+        new(code, label, VrActivation.Press, VrExecution.Hotkey, VrPermission.WorldShortcut, code);
     private static VrCommand Dialog(string code, string label, VrControl standard = 0) =>
-        new(code, label, VrActivation.DialogToggle, Hotkey: code, Standard: standard);
+        new(code, label, VrActivation.Press, VrExecution.Hotkey, VrPermission.DialogToggle, code, standard);
     internal static readonly VrCommand Pause = Dialog("escapemenudialog", "Pause menu", VrControl.LeftMenu);
     internal static readonly VrCommand WorldMap = Dialog("worldmapdialog", "World map", VrControl.RightMenu);
     internal static readonly VrCommand Character = Dialog("characterdialog", "Character inventory");
     private static VrCommand Ui(string id, string label, bool stick = false, string? hotkey = null) =>
-        new(id, label, stick ? VrActivation.Axis : VrActivation.Hold, UiContext, hotkey);
+        new(id, label, stick ? VrActivation.Axis : VrActivation.Hold, Permission: VrPermission.Menu, Hotkey: hotkey);
+    private static VrCommand Pointer(string id, string label, string? hotkey = null) =>
+        new(id, label, Execution: VrExecution.Pointer, Permission: VrPermission.Menu, Hotkey: hotkey);
 
     // 1.22.7 HotkeyManager defaults, inventory and bundled game systems, plus direct input commands.
-    internal static readonly VrCommand Scroll = Ui("Scroll", "Scroll", true) with { Standard = VrControl.LeftStick };
-    internal static readonly VrCommand PrimaryClick = Ui("PrimaryClick", "Primary click");
-    internal static readonly VrCommand SecondaryClick = Ui("SecondaryClick", "Secondary click") with { Standard = VrControl.LeftBumper };
+    internal static readonly VrCommand Scroll = new("Scroll", "Scroll", VrActivation.Axis, VrExecution.Pointer,
+        VrPermission.Menu, Standard: VrControl.LeftStick);
+    internal static readonly VrCommand PrimaryClick = Pointer("PrimaryClick", "Primary click");
+    internal static readonly VrCommand SecondaryClick = Pointer("SecondaryClick", "Secondary click") with { Standard = VrControl.LeftBumper };
+    internal static readonly VrCommand MiddleClick = Pointer("MiddleClick", "Middle click");
+    internal static readonly VrCommand ShiftClick = Pointer("shift", "Shift-click modifier", "shift");
+    internal static readonly VrCommand CtrlClick = Pointer("ctrl", "Ctrl-click modifier", "ctrl");
+    internal static readonly VrCommand Confirm = new("Confirm", "Confirm / Enter", VrActivation.Press, VrExecution.MenuKey, VrPermission.Menu);
+    internal static readonly VrCommand Back = new("Cancel", "Back / Escape", VrActivation.Press, VrExecution.MenuKey, VrPermission.Menu);
     internal static readonly VrCommand[] Common =
         [Movement, Turning, Jump, Sneak, Sprint, Inventory, Pause, WorldMap, PrimaryWorld, SecondaryWorld, PrimaryClick, SecondaryClick, Scroll];
 
@@ -76,28 +93,29 @@ internal static class VrCommands
         Key("middlemouse", "Middle mouse button"), Key("pickblock", "Pick block"),
         Key("toolmodeselect", "Select tool mode"), Key("fliphandslots", "Swap hands")),
         .. Group(VrCategory.Inventory, Inventory, Character,
-        Key("dropitem", "Drop one item"), Key("dropitems", "Drop stack")),
+        Shortcut("dropitem", "Drop one item"), Shortcut("dropitems", "Drop stack")),
         .. Group(VrCategory.Hotbar,
-        new("PreviousSlot", "Previous hotbar slot"), new("NextSlot", "Next hotbar slot")),
-        .. Group(VrCategory.Hotbar, Enumerable.Range(1, 14).Select(i => Key($"hotbarslot{i}",
+        new("PreviousSlot", "Previous hotbar slot", VrActivation.Press, VrExecution.Hotbar, VrPermission.WorldShortcut, SlotDelta: 1),
+        new("NextSlot", "Next hotbar slot", VrActivation.Press, VrExecution.Hotbar, VrPermission.WorldShortcut, SlotDelta: -1)),
+        .. Group(VrCategory.Hotbar, Enumerable.Range(1, 14).Select(i => Shortcut($"hotbarslot{i}",
             i <= 10 ? $"Hotbar slot {i}" : $"Backpack slot {i - 10}")).ToArray()),
         .. Group(VrCategory.Interface, Pause,
         Key("togglemousecontrol", "Lock / unlock cursor"), Key("togglehud", "Toggle HUD"),
         Key("coordinateshud", "Distance to spawn"), Key("blockinfohud", "Block and entity info"),
         Key("blockinteractionhelp", "Interaction help"), Key("cyclecamera", "Cycle camera"),
         Key("zoomin", "Camera zoom in"), Key("zoomout", "Camera zoom out"),
-        Key("worldmaphud", "Toggle minimap"), Key("minimapposition", "Minimap position"),
+        Shortcut("worldmaphud", "Toggle minimap"), Key("minimapposition", "Minimap position"),
         WorldMap, Dialog("journal", "Journal"),
-        Dialog("handbook", "Survival handbook"), Key("selectionhandbook", "Handbook for selection"),
+        Dialog("handbook", "Survival handbook"), Shortcut("selectionhandbook", "Handbook for selection"),
         Key("timeswitch", "Time switch"), Dialog("macroeditor", "Macro editor"),
-        Dialog("chatdialog", "Toggle chat"), Key("beginchat", "Begin chat"),
+        Dialog("chatdialog", "Toggle chat"), Shortcut("beginchat", "Begin chat"),
         Key("beginclientcommand", "Begin client command"), Key("beginservercommand", "Begin server command")),
 
         .. Group(VrCategory.Menus, Ui("Pointer", "Move pointer", true), Scroll, PrimaryClick, SecondaryClick,
-        Ui("MiddleClick", "Middle click"), Ui("ScrollUp", "Scroll up"), Ui("ScrollDown", "Scroll down"),
-        Ui("shift", "Shift-click modifier", hotkey: "shift"), Ui("ctrl", "Ctrl-click modifier", hotkey: "ctrl"),
+        MiddleClick, Ui("ScrollUp", "Scroll up"), Ui("ScrollDown", "Scroll down"),
+        ShiftClick, CtrlClick,
         Ui("creativesearch", "Creative inventory search", hotkey: "creativesearch"),
-        Ui("Confirm", "Confirm / Enter"), Ui("Cancel", "Back / Escape"),
+        Confirm, Back,
         Ui("NextFocus", "Next focus / Tab"), Ui("PreviousFocus", "Previous focus / Shift-Tab"),
         Ui("Left", "Navigate left"), Ui("Right", "Navigate right"),
         Ui("UpArrow", "Navigate up"), Ui("DownArrow", "Navigate down"),
@@ -125,5 +143,6 @@ internal static class VrCommands
     ];
 
     internal static readonly VrCommand[] DialogToggles = All.Where(command => command.DialogToggle).ToArray();
+    internal static readonly VrCommand[] Shortcuts = All.Where(command => command.InWorldShortcut).ToArray();
 
 }

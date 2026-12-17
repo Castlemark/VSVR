@@ -216,6 +216,14 @@ try {
         'DialogButtons/Character/UnmodifiedClose'
         'DialogButtons/Nested/Covered'
         'DialogButtons/Nested/Returned'
+        'DialogButtons/Pointer'
+        foreach ($step in 'Inventory','Next','Previous','Back') { "DialogButtons/Shortcuts/$step" }
+        foreach ($step in 'Lower','Open','Rise','LowerAgain','Close','Release') { "DialogButtons/Crouch/$step" }
+        foreach ($pair in 'InventoryToMap','MapToInventory','InventoryToCharacter') {
+            "DialogButtons/$pair/First"
+            "DialogButtons/$pair/Second"
+            "DialogButtons/$pair/Reset"
+        }
     } elseif ($LocomotionHz) {
         $motion = @($result.checks | Where-Object { $_.scenario -eq 'Locomotion' -and $_.status -eq 'pass' })
         if ($motion.Count -ne 1 -or $motion[0].detail.hz -ne $LocomotionHz -or

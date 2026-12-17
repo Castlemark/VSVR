@@ -241,6 +241,18 @@ internal sealed partial class GameInputBridge
 	public void InjectControllerKey(KeyEvent source, bool down)
 	{
 		if (down && menuPointerScreen != null) TakeTraditionalCursor(cursorPosition());
+		DispatchControllerKey(source, down);
+	}
+
+	// XR shortcuts keep the VR hover target for stock inventory hotkeys.
+	private void TapControllerKey(HeldKey key)
+	{
+		try { DispatchControllerKey(key.Event(), true); }
+		finally { DispatchControllerKey(key.Event(), false); }
+	}
+
+	private void DispatchControllerKey(KeyEvent source, bool down)
+	{
 		int keyCode = source.KeyCode;
 		if (down)
 		{

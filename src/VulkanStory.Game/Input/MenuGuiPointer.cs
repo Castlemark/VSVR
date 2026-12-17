@@ -45,10 +45,11 @@ internal static class MenuGuiPointer
         return true;
     }
 
-    internal sealed class WorldGesture(WorldTarget target, EnumMouseButton button, GuiDialog? dialog)
+    internal sealed class WorldGesture(WorldTarget target, EnumMouseButton button, GuiDialog? dialog,
+        GameInputBridge? input = null)
     {
         private readonly Dictionary<GuiDialog, GuiComposer[]> pendingRelease = new(ReferenceEqualityComparer.Instance);
-        private bool dispatchingDown;
+        private bool dispatching;
         private (GuiComposer Composer, GuiElement Element)? heldControl;
         internal bool Cancelled { get; private set; }
         internal EnumMouseButton Button => button;
@@ -83,21 +84,28 @@ internal static class MenuGuiPointer
             return null;
         }
 
-        internal void Press(int x, int y)
+        internal void Dispatch(ClientMain client, Action dispatch)
         {
-            dispatchingDown = true;
-            try { target.Button(x, y, down: true, this, dialog); }
+            dispatching = true;
+            try
+            {
+                if (input == null) dispatch();
+                else input.WithPointerModifiers(client, dispatch);
+            }
             finally
             {
-                dispatchingDown = false;
+                dispatching = false;
+                // A stock down or drag can close its dialog. Clean up only after restoring the keyboard.
                 if (Cancelled) CleanUp();
             }
         }
 
+        internal void Press(int x, int y) => target.Button(x, y, down: true, this, dialog);
+
         internal void Release(int x, int y, bool cancel, GuiDialog? releaseDialog)
         {
             Cancelled = cancel;
-            if (dispatchingDown) return; // A stock press handler can close a dialog.
+            if (dispatching) return;
             try
             {
                 if (!cancel) target.Button(x, y, down: false, this, releaseDialog);
@@ -121,7 +129,8 @@ internal static class MenuGuiPointer
         internal static GuiDialog? Modal(ClientMain client) =>
             OpenedDialogs(client).FirstOrDefault(dialog => dialog.CaptureAllInputs());
         internal static GuiDialog? InputOwner(ClientMain client) =>
-            Modal(client) ?? OpenedDialogs(client).LastOrDefault(VrDialogWorkspace.Includes);
+            Modal(client) ?? OpenedDialogs(client).LastOrDefault(d => d is HudDialogChat { Focused: true } && d.IsOpened())
+            ?? OpenedDialogs(client).LastOrDefault(VrDialogWorkspace.Includes);
         internal GuiDialog? ModalDialog => Modal((ClientMain)Manager.World);
 
         internal bool HasUncapturedDialog()
@@ -136,11 +145,11 @@ internal static class MenuGuiPointer
             return false;
         }
 
-        internal void Move(GuiDialog dialog, int x, int y, int dx, int dy) =>
-            Dispatch(new MouseEvent(x, y, dx, dy), false, Manager.OnMouseMove, dialog);
+        internal void Move(GuiDialog dialog, int x, int y, int dx, int dy, WorldGesture? drag = null) =>
+            Dispatch(new MouseEvent(x, y, dx, dy), Manager.OnMouseMove, dialog, drag);
 
         internal void Button(int x, int y, bool down, WorldGesture gesture, GuiDialog? dialog) =>
-            Dispatch(new MouseEvent(x, y, gesture.Button, 0), false,
+            Dispatch(new MouseEvent(x, y, gesture.Button, 0),
                 down ? Manager.OnMouseDown : Manager.OnMouseUp, dialog, gesture, down);
 
         internal void CancelRelease(GuiDialog dialog, GuiComposer[] pressedComposers, EnumMouseButton button) =>
@@ -170,9 +179,17 @@ internal static class MenuGuiPointer
             finally { worldWheel = previous; }
         }
 
-        private void Dispatch(MouseEvent e, bool cancel, Action<MouseEvent> dispatch,
-            GuiDialog? dialog, WorldGesture? gesture = null, bool down = false) =>
-            Dispatch(e.X, e.Y, cancel, () => dispatch(e), gesture, down, dialog);
+        private void Dispatch(MouseEvent e, Action<MouseEvent> dispatch,
+            GuiDialog? dialog, WorldGesture? gesture, bool? down = null)
+        {
+            var client = (ClientMain)Manager.World;
+            // Moves use the live modifiers but must not count as a button release.
+            Dispatch(e.X, e.Y, false, () =>
+            {
+                if (gesture == null) dispatch(e);
+                else gesture.Dispatch(client, () => dispatch(e));
+            }, down.HasValue ? gesture : null, down == true, dialog);
+        }
 
         private void Dispatch(int x, int y, bool cancel, Action dispatch,
             WorldGesture? gesture = null, bool down = false, GuiDialog? dialog = null)

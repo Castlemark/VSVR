@@ -19,9 +19,11 @@ internal sealed partial class VrLocomotion
     private static float SmoothStep(float t) => t * t * (3 - 2 * t);
     private float low, high, stableSeconds = -1;
     private bool crouching;
+    internal bool PhysicalCrouch { get; private set; }
 
     private bool ObservePosture(uint session, float? height, RendererSettings settings, float elapsed)
     {
+        PhysicalCrouch = false;
         if (heightSession != session)
         {
             heightSession = session;
@@ -43,7 +45,8 @@ internal sealed partial class VrLocomotion
         float dropMetres = standing - current;
         if (dropMetres * 100 >= settings.VrSneakEnterCm) crouching = true;
         else if (dropMetres * 100 <= settings.VrSneakReleaseCm) crouching = false;
-        return crouching;
+        PhysicalCrouch = crouching;
+        return PhysicalCrouch;
     }
 
     private void ResetPosture()

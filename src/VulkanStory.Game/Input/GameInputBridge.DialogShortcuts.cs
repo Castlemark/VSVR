@@ -15,7 +15,9 @@ internal sealed partial class GameInputBridge
             controllerOpener = null;
         if (dialog == null) return null;
         VrCommand? toggle = null;
-        if (context == InputContext.Menu && dialog is not ControllerKeyboardDialog && SdlGuiTextInput.DialogText(dialog) == null)
+        bool shortcuts = context == InputContext.Menu && dialog is not (ControllerKeyboardDialog or HudDialogChat) &&
+            SdlGuiTextInput.DialogText(dialog) == null;
+        if (shortcuts)
         {
             var code = dialog.ToggleKeyCombinationCode;
             foreach (var command in VrCommands.DialogToggles)
@@ -23,25 +25,48 @@ internal sealed partial class GameInputBridge
             if (string.IsNullOrEmpty(code) && controllerOpener is { } opener && ReferenceEquals(dialog, opener.Dialog))
                 toggle = opener.Command;
         }
-        return new Ownership(context, client, dialog, toggle);
+        return new Ownership(context, client, dialog, toggle,
+            shortcuts && !client.IsPaused && !dialog.CaptureAllInputs());
     }
 
-    private bool ToggleDialog()
+    private enum ShortcutResult { None, Dispatched, OwnerChanged }
+
+    private ShortcutResult DispatchShortcuts()
     {
-        var client = GameplayClient;
-        if (client == null && Frame.Owner.DialogToggle == null) return false;
-        foreach (var command in VrCommands.DialogToggles)
+        if (Actions[VrCommands.Back].Phase == ActionPhase.Pressed)
+            return Send(new((int)GlKeys.Escape, false, false, false));
+        if (Actions[VrCommands.Confirm].Phase == ActionPhase.Pressed)
+            return Send(new((int)GlKeys.Enter, false, false, false));
+        if (Frame.Owner.Owner is not ClientMain client) return ShortcutResult.None;
+        var result = ShortcutResult.None;
+        foreach (var command in VrCommands.Shortcuts)
         {
             if (Actions[command].Phase != ActionPhase.Pressed) continue;
+            if (command.SlotDelta != 0)
+            {
+                // Use the hotbar's own wrap and off-hand rules, not the hovered panel's wheel.
+                if (client.api.OpenedGuis.OfType<HudHotbar>().FirstOrDefault() is not { } hotbar) continue;
+                hotbar.moveToHotbarSlot(command.SlotDelta);
+                result = ShortcutResult.Dispatched;
+                continue;
+            }
             var key = HeldKey.Resolve(command.Hotkey!, (GlKeys)(-1));
             if (key.Code is < 0 or >= 240) continue;
-            try { InjectControllerKey(key.Event(), true); }
-            finally { InjectControllerKey(key.Event(), false); }
-            // Never infer a shortcut for a later, unrelated dialog or a nested popup.
-            if (client != null && MenuGuiPointer.WorldTarget.InputOwner(client) is { } opened)
-                controllerOpener = (client, opened, command);
-            return true;
+            result = Send(key, command);
+            if (result == ShortcutResult.OwnerChanged) break;
         }
-        return false;
+        return result;
+    }
+
+    private ShortcutResult Send(HeldKey key, VrCommand? command = null)
+    {
+        TapControllerKey(key);
+        var next = CurrentOwner(Frame.Tracking, RuntimeControl.VrCapture.Read() != null);
+        if (next == Frame.Owner) return ShortcutResult.Dispatched;
+        if (command is { DialogToggle: true } && command != Frame.Owner.DialogToggle &&
+            next.Owner is ClientMain client && next.Content is GuiDialog opened && opened != Frame.Owner.Content &&
+            string.IsNullOrEmpty(opened.ToggleKeyCombinationCode))
+            controllerOpener = (client, opened, command);
+        return ShortcutResult.OwnerChanged;
     }
 }

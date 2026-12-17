@@ -54,9 +54,12 @@ internal sealed partial class GameInputBridge
 
         internal void Resolve(XrRuntime.TrackingFrame frame, VrLayouts? settings, Ownership owner)
         {
-            bool interrupted = !initialized || owner != ownership ||
+            bool switchedDialog = owner != ownership && owner.AllowWorldShortcuts &&
+                ownership.AllowWorldShortcuts && ReferenceEquals(owner.Owner, ownership.Owner);
+            bool interrupted = !initialized || (owner != ownership && !switchedDialog) ||
                 last.SessionGeneration != frame.SessionGeneration || last.LocalSpace != frame.LocalSpace ||
-                last.InputRevision != frame.InputRevision || last.Focused != frame.Focused;
+                last.InputRevision != frame.InputRevision || last.Focused != frame.Focused ||
+                last.CanLook != frame.CanLook;
             var left = frame.Focused ? frame.Left : default;
             var right = frame.Focused ? frame.Right : default;
             bool leftChanged = last.Left.Profile != left.Profile, rightChanged = last.Right.Profile != right.Profile;
@@ -89,14 +92,14 @@ internal sealed partial class GameInputBridge
                 (right.Scroll != null ? VrControl.RightStick : 0));
             foreach (var item in cancelled) Actions.Disable(item.Command, item.Reason);
             cancelled.Clear();
-            BindingsChanged = interrupted;
+            BindingsChanged = interrupted || switchedDialog;
             bool resetSprint = interrupted;
-            if (interrupted || device != Device || settings != layouts)
+            if (interrupted || switchedDialog || device != Device || settings != layouts)
             {
                 Device = device;
                 layouts = settings;
                 ownership = owner;
-                Compile(new VrResolvedLayout(settings, device), interrupted, leftChanged, rightChanged);
+                Compile(new VrResolvedLayout(settings, device), interrupted, switchedDialog, leftChanged, rightChanged);
                 resetSprint |= reset[VrCommands.Movement.Index] || reset[VrCommands.Sprint.Index];
                 BindingsChanged |= resetSprint || reset[VrCommands.Jump.Index] || reset[VrCommands.Sneak.Index];
             }
@@ -156,21 +159,18 @@ internal sealed partial class GameInputBridge
             }
         }
 
-        private void Compile(VrResolvedLayout layout, bool interrupted, bool leftChanged, bool rightChanged)
+        private void Compile(VrResolvedLayout layout, bool interrupted, bool switchedDialog, bool leftChanged, bool rightChanged)
         {
             active.Clear();
             Array.Clear(modifiers);
-            var toggle = ownership.DialogToggle;
             foreach (var command in VrCommands.All)
             {
                 int i = command.Index;
                 var saved = layout.Resolve(command);
                 var source = saved?.Source ?? VrControl.None;
-                bool enabled = ownership.Context == (command.Ui ? InputContext.Menu : InputContext.Gameplay);
-                // Only the foreground dialog keeps its shortcut. Menu clicks take precedence.
-                if (command == toggle && saved is { } shortcut)
-                    enabled = ((source | shortcut.ModifierSource) & Device.Reserved) == 0 &&
-                        !VrCommands.All.Any(ui => ui.Ui && layout.Resolve(ui) == shortcut);
+                bool enabled = ownership.Allows(command);
+                if (enabled && ownership.Context == InputContext.Menu && !command.Ui)
+                    enabled = layout.MenuOverride(command) == null;
                 if (saved is not { } binding || !enabled || !layout.Usable(command, binding))
                 {
                     var reason = saved == null ? ActionPhase.Unbound :
@@ -183,7 +183,9 @@ internal sealed partial class GameInputBridge
                     continue;
                 }
                 var entry = new Binding(command, source, binding.ModifierSource);
-                reset[i] = interrupted || previous[i] != entry || Changed(source) || Changed(entry.Modifier);
+                // Keep chord sources armed, but never carry a click into the next dialog.
+                bool rearm = switchedDialog && command != VrCommands.ShiftClick && command != VrCommands.CtrlClick;
+                reset[i] = interrupted || rearm || previous[i] != entry || Changed(source) || Changed(entry.Modifier);
                 previous[i] = entry;
                 modifiers[Slot(source)] |= entry.Modifier;
                 active.Add(entry);

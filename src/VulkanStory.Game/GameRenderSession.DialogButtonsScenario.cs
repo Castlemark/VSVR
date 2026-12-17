@@ -14,31 +14,98 @@ internal sealed partial class GameRenderSession
     {
         [VrControls.Frame] = new()
         {
-            [VrCommands.Character.Id] = new VrBinding(nameof(VrControl.RightX), nameof(VrControl.RightBumper))
+            [VrCommands.Character.Id] = new VrBinding(nameof(VrControl.RightX), nameof(VrControl.RightBumper)),
+            ["NextSlot"] = new VrBinding(nameof(VrControl.LeftDpadRight)),
+            ["PreviousSlot"] = new VrBinding(nameof(VrControl.LeftDpadLeft)),
+            [VrCommands.Back.Id] = new VrBinding(nameof(VrControl.LeftDpadDown))
         }
     };
 
     private ReplayStep[] DialogButtonSteps(ClientMain world)
     {
         const int frames = 45;
+        ReplayCheck("DialogButtons/Pointer", Input.Input.CheckMenuPointerForHarness(world),
+            new { middleClick = true, scopedModifiers = true });
         var pause = FindScenarioPauseMenu(world);
         GuiDialog? inventory = null;
         List<ReplayStep> steps = [];
         Pair("Inventory", VrCommands.Inventory, d => d is GuiDialogInventory, Inventory, nested: true);
-        Pair("WorldMap", VrCommands.WorldMap, d => d is GuiDialogWorldMap,
-            (input, down) => input with { Right = input.Right with { Menu = down } });
+        Pair("WorldMap", VrCommands.WorldMap, d => d is GuiDialogWorldMap, Map);
         Tap("Character/Unmodified", Character, Gameplay);
         Pair("Character", VrCommands.Character, d => d is GuiDialogCharacter, Character, modified: true);
         Pair("Pause", VrCommands.Pause, d => d == pause,
             (input, down) => input with { Left = input.Left with { Menu = down } });
+        Cross<GuiDialogInventory, GuiDialogWorldMap>("InventoryToMap", Inventory, Map);
+        Cross<GuiDialogWorldMap, GuiDialogInventory>("MapToInventory", Map, Inventory);
+        Cross<GuiDialogInventory, GuiDialogCharacter>("InventoryToCharacter", Inventory, Character, true);
+        var slots = world.player.InventoryManager;
+        int original = slots.ActiveHotbarSlotNumber;
+        Tap("Shortcuts/Inventory", Inventory, () => Input.Input.Frame.Owner.Content is GuiDialogInventory);
+        Tap("Shortcuts/Next", Dpad(VrControl.LeftDpadRight), () =>
+            slots.ActiveHotbarSlotNumber != original && !Input.Input.OwnsGameplay(world));
+        Tap("Shortcuts/Previous", Dpad(VrControl.LeftDpadLeft), () =>
+            slots.ActiveHotbarSlotNumber == original && !Input.Input.OwnsGameplay(world),
+            cleanup: () => slots.ActiveHotbarSlotNumber = original);
+        Tap("Shortcuts/Back", Dpad(VrControl.LeftDpadDown), Gameplay);
+        Posture("Lower", true, false, Gameplay);
+        Posture("Open", true, true, InventoryOwns);
+        Posture("Rise", false, false, InventoryOwns);
+        Posture("LowerAgain", true, false, InventoryOwns);
+        Posture("Close", true, true, Gameplay);
+        Posture("Release", false, false, Gameplay);
         return [.. steps];
 
+        static Func<XrRuntime.TrackingFrame, bool, XrRuntime.TrackingFrame> Dpad(VrControl button) =>
+            (input, down) => input with { Left = input.Left with { ExtraPressed = down ? (ulong)button : 0 } };
+        static XrRuntime.TrackingFrame Map(XrRuntime.TrackingFrame input, bool down) =>
+            input with { Right = input.Right with { Menu = down } };
         static XrRuntime.TrackingFrame Inventory(XrRuntime.TrackingFrame input, bool down) =>
             input with { Right = input.Right with { Y = down } };
         static XrRuntime.TrackingFrame Character(XrRuntime.TrackingFrame input, bool down) =>
             input with { Right = input.Right with { X = down } };
 
         bool Gameplay() => !world.IsPaused && Input.Input.OwnsGameplay(world);
+        bool InventoryOwns() => Input.Input.Frame.Owner is { Content: GuiDialogInventory, AllowWorldShortcuts: true }
+            && !Input.Input.OwnsGameplay(world);
+
+        void Posture(string name, bool lowered, bool toggle, Func<bool> expectedOwner)
+        {
+            int firstFailure = -1;
+            steps.Add(new(frames, (frame, input) =>
+            {
+                // Change only height and Inventory. Never point, click or walk in the loaded save.
+                if (lowered) input = input with { Head = input.Head with { Position = new System.Numerics.Vector3(0, 1, 0) } };
+                return Inventory(input, toggle && frame is >= 12 and < 20);
+            }, frame =>
+            {
+                var controls = world.EntityPlayer.Controls;
+                var keys = world.api.Input.KeyboardKeyState;
+                bool shift = controls.ShiftKey || keys[(int)GlKeys.LShift] || keys[(int)GlKeys.RShift];
+                bool moving = controls.TriesToMove || controls.Jump || controls.Sprint || controls.Up || controls.Down;
+                // Include every frame of each ownership handoff, not just the settled result.
+                if (firstFailure < 0 && (shift || moving || (toggle || frame >= 12) && controls.Sneak != lowered))
+                    firstFailure = frame;
+                if (frame == frames - 1)
+                    ReplayCheck($"DialogButtons/Crouch/{name}", firstFailure < 0 && expectedOwner(),
+                        new { firstFailure, controls.Sneak, shift, moving, gameplay = Gameplay() });
+            }));
+        }
+
+        void Cross<TFirst, TSecond>(string name,
+            Func<XrRuntime.TrackingFrame, bool, XrRuntime.TrackingFrame> first,
+            Func<XrRuntime.TrackingFrame, bool, XrRuntime.TrackingFrame> second, bool modified = false)
+            where TFirst : GuiDialog where TSecond : GuiDialog
+        {
+            T? Open<T>() where T : GuiDialog => world.api.OpenedGuis.OfType<T>()
+                .FirstOrDefault(d => d.IsOpened() && d.DialogType != EnumDialogType.HUD);
+            Tap($"{name}/First", first, () => Open<TFirst>() != null && Open<TSecond>() == null);
+            Tap($"{name}/Second", second, () => Open<TSecond>() != null && !Input.Input.OwnsGameplay(world), modified);
+            Tap($"{name}/Reset", (input, _) => input, Gameplay, before: () =>
+            {
+                Open<TSecond>()?.TryClose();
+                Open<TFirst>()?.TryClose();
+            });
+        }
         bool Owns(GuiDialog dialog, VrCommand command) => dialog.IsOpened() &&
             ReferenceEquals(Input.Input.Frame.Owner.Content, dialog) && Input.Input.Frame.Owner.DialogToggle == command &&
             !Input.Input.OwnsGameplay(world);
@@ -71,6 +138,8 @@ internal sealed partial class GameRenderSession
         {
             steps.Add(new(frames, (frame, input) =>
             {
+                input = input with { Left = input.Left with { ExtraAvailable =
+                    (ulong)(VrControl.LeftDpadRight | VrControl.LeftDpadLeft | VrControl.LeftDpadDown) } };
                 if (modified) input = input with { Right = input.Right with { Bumper = frame is >= 8 and < 24 } };
                 return press(input, frame is >= 12 and < 20);
             }, frame =>

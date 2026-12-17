@@ -91,7 +91,15 @@ internal sealed partial class GameInputBridge
 
     internal enum InputContext { Inactive, Gameplay, Menu, BindingCapture }
     internal readonly record struct Ownership(InputContext Context, object? Owner, object? Content = null,
-        VrCommand? DialogToggle = null);
+        VrCommand? DialogToggle = null, bool AllowWorldShortcuts = false)
+    {
+        internal bool Allows(VrCommand command) => Context switch
+        {
+            InputContext.Gameplay => !command.Ui,
+            InputContext.Menu => command.Ui || command == DialogToggle || AllowWorldShortcuts && command.InWorldShortcut,
+            _ => false
+        };
+    }
     internal readonly record struct InputFrame(Ownership Owner, XrRuntime.TrackingFrame Tracking,
         CommonActions Actions, VrDevice Device, object? Capture, VrControl Captured, PointerInput Pointer);
     internal InputFrame Frame { get; private set; }
@@ -129,7 +137,7 @@ internal sealed partial class GameInputBridge
             xr.ShouldRender && xr.Tracking.Focused, settings.VrControllerLayouts, xr.FrameElapsedSeconds);
         bool crouching = Locomotion.BeginFrame(world, GameplayClient, xr, settings, orientation, Actions.Turning, climbing);
         Locomotion.UpdateFacing(previous, Frame, orientation.LocalToBody);
-        if (xr.Tracking.CanLook && ToggleDialog())
+        if (xr.Tracking.CanLook && DispatchShortcuts() == ShortcutResult.OwnerChanged)
         {
             StopTravel();
             return;
@@ -150,7 +158,8 @@ internal sealed partial class GameInputBridge
         var actions = resolver.Actions.Publish();
         if (owner.Context != InputContext.BindingCapture) capture = null;
         var pointer = new PointerInput(pointerAim, tracking.PrimaryHand.TriggerOrSelect,
-            actions[VrCommands.PrimaryClick], actions[VrCommands.SecondaryClick], actions.Axis(VrCommands.Scroll));
+            actions[VrCommands.PrimaryClick], actions[VrCommands.SecondaryClick], actions.Axis(VrCommands.Scroll),
+            actions[VrCommands.MiddleClick]);
         Frame = new(owner, tracking, actions, resolver.Device, capture, resolver.Pressed, pointer);
     }
 }

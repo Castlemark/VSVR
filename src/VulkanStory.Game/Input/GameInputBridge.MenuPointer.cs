@@ -2,6 +2,7 @@ using System.Numerics;
 using Vintagestory.API.Client;
 using Vintagestory.API.Common;
 using Vintagestory.Client;
+using Vintagestory.Client.NoObf;
 using VulkanStory.Render.Vulkan.Vr;
 using VulkanStory.Settings;
 
@@ -50,8 +51,9 @@ internal sealed partial class GameInputBridge
     private TrackedAction<float> reservedClick, simulatedSecondary, scrollInput;
     private XrRuntime.XrGripPose? pointerAim;
     internal readonly record struct PointerInput(XrRuntime.XrGripPose? Aim, float? Trigger,
-        TrackedAction<float> Primary, TrackedAction<float> Secondary, TrackedAction<Vector2> Scroll);
-    private enum PointerSource { Reserved, Mapped, Secondary }
+        TrackedAction<float> Primary, TrackedAction<float> Secondary, TrackedAction<Vector2> Scroll,
+        TrackedAction<float> Middle);
+    private enum PointerSource { Reserved, Mapped, Secondary, Middle }
     private PointerSource pressSource;
     private bool? menuXrFocused;
     private int scrollDirection;
@@ -149,11 +151,13 @@ internal sealed partial class GameInputBridge
         var primary = mapped?.Primary ?? default;
         var secondary = mapped?.Secondary ?? simulatedSecondary;
         bool reservedPress = reservedClick.Phase == ActionPhase.Pressed;
-        bool mappedPress = primary.Phase == ActionPhase.Pressed;
-        bool secondaryPress = secondary.Phase == ActionPhase.Pressed;
-        bool squeeze = reservedPress || mappedPress;
+        var middle = mapped?.Middle ?? default;
+        PointerSource? source = reservedPress ? PointerSource.Reserved :
+            primary.Phase == ActionPhase.Pressed ? PointerSource.Mapped :
+            secondary.Phase == ActionPhase.Pressed ? PointerSource.Secondary :
+            middle.Phase == ActionPhase.Pressed ? PointerSource.Middle : null;
         bool release = false;
-        if (reservedPress && PointerPressed && pressSource == PointerSource.Secondary)
+        if (reservedPress && PointerPressed && pressSource is PointerSource.Secondary or PointerSource.Middle)
         {
             Release(-1, -1, cancel: true);
             if (menuTarget != target) return null;
@@ -166,13 +170,13 @@ internal sealed partial class GameInputBridge
             {
                 PointerSource.Mapped => primary,
                 PointerSource.Secondary => secondary,
+                PointerSource.Middle => middle,
                 _ => reservedClick
             };
             if (held.Phase == ActionPhase.Released) release = true;
             else if (!held.Active) Release(-1, -1, cancel: true);
-            if (!release) squeeze = secondaryPress = false;
+            if (!release) source = null;
         }
-        var source = reservedPress ? PointerSource.Reserved : mappedPress ? PointerSource.Mapped : PointerSource.Secondary;
 
         Vector3 origin = panel.ToLocal(pose.Position), direction = panel.AimDirection(pose.Orientation);
         var hit = target.World == null ? panel.Hit(origin, direction) : null;
@@ -202,7 +206,7 @@ internal sealed partial class GameInputBridge
                 hitDialog = raised.Dialog;
                 worldPoint = MenuGuiPointer.RasterPoint(raised.Uv, panel.Extent);
                 raisedWidget = raised.Widget;
-                if (squeeze || secondaryPress) pressedRaisedSlider = raised.Slider;
+                if (source.HasValue) pressedRaisedSlider = raised.Slider;
             }
         }
         (int X, int Y) StableDragPoint((int X, int Y) point) =>
@@ -265,7 +269,7 @@ internal sealed partial class GameInputBridge
         {
             if (hit is not { } next) return null;
             takeoverHit ??= next.Position;
-            if (!squeeze && !secondaryPress && scrollStep == 0 &&
+            if (!source.HasValue && scrollStep == 0 &&
                 Vector3.DistanceSquared(next.Position, takeoverHit.Value) < .065f * .065f) return null;
             traditionalCursor = false;
             takeoverHit = null;
@@ -294,11 +298,10 @@ internal sealed partial class GameInputBridge
             }
             // Some stock controls (e.g. Map drag) end their gesture on any
             // mouse-up. Keep one active button; a second edge cannot end it.
-            if (menuTarget == target && !PointerPressed && (squeeze || secondaryPress) && !worldTarget.HasUncapturedDialog())
+            if (menuTarget == target && !PointerPressed && source.HasValue && !worldTarget.HasUncapturedDialog())
             {
-                pressSource = source;
-                var gesture = new MenuGuiPointer.WorldGesture(worldTarget,
-                    squeeze ? EnumMouseButton.Left : EnumMouseButton.Right, hitDialog);
+                pressSource = source.Value;
+                var gesture = new MenuGuiPointer.WorldGesture(worldTarget, PressButton, hitDialog, this);
                 pressedWorld = gesture;
                 gesture.Press(x, y);
                 if (hitDialog != null && ReferenceEquals(pressedWorld, gesture)) StartDrag(gesture.HeldControl(hitDialog), x, y);
@@ -312,9 +315,9 @@ internal sealed partial class GameInputBridge
             if (!PointerPressed) x = PressX(x);
             MoveMenuHover(SliderDragPoint() ?? (dragOffset != null && flatDragPoint is { } drag ? StableDragPoint(drag) : (x, y)));
             if (release) Release(x, y, cancel: false);
-            if (menuTarget == target && !PointerPressed && (squeeze || secondaryPress))
+            if (menuTarget == target && !PointerPressed && source.HasValue)
             {
-                pressSource = source;
+                pressSource = source.Value;
                 Press(target.Primary, x, y, target.PrimaryPress);
                 if (menuTarget == target && pressedComposer == null) Press(target.Secondary, x, y);
                 StartDrag(PressedMenuControl, x, y);
@@ -374,7 +377,7 @@ internal sealed partial class GameInputBridge
                 if (previousDialog != null) world.Move(previousDialog, -1, -1, 0, 0);
                 dx = dy = 0;
             }
-            if (dialog != null) world.Move(dialog, x, y, dx, dy);
+            if (dialog != null) world.Move(dialog, x, y, dx, dy, pressedWorld);
         }
         if (target.Primary is { } primary) MenuGuiPointer.Move(primary, x, y, dx, dy);
         if (menuTarget == target && target.Secondary is { } secondary) MenuGuiPointer.Move(secondary, x, y, dx, dy);
@@ -398,7 +401,38 @@ internal sealed partial class GameInputBridge
         }
     }
 
-    private EnumMouseButton PressButton => pressSource == PointerSource.Secondary ? EnumMouseButton.Right : EnumMouseButton.Left;
+    private EnumMouseButton PressButton => pressSource switch
+    {
+        PointerSource.Secondary => EnumMouseButton.Right,
+        PointerSource.Middle => EnumMouseButton.Middle,
+        _ => EnumMouseButton.Left
+    };
+
+    internal void WithPointerModifiers(ClientMain client, Action dispatch)
+    {
+        if (Frame.Owner.Context != InputContext.Menu || !ReferenceEquals(Frame.Owner.Owner, client))
+        {
+            dispatch();
+            return;
+        }
+        bool shift = Actions[VrCommands.ShiftClick].Active, ctrl = Actions[VrCommands.CtrlClick].Active;
+        if (!shift && !ctrl) { dispatch(); return; }
+
+        // Stock grids read the keyboard directly. Never hold movement keys between callbacks.
+        var keys = client.api.Input.KeyboardKeyState;
+        bool physicalShift = keys[(int)GlKeys.LShift], physicalCtrl = keys[(int)GlKeys.LControl];
+        try
+        {
+            keys[(int)GlKeys.LShift] |= shift;
+            keys[(int)GlKeys.LControl] |= ctrl;
+            dispatch();
+        }
+        finally
+        {
+            keys[(int)GlKeys.LShift] = physicalShift;
+            keys[(int)GlKeys.LControl] = physicalCtrl;
+        }
+    }
 
     private void CancelMenuPress()
     {

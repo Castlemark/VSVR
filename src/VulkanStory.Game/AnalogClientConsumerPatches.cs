@@ -24,6 +24,7 @@ internal static class AnalogClientConsumerPatches
     private static readonly FieldInfo Speed = typeof(EntityControls).GetField(nameof(EntityControls.MovespeedMultiplier))!;
     private static readonly MethodInfo Tick = AccessTools.Method(typeof(SystemPlayerControl), "OnGameTick", [typeof(float)])!;
     private static readonly MethodInfo MouseGrabbed = AccessTools.PropertyGetter(typeof(ClientMain), nameof(ClientMain.MouseGrabbed));
+    private static readonly MethodInfo Sneak = AccessTools.PropertySetter(typeof(EntityControls), nameof(EntityControls.Sneak));
     private static readonly MethodInfo Send = AccessTools.Method(typeof(SystemPlayerControl), "SendServerPackets", [typeof(EntityControls), typeof(EntityControls)])!;
     private static readonly MethodInfo Receive = AccessTools.Method(typeof(ClientSystemEntities), "HandleEntityPacket", [typeof(Packet_Server)])!;
     private sealed class ClientState
@@ -39,6 +40,7 @@ internal static class AnalogClientConsumerPatches
         var body = instructions.ToList();
         if (body.Count(instruction => instruction.opcode == OpCodes.Stfld && Equals(instruction.operand, Speed)) != 1 ||
             body.Count(instruction => instruction.Calls(Send)) != 1 ||
+            body.Count(instruction => instruction.Calls(Sneak)) != 1 ||
             body.Count(instruction => instruction.Calls(MouseGrabbed)) != 1)
             throw new InvalidOperationException("Original/incoming analog control anchors changed.");
     }
@@ -77,13 +79,21 @@ internal static class AnalogClientConsumerPatches
                 instruction.opcode = OpCodes.Call;
                 instruction.operand = AccessTools.Method(typeof(AnalogClientConsumerPatches), nameof(HasGameplayFocus));
             }
-            if (instruction.opcode == OpCodes.Stfld && Equals(instruction.operand, Speed))
+            bool sneak = instruction.Calls(Sneak);
+            if (sneak || instruction.opcode == OpCodes.Stfld && Equals(instruction.operand, Speed))
             {
                 var receiver = new CodeInstruction(OpCodes.Ldarg_0);
                 receiver.labels.AddRange(instruction.labels); instruction.labels.Clear();
                 receiver.blocks.AddRange(instruction.blocks.Where(block => block.blockType != ExceptionBlockType.EndExceptionBlock));
                 instruction.blocks.RemoveAll(block => block.blockType != ExceptionBlockType.EndExceptionBlock);
                 yield return receiver;
+                if (sneak)
+                {
+                    // Keep the original virtual setter, action veto, derived flags and packet diff.
+                    yield return new CodeInstruction(OpCodes.Call, AccessTools.Method(typeof(AnalogClientConsumerPatches), nameof(RequestSneak)));
+                    yield return instruction;
+                    continue;
+                }
                 instruction.opcode = OpCodes.Call; instruction.operand = AccessTools.Method(typeof(AnalogClientConsumerPatches), nameof(ApplyControl));
                 yield return instruction;
                 continue;
@@ -99,6 +109,12 @@ internal static class AnalogClientConsumerPatches
     // Only the stock movement tick treats XR gameplay as mouse capture.
     private static bool HasGameplayFocus(ClientMain client) =>
         client.MouseGrabbed || Session(client)?.Input.Input.OwnsGameplay(client) == true;
+
+    private static bool RequestSneak(bool stock, SystemPlayerControl owner)
+    {
+        var client = Game(owner);
+        return stock || Session(client)?.Input.Input.RequestsPhysicalSneak(client) == true;
+    }
 
     private static GameRenderSession? Session(ClientMain client)
     {

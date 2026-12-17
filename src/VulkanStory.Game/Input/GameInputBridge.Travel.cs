@@ -11,6 +11,7 @@ internal sealed partial class GameInputBridge
     private readonly Dictionary<string, HeldKey> travelKeys = new();
     private Vector2 travelAxes;
     private EntityControls? pitchControls;
+    private Ownership postureOwner;
     private VrLocomotion.MovementOrientation movementOrientation;
 
     internal Vector2 BindTravel(ClientMain client, EntityControls controls, bool physical)
@@ -49,10 +50,30 @@ internal sealed partial class GameInputBridge
     {
         resolver.Interrupt();
         Locomotion.Interrupt();
-        StopTravel();
+        postureOwner = default;
+        ClearTravel();
     }
 
+    // A shortcut changed owners after sampling the head. Keep this sample across
+    // the handoff, but never carry over the previous owner's button or stick.
     private void StopTravel()
+    {
+        ClearTravel();
+        postureOwner = Locomotion.PhysicalCrouch
+            ? CurrentOwner(Frame.Tracking, RuntimeControl.VrCapture.Read() != null) : default;
+    }
+
+    internal bool RequestsPhysicalSneak(ClientMain client)
+    {
+        if (!ReferenceEquals(postureOwner.Owner, client) || !EligibleForGameplay(client)) return false;
+        if (postureOwner.Context == InputContext.Gameplay) return true;
+        // Sneak is also descent in flight, water and on ladders.
+        return postureOwner.AllowWorldShortcuts && !client.player.WorldData.FreeMove &&
+            !client.EntityPlayer.Controls.IsClimbing && !client.EntityPlayer.Swimming &&
+            !client.EntityPlayer.IsEyesSubmerged();
+    }
+
+    private void ClearTravel()
     {
         Locomotion.CancelTurnAnimation();
         movementOrientation = default;
@@ -65,9 +86,10 @@ internal sealed partial class GameInputBridge
 
     private void DispatchTravel(bool playerFacing, bool crouching)
     {
+        postureOwner = crouching ? Frame.Owner : default;
         if (GameplayClient == null)
         {
-            StopTravel();
+            ClearTravel();
             return;
         }
 
@@ -84,7 +106,7 @@ internal sealed partial class GameInputBridge
         TravelKey("walkright", GlKeys.D, travel.X > threshold);
         TravelKey(VrCommands.Jump.Hotkey!, GlKeys.Space, Actions.Jump.Active);
         TravelKey(VrCommands.Sprint.Hotkey!, GlKeys.LControl, resolver.SprintDown);
-        TravelKey(VrCommands.Sneak.Hotkey!, GlKeys.LShift, Actions.Sneak.Active || crouching);
+        TravelKey(VrCommands.Sneak.Hotkey!, GlKeys.LShift, Actions.Sneak.Active);
     }
 
     private void TravelKey(string action, GlKeys fallback, bool down)

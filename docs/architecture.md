@@ -619,9 +619,16 @@ orientation and an active, living, unmounted single-player character with
 camera updates enabled. Stock input hooks use `OwnsGameplay(client)` instead
 of inferring VR ownership from mouse capture. Physical tracking is separate
 so room-scale movement can continue in an active world behind a dialog.
-Only the foreground dialog's toggle can remain active in a menu. A published
-stock toggle takes precedence over the remembered controller opener. Binding
-capture and focused text editing suppress this shortcut.
+Non-modal in-game dialogs accept registered dialog, inventory, hotbar, handbook,
+chat and minimap shortcuts without restoring movement or world actions. Menu
+bindings take precedence. The editor and input resolver use the same physical
+binding and menu override decisions. Switching between eligible dialogs preserves
+held modifiers, not clicks. Paused or modal dialogs keep UI actions and their own
+toggle. A published stock toggle takes precedence over the remembered controller
+opener. Binding capture and focused text editing suppress world shortcuts.
+Native key taps preserve the VR hover target. Only an actual ownership change
+interrupts travel. Pointer modifiers apply during stock GUI dispatch, not as
+held movement keys.
 
 `VrLocomotion` samples posture, facing and physical travel before simulation.
 An anchor-relative heading and stock yaw orient both physics and the stereo

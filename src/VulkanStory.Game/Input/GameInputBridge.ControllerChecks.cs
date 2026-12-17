@@ -194,5 +194,46 @@ internal sealed partial class GameInputBridge
         resolver.Resolve(idle with { Right = hand with { Y = true } }, shared, menu);
         Require(resolver.Actions.Current[VrCommands.PrimaryClick].Active && !resolver.Actions.Current.Inventory.Active,
             "foreground shortcut intercepted a menu click");
+        Require(new VrResolvedLayout(shared, resolver.Device).MenuOverride(VrCommands.Inventory) == VrCommands.PrimaryClick,
+            "menu priority differs from the binding preview");
+
+        var dialog = menu with { Content = new object(), AllowWorldShortcuts = true };
+        var next = dialog with { Content = new object() };
+        var controls = new VrLayouts
+        {
+            [profile] = new()
+            {
+                [VrCommands.ShiftClick.Id] = new VrBinding(nameof(VrControl.RightB)),
+                [VrCommands.MiddleClick.Id] = new VrBinding(nameof(VrControl.RightA)),
+                [VrCommands.Character.Id] = new VrBinding(nameof(VrControl.RightX), nameof(VrControl.LeftStickClick))
+            }
+        };
+        var held = idle with { Left = hand with { StickClick = true }, Right = hand with { A = true, B = true } };
+        resolver.Resolve(idle, controls, dialog);
+        resolver.Resolve(held, controls, dialog);
+        Require(resolver.Actions.Current[VrCommands.MiddleClick].Active && !resolver.Actions.Current.Jump.Active,
+            "middle click did not take menu ownership");
+        resolver.Resolve(held, controls, next);
+        Require(resolver.Actions.Current[VrCommands.ShiftClick].Phase == ActionPhase.Held &&
+            !resolver.Actions.Current[VrCommands.MiddleClick].Active, "dialog switch lost the modifier or carried the click");
+        resolver.Resolve(held with { Right = held.Right with { X = true } }, controls, next);
+        Require(resolver.Actions.Current[VrCommands.Character].Phase == ActionPhase.Pressed,
+            "dialog switch required releasing a held chord modifier");
+        resolver.Resolve(held, controls, next with { Context = InputContext.BindingCapture, AllowWorldShortcuts = false });
+        resolver.Resolve(held, controls, next);
+        Require(!resolver.Actions.Current[VrCommands.ShiftClick].Active, "capture leaked a modifier");
+        resolver.Resolve(held, controls, gameplay);
+        Require(!resolver.Actions.Current.Jump.Active && !resolver.Actions.Current.Sneak.Active,
+            "menu controls became gameplay holds without release");
+        var editing = dialog with { AllowWorldShortcuts = false, DialogToggle = null };
+        resolver.Resolve(idle, controls, editing);
+        resolver.Resolve(idle with { Right = hand with { Y = true } }, controls, editing);
+        Require(!resolver.Actions.Current.Inventory.Active, "text entry accepted an inventory shortcut");
+        resolver.Resolve(idle, controls, dialog);
+        resolver.Resolve(held, controls, dialog);
+        resolver.Resolve(held with { Focused = false }, controls, default);
+        resolver.Resolve(held, controls, dialog);
+        Require(!resolver.Actions.Current[VrCommands.ShiftClick].Active &&
+            !resolver.Actions.Current[VrCommands.MiddleClick].Active, "focus recovery replayed a held menu gesture");
     }
 }
