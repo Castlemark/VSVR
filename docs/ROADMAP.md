@@ -72,6 +72,7 @@ Current release: [v0.1.5](https://github.com/KillerPixelCrew/VulkanStory/release
 ## Known defects
 
 - **VR jump:** The deployed locomotion build requires desktop window focus for Jump even when the headset owns gameplay.
+- **VR avatar facing:** In the deployed locomotion build, the view can turn while the avatar stays facing its original direction during physical and snap turns.
 
 - **VR movement:** Uneven frame pacing at 120 Hz can cause visible jitter during movement and rotation, especially while sprinting. Switching the headset to 90 Hz eliminated the reported jitter.
 

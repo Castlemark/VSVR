@@ -27,6 +27,13 @@ internal static class OpenXrFramePolicy
     }
 
     internal static bool IsRunning => TrySession(out var session) && session.OpenXrRunning;
+    // Stock OnFrame skips body rotation without desktop mouse capture.
+    internal static void ApplyPlayerFacing(EntityPlayer ___entityPlayer)
+    {
+        if (TrySession(out var session) && session.OpenXrRunning)
+            session.Input.Input.ApplyPlayerFacing(___entityPlayer);
+    }
+
     internal static bool IsRightEye() => TrySession(out var session) && session.OpenXrEye == 1;
     internal static bool AdvanceLogicalFrame() => !IsRightEye();
     internal static int FrameCounterStep() => IsRightEye() ? 0 : 1;

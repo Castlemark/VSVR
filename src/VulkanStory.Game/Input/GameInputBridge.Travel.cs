@@ -14,6 +14,15 @@ internal sealed partial class GameInputBridge
     private float glanceSeconds;
     internal Vector2 TravelAxes { get; private set; }
     internal bool OwnsLocomotion(ClientMain client) => LocomotionClient == client;
+    internal void ApplyPlayerFacing(EntityPlayer player)
+    {
+        if (LocomotionClient is not { } client || !ReferenceEquals(client.EntityPlayer, player)) return;
+        // Snap yaw is already in the camera basis. Add physical facing only to the avatar.
+        var facing = bodyHeading ?? Vector2.UnitY;
+        player.BodyYaw = Vintagestory.API.MathTools.GameMath.Mod(
+            client.mouseYaw - MathF.Atan2(facing.X, facing.Y), MathF.Tau);
+    }
+
     private ClientMain? LocomotionClient => Frame.Owner.Context == InputContext.Gameplay &&
         Frame.Owner.Owner is ClientMain { IsSingleplayer: true, IsPaused: false,
             EntityPlayer: { Alive: true, MountedOn: null }, MainCamera.UpdateCameraPos: true } client

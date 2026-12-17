@@ -22,6 +22,8 @@ internal static class OpenXrConsumerPatches
     private static readonly MethodInfo EntityBefore = AccessTools.Method(typeof(SystemRenderEntities), "OnBeforeRender", [typeof(float)]);
     private static readonly MethodInfo PlayerBefore = AccessTools.DeclaredMethod(typeof(EntityPlayerShapeRenderer),
         nameof(EntityPlayerShapeRenderer.BeforeRender), [typeof(float)]);
+    private static readonly MethodInfo HeadFrame = AccessTools.DeclaredMethod(typeof(PlayerHeadController),
+        nameof(PlayerHeadController.OnFrame), [typeof(float)]);
     private static readonly MethodInfo AnimateEntity = AccessTools.Method(typeof(IAnimationManager), nameof(IAnimationManager.OnClientFrame), [typeof(float)]);
     private static readonly MethodInfo PoolFrame = AccessTools.Method(typeof(MeshDataPoolMasterManager), nameof(MeshDataPoolMasterManager.OnFrame),
         [typeof(float), typeof(float[]), typeof(float[])]);
@@ -70,7 +72,9 @@ internal static class OpenXrConsumerPatches
             FindBeforeStage(PatchProcessor.GetOriginalInstructions(WorldRender));
             CheckShadowStages(PatchProcessor.GetOriginalInstructions(WorldRender));
             CheckEntityBefore(PatchProcessor.GetOriginalInstructions(EntityBefore));
-            if (PlayerBefore?.ReturnType != typeof(void) ||
+            if (HeadFrame?.ReturnType != typeof(void) ||
+                AccessTools.Field(typeof(PlayerHeadController), "entityPlayer")?.FieldType != typeof(EntityPlayer) ||
+                PlayerBefore?.ReturnType != typeof(void) ||
                 AccessTools.Field(typeof(EntityShapeRenderer), "player")?.FieldType != typeof(IClientPlayer))
                 throw new InvalidOperationException("Official player render-mode bindings changed.");
             GameplayCrosshairHook.Validate();
@@ -88,6 +92,7 @@ internal static class OpenXrConsumerPatches
             harmony.Patch(WorldRender, transpiler: new HarmonyMethod(typeof(OpenXrConsumerPatches), nameof(WorldTranspiler)) { priority = Priority.First });
             harmony.Patch(EntityBefore, transpiler: new HarmonyMethod(typeof(OpenXrConsumerPatches), nameof(EntityBeforeTranspiler)) { priority = Priority.First });
             harmony.Patch(PlayerBefore, prefix: new HarmonyMethod(typeof(OpenXrConsumerPatches), nameof(BindLocalPlayer)));
+            harmony.Patch(HeadFrame, postfix: new HarmonyMethod(typeof(OpenXrFramePolicy), nameof(OpenXrFramePolicy.ApplyPlayerFacing)));
             GameplayCrosshairHook.Install(harmony);
             GameplayAimPromptHook.Install(harmony);
             RoomScaleCollision.Install(harmony);
