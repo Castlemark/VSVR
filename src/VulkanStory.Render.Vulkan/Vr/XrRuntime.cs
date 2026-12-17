@@ -169,6 +169,7 @@ internal abstract unsafe class XrRuntime : IDisposable
         internal HandTracking PrimaryHand => RightPrimaryHand ? Right : Left;
     }
     internal TrackingFrame Tracking { get; private protected set; }
+    internal virtual bool SuppliesGameplayInput => true;
     internal virtual (XrMenuControllerModel? Left, XrMenuControllerModel? Right) SampleMenuControllers() => default;
     internal const float MenuPanelRadius = 2f;
     internal const float MenuPanelArcWidth = 2.5f;

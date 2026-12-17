@@ -361,12 +361,14 @@ internal sealed partial class RendererSettingsPanel
                     "Time movement and gamepad turning to the next headset frame to reduce jitter. You may see small corrections when stopping. Head tracking is unchanged.");
                 Switch("Reduce peripheral god-ray samples", "OpenXrFoveatedGodRays",
                     "Use fewer god-ray samples in the outer foveation ring. Applies immediately while foveation is active.");
-                Slider("Lean Distance", "VrLeanDistanceCm", " cm",
-                    "How far you can lean before your feet follow. At zero they follow immediately.");
+                Section("Movement");
+                Choice("Movement direction", "VrPlayerFacing", ["false", "true"], ["Controller Facing", "Player Facing"]);
                 Slider("Enter sneak", "VrSneakEnterCm", " cm",
                     "How far below standing height you must crouch to sneak.");
                 Slider("Release sneak", "VrSneakReleaseCm", " cm",
                     "Stand within this distance of standing height to stop physical sneak. Always below the entry distance.");
+                Slider("Lean Distance (tuning)", "VrLeanDistanceCm", " cm",
+                    "How far you can lean before your feet follow. At zero they follow immediately.");
                 Section("World map");
                 Switch("3D map and elevation cache", "VrMapRelief",
                     "Show terrain relief and remember elevations in visited areas. Turning this off stops capture and leaves existing cache data on disk.");
@@ -378,8 +380,6 @@ internal sealed partial class RendererSettingsPanel
                 Section("Panels and controls");
                 Switch("Use right hand as Primary Hand", "VrRightPrimaryHand",
                     "Off: left hand. On: right hand. Changes pointing and aiming without swapping button or stick assignments.");
-                Switch("Use Player Facing for movement", "VrPlayerFacing",
-                    "Off: Controller Facing follows the hand with the movement stick. On: Player Facing follows your body instead.");
                 Switch("Show VR crosshair", "VrShowCrosshair",
                     "Show the crosshair at your gameplay aim point in VR. Does not change Aim Prompts or the block outline.");
                 Slider("HUD distance", "VrHudDistanceCm", " cm",
@@ -564,6 +564,17 @@ internal sealed partial class RendererSettingsPanel
             composer.AddInteractiveElement(hover, key + "-hint");
             hover.InsideClipBounds = hoverClip;
         }
+        void SyncSneakDistances()
+        {
+            const string enter = "VrSneakEnterCm", release = "VrSneakReleaseCm";
+            float Distance(string key) => draft[key]?.Deserialize<float>() ?? RendererChoices.Range(key).Fallback;
+            var pair = RendererChoices.SneakDistances(Distance(enter), Distance(release));
+            draft[enter] = pair.Enter;
+            draft[release] = pair.Release;
+            var range = RendererChoices.Range(release);
+            composer.GetSlider(release).SetValues((int)pair.Release, range.SliderMin, (int)pair.Enter - 1, range.Step);
+            composer.GetDynamicText(release + "-value").SetNewText($"Release sneak ({pair.Release:0} cm)", false, true, false);
+        }
         void Slider(string label, string key, string? units = null, string? tooltip = null)
         {
             // Normalization, the chat command and this slider share one range.
@@ -579,19 +590,25 @@ internal sealed partial class RendererSettingsPanel
                 {
                     if (!Editable()) return true;
                     draft[key] = next / scale;
+                    if (key == "VrSneakEnterCm") SyncSneakDistances();
                     Preview();
                     if (valueKey != null)
                         composer.GetDynamicText(valueKey).SetNewText(Caption(next), false, true, false);
                     return true;
                 }, ElementBounds.Fixed(columnX + controlOffset, controlY, split ? Math.Min(160, controlWidth) : controlWidth, 26), key);
             Hint(key, tooltip);
-            initialize.Add(() => composer.GetSlider(key).SetValues(Math.Clamp(value, min, max), min, max, step)); NextRow();
+            if (key == "VrSneakReleaseCm") initialize.Add(SyncSneakDistances);
+            else initialize.Add(() => composer.GetSlider(key).SetValues(Math.Clamp(value, min, max), min, max, step));
+            NextRow();
         }
         void Choice(string label, string key, string[] values, string[] labels)
         {
-            string Current() => key == "FrameGenerationMultiplier"
-                ? (draft[key]?.GetValue<int>() ?? 2).ToString(System.Globalization.CultureInfo.InvariantCulture)
-                : draft[key]?.GetValue<string>() ?? values[0];
+            string Current() => key switch
+            {
+                "FrameGenerationMultiplier" => (draft[key]?.GetValue<int>() ?? 2).ToString(System.Globalization.CultureInfo.InvariantCulture),
+                "VrPlayerFacing" => draft[key]?.GetValue<bool>() == true ? "true" : "false",
+                _ => draft[key]?.GetValue<string>() ?? values[0]
+            };
             string? Refusal(string value)
             {
                 string provider = draft["Upscaler"]?.GetValue<string>() ?? "off";
@@ -625,6 +642,7 @@ internal sealed partial class RendererSettingsPanel
                 {
                     if (!Editable() || Refusal(value) != null) return;
                     if (key == "FrameGenerationMultiplier") draft[key] = int.Parse(value);
+                    else if (key == "VrPlayerFacing") draft[key] = bool.Parse(value);
                     else draft[key] = value;
                     // XeSS-only quality modes fall back when another provider is selected.
                     if (key == "Upscaler" && draft[key]?.GetValue<string>() != "xess" &&

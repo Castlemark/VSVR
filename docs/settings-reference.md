@@ -234,10 +234,10 @@ choice and range definitions live in
 | `OpenXr` | bool | `false` | Enables the initial OpenXR headset stereo path on the next launch. |
 | `VrRightPrimaryHand` | bool | `false` | Live pointing and aim selection. Off uses the left hand; changing hands does not mirror bindings. |
 | `VrControllerLayouts` | object | `null` | Live OpenXR assignments by interaction profile. Missing commands use defaults; cleared commands stay unbound. Edit under **VR → Controller Layouts**. |
-| `VrPlayerFacing` | bool | `false` | Use Player Facing instead of Controller Facing for stick travel. |
+| `VrPlayerFacing` | bool | `false` | Movement direction: Controller Facing (`false`) follows the movement hand; Player Facing (`true`) follows the body. |
 | `VrLeanDistanceCm` | float | `20` | Temporary tuning slider (0–40 cm). How far you can lean with feet planted, not an offset while walking. |
 | `VrSneakEnterCm` | float | `20` | Drop below your standing height to start sneaking (5–60 cm). |
-| `VrSneakReleaseCm` | float | `10` | Rise to within this distance of standing to stop physical sneak (1–59 cm, below the entry setting). Holding sneak keeps it active. The border shows game sneak. The view starts at sneak eye height, follows further head movement and returns to your current tracked height on exit. |
+| `VrSneakReleaseCm` | float | `10` | Rise to within this distance of standing to stop physical sneak (1–59 cm, always at least 1 cm below Enter sneak). Holding sneak keeps it active. The border follows game sneak. The added eye-height offset eases over 125 ms without delaying physical head movement. |
 | `OpenXrSubmitReprojectionData` | bool | `false` | Submit supported reprojection data from the next launch. |
 | `OpenXrFoveation` | bool | `true` | Enables OpenXR foveation on the next launch; uses fixed rings when eye tracking is unavailable. |
 | `OpenXrFoveatedGodRays` | bool | `true` | Reduces god-ray taps in the outer ring while OpenXR foveation is active. |

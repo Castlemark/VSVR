@@ -329,14 +329,11 @@ internal sealed partial class GameRenderSession : IDisposable
     // SDL, gamepads and touch can change the owner after the XR wait. Sample it before stock simulation.
     private void ResolveXrInput()
     {
-        if (Device.OpenXr is not OpenXrRuntime xr) return;
-        SetTrackingBlackout(!xr.Tracking.CanLook);
+        if (Device.OpenXr is not { SuppliesGameplayInput: true } xr) return;
         var preferences = services.RendererSettings.Settings;
-        Input.Input.ResolveFrame(xr.Tracking with { RightPrimaryHand = preferences.VrRightPrimaryHand },
-            xr.ShouldRender && xr.MenuInputFocused, preferences.VrControllerLayouts, xr.FrameElapsedSeconds,
+        Input.Input.ResolveFrame(xr, preferences, Temporal.CurrentClient,
             referenceReady ? System.Numerics.Quaternion.Concatenate(xr.LocalToAnchorRotation, referenceRotation) : null,
-            preferences.VrPlayerFacing);
-        Input.Input.DispatchSneak(xr, preferences);
+            referenceReady ? previousAnchorBasis : null, previousCameraYaw);
     }
 
     private void RequestProviderTargetRebuild()

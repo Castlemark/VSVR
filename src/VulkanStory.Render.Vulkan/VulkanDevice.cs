@@ -712,6 +712,7 @@ public sealed unsafe partial class VulkanDevice : IDisposable, ILatencyStageList
         // harness, a test driving the post chain - reads it back. Only presenting it needs
         // a surface.
         OpenXr?.Attach(_context);
+        if (OpenXr != null) PrepareEyeShade();
         if (OpenXr is { } xr) CreateOpenXrFramebuffers(xr);
         else CreateDefaultFramebuffer((uint)width, (uint)height);
 

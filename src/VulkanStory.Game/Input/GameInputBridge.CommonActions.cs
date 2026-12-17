@@ -100,8 +100,7 @@ internal sealed partial class GameInputBridge
 
     // Desktop focus and mouse capture do not determine who owns OpenXR input.
     private static bool EligibleForGameplay(ClientMain client) =>
-        client is { IsSingleplayer: true, IsPaused: false,
-            EntityPlayer: { Alive: true, MountedOn: null }, MainCamera.UpdateCameraPos: true };
+        !client.IsPaused && VrLocomotion.Active(client);
 
     // Stock callbacks can run after the player state changed within this frame.
     private ClientMain? GameplayClient => Frame.Owner is { Context: InputContext.Gameplay, Owner: ClientMain client }
@@ -121,13 +120,20 @@ internal sealed partial class GameInputBridge
         return !capturing && tracking.CanLook && EligibleForGameplay(client) ? new(InputContext.Gameplay, client) : default;
     }
 
-    internal void ResolveFrame(XrRuntime.TrackingFrame tracking, bool canPoint, VrLayouts? layouts, float? elapsed,
-        Quaternion? localToBody = null, bool playerFacing = false)
+    internal void ResolveFrame(XrRuntime xr, RendererSettings settings, ClientMain? world,
+        Quaternion? localToBody, Quaternion? previousBasis, float previousYaw)
+    {
+        var previous = Frame;
+        ResolveFrame(xr.Tracking with { RightPrimaryHand = settings.VrRightPrimaryHand },
+            xr.ShouldRender && xr.Tracking.Focused, settings.VrControllerLayouts, xr.FrameElapsedSeconds);
+        bool crouching = Locomotion.BeginFrame(world, GameplayClient, xr, settings, previousBasis, previousYaw, Actions.Turning);
+        DispatchTravel(previous, localToBody, settings.VrPlayerFacing, xr.FrameElapsedSeconds, crouching);
+    }
+
+    internal void ResolveFrame(XrRuntime.TrackingFrame tracking, bool canPoint, VrLayouts? layouts, float? elapsed)
     {
         var capture = RuntimeControl.VrCapture.Read();
         var owner = CurrentOwner(tracking, capture != null);
-        // A lost frame may have no eye pass, so invalidate before stock physics.
-        if (!tracking.Focused || tracking.Head.FullyTracked == null) RoomScale.SuspendTracking();
         bool pointing = owner.Context is InputContext.Menu or InputContext.BindingCapture;
         if (!pointing || owner.Owner != Frame.Owner.Owner) EndMenuPointer(owner.Context == InputContext.Gameplay);
         else if (owner != Frame.Owner) CancelMenuPress();
@@ -137,9 +143,6 @@ internal sealed partial class GameInputBridge
         if (owner.Context != InputContext.BindingCapture) capture = null;
         var pointer = new PointerInput(pointerAim, tracking.PrimaryHand.TriggerOrSelect,
             actions[VrCommands.PrimaryClick], actions[VrCommands.SecondaryClick], actions.Axis(VrCommands.Scroll));
-        var previous = Frame;
         Frame = new(owner, tracking, actions, resolver.Device, capture, resolver.Pressed, pointer);
-        DispatchSnapTurn(elapsed);
-        DispatchTravel(previous, localToBody, playerFacing, elapsed);
     }
 }

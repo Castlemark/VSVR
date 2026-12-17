@@ -240,7 +240,7 @@ internal sealed record RendererSettings
         }
         string provider = Choice(Upscaler, nameof(Upscaler), "off");
         string quality = Choice(UpscalerQuality, nameof(UpscalerQuality), "quality", xess: provider == "xess");
-        float enter = RendererChoices.Range(nameof(VrSneakEnterCm)).Clamp(VrSneakEnterCm);
+        var sneak = RendererChoices.SneakDistances(VrSneakEnterCm, VrSneakReleaseCm);
         return this with
         {
             RenderScale = RendererChoices.Range(nameof(RenderScale)).Clamp(RenderScale),
@@ -253,8 +253,8 @@ internal sealed record RendererSettings
             VrRaisedArtworkOpacityPercent = RendererChoices.Range(nameof(VrRaisedArtworkOpacityPercent)).Clamp(VrRaisedArtworkOpacityPercent),
             VrMapHeightCm = RendererChoices.Range(nameof(VrMapHeightCm)).Clamp(VrMapHeightCm),
             VrLeanDistanceCm = RendererChoices.Range(nameof(VrLeanDistanceCm)).Clamp(VrLeanDistanceCm),
-            VrSneakEnterCm = enter,
-            VrSneakReleaseCm = Math.Min(enter - 1, RendererChoices.Range(nameof(VrSneakReleaseCm)).Clamp(VrSneakReleaseCm)),
+            VrSneakEnterCm = sneak.Enter,
+            VrSneakReleaseCm = sneak.Release,
             VrHudDistanceCm = RendererChoices.Range(nameof(VrHudDistanceCm)).Clamp(VrHudDistanceCm),
             TaaSharpness = RendererChoices.Range(nameof(TaaSharpness)).Clamp(TaaSharpness),
             TaaMipBias = RendererChoices.Range(nameof(TaaMipBias)).Clamp(TaaMipBias),

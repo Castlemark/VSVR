@@ -1,8 +1,8 @@
-using Vintagestory.API.MathTools;
+using System.Numerics;
 
 namespace VulkanStory.Game.Input;
 
-internal sealed partial class GameInputBridge
+internal sealed partial class VrLocomotion
 {
     private readonly Queue<float> snapTurns = new();
     private float snapSeconds;
@@ -15,13 +15,12 @@ internal sealed partial class GameInputBridge
         snapConsumed = false;
     }
 
-    private void DispatchSnapTurn(float? elapsed)
+    private float AdvanceTurn(GameInputBridge.TrackedAction<Vector2> turn, float? elapsed)
     {
-        var turn = Actions.Turning;
-        if (GameplayClient is not { } client || turn.Value is not { } stick || turn.Phase == ActionPhase.Cancelled)
+        if (turn.Value is not { } stick || turn.Phase == GameInputBridge.ActionPhase.Cancelled)
         {
             CancelSnapTurn();
-            return;
+            return 0;
         }
 
         // The resolver releases only at radial center. A vertical push can
@@ -33,7 +32,7 @@ internal sealed partial class GameInputBridge
             bool starting = snapTurns.Count == 0;
             snapTurns.Enqueue(-MathF.CopySign(MathF.PI / 4, stick.X));
             // Elapsed covers the interval before this deflection was sampled.
-            if (starting) return;
+            if (starting) return 0;
         }
 
         const float duration = .1f;
@@ -49,12 +48,6 @@ internal sealed partial class GameInputBridge
             snapTurns.Dequeue();
             snapSeconds = 0;
         }
-        if (yaw == 0) return;
-
-        // PlayerCamera reads mouseYaw before producing the stock view that
-        // supplies both eyes' world basis. Keep physical tracking independent.
-        client.mouseYaw = GameMath.Mod(client.mouseYaw + yaw, MathF.Tau);
-        client.EntityPlayer.Pos.Yaw = client.mouseYaw;
-        RoomScale.Turn(yaw);
+        return yaw;
     }
 }

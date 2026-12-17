@@ -9,6 +9,7 @@ namespace VulkanStory.Game;
 internal sealed class RoomScaleVisibility
 {
     private readonly BlockPos cell = new(Dimensions.WillSetLater);
+    private readonly Dictionary<(int X, int Y, int Z), Cuboidf[]?> shapes = new(64);
     private EntityPos? body;
     private uint generation;
     private int dimension;
@@ -34,11 +35,17 @@ internal sealed class RoomScaleVisibility
         internal Point Right => Centre.Offset(Separation);
     }
 
-    internal void Reset() => body = null;
+    internal void Reset()
+    {
+        body = null;
+        shapes.Clear();
+    }
 
     internal (bool Head, bool Torso) Observe(IBlockAccessor blocks, EntityPos player, uint session,
         Vec3d origin, double x, double y, double z, Vector3 halfSeparation)
     {
+        // Nearby eye and torso sweeps overlap, but moving doors invalidate results next frame.
+        shapes.Clear();
         var current = new Eyes(new(x, y, z), halfSeparation);
         var stance = new Point(origin.X, origin.Y, origin.Z);
         var neutral = new Eyes(new(stance.X, y, stance.Z), default);
@@ -100,8 +107,12 @@ internal sealed class RoomScaleVisibility
         for (int z = (int)Math.Floor(Math.Min(a.Z, b.Z) - radius) - 1; z <= maxZ; z++)
         for (int x = (int)Math.Floor(Math.Min(a.X, b.X) - radius) - 1; x <= maxX; x++)
         {
-            cell.SetAndCorrectDimension(x, y, z);
-            var boxes = blocks.GetBlock(cell, BlockLayersAccess.Solid).GetCollisionBoxes(blocks, cell);
+            if (!shapes.TryGetValue((x, y, z), out var boxes))
+            {
+                cell.SetAndCorrectDimension(x, y, z);
+                boxes = blocks.GetBlock(cell, BlockLayersAccess.Solid).GetCollisionBoxes(blocks, cell);
+                if (shapes.Count < 256) shapes.Add((x, y, z), boxes);
+            }
             if (boxes == null) continue;
             foreach (var box in boxes)
             {

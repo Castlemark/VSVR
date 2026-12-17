@@ -620,6 +620,13 @@ camera updates enabled. Stock input hooks use `OwnsGameplay(client)` instead
 of inferring VR ownership from mouse capture. Physical tracking is separate
 so room-scale movement can continue in an active world behind a dialog.
 
+`VrLocomotion` samples posture, facing and physical travel before simulation.
+The stock physics hook applies a single combined step and turn request, restores
+stock motion and reports displacement. After interpolation the first camera
+callback finalizes one shared view for both eyes, including obstruction and
+sneak feedback. Only the artificial height offset eases; headset motion remains
+direct. Collision shapes are reused within that observation, never across frames.
+
 Controller support (gamepad mapping, GUI cursor navigation, radial menu, on-screen
 keyboard, PromptFont glyphs, touch-as-mouse) lives in `VulkanStory.Game/Input`, not
 in the SDL library. Analog movement is negotiated with the server: the

@@ -71,6 +71,12 @@ internal readonly record struct RendererRange(float Min, float Max, float Fallba
 /// <summary>One source of supported renderer-setting values, numeric ranges and their GUI labels.</summary>
 internal static class RendererChoices
 {
+    internal static (float Enter, float Release) SneakDistances(float enter, float release)
+    {
+        enter = MathF.Round(Range("VrSneakEnterCm").Clamp(enter));
+        return (enter, Math.Min(enter - 1, MathF.Round(Range("VrSneakReleaseCm").Clamp(release))));
+    }
+
     private static readonly (string Value, string Label)[] Upscalers = [("off", "Off"), ("dlss", "DLSS"), ("xess", "XeSS"), ("fsr3", "FSR 3.1"), ("fsr4", "FSR 4")];
     private static readonly (string Value, string Label)[] Quality = [("dlaa", "Native AA"), ("quality", "Quality"), ("balanced", "Balanced"), ("performance", "Performance"), ("ultraperformance", "Ultra Performance")];
     private static readonly (string Value, string Label)[] XessQuality = [("dlaa", "Native AA"), ("ultraqualityplus", "Ultra Quality+"), ("ultraquality", "Ultra Quality"), ("quality", "Quality"), ("balanced", "Balanced"), ("performance", "Performance"), ("ultraperformance", "Ultra Performance")];

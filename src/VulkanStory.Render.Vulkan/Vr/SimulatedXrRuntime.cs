@@ -30,6 +30,46 @@ internal sealed class SimulatedXrRuntime : XrRuntime
     internal override Vector3? EyeGazeDirection => SimulatedGazeDirection;
     internal override Vector3? EyeGazeOrigin => SimulatedGazeDirection != null ? SimulatedGazeOrigin : null;
 
+    private Queue<TrackingFrame>? replay;
+    internal override bool SuppliesGameplayInput => replay != null;
+
+    // Opt in explicitly: existing rendering scenarios own their eye poses.
+    internal void ReplayTracking(IEnumerable<TrackingFrame> frames)
+    {
+        var samples = new Queue<TrackingFrame>(frames);
+        if (samples.Count == 0) throw new ArgumentException("Tracking replay is empty.", nameof(frames));
+        long? previous = null;
+        foreach (var frame in samples)
+        {
+            if (previous >= frame.DisplayTime)
+                throw new ArgumentException("Tracking times must increase.", nameof(frames));
+            previous = frame.DisplayTime;
+        }
+        replay = samples;
+        Tracking = default;
+        previousReplayTime = null;
+    }
+
+    private long? previousReplayTime;
+    private void AdvanceReplay()
+    {
+        if (replay == null) return;
+        if (!replay.TryDequeue(out var sample))
+        {
+            // Resolve one final release before returning pose control to the harness.
+            if (!Tracking.Focused) replay = null;
+            Tracking = Tracking with { Focused = false, Left = default, Right = default };
+            return;
+        }
+        FrameElapsedSeconds = previousReplayTime is long prior ? (sample.DisplayTime - prior) * 1e-9f : 0;
+        previousReplayTime = sample.DisplayTime;
+        SessionGeneration = sample.SessionGeneration;
+        Tracking = sample;
+        var centre = (eyes[0].Position + eyes[1].Position) * .5f;
+        SetEyes(sample.Head.PositionTracked ? sample.Head.Position ?? centre : centre,
+            sample.CanLook ? sample.Head.Orientation!.Value : eyes[0].Orientation);
+    }
+
     internal void SetHeadYaw(float yaw) => SetHeadPose(default, yaw);
 
     internal void AdvanceSessionGeneration() => SessionGeneration++;
@@ -49,8 +89,10 @@ internal sealed class SimulatedXrRuntime : XrRuntime
     }
 
     internal void SetHeadPose(Vector3 position, float yaw, float pitch = 0)
+        => SetEyes(position, Quaternion.CreateFromYawPitchRoll(yaw, pitch, 0));
+
+    private void SetEyes(Vector3 position, Quaternion heading)
     {
-        var heading = Quaternion.CreateFromYawPitchRoll(yaw, pitch, 0);
         for (int eye = 0; eye < eyes.Length; eye++)
             eyes[eye] = eyes[eye] with
             {
@@ -112,6 +154,7 @@ internal sealed class SimulatedXrRuntime : XrRuntime
         long now = Stopwatch.GetTimestamp();
         FrameElapsedSeconds = SimulatedFrameInterval ?? (previousBegin is { } previous
             ? (float)((now - previous) / (double)Stopwatch.Frequency) : (float?)null);
+        AdvanceReplay();
         FrameTimeSeconds += FrameElapsedSeconds ?? 0;
         previousBegin = now;
         frameOpen = true;

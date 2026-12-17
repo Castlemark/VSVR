@@ -266,6 +266,16 @@ flags require the deferred child-owned input profile and are refused when it is 
 
 ### Simulated stereo
 
+For in-process locomotion scenarios, call `SimulatedXrRuntime.ReplayTracking`
+before the first frame to replay a sequence of `XrRuntime.TrackingFrame` samples.
+Supply increasing display times in nanoseconds, session and space IDs, focus,
+tracked head and hand poses, profiles, sticks and button values. Start neutral
+to arm controls. Each simulated frame consumes one sample through normal input
+resolution and physics. End with a neutral sample; exhaustion clears input.
+Use the same physical path at 90 and 120 Hz and compare the resulting player
+position, body yaw, sneak state and stereo view. This is an in-process interface,
+not a new launch mode. Existing fixed-eye scenarios do not opt into locomotion.
+
 `-Stereo` runs the two-eye render path against a simulated XR runtime with fixed
 eye poses and asymmetric FOVs. No headset is needed and nothing is displayed on a
 headset; the desktop mirror window still presents and stays hidden by default.

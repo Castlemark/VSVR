@@ -9,14 +9,22 @@ namespace VulkanStory.Game;
 
 internal static class RoomScaleCollision
 {
-    internal static void Install(Harmony harmony) =>
-        harmony.Patch(AccessTools.DeclaredMethod(typeof(EntityBehaviorControlledPhysics),
+    private static readonly System.Reflection.MethodInfo ApplyTests = AccessTools.DeclaredMethod(typeof(EntityBehaviorControlledPhysics),
             nameof(EntityBehaviorControlledPhysics.ApplyTests),
-            [typeof(EntityPos), typeof(EntityControls), typeof(float), typeof(bool)]),
+            [typeof(EntityPos), typeof(EntityControls), typeof(float), typeof(bool)]);
+
+    internal static void Validate()
+    {
+        if (ApplyTests?.GetMethodBody() == null)
+            throw new InvalidOperationException("Official controlled physics ApplyTests binding changed.");
+    }
+
+    internal static void Install(Harmony harmony) =>
+        harmony.Patch(ApplyTests,
             prefix: new HarmonyMethod(typeof(RoomScaleCollision), nameof(Before)),
             finalizer: new HarmonyMethod(typeof(RoomScaleCollision), nameof(After)));
 
-    private readonly record struct Tick(RoomScaleMovement? Room, Vector3 Request, Vector3 Turn, Vector3 Physical,
+    private readonly record struct Tick(VrLocomotion? Room, VrLocomotion.Request Request,
         double X, double Z, double MotionX, double MotionZ, double WalkX, double WalkZ, bool Forward);
 
     // After stock acceleration/drag, before the single collision and stepping pass.
@@ -28,22 +36,14 @@ internal static class RoomScaleCollision
             __instance.entity.World.Side != EnumAppSide.Client ||
             !OpenXrFramePolicy.TryEyeSession(out var session) || session.OpenXrEye != 0) return;
         // Record ladder transitions even when tracking cannot drive travel.
-        var input = session.Input.Input;
-        var frame = input.Frame.Tracking;
-        var room = input.RoomScale;
-        var physical = room.BeginTick(__0, __1.IsClimbing);
-        if (!frame.Focused || frame.Head.FullyTracked == null) return;
-        var turn = room.ConsumeTurn(__0);
-        var request = physical + turn;
-        if (request == Vector3.Zero)
-        {
-            if (turn != Vector3.Zero) room.AcceptBodyTravel(default, turn, physical);
-            return;
-        }
+        var room = session.Input.Input.Locomotion;
+        var travel = room.RequestTravel(__0, __1.IsClimbing);
+        var request = travel.Total;
+        if (request == Vector3.Zero) return;
 
         var motion = __0.Motion;
         var walk = __1.WalkVector;
-        __state = new(room, request, turn, physical, __0.X, __0.Z, motion.X, motion.Z, walk.X, walk.Z, __1.Forward);
+        __state = new(room, travel, __0.X, __0.Z, motion.X, motion.Z, walk.X, walk.Z, __1.Forward);
         double factor = __2 * 60f;
         motion.X += request.X / factor;
         motion.Z += request.Z / factor;
@@ -65,12 +65,11 @@ internal static class RoomScaleCollision
         // Stock clears blocked velocity. Otherwise remove just the one-tick
         // physical impulse, including when it exactly cancels stick travel.
         double x = __0.X - __state.X, z = __0.Z - __state.Z;
-        float dx = __state.Request.X, dz = __state.Request.Z;
+        float dx = __state.Request.Total.X, dz = __state.Request.Total.Z;
         motion.X = Restore(motion.X, __state.MotionX, dx, x);
         motion.Z = Restore(motion.Z, __state.MotionZ, dz, z);
         if (__exception == null)
-            room.AcceptBodyTravel(new(Accepted(x, __state.MotionX, dx), 0, Accepted(z, __state.MotionZ, dz)),
-                __state.Turn, __state.Physical);
+            room.CompleteTravel(__state.Request, x - __state.MotionX * factor, z - __state.MotionZ * factor);
 
         double Restore(double result, double original, float request, double actual)
         {
@@ -79,7 +78,5 @@ internal static class RoomScaleCollision
             return Math.Abs(actual - original * factor - request) < 1e-7 ? original : 0;
         }
 
-        float Accepted(double actual, double original, float request) =>
-            (float)Math.Clamp(actual - original * factor, Math.Min(0, request), Math.Max(0, request));
     }
 }

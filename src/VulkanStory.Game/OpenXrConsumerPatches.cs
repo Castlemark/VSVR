@@ -79,6 +79,7 @@ internal static class OpenXrConsumerPatches
                 throw new InvalidOperationException("Official player render-mode bindings changed.");
             GameplayCrosshairHook.Validate();
             GameplayAimPromptHook.Validate();
+            RoomScaleCollision.Validate();
             foreach (var method in LogicalFrameUpdates.Append(PoolFrame))
                 if (method?.ReturnType != typeof(void) || method.GetMethodBody() == null)
                     throw new InvalidOperationException("Official logical-frame callback changed.");
@@ -197,7 +198,7 @@ internal static class OpenXrConsumerPatches
     {
         if (!OpenXrFramePolicy.TryEyeSession(out var session) || session.OpenXrEye != 0) return phase;
         double result = PredictPhase(phase, camera, session);
-        session.Input.Input.RoomScale.CameraPhase = result;
+        session.Input.Input.Locomotion.CameraPhase = result;
         return result;
     }
 

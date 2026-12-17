@@ -9,24 +9,19 @@ namespace VulkanStory.Game.Input;
 internal sealed partial class GameInputBridge
 {
     private readonly Dictionary<string, HeldKey> travelKeys = new();
-    private Vector2? leftHeading, rightHeading, bodyHeading;
-    private float glanceSeconds;
     internal Vector2 TravelAxes { get; private set; }
+
     internal void ApplyPlayerFacing(EntityPlayer player)
     {
         if (GameplayClient is not { } client || !ReferenceEquals(client.EntityPlayer, player)) return;
         // Snap yaw is already in the camera basis. Add physical facing only to the avatar.
-        var facing = bodyHeading ?? Vector2.UnitY;
-        player.BodyYaw = Vintagestory.API.MathTools.GameMath.Mod(
-            client.mouseYaw - MathF.Atan2(facing.X, facing.Y), MathF.Tau);
+        player.BodyYaw = Locomotion.BodyYaw(client.mouseYaw);
     }
 
     internal void ReleaseTravel()
     {
         resolver.Interrupt();
-        CancelSnapTurn();
-        leftHeading = rightHeading = bodyHeading = null;
-        glanceSeconds = 0;
+        Locomotion.Interrupt();
         StopTravel();
     }
 
@@ -37,29 +32,16 @@ internal sealed partial class GameInputBridge
         travelKeys.Clear();
     }
 
-    private void DispatchTravel(InputFrame prior, Quaternion? basis, bool playerFacing, float? elapsed)
+    private void DispatchTravel(InputFrame prior, Quaternion? basis, bool playerFacing, float? elapsed, bool crouching)
     {
-        var previous = prior.Tracking;
-        var sample = Frame.Tracking;
-        if (previous.SessionGeneration != sample.SessionGeneration || previous.LocalSpace != sample.LocalSpace ||
-            previous.InputRevision != sample.InputRevision || !sample.Focused || prior.Owner.Owner != Frame.Owner.Owner)
-        {
-            leftHeading = rightHeading = bodyHeading = null;
-            glanceSeconds = 0;
-        }
-        if (previous.Left.Profile != sample.Left.Profile) leftHeading = null;
-        if (previous.Right.Profile != sample.Right.Profile) rightHeading = null;
-        if (GameplayClient == null || basis is not { } localToBody)
+        Locomotion.UpdateFacing(prior, Frame, basis, elapsed);
+        if (GameplayClient == null || basis == null)
         {
             StopTravel();
             return;
         }
 
-        leftHeading = Heading(sample.Left.Aim, localToBody) ?? leftHeading;
-        rightHeading = Heading(sample.Right.Aim, localToBody) ?? rightHeading;
-        UpdateBodyHeading(sample, localToBody, elapsed);
-        Vector2? controller = resolver.MovementSource.IsLeft() ? leftHeading : rightHeading;
-        var forward = (playerFacing ? bodyHeading : controller ?? bodyHeading) ?? Vector2.UnitY;
+        var forward = Locomotion.Forward(playerFacing, resolver.MovementSource.IsLeft());
         var stick = Actions.Movement.Active ? Actions.Movement.Value.GetValueOrDefault() : default;
         var travel = forward * stick.Y + new Vector2(forward.Y, -forward.X) * stick.X;
         // SDL and the negotiated analog protocol use negative Y for forward, OpenXR uses positive Y.
@@ -71,6 +53,7 @@ internal sealed partial class GameInputBridge
         TravelKey("walkright", GlKeys.D, travel.X > threshold);
         TravelKey(VrCommands.Jump.Hotkey!, GlKeys.Space, Actions.Jump.Active);
         TravelKey(VrCommands.Sprint.Hotkey!, GlKeys.LControl, Actions.Sprint.Active);
+        TravelKey(VrCommands.Sneak.Hotkey!, GlKeys.LShift, Actions.Sneak.Active || crouching);
     }
 
     private void TravelKey(string action, GlKeys fallback, bool down)
@@ -85,6 +68,50 @@ internal sealed partial class GameInputBridge
         if (!down || mapping.Code is < 0 or >= 240) return;
         travelKeys[action] = mapping;
         InjectControllerKey(mapping.Event(), true);
+    }
+
+}
+
+internal sealed partial class VrLocomotion
+{
+    private Vector2? leftHeading, rightHeading, bodyHeading;
+    private float glanceSeconds;
+
+    internal void Interrupt()
+    {
+        ResetFacing();
+        CancelSnapTurn();
+        SuspendTracking();
+    }
+
+    private void ResetFacing()
+    {
+        leftHeading = rightHeading = bodyHeading = null;
+        glanceSeconds = 0;
+    }
+
+    internal Vector2 Forward(bool playerFacing, bool left) =>
+        (playerFacing ? null : left ? leftHeading : rightHeading) ?? bodyHeading ?? Vector2.UnitY;
+
+    internal float BodyYaw(float yaw)
+    {
+        var facing = bodyHeading ?? Vector2.UnitY;
+        return Vintagestory.API.MathTools.GameMath.Mod(yaw - MathF.Atan2(facing.X, facing.Y), MathF.Tau);
+    }
+
+    internal void UpdateFacing(GameInputBridge.InputFrame prior, GameInputBridge.InputFrame frame, Quaternion? basis, float? elapsed)
+    {
+        var previous = prior.Tracking;
+        var sample = frame.Tracking;
+        if (previous.SessionGeneration != sample.SessionGeneration || previous.LocalSpace != sample.LocalSpace ||
+            previous.InputRevision != sample.InputRevision || !sample.Focused || prior.Owner.Owner != frame.Owner.Owner)
+            ResetFacing();
+        if (previous.Left.Profile != sample.Left.Profile) leftHeading = null;
+        if (previous.Right.Profile != sample.Right.Profile) rightHeading = null;
+        if (basis is not { } localToBody || frame.Owner.Context != GameInputBridge.InputContext.Gameplay) return;
+        leftHeading = Heading(sample.Left.Aim, localToBody) ?? leftHeading;
+        rightHeading = Heading(sample.Right.Aim, localToBody) ?? rightHeading;
+        UpdateBodyHeading(sample, localToBody, elapsed);
     }
 
     private static Vector2? Heading(XrRuntime.TrackedPose pose, Quaternion localToBody)
